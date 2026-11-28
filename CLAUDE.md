@@ -204,6 +204,19 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
 - 자동 적용은 **배포본에서만**(개발/git 작업트리는 `is_git_checkout` 으로 차단).
   앱은 스테이징만 하고, **다음 실행 때 `run_aoi.bat` 이 교체**한다(실행 중인 앱은 자기가
   돌아가는 폴더를 안전하게 바꿀 수 없다). 런처의 모든 실패 경로는 '구버전 그대로 실행' 이다.
+  - **켤 때 받고 스스로 다시 켠다 — 조건이 전부 맞을 때만**(`updater.auto_restart_ok`: 런처 배포본 · pythonw · git 아님 ·
+    개발자 모드 아님 · 이번이 재시작 아님(`AOI_RESTARTED`) · UNC·OneDrive 경로 아님 · **이 PC 의 설치 루트 `run_aoi.bat` 에 표시 줄
+    `REM AOI-LAUNCHER 2` 가 있음**). bat 은 앱 폴더 밖이라 퍼졌는지 알 수 없으므로 PC 마다 그 표시로 판단한다. 하나라도 어긋나면
+    예전 흐름(묻는 팝업 → 다음 실행 때 교체) 그대로다. 맞으면 로딩창 단계(`main._StartupChecks._download`)가 묻지 않고 받고
+    (`main._wait_update_download`, [건너뛰기] 있음), 성공하면 `restart_via_launcher` 로 bat 을 띄우고 `os._exit` 한다 —
+    **재시작은 메인 창이 뜨기 전에만**, 수동 [업데이트 확인] 은 그대로 묻고 종료한다. bat 계약을 바꾸면 표시 번호를 올린다.
+  - **bat 은 교체 뒤 `app\.boot_pending` 을 만들고, 앱은 창이 뜬 뒤 `updater.confirm_boot` 로 지운다**(`app.old`·`app.bad` 도 이때 치움).
+    다음 실행에 그 표식과 `app.old` 가 둘 다 있으면 새 버전이 창까지 못 간 것이라 bat 이 `app.old` 로 되돌리고 `update_bad.txt`
+    에 그 버전을 적는다(`updater.bad_sha` — 같은 커밋은 다시 제안하지 않는다). **실행 전에 `app.old` 를 지우는 줄을 되살리지 마라**
+    (되돌릴 곳이 사라진다). 기다림은 `ping`(`timeout` 금지 — 창 없는 cmd 에서 바로 끝난다), PowerShell·VBScript 금지.
+  - 받는 zip 은 확인한 커밋으로 고정한다(`codeload…/zip/<sha>`, 막히면 브랜치 zip). 시작 때 확인은 Atom 먼저(`prefer_atom` — 회사 공용 IP 의
+    API 무인증 한도 회피), 수동 확인은 API 먼저. SSL 은 인증서 **검증** 실패(`SSLCertVerificationError`)일 때만 검증 없이 재시도한다.
+    업데이트 로그는 `aoi.updater` 로거(→ `app.log`)로 남는다.
 
 ### ⚠️ `requirements.txt` 를 바꿀 때 — 반드시 강조해서 알릴 것
 패키지 변경은 **업데이트가 통째로 실패할 수 있는 유일한 지점**이다. 앱이 설치를 시도하지만

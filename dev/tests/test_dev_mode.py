@@ -58,7 +58,7 @@ def test_check_follows_dev_branch_without_normalizing(tmp_path, monkeypatch):
                 dev_update_branch="claude/feat")
     seen = []
 
-    def _latest(repo, branch):
+    def _latest(repo, branch, **kw):
         seen.append((repo, branch))
         return {"sha": "NEW", "message": "m"}
 
@@ -73,7 +73,7 @@ def test_dev_branch_missing_does_not_heal_to_default(tmp_path, monkeypatch):
     _version(tmp_path, monkeypatch, {"sha": "OLD", "branch": "x", "repo": "o/r"})
     prefs.patch(dev_mode=True, dev_update_branch="gone")
     monkeypatch.setattr(updater, "latest_commit",
-                        lambda r, b: {"sha": "NEW"} if b == _STUB_DEFAULT else None)
+                        lambda r, b, **kw: {"sha": "NEW"} if b == _STUB_DEFAULT else None)
     assert updater.check_for_update() is None
     assert updater.manual_check()[0] == "unknown"
 
@@ -83,7 +83,7 @@ def test_dev_install_returns_to_default_after_dev_mode_off(tmp_path, monkeypatch
     — 다른 저장소·일반 이름 브랜치여도(정규화 규칙에 안 걸려도)."""
     _version(tmp_path, monkeypatch,
              {"sha": "DEV", "branch": "feature-x", "repo": "me/fork", "dev": True})
-    monkeypatch.setattr(updater, "latest_commit", lambda r, b: {"sha": "MAIN"})
+    monkeypatch.setattr(updater, "latest_commit", lambda r, b, **kw: {"sha": "MAIN"})
     status, info = updater.manual_check()
     assert status == "update"
     assert info["repo"] == updater.DEFAULT_REPO and info["branch"] == _STUB_DEFAULT
@@ -92,7 +92,7 @@ def test_dev_install_returns_to_default_after_dev_mode_off(tmp_path, monkeypatch
 def test_non_dev_explicit_branch_still_respected(tmp_path, monkeypatch):
     """dev 표식이 없는 설치본의 명시적 브랜치 존중(기존 규칙)은 그대로다."""
     _version(tmp_path, monkeypatch, {"sha": "OLD", "branch": "release", "repo": "o/r"})
-    monkeypatch.setattr(updater, "latest_commit", lambda r, b: {"sha": "NEW"})
+    monkeypatch.setattr(updater, "latest_commit", lambda r, b, **kw: {"sha": "NEW"})
     assert updater.manual_check()[1]["branch"] == "release"
 
 
@@ -102,7 +102,7 @@ def test_non_dev_explicit_branch_still_respected(tmp_path, monkeypatch):
 def test_check_target_latest_still_carries_install_info(tmp_path, monkeypatch):
     _version(tmp_path, monkeypatch, {"sha": "SAME", "branch": "b", "repo": "o/r"})
     monkeypatch.setattr(updater, "latest_commit",
-                        lambda r, b: {"sha": "SAME", "message": "m"})
+                        lambda r, b, **kw: {"sha": "SAME", "message": "m"})
     status, info = updater.check_target("o/r", "b")
     assert status == "latest"
     assert info == {"repo": "o/r", "branch": "b", "sha": "SAME", "message": "m"}
@@ -110,14 +110,14 @@ def test_check_target_latest_still_carries_install_info(tmp_path, monkeypatch):
 
 def test_check_target_update_and_empty_branch_means_default(tmp_path, monkeypatch):
     _version(tmp_path, monkeypatch, {"sha": "OLD", "branch": "b", "repo": "o/r"})
-    monkeypatch.setattr(updater, "latest_commit", lambda r, b: {"sha": "NEW"})
+    monkeypatch.setattr(updater, "latest_commit", lambda r, b, **kw: {"sha": "NEW"})
     status, info = updater.check_target("o/r", "")
     assert status == "update" and info["branch"] == _STUB_DEFAULT
 
 
 def test_check_target_unknown_on_failure(tmp_path, monkeypatch):
     _version(tmp_path, monkeypatch, {"sha": "OLD", "branch": "b", "repo": "o/r"})
-    monkeypatch.setattr(updater, "latest_commit", lambda r, b: None)
+    monkeypatch.setattr(updater, "latest_commit", lambda r, b, **kw: None)
     status, info = updater.check_target("o/r", "nope")
     assert status == "unknown" and info["error"]
 

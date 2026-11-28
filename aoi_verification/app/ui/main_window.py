@@ -436,6 +436,10 @@ class MainWindow(MultiValFlow, QMainWindow):
         checks = self._startup_checks
         if checks is None or not checks.done.is_set():
             self._check_for_update_async()
+        elif getattr(checks, "auto_handled", False):
+            # 로딩창에서 묻지 않고 받는 경로를 탔다(건너뛰기·실패·재시작 못 함 포함) — 이 세션에서는
+            # 다시 묻지 않는다.  그래도 나머지 시작 팝업(whats_new → 이어하기 → OpenVINO)은 한 번 나간다.
+            self._startup_proceed.emit()
         elif checks.info:
             self._update_found.emit(checks.info)
         else:
