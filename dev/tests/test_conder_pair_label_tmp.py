@@ -63,7 +63,7 @@ def test_zip_contents_and_nothing_answered(tmp_path):
     assert not (tmp_path / "20261126").exists()
     mod.save_answers(csv_path, {1: mod.make_row(1, "매치", False, False, NOW)})
     out = mod.write_zip(csv_path, tmp_path, NOW)
-    assert out == tmp_path / "20261126" / "conder짝_확인_0905.zip"
+    assert out == tmp_path / "20261126" / "conder짝_확인2_0905.zip"
     with zipfile.ZipFile(out) as z:
         assert z.namelist() == [mod.CSV_NAME]
         assert "매치" in z.read(mod.CSV_NAME).decode("utf-8-sig")
@@ -125,7 +125,7 @@ def test_dialog_finishing_writes_zip_and_resume(styled_qapp, tmp_path):
     dlg.answer("매치")
     dlg.answer("모름")
     dlg.answer("매치")                                                 # 마지막 → 끝
-    assert dlg.all_done and dlg.zip_path == base / "20261126" / "conder짝_확인_0905.zip"
+    assert dlg.all_done and dlg.zip_path == base / "20261126" / "conder짝_확인2_0905.zip"
     assert dlg.zip_path.is_file()
     # 일부만 답하고 닫으면 이어서 한다
     (base / mod.CSV_NAME).unlink()
