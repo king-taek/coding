@@ -4318,7 +4318,15 @@ class ThresholdPreviewDialog(QDialog):
         """적용하면 → ``(새로 빠지는 Defect 수(전체 Zone), 그중 Overkill 로 고른 것, 고른 Defect 중 놓치는 것)``."""
         w = self._w
         ov = self._overrides_for(list(picked))
-        gone = {key_of(d) for d in w.defects if not P.is_kept(d, w.zones, ov)}
+        # 기준이 바뀌는 Zone 만 다시 센다 — 나머지는 지금 화면의 빠짐(dropped, 기억해 둔 값)과 같다(사진 수만 장에서
+        # 고를 때마다 모든 Defect 를 다시 세 렉이 났다, 현택님 2026-11-30)
+        moved = {k[:2] for k in self._ov.keys() | ov.keys() if self._ov.get(k) != ov.get(k)}
+        gone: set = set()
+        for z, ds in w.by_zone().items():
+            if z in moved:
+                gone |= {key_of(d) for d in ds if not P.is_kept(d, w.zones, ov)}
+            else:
+                gone |= {key_of(d) for d, _why in self.dropped(z)}
         return (len(gone), sum(1 for d in overkill if key_of(d) in gone),
                 sum(1 for d in picked if key_of(d) in gone))
 

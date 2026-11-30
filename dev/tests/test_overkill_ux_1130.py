@@ -116,3 +116,15 @@ def test_gone_count_cache_matches_full_count(dlg):
         assert dlg._overkill_gone(dlg._ov) == full(dlg._ov)
     dlg._overkill = {T.key_of(d): d for d in w.defects[::2]}          # 새 dict — 다시 나눈다
     assert dlg._overkill_gone(dlg._ov) == full(dlg._ov)
+
+
+def test_pick_preview_same_as_full_count(dlg):
+    """고르기 창 미리보기 — 바뀌는 Zone 만 다시 세도 모든 Defect 를 다시 센 값과 같다."""
+    w = dlg._w
+    dlg._ov[(*ZB, 20, R.FEATURE_WIDTH)] = 12.0                         # 다른 Zone 에 손값이 있어도
+    pa = max(_in(dlg, ZA), key=lambda d: d.area)
+    over = _in(dlg, ZA)[:9] + _in(dlg, ZB)[:4]
+    got = dlg._pick_preview([pa], over)
+    ov = dlg._overrides_for([pa])
+    gone = {T.key_of(d) for d in w.defects if not P.is_kept(d, w.zones, ov)}
+    assert got == (len(gone), sum(1 for d in over if T.key_of(d) in gone), 0)
