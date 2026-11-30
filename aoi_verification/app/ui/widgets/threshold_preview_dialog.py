@@ -2000,9 +2000,9 @@ class ThresholdPreviewDialog(QDialog):
         self.cancel_btn.clicked.connect(self.discard_pending)
         self.cancel_btn.setVisible(False)
         srow.addWidget(self.cancel_btn)
-        self.classify_btn = NeonButton(_KO.OVERKILL_CLASSIFY_OPEN, role="ghost")   # 자동 추천 모드에서만 — 사람이 바꾼 분류가 있을 때
+        # 두 모드 모두(현택님 2026-11-30) — 직접 조정에서 누르면 자동 추천으로 넘어가서 연다.  켜짐 = 사람이 바꾼 분류가 있을 때
+        self.classify_btn = NeonButton(_KO.OVERKILL_CLASSIFY_OPEN, role="ghost")
         self.classify_btn.clicked.connect(self.open_classify_dialog)
-        self.classify_btn.setVisible(self._mode == "auto")
         self.classify_btn.setEnabled(False)
         srow.addWidget(self.classify_btn)
         self.saved_btn = NeonButton(_KO.OVERKILL_SAVED_LOAD, role="textAction")   # 자동 추천 모드에서만 — 저장해 둔 선택
@@ -3236,7 +3236,7 @@ class ThresholdPreviewDialog(QDialog):
         self.apply_btn.setEnabled(bool(pend))
         self.apply_btn.setText(_KO.OVERKILL_APPLY_FMT.format(n=pend) if pend else _KO.OVERKILL_APPLY)
         self.cancel_btn.setVisible(auto and bool(pend))
-        self.classify_btn.setVisible(auto)
+        self.classify_btn.setVisible(True)
         self.classify_btn.setEnabled(self._has_classify)
         self.classify_btn.setText(_KO.OVERKILL_CLASSIFY_OPEN if self._has_classify else _KO.OVERKILL_CLASSIFY_NONE_BTN)
         self.list_btn.setVisible(auto)
@@ -4039,6 +4039,8 @@ class ThresholdPreviewDialog(QDialog):
         w = self._w
         if w is None or w.note or self._pick_dlg is not None:
             return
+        if self._mode != "auto":                     # 고른 것은 자동 추천의 [적용] 으로 반영한다 — 고르기 창은 열지 않는다
+            self.set_mode("auto")
         from .classify_import_dialog import ClassifyImportDialog
         dlg = ClassifyImportDialog(CL.class_rows(w.defects, w.classes), key_of, parent=self)
         dlg.applied.connect(self._on_classify_applied)
@@ -4186,11 +4188,8 @@ class ThresholdPreviewDialog(QDialog):
 
     # ------------------------------------------------------------------ Defect 고르기 팝업
     def _on_mode_clicked(self, key: str) -> None:
-        """모드 버튼을 눌렀다 — 자동 추천으로 처음 넘어왔는데 고른 것이 없으면 [Defect 고르기] 를 한 번 바로 연다."""
-        prev = self._mode
+        """모드 버튼을 눌렀다 — 모드만 바꾼다.  [Defect 고르기] 는 버튼으로 연다(현택님 2026-11-30: 바로 열지 않기)."""
         self.set_mode(key)
-        if key == "auto" and prev != "auto" and not self._picked:
-            self.open_pick_dialog()
 
     def open_pick_dialog(self) -> None:
         """[Defect 고르기] — 지금 Zone 의 사진을 Overkill ← → Defect 로 가르는 팝업.  [적용] 해야 값이 바뀐다."""

@@ -1629,19 +1629,15 @@ def test_open_pick_dialog_builds_with_current_zone_and_items(styled_qapp, tmp_pa
         dlg.deleteLater()
 
 
-def test_mode_click_into_auto_opens_pick_once_only_when_nothing_picked(styled_qapp, tmp_path, monkeypatch):
+def test_mode_click_into_auto_does_not_open_pick(styled_qapp, tmp_path, monkeypatch):
+    """자동 추천으로 넘어가도 [Defect 고르기] 창을 바로 열지 않는다(현택님 2026-11-30) — 버튼으로만 연다."""
     from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
     shown = _capture_run(monkeypatch, T)
     dlg = _shown_dlg(T, styled_qapp, tmp_path)
     try:
         dlg.mode_btns["auto"].click()
-        assert len(shown) == 1
-        shown[0].reject()
-        dlg.mode_btns["auto"].click()                                      # 이미 자동 모드 — 다시 열지 않는다
-        assert len(shown) == 1
-        dlg.mode_btns["manual"].click()
-        dlg.toggle_pick(T.key_of(dlg._in_zone()[0]))
-        dlg.mode_btns["auto"].click()                                      # 이미 고른 것이 있다
+        assert dlg._mode == "auto" and shown == []
+        dlg.pick_open_btn.click()
         assert len(shown) == 1
     finally:
         dlg.deleteLater()
@@ -2233,11 +2229,11 @@ def test_classify_import_stages_then_apply_and_z_undoes(styled_qapp, tmp_path, m
     shown = _capture_run(monkeypatch, T)
     dlg = _shown_dlg(T, styled_qapp, tmp_path)
     try:
-        assert not dlg.classify_btn.isVisibleTo(dlg)                     # 자동 추천에서만
-        dlg.set_mode("auto")
+        assert dlg._mode == "manual"                                     # 직접 조정에서도 보인다(현택님 2026-11-30)
         assert dlg.classify_btn.isVisibleTo(dlg) and dlg.classify_btn.isEnabled()
         assert dlg.classify_btn.text() == T._KO.OVERKILL_CLASSIFY_OPEN
         dlg.classify_btn.click()
+        assert dlg._mode == "auto" and len(shown) == 1                    # 자동 추천으로 넘어가고 리뷰 결과 창만 연다
         pop = shown[-1]
         assert pop.apply_btn.text() == T._KO.OVERKILL_CLASSIFY_APPLY_FMT.format(d="3", o="11")
         pop.groups[(0, CL.SKIP)].click()                                   # Accept 는 안 씀
