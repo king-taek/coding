@@ -18,6 +18,21 @@
 
 ENTRIES = [
     {
+        "id": "2026-11-30-overkill-ux",
+        "date": "2026-11-30",
+        "headline": "Overkill 튜닝: Zone 마다 따로 추천,\n손으로 바꾼 값은 지킵니다",
+        "summary": "[적용] 은 꼭 잡기가 바뀐 Zone 만 다시 추천합니다.\n"
+                   "다른 Zone 에서 직접 고친 값은 그대로 남습니다.",
+        "others": [
+            ("Overkill 튜닝", "[리뷰 결과] 버튼이 두 모드에서 보입니다. 자동 추천으로 넘어가도 고르기 창을 바로 열지 않습니다"),
+            ("Overkill 튜닝", "위 숫자는 이 Zone 기준. 모든 Zone 합은 아래 한 줄"),
+            ("Overkill 튜닝", "Defect 가 많아도 슬라이더가 덜 끊깁니다"),
+            ("Overkill 튜닝", "HTML 저장은 진행 막대와 함께. Overkill 사진은 Zone 마다 20장 견본"),
+            ("Overkill 튜닝", "여러 LOT 을 읽는 동안은 ‘합치는 중’. 빠지면 까닭(레시피 · 조명 · Zone 이름)과 기준 LOT"),
+            ("Overkill 튜닝", "레시피 하나가 빠진 웨이퍼도 같은 레시피면 합칩니다"),
+        ],
+    },
+    {
         "id": "2026-11-25-zone-photos",
         "date": "2026-11-25",
         "headline": "어느 Zone에서 왔니?\n방향키로 사진을 넘겨 봅니다",
