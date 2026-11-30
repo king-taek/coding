@@ -1172,6 +1172,7 @@ OVERKILL_STAT_ALL = "전체"
 OVERKILL_STAT_PICKED = "꼭 잡기"
 OVERKILL_STAT_MISSED = "놓침"
 OVERKILL_STAT_OVERKILL_GONE = "Overkill 빠짐"
+OVERKILL_STAT_ALL_ZONES = "모든 Zone · 꼭 잡기 {p:,} · Overkill 빠짐 {g:,}/{n:,}"   # 위 숫자는 이 Zone, 이 줄만 모든 Zone 합
 OVERKILL_PICK_OPEN = "Defect 고르기"
 OVERKILL_DETAIL_CLOSE = "닫기"
 OVERKILL_MARK_DEFECT = "Defect"         # 값 띠에서 바로 가르기(현택님 2026-11-24 안 D) — Z 로 되돌린다

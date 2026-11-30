@@ -88,3 +88,31 @@ def test_removing_all_picks_in_zone_returns_it_to_recipe(dlg, styled_qapp):
     dlg._on_pick_applied({}, {})
     _wait(dlg, styled_qapp)
     assert not any(k[:2] == ZA for k in dlg._ov)
+
+
+def test_header_counts_this_zone_and_all_zone_line(dlg, styled_qapp):
+    """위 숫자는 모두 지금 Zone, 모든 Zone 합은 따로 한 줄(현택님 화면: Overkill 32,184 > 이 Zone 전체 29,348)."""
+    a, b = _in(dlg, ZA), _in(dlg, ZB)
+    dlg._overkill = {T.key_of(d): d for d in a[:5] + b[:7]}
+    dlg._picked = {T.key_of(b[-1]): b[-1]}
+    dlg._zone = ZA
+    dlg._render_summary()
+    assert dlg.ov_label.text().endswith("/5") and not dlg.pick_box.isVisibleTo(dlg)      # Zone A: Overkill 5 · 꼭 잡기 0
+    assert dlg.all_zone_label.text() == T._KO.OVERKILL_STAT_ALL_ZONES.format(p=1, g=dlg._overkill_gone(dlg._ov), n=12)
+    dlg._zone = ZB
+    dlg._render_summary()
+    assert dlg.ov_label.text().endswith("/7") and dlg.pick_label.text() == "1"
+
+
+def test_gone_count_cache_matches_full_count(dlg):
+    """Zone 마다 기억해 둔 수 = 처음부터 다시 센 수(기준을 바꿔도, Overkill 을 바꿔도)."""
+    w = dlg._w
+    dlg._overkill = {T.key_of(d): d for d in w.defects[::3]}
+
+    def full(ov):
+        return sum(1 for d in dlg._overkill.values() if not P.is_kept(d, w.zones, ov))
+    for v in (30.0, 120.0, 300.0, 120.0):
+        dlg._ov[(*ZA, 20, R.FEATURE_AREA)] = v
+        assert dlg._overkill_gone(dlg._ov) == full(dlg._ov)
+    dlg._overkill = {T.key_of(d): d for d in w.defects[::2]}          # 새 dict — 다시 나눈다
+    assert dlg._overkill_gone(dlg._ov) == full(dlg._ov)

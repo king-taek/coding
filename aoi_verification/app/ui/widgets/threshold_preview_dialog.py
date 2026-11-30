@@ -95,6 +95,9 @@ _KO = i18n.KO
 
 LOAD_WORKERS = 6            # 여러 웨이퍼를 동시에 읽는 수(NAS 왕복 지연을 겹친다)
 LIVE_TILES_MAX = 100        # 이 수 이하일 때만 슬라이더를 끄는 동안 사진을 바로 바꾼다(현택님 2026-11-14)
+# 슬라이더를 끄는 동안 'Overkill 빠짐' 을 다시 세는 것은 그 Zone 의 Overkill 고른 수가 이 이하일 때만 — 많으면 손을 뗄 때 센다.
+# 한 칸마다 Overkill 3만 개를 전부 다시 세서 한 칸 0.5초씩 멈췄다(만든 자료, 2026-11-30).
+LIVE_MARKS_MAX = 3000
 PAGE_TILES = 60             # 처음 보이는 사진 수 — 나머지는 [더 보기]
 TILE_PX = 132
 TILE_GAP = 2                # 밀착 인화 — 타일 사이 간격
@@ -1770,6 +1773,9 @@ class ThresholdPreviewDialog(QDialog):
         self._pick_token = 0              # [적용] 계산의 세대 — 늦게 온 옛 결과는 버린다
         self._pick_touched: set = set()   # 마지막 [적용] 에서 고른 것이 바뀐 Zone — 그 Zone 저장분만 고친다
         self._pick_changed: set = set()   # 마지막 [적용] 에서 꼭 잡기가 달라진 Zone — 그 Zone 만 다시 추천한다
+        self._marks_group = None          # (_overkill, Zone 마다 나눈 것) — :meth:`_marks_by_zone`
+        self._gone_cache: dict = {}       # (Zone, 그 Zone 기준) → Overkill 빠지는 수
+        self._dragging = False            # 슬라이더를 끄는 중(손을 떼기 전)
         self._mark_undo: list = []        # 고르기 · [적용] 직전 상태(고르는 중 2 + 적용된 4) — Z 로 하나씩 되돌린다
         self._keep_open = False           # 다음 다시 그리기에서 펼친 값 띠를 닫지 않는다(띠에서 가른 직후)
         self._has_classify = False        # 사람이 검토로 바꾼 분류가 있다 — [리뷰 결과 불러오기] 를 켠다
@@ -1997,6 +2003,11 @@ class ThresholdPreviewDialog(QDialog):
         self.pick_box, self.pick_label = stat(_KO.OVERKILL_STAT_PICKED, "pick")   # 꼭 잡기 k
         self.miss_box, self.miss_label = stat(_KO.OVERKILL_STAT_MISSED, "over")   # 하나라도 빠지면 빨간 '놓침 m'
         self.ov_box, self.ov_label = stat(_KO.OVERKILL_STAT_OVERKILL_GONE)       # Overkill 빠짐 m/n
+        # 위 숫자는 모두 **이 Zone** 것 — 모든 Zone 합은 이 줄에 따로(현택님 2026-11-30: 한 줄에 범위가 섞여 숫자가 안 맞아 보였다)
+        self.all_zone_label = QLabel("", self.summary)
+        self.all_zone_label.setProperty("role", "sumCap")
+        srow.addWidget(self.all_zone_label)
+        self.all_zone_label.setVisible(False)
         self.pick_box.setVisible(False)
         self.miss_box.setVisible(False)
         self.ov_box.setVisible(False)
@@ -2197,6 +2208,7 @@ class ThresholdPreviewDialog(QDialog):
         self._stage_picked.update(back)
         self._rec_zones = {(d.zone_dir, d.zone) for d in self._picked.values()}
         self._drop_cache = {}
+        self._marks_group, self._gone_cache = None, {}
         self._render()
 
     def set_folders(self, roots) -> None:
@@ -2643,6 +2655,7 @@ class ThresholdPreviewDialog(QDialog):
         self._ov = {k: v * _ov_k(k, _frame_k(prev, w.scales, k[0])) for k, v in self._ov.items()} if same else {}
         self._rich_base = {}
         self._drop_cache = {}
+        self._marks_group, self._gone_cache = None, {}
         self._picked = ({} if self._base_reset else
                         {key_of(d): d for d in (w.defects if w else ()) if (_folder_of(w, d), d.index) in kept_picks})
         prev_rec = self._rec_zones
@@ -3172,7 +3185,11 @@ class ThresholdPreviewDialog(QDialog):
         self.reset_btn.setEnabled(self._zone_dirty())
         self.export_btn.setEnabled(bool(self._ov))
         self._zone_text(self._zone)
-        drop = self._render_summary()
+        self._dragging = not final
+        try:
+            drop = self._render_summary()
+        finally:
+            self._dragging = False
         # 끄는 동안은 다시 그릴 사진이 적을 때만 바로 바꾼다 — [남음] 탭에 사진 1,110장이면 한 칸마다 0.7 초씩 멈춰
         # 손잡이 · 화면이 깨져 보였다(실측 2026-11-21).  많으면 손을 뗄 때 한 번만 그린다.
         if final or (drop <= LIVE_TILES_MAX and min(len(self._items()), self._shown) <= LIVE_TILES_MAX):
@@ -3239,10 +3256,9 @@ class ThresholdPreviewDialog(QDialog):
             b.setText(f"{names[k]}  {counts[k]:,}")
             b.setVisible(k in shown)
             b.setChecked(k == self._tab)
-        total_picks = len(self._picked)
-        missed = self.missed()
-        self.pick_label.setText(f"{total_picks:,}" if total_picks else "")
-        self.pick_box.setVisible(bool(total_picks))
+        missed = [d for d in self.missed() if (d.zone_dir, d.zone) == self._zone]
+        self.pick_label.setText(f"{picks:,}" if picks else "")
+        self.pick_box.setVisible(bool(picks))
         self.miss_label.setText(f"{len(missed):,}" if missed else "")
         self.miss_box.setVisible(bool(missed))
         self.pick_open_btn.setVisible(auto)
@@ -3259,9 +3275,15 @@ class ThresholdPreviewDialog(QDialog):
         self.list_btn.setEnabled(True)
         self.list_save_act.setEnabled(bool(self._picked or self._overkill))
         self.saved_btn.setVisible(auto)
-        marked = len(self._overkill)
-        self.ov_label.setText(f"{self._overkill_gone(self._ov)}/{marked}" if marked else "")
-        self.ov_box.setVisible(auto and bool(marked))
+        marks = self._marks_by_zone().get(self._zone, ())
+        if not (self._dragging and len(marks) > LIVE_MARKS_MAX):         # 많으면 손을 뗄 때 센다 — 그 사이는 앞 값 그대로
+            self.ov_label.setText(f"{self._gone_in(self._zone, self._ov):,}/{len(marks):,}" if marks else "")
+        self.ov_box.setVisible(auto and bool(marks))
+        if self._picked or self._overkill:
+            if not (self._dragging and len(marks) > LIVE_MARKS_MAX):
+                self.all_zone_label.setText(_KO.OVERKILL_STAT_ALL_ZONES.format(
+                    p=len(self._picked), g=self._overkill_gone(self._ov), n=len(self._overkill)))
+        self.all_zone_label.setVisible(auto and bool(self._picked or self._overkill))
         return drop
 
     def _items(self) -> list:
@@ -4301,8 +4323,33 @@ class ThresholdPreviewDialog(QDialog):
                 sum(1 for d in picked if key_of(d) in gone))
 
     def _overkill_gone(self, ov: dict) -> int:
-        """Overkill 로 고른 Defect 중 ``ov`` 기준으로 빠지는 수."""
-        return sum(1 for d in self._overkill.values() if not P.is_kept(d, self._w.zones, ov))
+        """Overkill 로 고른 Defect 중 ``ov`` 기준으로 빠지는 수(모든 Zone) — Zone 마다 :meth:`_gone_in` 합."""
+        return sum(self._gone_in(z, ov) for z in self._marks_by_zone())
+
+    def _marks_by_zone(self) -> dict:
+        """Overkill 로 고른 것 ``{(Zone 폴더, Zone): [Defect]}`` — ``_overkill`` 이 바뀌면(``is``) 다시 나눈다."""
+        c = self._marks_group
+        if c is None or c[0] is not self._overkill:
+            g: dict = {}
+            for d in self._overkill.values():
+                g.setdefault((d.zone_dir, d.zone), []).append(d)
+            c = self._marks_group = (self._overkill, g)
+            self._gone_cache = {}
+        return c[1]
+
+    def _gone_in(self, zone, ov: dict) -> int:
+        """그 Zone 의 Overkill 고른 것 중 ``ov`` 기준으로 빠지는 수.  그 Zone 의 기준이 같으면 다시 세지 않는다 —
+        슬라이더 한 칸은 지금 Zone 의 기준만 바꾸므로 다른 Zone 은 예전 수를 쓴다(:data:`LIVE_MARKS_MAX`)."""
+        marks = self._marks_by_zone().get(zone, ())
+        if not marks:
+            return 0
+        sig = (zone, frozenset((k, v) for k, v in ov.items() if k[:2] == zone))
+        got = self._gone_cache.get(sig)
+        if got is None:
+            if len(self._gone_cache) > 256:
+                self._gone_cache.clear()
+            got = self._gone_cache[sig] = sum(1 for d in marks if not P.is_kept(d, self._w.zones, ov))
+        return got
 
     def _on_pick_dialog_applied(self, picked: dict, overkill: dict) -> None:
         """팝업 [적용] — 팝업은 고르는 중에서 열렸으니, 거기서 확정한 것이 곧 적용할 것이다.  Z 로 되돌린다."""
