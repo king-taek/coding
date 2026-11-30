@@ -370,8 +370,15 @@ def read_scan_optics(folder: Path) -> dict:
 
 
 def same_recipe(a: tuple, b: tuple) -> bool:
-    """:func:`recipe_identity` 둘이 같은 레시피인가 — 한쪽이라도 모르는 칸(빈 값)은 비교하지 않는다(증거가 아니다)."""
-    return all(not x or not y or x == y for x, y in zip(a, b))
+    """:func:`recipe_identity` 둘이 같은 레시피인가 — 한쪽이라도 모르는 칸(빈 값)은 비교하지 않는다(증거가 아니다).
+
+    레시피 이름은 **둘 다 가진 번호만** 본다 — 한 레시피가 빠진 웨이퍼도 같은 스캔이다(YGY-RDL1 57095E72EWC2 는
+    RecipesInfo.ini 에 레시피 3(x10)이 없어 '레시피 다름' 으로 빠졌다, 관측 2026-11-30, 현택님 결정 2026-11-30).
+    SetupPath(Job · 레시피 1)는 그대로 같아야 한다."""
+    if a[0] and b[0] and a[0] != b[0]:
+        return False
+    na, nb = dict(a[1]), dict(b[1])
+    return all(na[k] == nb[k] for k in na.keys() & nb.keys())
 
 
 @lru_cache(maxsize=64)

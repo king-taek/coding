@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -182,5 +183,33 @@ def test_chip_waits_with_merging_while_other_lot_loads(styled_qapp, tmp_path):
         d._cache[d._expand[lots[1]][0][0]] = _wafer(d._expand[lots[1]][0][0], seed=1)
         d._remerge()                                                             # 다 읽고 합친 뒤엔 그대로 보인다
         assert d._chip_info(lots[0], d._included()).state == "ok"
+    finally:
+        d.deleteLater()
+
+
+def test_excluded_chip_names_the_reason_and_the_base(styled_qapp, tmp_path):
+    """빠진 칩은 까닭(merge 가 적은 것)과 기준 LOT 을 보여 준다."""
+    import os
+    d = T.ThresholdPreviewDialog()
+    try:
+        lots = []
+        for L in range(2):
+            lot = tmp_path / f"LOT{L}"
+            f = lot / "W0"
+            f.mkdir(parents=True)
+            d._expand[lot] = [(f, os.path.normcase(str(f)))]
+            lots.append(lot)
+        f0, f1 = (d._expand[x][0][0] for x in lots)
+        d._cache[f0] = replace(_wafer(f0), recipe_id=("c:\\job\\a", ()))
+        d._cache[f1] = replace(_wafer(f1, seed=1), recipe_id=("c:\\job\\other", ()))
+        d._roots = lots
+        d._rebuild_owner()
+        d._remerge()
+        info = d._chip_info(lots[1], d._included())
+        assert info.state == "excluded" and info.reason == T._KO.OVERKILL_CHIP_EX_RECIPE
+        assert T._KO.OVERKILL_CHIP_BASE.format(name="LOT0") in info.tip
+        d._w.reasons[f1] = T._KO.OVERKILL_CHIP_EX_OPTICS
+        assert d._chip_info(lots[1], d._included()).reason == T._KO.OVERKILL_CHIP_EX_OPTICS
+        assert T._KO.OVERKILL_CHIP_BASE.format(name="LOT0") not in d._chip_info(lots[0], d._included()).tip
     finally:
         d.deleteLater()

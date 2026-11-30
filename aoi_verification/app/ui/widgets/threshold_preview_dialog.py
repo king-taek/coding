@@ -185,6 +185,7 @@ class WaferData:
     rich: dict = field(default_factory=dict)        # (zone_dir, zone) → RichSurface 후보 값 — 내리기용
     folders: tuple = ()               # 합친 웨이퍼 폴더들(하나면 folder 하나)
     skipped: tuple = ()               # 못 합친 웨이퍼 폴더 — 못 읽었거나 레시피(:func:`same_base`)가 기준 웨이퍼와 다름
+    reasons: dict = field(default_factory=dict)     # 못 합친 웨이퍼 폴더 → 까닭(칩에 적는 글자) — :func:`_misfit`
     has_scan: bool = False            # 폴더에 Scan 목록이 있다 — 칩의 [스캔] 을 켤 수 있다
     slot: str = ""                    # 카세트 슬롯 번호(WaferInfo.ini ActiveSlot) — 모르면 빈 글자
     cut: tuple = ()                   # 장비 저장 상한에 닿은 웨이퍼 ((폴더, 상한), …) — Defect 가 일부만 있다
@@ -441,15 +442,39 @@ def _ov_k(key: tuple, k: tuple) -> float:
     return area if key[3] in (R.FEATURE_AREA, "area") else lin if key[3] in (R.FEATURE_WIDTH, R.FEATURE_LENGTH, "width", "length") else 1.0
 
 
+def _zone_misfit(a: dict, b: dict, w: WaferData) -> str:
+    """:func:`_zones_fit` 가 거짓일 때 칩에 적을 Zone 이름(레시피가 여럿이면 레시피 이름도) — 못 찾으면 빈 글자."""
+    da, db = _by_dir(a), _by_dir(b)
+    for k in sorted(da.keys() & db.keys()):
+        for zid in sorted(da[k].keys() | db[k].keys()):
+            if zid not in da[k] or zid not in db[k] or not _zone_same(da[k][zid], db[k][zid]):
+                name, rec = w.label((k, zid)) if zid in db[k] else (da[k][zid].name, "")
+                return f"{rec} · {name}" if rec else name
+    return ""
+
+
+def _misfit(acc_zones: dict, acc_optics: dict, acc_id: tuple, w: WaferData) -> str:
+    """(base 픽셀로 바꾼) ``w`` 를 모은 것과 못 합치는 까닭 — 합칠 수 있으면 빈 글자.
+    레시피 정보 → 스캔 광학 → Zone 기준 순으로 본다(현택님 2026-11-30: '레시피 다름' 만으로는 무엇이 다른지 몰랐다)."""
+    if not R.same_recipe(acc_id, w.recipe_id):
+        return _KO.OVERKILL_CHIP_EX_RECIPE
+    if not _optics_fit(acc_optics, w.optics):
+        return _KO.OVERKILL_CHIP_EX_OPTICS
+    if not _zones_fit(acc_zones, w.zones):
+        z = _zone_misfit(acc_zones, w.zones, w)
+        return _KO.OVERKILL_CHIP_EX_ZONE.format(z=z) if z else _KO.OVERKILL_CHIP_EX_ZONES
+    return ""
+
+
 def _fits(acc_zones: dict, acc_optics: dict, acc_id: tuple, w: WaferData) -> bool:
     """(base 픽셀로 바꾼) ``w`` 를 모은 것과 합칠 수 있나 — Zone 기준 · 스캔 광학 · 레시피 정보."""
-    return (_zones_fit(acc_zones, w.zones) and _optics_fit(acc_optics, w.optics)
-            and R.same_recipe(acc_id, w.recipe_id))
+    return not _misfit(acc_zones, acc_optics, acc_id, w)
 
 
 def _join_id(a: tuple, b: tuple) -> tuple:
-    """레시피 정보 합치기 — 모르는 칸은 아는 쪽 값으로 채운다(:func:`rules.same_recipe` 를 통과한 둘만)."""
-    return tuple(x or y for x, y in zip(a, b))
+    """레시피 정보 합치기 — 모르는 SetupPath 는 아는 쪽으로, 레시피 이름은 둘을 모은다(:func:`rules.same_recipe` 를
+    통과한 둘만이라 같은 번호의 이름은 같다)."""
+    return a[0] or b[0], tuple(sorted({**dict(b[1]), **dict(a[1])}.items()))
 
 
 def same_base(a: WaferData, b: WaferData) -> bool:
@@ -488,9 +513,13 @@ def merge_wafers(ws: list) -> WaferData:
     base = good[0]
     zones, optics, rid, same = dict(base.zones), dict(base.optics), base.recipe_id, [base]
     scales = dict(base.scales)
+    reasons = {w.folder: w.note for w in ws if w.note}
     for w in good[1:]:
         w = _in_frame(w, scales)
-        if _fits(zones, optics, rid, w):
+        why = _misfit(zones, optics, rid, w)
+        if why:
+            reasons[w.folder] = why
+        else:
             same.append(w)
             zones.update({k: z for k, z in w.zones.items() if k not in zones})
             optics.update({k: o for k, o in w.optics.items() if k not in optics})
@@ -500,7 +529,7 @@ def merge_wafers(ws: list) -> WaferData:
                     optics=optics, scales=scales,
                     folders=tuple(w.folder for w in same),
                     skipped=tuple(w.folder for w in ws if not any(w.folder == x.folder for x in same)),
-                    rich=base.rich if len(same) == 1 else {})
+                    reasons=reasons, rich=base.rich if len(same) == 1 else {})
     defects, goods = [], []
     for i, w in enumerate(same):
         ds = {d.index: _with_wafer(d, i) for d in w.defects + w.goods}
@@ -2486,10 +2515,15 @@ class ThresholdPreviewDialog(QDialog):
             return info
         if pending:
             ok = [d for d in active if not data[d].note]
+        reasons = self._w.reasons if self._w is not None and not pending else {}
+
+        def why(d):
+            return (_KO.OVERKILL_CHIP_EX_UNREAD if data[d].note
+                    else reasons.get(d, _KO.OVERKILL_CHIP_EX_RECIPE))
         if info.lot:
             info.tip += "\n" + "\n".join(
                 f"{d.name}   " + (f"{len(data[d].defects):,}" if d in included or (d in self._off and not data[d].note)
-                                  else _KO.OVERKILL_CHIP_EX_UNREAD if data[d].note else _KO.OVERKILL_CHIP_EX_RECIPE)
+                                  else why(d))
                 for d in owned)
             lst = [d for d in owned if not data[d].note]
             if len(lst) >= 2:
@@ -2499,10 +2533,13 @@ class ThresholdPreviewDialog(QDialog):
                 kept = [t for t in rows if t[3]]
                 if len(kept) < len(rows):
                     info.parts = _KO.OVERKILL_LOT_PARTS.format(k=len(kept), n=len(rows), c=sum(t[2] for t in kept))
+        out = [d for d in active if d not in ok and not data[d].note]
+        if out and not pending and self._w is not None and not self._w.note:
+            base = self._owner.get(self._w.folder, self._w.folder)
+            info.tip += "\n" + _KO.OVERKILL_CHIP_BASE.format(name=base.name)      # 무엇과 비교해 빠졌나
         if not ok and active:
             info.state = "excluded"
-            info.reason = (_KO.OVERKILL_CHIP_EX_RECIPE if any(not data[d].note for d in owned)
-                           else _KO.OVERKILL_CHIP_EX_UNREAD)
+            info.reason = why(out[0]) if out else _KO.OVERKILL_CHIP_EX_UNREAD
             return info
         info.count = sum(len(data[d].defects) for d in ok)
         info.wafers, info.partial = len(ok), 0 if pending else len(active) - len(ok)

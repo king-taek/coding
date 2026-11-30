@@ -629,7 +629,7 @@ def test_merge_base_is_first_folder_even_when_others_are_more(tmp_path):
 
 
 def test_excluded_chip_and_base_change_resets_values(styled_qapp, tmp_path, monkeypatch):
-    """다른 레시피 폴더는 칩에 '제외: 레시피 다름'(점선 · 빼기는 됨).  첫 폴더를 빼 기준이 바뀔 때만 값을 되돌리고 알린다."""
+    """Zone 값이 다른 폴더는 칩에 '제외: Zone 값 다름 · <Zone>'(점선 · 빼기는 됨).  첫 폴더를 빼 기준이 바뀔 때만 값을 되돌리고 알린다."""
     from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
     a = _wafer_with_photos(tmp_path / "a")
     b = tmp_path / "b" / "27125535EWA9"
@@ -642,7 +642,7 @@ def test_excluded_chip_and_base_change_resets_values(styled_qapp, tmp_path, monk
         _prime(dlg, T, a, b)
         dlg.set_folders([a, b])
         ib = dlg._chip_info(b, dlg._included())
-        assert ib.state == "excluded" and ib.reason == "제외: 레시피 다름"
+        assert ib.state == "excluded" and ib.reason.startswith("제외: Zone 값 다름 · amk_mask_")   # 다른 Zone 이름까지(2026-11-30)
         assert dlg._w.folders == (a,)
         dlg.set_value(14, R.FEATURE_AREA, 40.0)
         dlg.remove_folder(b)                                       # 기준은 그대로 — 값 유지, 되돌림 알림 없음

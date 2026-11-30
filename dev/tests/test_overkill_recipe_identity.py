@@ -58,6 +58,10 @@ def test_same_recipe_ignores_unknown_and_case():
     assert not R.same_recipe(a, (r"c:\job\b\setup1\recipes\x20", a[1]))          # 다른 Job
     assert not R.same_recipe(a, (a[0], ((1, "x20"), (2, "PAD"))))                 # 다른 레시피 구성
     assert R.same_recipe(a, ("", a[1])) and R.same_recipe(a, (a[0], ()))          # 모르는 칸은 증거가 아니다
+    # 한 레시피가 빠진 웨이퍼(YGY-RDL1 57095E72EWC2, 레시피 3 없음, 관측 2026-11-30)는 둘 다 가진 번호만 본다
+    three = (a[0], a[1] + ((3, "x10"),))
+    assert R.same_recipe(a, three) and R.same_recipe(three, a)
+    assert not R.same_recipe(three, (a[0], ((1, "x20"), (3, "x7.5"))))           # 둘 다 가진 번호의 이름이 다르면 다름
 
 
 # --------------------------------------------------------------------------- 여러 폴더 합치기
@@ -368,3 +372,40 @@ def test_merge_other_pixel_size_other_mag_recipe_converts_to_base_pixels(tmp_pat
     r1 = [d.area for d in m.defects if d.wafer == 1 and d.zone_dir == "Zones"]
     assert r1 == [11.0]                                                 # 레시피 1(배율 같음)은 픽셀 그대로
     assert low(m) / m.scales[key[0]][1] == pytest.approx(10.0)          # 장비 ini 숫자로 되돌리면 10
+
+
+# --------------------------------------------------------------------------- 레시피 하나가 빠진 웨이퍼 · 빠진 까닭(2026-11-30)
+def test_wafer_without_recipe_3_in_recipes_info_merges(tmp_path):
+    """RecipesInfo.ini 에 레시피 3 이 없는 웨이퍼(YGY-RDL1 57095E72EWC2)도 같은 레시피로 합친다 — 이름은 모은다."""
+    pytest.importorskip("PyQt6.QtWidgets")
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    full = _multi(tmp_path / "a", _rec(1, 12.0, 1000.0))
+    two = _multi(tmp_path / "b", _rec(1, 12.0, 1100.0))
+    ri = full / "RecipesInfo.ini"
+    ri.write_text(ri.read_text(encoding="utf-8") + "[Recipe-3]\nName=x10\nScanMag=10\n", encoding="utf-8")
+    for order in ([full, two], [two, full]):
+        m = T.merge_wafers([T.load_wafer(f) for f in order])
+        assert m.folders == tuple(order) and m.skipped == () and m.reasons == {}
+        assert dict(m.recipe_id[1]) == {1: "BS_1", 2: "BS_2", 3: "x10"}
+
+
+def test_skipped_wafer_says_why(tmp_path):
+    """빠진 웨이퍼마다 까닭 — 레시피 이름 · 조명 · Zone 값(이름까지)(현택님 2026-11-30: '레시피 다름' 만으로는 몰랐다)."""
+    pytest.importorskip("PyQt6.QtWidgets")
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    base = _multi(tmp_path / "a", _rec(1, 12.0, 1000.0))
+    name = _multi(tmp_path / "b", _rec(1, 12.0, 1000.0))
+    light = _multi(tmp_path / "c", _rec(1, 12.0, 1000.0))
+    zone = _multi(tmp_path / "d", _rec(1, 12.0, 1000.0))
+    ri = name / "RecipesInfo.ini"
+    ri.write_text(ri.read_text(encoding="utf-8").replace("Name=BS_2", "Name=PAD"), encoding="utf-8")
+    for w in (base, name, light, zone):
+        _optic(w)
+    _optic(light, gl="800.0")
+    ini = zone / "Recipe2-Zones" / "amk_mask_6_170.ini"
+    ini.write_text(ini.read_text(encoding="utf-8").replace("LowValue=10.0", "LowValue=11.0"), encoding="utf-8")
+    R.read_zones.cache_clear()
+    m = T.merge_wafers([T.load_wafer(f) for f in (base, name, light, zone)])
+    assert m.folders == (base,) and m.skipped == (name, light, zone)
+    assert m.reasons == {name: T._KO.OVERKILL_CHIP_EX_RECIPE, light: T._KO.OVERKILL_CHIP_EX_OPTICS,
+                         zone: T._KO.OVERKILL_CHIP_EX_ZONE.format(z="BS_2 · amk_mask_6_170")}
