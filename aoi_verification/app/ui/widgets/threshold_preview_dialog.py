@@ -41,6 +41,7 @@ import html
 import logging
 import math
 import os
+import re
 import threading
 import time
 from collections import Counter
@@ -107,6 +108,7 @@ RULE_HEAD_W = 136           # 기준 줄 머리(기준 · 검출 단계) 열 폭
 RULE_GAP = 20               # 기준 줄 안 칸 사이
 EXPORT_SAMPLES = 8          # HTML 내보내기 — Zone 마다 대표 사진 수
 EXPORT_PHOTO_PX = 200
+EXPORT_OVERKILL_SAMPLES = 20   # HTML 에 사진을 넣는 Overkill — Zone 마다(나머지는 점 · 값만, 현택님 2026-11-30 안 A)
 NOTICE_MS = 5000            # 뺐다 · 더했다 알림이 떠 있는 시간(되돌리기도 이 안에)
 PICK_REFRESH_MS = 80        # [Defect 고르기] 팝업에 도착한 사진을 모아 올리는 간격
 WAFER_MERGE_MS = 150        # LOT 안 웨이퍼를 넣고 뺄 때 — 연달아 누르면 모아서 한 번만 합친다
@@ -1578,15 +1580,44 @@ class _ZoneRow(QAbstractButton):
 
 
 def _data_uri(photo, px: int = EXPORT_PHOTO_PX) -> str:
-    """사진 → 작은 JPEG ``data:`` 주소(HTML 안에 넣는다).  못 읽으면 빈 문자열."""
-    pix = _pixmap(photo, px, kind="mid")
-    if pix.isNull():
-        return ""
+    """사진 → 작은 JPEG ``data:`` 주소(HTML 안에 넣는다).  못 읽으면 빈 문자열.
+
+    QPixmap 을 쓰지 않는다 — HTML 저장은 사진을 뒤(작업 스레드)에서 담는다(:class:`_ExportBus`).  Color 사진은 중간
+    크기 캐시 파일(:func:`image_io.get_mid_path`, 스레드에서도 쓰는 파일 캐시)을 ``QImage`` 로 읽는다."""
+    try:
+        img = photo if isinstance(photo, QImage) else QImage(str(image_io.get_mid_path(Path(photo))))
+    except Exception:                                       # 캐시를 못 만든 사진(깨진 파일 · NAS 끊김)
+        img = QImage()
+    if img.isNull():
+        if isinstance(photo, QImage):
+            return ""
+        img = QImage(px, px, QImage.Format.Format_RGB32)     # 못 읽은 사진 — 예전(_pixmap)과 같은 어두운 회색 칸
+        img.fill(QColor(20, 28, 40))
+    img = img.scaled(px, px, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
     buf = QBuffer()
     buf.open(QIODevice.OpenModeFlag.WriteOnly)
-    if not pix.save(buf, "JPG", 82):
+    if not img.save(buf, "JPG", 82):
         return ""
     return "data:image/jpeg;base64," + base64.b64encode(bytes(buf.data())).decode("ascii")
+
+
+_PHOTO_TOKEN = re.compile(r"@@AOIPHOTO(\d+)@@")      # HTML 을 먼저 만들고 사진 자리는 이 표시로 비워 둔다(뒤에서 채운다)
+
+
+class _ExportBus(QObject):
+    """HTML 저장(사진 담기 · 파일 쓰기, 백그라운드) → GUI 스레드 전달 통로."""
+
+    progress = pyqtSignal(int, int)      # 담은 사진 · 전체
+    done = pyqtSignal(str, str)          # 저장한 경로 · 실패 이유(성공이면 "")
+
+
+def _fill_photos(text: str, photos: list, progress=lambda i, n: None) -> str:
+    """``@@AOIPHOTO<i>@@`` 자리에 ``photos[i]`` 의 ``data:`` 주소를 넣는다(:func:`_data_uri`, 작업 스레드에서도 된다)."""
+    uris = []
+    for i, (photo, px) in enumerate(photos):
+        uris.append(_data_uri(photo, px))
+        progress(i + 1, len(photos))
+    return _PHOTO_TOKEN.sub(lambda m: uris[int(m.group(1))], text)
 
 
 class _FullScanLoad(QThread):
@@ -1769,6 +1800,10 @@ class ThresholdPreviewDialog(QDialog):
         self._overkill: dict = {}         # Overkill 로 가른 Defect — key_of(d) → Defect (팝업에서 고른다 · 추천에는 안 쓰고 '빠짐 m/n' 만 센다)
         self._pick_bus = _PickBus(self)
         self._pick_bus.done.connect(self._on_pick_computed)
+        self._export_bus = _ExportBus(self)
+        self._export_bus.progress.connect(self._on_export_progress)
+        self._export_bus.done.connect(self._on_export_done)
+        self._export_busy = False
         self._pick_prev: Optional[tuple] = None     # [적용] 직전의 (고른 것, Overkill) — 계산 실패 때 되돌린다
         self._pick_token = 0              # [적용] 계산의 세대 — 늦게 온 옛 결과는 버린다
         self._pick_touched: set = set()   # 마지막 [적용] 에서 고른 것이 바뀐 Zone — 그 Zone 저장분만 고친다
@@ -4453,21 +4488,64 @@ class ThresholdPreviewDialog(QDialog):
                                _KO.THRESH_EXPORT_FILTER, "html")
 
     def _export_to(self, path: str) -> None:
-        if not path:
+        """HTML 저장 — 글은 여기서 만들고 사진 담기 · 파일 쓰기는 뒤에서(현택님 2026-11-30: 사진 수만 장이면 앱이
+        멈췄다).  진행은 로딩 막대로(결정형, 시그널 → :meth:`_on_export_progress`)."""
+        if not path or self._export_busy:
             return
+        photos: list = []
+
+        def later(photo, px=EXPORT_PHOTO_PX) -> str:
+            photos.append((photo, px))
+            return f"@@AOIPHOTO{len(photos) - 1}@@"
         try:
-            self.export_html(Path(path), self._report_opts)
-        except OSError as exc:
-            _LOG.warning("Threshold HTML 저장 실패: %s", exc)
+            text = self._export_text(self._report_opts, later)
+        except Exception as exc:                     # 글 만들기 실패 — 아무것도 쓰지 않는다
+            _LOG.exception("Threshold HTML 만들기 실패")
             self.check_label.setText(_KO.THRESH_EXPORT_FAILED.format(e=exc))
+            return
+        self._export_busy = True
+        self.export_btn.setEnabled(False)
+        self._loading.show_overlay(_KO.THRESH_EXPORT_PHOTOS)
+        self._loading.set_progress(0, len(photos) or 0, _KO.THRESH_EXPORT_PHOTOS)
+        self._overlay_on = True
+        bus = self._export_bus
+
+        def work() -> None:
+            err = ""
+            try:
+                Path(path).write_text(_fill_photos(text, photos, lambda i, n: bus.progress.emit(i, n)), encoding="utf-8")
+            except Exception as exc:                 # 디스크 · 권한 · 사진 — 화면에 이유를 띄운다
+                _LOG.warning("Threshold HTML 저장 실패: %s", exc)
+                err = str(exc) or type(exc).__name__
+            bus.done.emit(str(path), err)
+
+        threading.Thread(target=work, name="overkill-export", daemon=True).start()
+
+    def _on_export_progress(self, i: int, n: int) -> None:
+        if self._overlay_on and (i == n or i % 20 == 0):
+            self._loading.set_progress(i, n, _KO.THRESH_EXPORT_PHOTOS)
+
+    def _on_export_done(self, path: str, err: str) -> None:
+        self._export_busy = False
+        if self._overlay_on:
+            self._loading.hide_overlay()
+            self._overlay_on = False
+        self.export_btn.setEnabled(bool(self._ov))
+        if err:
+            self.check_label.setText(_KO.THRESH_EXPORT_FAILED.format(e=err))
             return
         self.saved_line.show_saved(path)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     def export_html(self, path: Path, opts=None) -> None:
+        """:meth:`_export_text` 를 그 자리에서 파일로(사진도 그 자리에서 담는다) — 화면의 [HTML로 저장] 은 :meth:`_export_to`."""
+        Path(path).write_text(self._export_text(opts, _data_uri), encoding="utf-8")
+
+    def _export_text(self, opts, uri) -> str:
         """바꾼 값 · 새로 빠지는 수 · 분포 · Zone 마다 대표 사진 :data:`EXPORT_SAMPLES` 장을 HTML 한 장에.
 
-        아래에 눌러 보는 부분(:meth:`_live_payload`)을 붙인다 — ``opts`` 는 :class:`ReportOptions`(없으면 처음 값)."""
+        아래에 눌러 보는 부분(:meth:`_live_payload`)을 붙인다 — ``opts`` 는 :class:`ReportOptions`(없으면 처음 값).
+        ``uri(사진, px)`` 는 사진 → ``data:`` 주소(바로 담기) 또는 나중에 채울 자리 표시."""
         from .report_options_dialog import ReportOptions
         opts = opts or ReportOptions()
         w = self._w
@@ -4514,19 +4592,30 @@ class ThresholdPreviewDialog(QDialog):
             name, rec = w.label(key)
             have = sorted(((d, why) for d, why in drops if self._pic(d) is not None),
                           key=lambda t: -self._below(t[0], t[1]))     # 기준 바로 아래부터 멀리까지
-            samples = tuple(RP.Sample(_data_uri(self._pic(d)), self._class_name(d.bin), self._why_text(d, why))
+            samples = tuple(RP.Sample(uri(self._pic(d)), self._class_name(d.bin), self._why_text(d, why))
                             for d, why in RP.pick_samples(have, EXPORT_SAMPLES)) if opts.drop_samples else ()
             zones.append(RP.ZoneResult(name + (f" · {rec}" if rec else ""), self._count(key), len(drops),
                                        samples, len(drops) - len(have), new))
         where = (str(w.folder) if len(w.folders) <= 1 else
                  f"{w.folder.parent}  ·  " + ", ".join(f.name for f in w.folders))
-        text = RP.build_html(folder=where, when=f"{datetime.now():%Y-%m-%d %H:%M}",
+        shown = len(self._overkill_photo_samples())
+        if shown < len(self._overkill):              # 받는 사람이 '사진이 왜 일부뿐' 인지 알게
+            where += "  ·  " + _KO.THRESH_EXPORT_OVERKILL_SHOWN.format(n=shown, m=len(self._overkill))
+        return RP.build_html(folder=where, when=f"{datetime.now():%Y-%m-%d %H:%M}",
                              total=len(w.defects), dropped=total_drop, changes=changes, zones=zones,
-                             appeared=total_new, live=self._live_payload(opts))
-        Path(path).write_text(text, encoding="utf-8")
+                             appeared=total_new, live=self._live_payload(opts, uri))
 
-    def _live_payload(self, opts) -> dict:
-        """눌러 보는 보고서 자료 — Defect 는 **전부** 점으로, 사진은 고른 것 + (고르면) Zone 견본만(용량, 현택님 2026-11-24)."""
+    def _overkill_photo_samples(self) -> list:
+        """HTML 에 사진을 넣을 Overkill — Zone 마다 :data:`EXPORT_OVERKILL_SAMPLES` 장(현택님 2026-11-30 안 A: 수만 장을
+        전부 넣으면 저장이 수십 분 · 파일이 수 GB).  점 · 값은 전부 남는다."""
+        out: list = []
+        for _z, ds in sorted(self._marks_by_zone().items(), key=lambda kv: tuple(map(str, kv[0]))):
+            out += RP.pick_samples(sorted(ds, key=lambda d: (d.wafer, d.index)), EXPORT_OVERKILL_SAMPLES)
+        return out
+
+    def _live_payload(self, opts, uri=_data_uri) -> dict:
+        """눌러 보는 보고서 자료 — Defect 는 **전부** 점으로, 사진은 꼭 잡기 전부 + Overkill 은 Zone 마다 견본 +
+        (고르면) Zone 견본만(용량, 현택님 2026-11-24 · 2026-11-30)."""
         w = self._w
         drop: dict = {}
         for key in self.zone_keys():
@@ -4535,7 +4624,7 @@ class ThresholdPreviewDialog(QDialog):
         zones: dict = {}
         classes: dict = {}
         with_photo = [d for d in w.defects if self._pic(d) is not None]
-        want: list = [d for src in (self._picked, self._overkill) for d in src.values()]
+        want: list = [*self._picked.values(), *self._overkill_photo_samples()]
         for key in self.zone_keys():
             inz = [d for d in with_photo if (d.zone_dir, d.zone) == key]
             if opts.drop_samples:
@@ -4553,10 +4642,10 @@ class ThresholdPreviewDialog(QDialog):
             pic = self._pic(d)
             if pic is None or (isinstance(pic, QImage) and not opts.scan):
                 continue
-            uri = _data_uri(pic, opts.px)
-            if uri:
+            got = uri(pic, opts.px)
+            if got:
                 photo_of[k] = len(photos)
-                photos.append(uri)
+                photos.append(got)
         folders = w.folders or (w.folder,)
         ids = [read_wafer_ids(f) for f in folders]
         out = []

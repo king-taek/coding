@@ -144,11 +144,16 @@ def test_threshold_export_uses_the_shared_save_picker(styled_qapp, tmp_path, mon
     assert isinstance(d._save_picker, fp.SavePicker)
     assert d._save_picker.purpose == "threshold_export"
     got: list = []
-    monkeypatch.setattr(d, "export_html", lambda p, *a: got.append(p))
+    monkeypatch.setattr(d, "_export_text", lambda opts, uri: got.append(opts) or "<p>x</p>")
     monkeypatch.setattr(T.QDesktopServices, "openUrl", lambda *_a: True)
     d._save_picker.open("저장", str(tmp_path / "x.html"), "HTML (*.html)", "html")
     _choose(d._save_picker, str(tmp_path / "x.html"))
-    assert got == [tmp_path / "x.html"]
+    import time
+    t0 = time.perf_counter()
+    while d._export_busy and time.perf_counter() - t0 < 10:          # 쓰기는 뒤에서
+        styled_qapp.processEvents()
+        time.sleep(0.005)
+    assert len(got) == 1 and (tmp_path / "x.html").read_text(encoding="utf-8") == "<p>x</p>"
     assert fp.last_dir("threshold_export") == str(tmp_path)
     d.deleteLater()
 

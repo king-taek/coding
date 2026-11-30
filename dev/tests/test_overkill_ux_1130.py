@@ -128,3 +128,35 @@ def test_pick_preview_same_as_full_count(dlg):
     ov = dlg._overrides_for([pa])
     gone = {T.key_of(d) for d in w.defects if not P.is_kept(d, w.zones, ov)}
     assert got == (len(gone), sum(1 for d in over if T.key_of(d) in gone), 0)
+
+
+def test_fill_photos_puts_each_photo_in_its_place():
+    """HTML 은 사진 자리 표시로 먼저 만들고 뒤에서 채운다 — 자리마다 제 사진, 순서 · 개수 그대로."""
+    from PyQt6.QtGui import QColor, QImage
+    imgs = []
+    for c in ("red", "blue"):
+        im = QImage(8, 8, QImage.Format.Format_RGB32)
+        im.fill(QColor(c))
+        imgs.append(im)
+    seen = []
+    text = "<img src='@@AOIPHOTO1@@'><img src='@@AOIPHOTO0@@'>"
+    out = T._fill_photos(text, [(imgs[0], 8), (imgs[1], 8)], lambda i, n: seen.append((i, n)))
+    a, b = T._data_uri(imgs[0], 8), T._data_uri(imgs[1], 8)
+    assert a and b and a != b and out == f"<img src='{b}'><img src='{a}'>"
+    assert seen == [(1, 2), (2, 2)]
+
+
+def test_export_puts_all_picks_but_only_samples_of_overkill(dlg, monkeypatch):
+    """HTML 사진 — 꼭 잡기는 전부, Overkill 은 Zone 마다 견본만(현택님 2026-11-30 안 A).  점은 전부 남는다."""
+    from aoi_verification.app.ui.widgets.report_options_dialog import ReportOptions
+    w = dlg._w
+    w.photos = {T.key_of(d): w.folder / f"{d.index}.jpg" for d in w.defects}
+    dlg._picked = {T.key_of(d): d for d in _in(dlg, ZA)[:3]}
+    dlg._overkill = {T.key_of(d): d for d in _in(dlg, ZA)[3:60] + _in(dlg, ZB)[:50]}
+    calls = []
+    live = dlg._live_payload(ReportOptions(drop_samples=False, keep_samples=False), lambda p, px: calls.append(p) or "x")
+    n = T.EXPORT_OVERKILL_SAMPLES
+    assert len(calls) == 3 + 2 * n and len(live["defects"]) == len(w.defects)
+    assert sum(1 for d in live["defects"] if d["m"] == 2) == 107
+    text = dlg._export_text(ReportOptions(drop_samples=False, keep_samples=False), lambda p, px=0: "x")
+    assert T._KO.THRESH_EXPORT_OVERKILL_SHOWN.format(n=2 * n, m=107) in text

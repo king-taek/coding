@@ -216,9 +216,14 @@ def test_overkill_export_shows_the_saved_line(styled_qapp, tmp_path, monkeypatch
     from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
     dlg = T.ThresholdPreviewDialog()
     try:
-        monkeypatch.setattr(dlg, "export_html", lambda p, *a: None)
+        monkeypatch.setattr(dlg, "_export_text", lambda opts, uri: "<p>x</p>")
         monkeypatch.setattr(T.QDesktopServices, "openUrl", lambda url: True)
         dlg._export_to(str(tmp_path / "o.html"))
+        import time
+        t0 = time.perf_counter()
+        while dlg._export_busy and time.perf_counter() - t0 < 10:       # 사진 담기 · 쓰기는 뒤에서
+            styled_qapp.processEvents()
+            time.sleep(0.005)
         assert not dlg.saved_line.isHidden() and dlg.saved_line.saved_path() == tmp_path / "o.html"
     finally:
         dlg.deleteLater()
