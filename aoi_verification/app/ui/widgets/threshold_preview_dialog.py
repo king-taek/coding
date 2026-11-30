@@ -322,6 +322,19 @@ def key_of(d: P.Defect) -> tuple:
     return d.wafer, d.index
 
 
+def _changed_zones(old: dict, new: dict) -> set:
+    """꼭 잡기 ``{키: Defect}`` 둘 → 고른 것이 달라진 Zone ``{(Zone 폴더, Zone)}``.  [적용] 은 이 Zone 만 다시 추천한다 —
+    다른 Zone 에서 손으로 고친 값은 그대로 둔다(현택님 2026-11-30).  추천(:func:`preview.recommend`)은 Zone 마다 따로라
+    달라지지 않은 Zone 의 추천값은 어차피 같다."""
+    def by_zone(src: dict) -> dict:
+        out: dict = {}
+        for k, d in src.items():
+            out.setdefault((d.zone_dir, d.zone), set()).add(k)
+        return out
+    a, b = by_zone(old), by_zone(new)
+    return {z for z in a.keys() | b.keys() if a.get(z) != b.get(z)}
+
+
 def _folder_of(w: WaferData, d: P.Defect) -> Path:
     """그 Defect 가 나온 웨이퍼 폴더."""
     return w.folders[d.wafer] if w.folders else w.folder
@@ -1756,6 +1769,7 @@ class ThresholdPreviewDialog(QDialog):
         self._pick_prev: Optional[tuple] = None     # [적용] 직전의 (고른 것, Overkill) — 계산 실패 때 되돌린다
         self._pick_token = 0              # [적용] 계산의 세대 — 늦게 온 옛 결과는 버린다
         self._pick_touched: set = set()   # 마지막 [적용] 에서 고른 것이 바뀐 Zone — 그 Zone 저장분만 고친다
+        self._pick_changed: set = set()   # 마지막 [적용] 에서 꼭 잡기가 달라진 Zone — 그 Zone 만 다시 추천한다
         self._mark_undo: list = []        # 고르기 · [적용] 직전 상태(고르는 중 2 + 적용된 4) — Z 로 하나씩 되돌린다
         self._keep_open = False           # 다음 다시 그리기에서 펼친 값 띠를 닫지 않는다(띠에서 가른 직후)
         self._has_classify = False        # 사람이 검토로 바꾼 분류가 있다 — [리뷰 결과 불러오기] 를 켠다
@@ -2618,6 +2632,7 @@ class ThresholdPreviewDialog(QDialog):
         self._keep_open = False
         self._has_classify = w is not None and any(CL.changed(d) for d in w.defects)
         kept_picks = {(_folder_of(prev, d), d.index) for d in self._picked.values()} if prev else set()
+        pick_zone = {(_folder_of(prev, d), d.index): (d.zone_dir, d.zone) for d in self._picked.values()} if prev else {}
         kept_stage_p = {(_folder_of(prev, d), d.index) for d in self._stage_picked.values()} if prev else set()
         kept_stage_o = {(_folder_of(prev, d), d.index) for d in self._stage_over.values()} if prev else set()
         both = prev is not None and w is not None and not prev.note and not w.note
@@ -2642,7 +2657,8 @@ class ThresholdPreviewDialog(QDialog):
             # 폴더를 빼서 꼭 잡기가 줄었다 — 사라진 고름에서 나온 추천이 남지 않게 toggle_pick 과 같은 식으로 다시 추천한다
             # (고름이 없어진 Zone 은 레시피 값으로, 남은 Zone 은 남은 고름으로).  직접 조정은 그대로 둔다.
             self._rec_zones = prev_rec
-            self._recommend()
+            now = {(_folder_of(w, d), d.index) for d in self._picked.values()}
+            self._recommend({z for fi, z in pick_zone.items() if fi not in now})
         self._open = None
         self._shown = PAGE_TILES
         self._tab = "keep" if self._mode == "auto" else "drop"
@@ -3939,24 +3955,25 @@ class ThresholdPreviewDialog(QDialog):
             self._picked[k] = d
             self._stage_picked[k] = d
             self._stage_over.pop(k, None)
-        self._recommend()
+        self._recommend({(d.zone_dir, d.zone)})
         self._save_picks({(d.zone_dir, d.zone)})
         self._render_zones()
         self._render_rules()
         self._changed(True)
 
-    def _recommend(self) -> None:
-        """고른 것이 있는(또는 있던) Zone 만 다시 계산한다 — 다른 Zone 의 직접 조정은 그대로 둔다."""
+    def _recommend(self, changed: set) -> None:
+        """고른 것이 달라진 Zone(``changed``)만 다시 계산한다 — 다른 Zone 의 직접 조정은 그대로 둔다."""
         rec, _missed = P.recommend(list(self._picked.values()), self._w.zones, self._snap)
-        self._merge_recommended(rec)
+        self._merge_recommended(rec, changed)
 
-    def _merge_recommended(self, rec: dict) -> None:
-        """``P.recommend`` 결과를 직접 조정 값(`_ov`)에 넣는다 — 지금 고른 것의 Zone 만 바뀐다."""
-        zones_now = {(d.zone_dir, d.zone) for d in self._picked.values()}
-        for k in [k for k in self._ov if k[:2] in zones_now | self._rec_zones]:
+    def _merge_recommended(self, rec: dict, changed: set) -> None:
+        """``P.recommend`` 결과를 직접 조정 값(`_ov`)에 넣는다 — **고른 것이 달라진 Zone**(``changed``,
+        :func:`_changed_zones`)만 바뀐다.  예전에는 고른 것이 있는 Zone 을 전부 다시 채워, 다른 Zone 에서 손으로 고친
+        값이 [적용] 한 번에 추천값으로 돌아갔다(현택님 2026-11-30)."""
+        for k in [k for k in self._ov if k[:2] in changed]:
             del self._ov[k]
-        self._ov.update(rec)
-        self._rec_zones = zones_now
+        self._ov.update({k: v for k, v in rec.items() if k[:2] in changed})
+        self._rec_zones = {(d.zone_dir, d.zone) for d in self._picked.values()}
 
     def mark(self, k: tuple, kind: str) -> None:
         """값 띠 [Defect] · [Overkill] — 이 사진을 '고르는 중' 에 담는다.  [적용] 해야 기준이 다시 계산된다(현택님 2026-11-25).
@@ -4269,10 +4286,10 @@ class ThresholdPreviewDialog(QDialog):
         return " · ".join(parts)
 
     def _overrides_for(self, picked) -> dict:
-        """``_recommend`` 가 만들 값 — 상태는 건드리지 않는다(팝업 미리보기용)."""
-        zones_now = {(d.zone_dir, d.zone) for d in picked}
-        ov = {k: v for k, v in self._ov.items() if k[:2] not in zones_now | self._rec_zones}
-        ov.update(P.recommend(picked, self._w.zones, self._snap)[0])
+        """``_merge_recommended`` 가 만들 값 — 상태는 건드리지 않는다(팝업 미리보기용)."""
+        changed = _changed_zones(self._picked, {key_of(d): d for d in picked})
+        ov = {k: v for k, v in self._ov.items() if k[:2] not in changed}
+        ov.update({k: v for k, v in P.recommend(picked, self._w.zones, self._snap)[0].items() if k[:2] in changed})
         return ov
 
     def _pick_preview(self, picked, overkill) -> tuple:
@@ -4300,6 +4317,7 @@ class ThresholdPreviewDialog(QDialog):
             return
         self._stage_picked, self._stage_over = dict(picked), dict(overkill)     # 고르는 중 = 적용한 것(실패해도 안 잃는다)
         self._pick_prev = (self._picked, self._overkill)     # 계산이 실패하면 고르기 전으로 되돌린다
+        self._pick_changed = _changed_zones(self._picked, picked)     # 이 Zone 들만 다시 추천한다
         self._pick_touched = {(d.zone_dir, d.zone) for src in (self._picked, self._overkill, picked, overkill)
                               for d in src.values()}     # 팝업에서 비운 Zone 도 — 그 Zone 저장분을 지운다
         self._picked = dict(picked)
@@ -4333,7 +4351,7 @@ class ThresholdPreviewDialog(QDialog):
                 self._show_notice(_KO.THRESH_PREVIEW_APPLY_FAIL, "warn")
             self._pick_prev = None
             if self._w is not None and rec is not None:
-                self._merge_recommended(rec)
+                self._merge_recommended(rec, self._pick_changed)
                 self._save_picks(self._pick_touched)
             if self._w is not None:
                 self._render_zones()
