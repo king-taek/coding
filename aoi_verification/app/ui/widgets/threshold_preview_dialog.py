@@ -2479,6 +2479,11 @@ class ThresholdPreviewDialog(QDialog):
         active = [d for d in owned if d not in self._off]            # 사용자가 뺀 웨이퍼는 '제외' 가 아니다
         ok = [d for d in active if d in included]
         pending = self._merge_timer.isActive()                      # 넣고 뺀 직후 — 합치기 전이라 included 가 옛것
+        if not pending and not self._all_ready() and any(d not in included and not data[d].note for d in active):
+            # 다른 칩을 아직 읽는 중 — 합치기는 다 읽은 뒤라 '레시피 다름' 이 아니라 기다리는 중이다(현택님 2026-11-30:
+            # 여러 LOT 을 넣으면 처음엔 '레시피 다름' 이 떴다가 나중에 같은 것으로 바뀌었다)
+            info.state, info.progress = "loading", _KO.OVERKILL_CHIP_MERGING
+            return info
         if pending:
             ok = [d for d in active if not data[d].note]
         if info.lot:

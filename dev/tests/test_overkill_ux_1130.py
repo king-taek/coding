@@ -160,3 +160,27 @@ def test_export_puts_all_picks_but_only_samples_of_overkill(dlg, monkeypatch):
     assert sum(1 for d in live["defects"] if d["m"] == 2) == 107
     text = dlg._export_text(ReportOptions(drop_samples=False, keep_samples=False), lambda p, px=0: "x")
     assert T._KO.THRESH_EXPORT_OVERKILL_SHOWN.format(n=2 * n, m=107) in text
+
+
+def test_chip_waits_with_merging_while_other_lot_loads(styled_qapp, tmp_path):
+    """다른 LOT 을 읽는 동안 다 읽은 LOT 은 '레시피 다름' 이 아니라 '합치는 중'(현택님 2026-11-30)."""
+    import os
+    d = T.ThresholdPreviewDialog()
+    try:
+        lots = []
+        for L in range(2):
+            lot = tmp_path / f"LOT{L}"
+            f = lot / "W0"
+            f.mkdir(parents=True)
+            d._expand[lot] = [(f, os.path.normcase(str(f)))]
+            lots.append(lot)
+        d._cache[d._expand[lots[0]][0][0]] = _wafer(d._expand[lots[0]][0][0])    # LOT0 만 다 읽었다
+        d._roots = lots
+        d._rebuild_owner()
+        info = d._chip_info(lots[0], d._included())
+        assert info.state == "loading" and info.progress == T._KO.OVERKILL_CHIP_MERGING
+        d._cache[d._expand[lots[1]][0][0]] = _wafer(d._expand[lots[1]][0][0], seed=1)
+        d._remerge()                                                             # 다 읽고 합친 뒤엔 그대로 보인다
+        assert d._chip_info(lots[0], d._included()).state == "ok"
+    finally:
+        d.deleteLater()

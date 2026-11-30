@@ -1135,6 +1135,7 @@ OVERKILL_CHIP_READING = "읽는 중 {i}/{n}"
 OVERKILL_CHIP_READING_NOCOUNT = "읽는 중"
 OVERKILL_CHIP_PARTIAL = "제외 {n}"
 OVERKILL_CHIP_EX_RECIPE = "제외: 레시피 다름"
+OVERKILL_CHIP_MERGING = "합치는 중"           # 이 칩은 다 읽었고 다른 칩을 읽는 중 — 다 읽으면 합친다
 OVERKILL_CHIP_EX_UNREAD = "제외: 못 읽음"
 OVERKILL_CHIP_REMOVE_TIP = "빼기"
 OVERKILL_LOT_PARTS = "{k}/{n}장 · {c:,}"          # LOT 줄 — 고른 웨이퍼 / 전체 · 고른 것의 Defect 합
