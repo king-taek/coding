@@ -495,8 +495,8 @@ CPAIR_COLLECT_NO_TOOL = "수집 도구(dev/conder_pair_collect.py)가 없습니�
 CPAIR_COLLECT_FAIL_FMT = "수집하다 멈췄습니다: {error}"
 CPAIR_COLLECT_STOPPING = "지금까지 모은 것을 저장하는 중 (한 번 더 누르면 화면을 바로 풉니다)"
 CPAIR_COLLECT_STOPPED = (
-    "화면을 먼저 풀었습니다. 저장이 끝나면 바탕화면의 프로그램 개발중 · 분석용 자료 수집 · AOI 레시피 검증 폴더 안 "
-    "오늘 날짜 폴더에 zip 이 생깁니다."
+    "화면을 먼저 풀었습니다. 저장이 끝나면 바탕화면의 프로그램 개발중 폴더에 "
+    "conder짝_ zip 이 생깁니다."
 )
 CPAIR_COLLECT_NOTHING = "Conder 폴더를 찾지 못해 결과 파일을 만들지 않았습니다."
 CPAIR_COLLECT_WINDING_DOWN = "방금 중지한 수집이 아직 정리 중입니다. 잠시 뒤 다시 눌러 주세요."

@@ -16,7 +16,7 @@
        훑은 단계마다 한 줄씩 ``LOT요약.tsv``, 짝마다 한 줄씩 ``짝목록.tsv`` 에 적는다(담지 않은 것도).
 무엇을 버리나: 사진 · 영상 · 압축 파일(사진은 이름만), :data:`FILE_MB` 를 넘는 파일(이름 · 크기만 ``파일목록.txt``),
 내용이 같은 파일(한 번만 담고 ``중복목록.txt``), ``Thumbs.db``.
-결과: 바탕화면 ``프로그램 개발중\\분석용 자료 수집\\AOI 레시피 검증\\<날짜>\\`` 폴더 안 zip.  :data:`PART_MB` 를 넘으면
+결과: 바탕화면 ``프로그램 개발중\\`` 폴더에 바로 zip(이름에 날짜 · 시각, 현택님 지시 2026-12-01).  :data:`PART_MB` 를 넘으면
 나누되, 나눈 조각은 :data:`MIN_PART_MB` 이상이 되게 채운다(마지막 조각만 작을 수 있다).
 """
 
@@ -76,9 +76,9 @@ _INT_RE = re.compile(r"-?\d+$")
 
 
 def default_out_base() -> Path:
-    """``<바탕화면>\\프로그램 개발중\\분석용 자료 수집\\AOI 레시피 검증`` (바탕화면이 없으면 홈 폴더 아래)."""
+    """``<바탕화면>\\프로그램 개발중`` (바탕화면이 없으면 홈 폴더 아래).  하위 폴더를 만들지 않는다(현택님 지시 2026-12-01)."""
     desk = Path.home() / "Desktop"
-    return (desk if desk.is_dir() else Path.home()) / "프로그램 개발중" / "분석용 자료 수집" / "AOI 레시피 검증"
+    return (desk if desk.is_dir() else Path.home()) / "프로그램 개발중"
 
 
 def _entries(d: Path):
@@ -499,16 +499,16 @@ def split_zip(staging: Path, out_dir: Path, stem: str):
 def run(out: Path, progress=None, stop=None):
     """수집하고 ``(결과 폴더, 담은 LOT 수, 담은 파일 수)`` 를 돌려준다.  아무것도 못 찾으면 ``(None, 0, 0)``.
 
-    ``out`` 아래 ``<날짜>`` 폴더에 zip 을 둔다.  ``progress(done, total, 문구)`` — total 0 이면 진행량 모름.
+    ``out`` 폴더에 바로 zip 을 둔다(이름 ``conder짝_<날짜>_<시각>``).  ``progress(done, total, 문구)`` — total 0 이면 진행량 모름.
     ``stop()`` 이 참이면 그만 찾고 지금까지 모은 것을 남긴다."""
     progress = progress or (lambda *_: None)
     stop = stop or (lambda: False)
     t0 = time.time()
     deadline = t0 + MINUTES * 60
     now = datetime.now()
-    out_dir = out / f"{now:%Y%m%d}"
+    out_dir = out
     out_dir.mkdir(parents=True, exist_ok=True)
-    staging = out_dir / "_작업중.zip"
+    staging = out_dir / f"_작업중_conder짝_{now:%Y%m%d_%H%M%S}.zip"
     col = Collector(staging)
     log = []
 
@@ -538,13 +538,9 @@ def run(out: Path, progress=None, stop=None):
     col.close(summary)
     if not (col.devices or col.files or col.photos or col.rows):
         staging.unlink(missing_ok=True)
-        try:
-            out_dir.rmdir()
-        except OSError:
-            pass
         return None, 0, 0
     progress(0, 0, "zip 나누는 중")
-    split_zip(staging, out_dir, f"conder짝_{now:%H%M}")
+    split_zip(staging, out_dir, f"conder짝_{now:%Y%m%d_%H%M}")
     return out_dir, lots, col.files
 
 
@@ -552,4 +548,4 @@ if __name__ == "__main__":
     try:
         print(run(default_out_base()))
     finally:
-        input("끝났습니다. 바탕화면 프로그램 개발중 폴더의 오늘 날짜 폴더 안 zip 을 올려 주세요. (Enter 로 닫기)")
+        input("끝났습니다. 바탕화면 프로그램 개발중 폴더의 conder짝_ zip 을 올려 주세요. (Enter 로 닫기)")

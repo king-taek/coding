@@ -3,7 +3,7 @@
 개발자 모드(Ctrl+Shift+D)일 때만 상태바에 버튼 하나가 더 보인다.  누르면 ``dev/conder_pair_candidates.json`` 의
 후보(같은 웨이퍼의 KLA 결함 사진 · Camtek 결함 사진 한 쌍)를 한 쌍씩 나란히 보여 주고 사용자가 '매치 / 모름' 을 고른다.
 거리 · 오프셋은 일부러 보이지 않는다(눈으로만 판단).  답은 누를 때마다 기본 출력 폴더의 ``conder짝_확인2.csv`` 에 저장되고,
-다시 열면 첫 미응답부터 이어서 한다.  끝나거나 닫으면 ``<날짜>/conder짝_확인2_<HHMM>.zip`` 을 만든다.
+다시 열면 첫 미응답부터 이어서 한다.  끝나거나 닫으면 ``conder짝_확인2_<날짜_시각>.zip`` 을 만든다.
 
 지우는 법(전부 ``[Conder짝수집-임시]`` 로 검색된다 — ``test_conder_pair_label_tmp.py`` 가 이 목록을 지킨다):
 
@@ -93,12 +93,12 @@ def next_unanswered(cands: list, answers: dict, after: int = -1):
 
 
 def write_zip(csv_path: Path, base: Path, now: datetime):
-    """CSV 를 ``<base>/<YYYYMMDD>/conder짝_확인2_<HHMM>.zip`` 에 담는다.  답이 없으면 만들지 않고 None."""
+    """CSV 를 ``<base>/conder짝_확인2_<YYYYMMDD_HHMM>.zip`` 에 담는다(하위 폴더 없이).  답이 없으면 만들지 않고 None."""
     if not load_answers(csv_path):
         return None
-    folder = Path(base) / now.strftime("%Y%m%d")
+    folder = Path(base)
     folder.mkdir(parents=True, exist_ok=True)
-    out = folder / i18n.KO.CPAIR_LABEL_ZIP_FMT.format(hhmm=now.strftime("%H%M"))
+    out = folder / i18n.KO.CPAIR_LABEL_ZIP_FMT.format(hhmm=now.strftime("%Y%m%d_%H%M"))
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(csv_path, CSV_NAME)
     return out

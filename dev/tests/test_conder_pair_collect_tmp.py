@@ -276,14 +276,15 @@ def test_zip_is_split_when_it_grows_past_the_part_size(tmp_path, monkeypatch):
     assert len(zips) >= 2 and not (folder / "_작업중.zip").exists()
 
 
-def test_output_goes_under_the_date_folder(tmp_path, monkeypatch):
+def test_output_goes_straight_into_the_work_folder(tmp_path, monkeypatch):
     tool = _tool()
     _setup(tmp_path, monkeypatch, tool)
     folder, _, _ = tool.run(tmp_path / "desk", _noop)
-    assert re.fullmatch(r"\d{8}", folder.name) and folder.parent == tmp_path / "desk"
-    assert re.fullmatch(r"conder짝_\d{4}\.zip", next(folder.glob("*.zip")).name)
+    assert folder == tmp_path / "desk"                                  # 하위 폴더 없이 바로(2026-12-01)
+    assert re.fullmatch(r"conder짝_\d{8}_\d{4}\.zip", next(folder.glob("*.zip")).name)
+    assert not any(p.is_dir() for p in folder.iterdir()) and not list(folder.glob("_작업중*"))
     base = tool.default_out_base()
-    assert base.parts[-3:] == ("프로그램 개발중", "분석용 자료 수집", "AOI 레시피 검증")
+    assert base.name == "프로그램 개발중"
 
 
 def test_unreachable_root_does_not_crash(tmp_path, monkeypatch):
