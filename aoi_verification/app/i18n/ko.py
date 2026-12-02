@@ -321,9 +321,6 @@ SCORE_SIMILARITY_FMT = "{pct:.1f}%"
 ENGINE_MODE_BASIC = "기본 모드"
 ENGINE_MODE_EFFICIENCY = "고효율 모드 (사진이 많을 때 권장)"
 COORD_TOLERANCE_LABEL = "허용 오차"
-# 허용 오차 ± 버튼 — Qt 기본 스핀 버튼(잘린 막대·10px 타깃) 대체.
-TOL_STEP_UP = "허용 오차 50 µm 늘리기"
-TOL_STEP_DOWN = "허용 오차 50 µm 줄이기"
 COORD_TOLERANCE_TOOLTIP = "같은 Defect 로 볼 최대 좌표 거리 (µm)"
 # 기준 폴더에서 읽어낸 die 크기 안내 — 허용 오차를 자재에 맞게 정하도록 돕는다.
 # 값을 대신 바꾸지는 않는다(기존 결과가 조용히 달라지면 안 된다).
