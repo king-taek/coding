@@ -568,63 +568,58 @@ QPushButton[grade="hero"] {
     padding-left: 32px;
     padding-right: 32px;
 }
-/* 허용 오차 ± — 입력란과 **같은 높이**여야 중심이 맞는다.  ghost 의 min-height 30
-   (+패딩 = 44)이 `setFixedSize(38,38)` 을 이겨 38×44 로 렌더돼 3px 어긋났다(실측).
-   38px 은 WCAG 2.5.8(AA 24)을 넘으므로 액션 등급 44 를 강제하지 않는다. */
-QPushButton[role="stepper"] {
-    background: transparent;
-    color: $ink2;
-    border: 1px solid $line_strong;
-    border-radius: $radius_sm;
-    padding: 0;
-    font-size: 17px;
-    font-weight: 700;
-    min-height: $input_h;
-    max-height: $input_h;
-}
-QPushButton[role="stepper"]:hover {
-    color: $ink;
-    background: $elev;
-    border-color: $accent;
-}
-QPushButton[role="stepper"]:focus {
-    border: $focus_w solid $focus;
-}
-QPushButton[role="stepper"]:disabled {
-    color: $disabled_ink;
-    border: 1px solid $disabled_fill;
-}
+/* 주요 버튼 — **청사진 외곽선**(사용자 결정 2026-12-02, 개선안 B2).  예전의 파란 채움은
+   'AI 도구 같다'는 지적을 받았고, 선택된 옵션 타일(파란 면)과 색 · 면이 겹쳤다.
+   면은 비우고 2px 청사진 테두리 + 청사진 굵은 글씨로 주요 버튼임을 말한다.
+   테두리가 2px 라 패딩을 1px 씩 줄여 크기를 다른 버튼과 같게 둔다.
+   ★ 이 padding 은 앞쪽 같은 특이도의 grade 규칙(panel 의 위아래 0 · hero 의 좌우 32)을
+     덮는다 — 그래서 primary 와 겹치는 grade 는 이 절 끝에서 다시 맞춘다. */
 QPushButton[role="primary"] {
-    background-color: $accent;
-    color: $on_accent;
-    border: 1px solid $accent;
+    background-color: $elev;
+    color: $accent;
+    border: 2px solid $accent;
+    padding: $pad_control_focus;
     font-weight: 700;
 }
 QPushButton[role="primary"]:hover {
-    background-color: $accent_hover;
+    background-color: $accent_tint;
     border-color: $accent_hover;
-    color: $on_accent;
+    color: $accent_pressed;
 }
 QPushButton[role="primary"]:pressed {
-    background-color: $accent_pressed;
+    background-color: $accent_tint;
+    border-color: $accent_pressed;
+    color: $accent_pressed;
 }
 /* ★ 속성 선택자가 일반 QPushButton:disabled 보다 특이도가 높아, 이 규칙이 없으면
-   primary 는 비활성이어도 꽉 찬 채로 남아 '누를 수 있어 보이는 못 누르는 버튼'이 된다.
-   면은 비우고 글자·테두리를 비활성 토큰으로 — '비어 있다 = 못 누른다'로 읽힌다.
+   primary 는 비활성이어도 청사진 테두리 그대로 남아 '누를 수 있어 보이는 못 누르는 버튼'이 된다.
    ★ 주석에도 달러 토큰을 쓰지 마라 — Template.substitute 가 주석을 구분하지 않는다. */
 QPushButton[role="primary"]:disabled {
     background-color: $disabled_fill;
     color: $disabled_ink;
-    border: 1px solid $disabled_fill;
+    border: 2px solid $disabled_fill;
     font-weight: 600;
 }
-/* ★ 채운 버튼의 포커스 링은 페이지 배경이 아니라 **버튼 자기 면**과 대비해야 한다.
-   `$focus` 는 `$accent` 와 1.23:1 — 링을 그려도 자기 채움에
-   묻혀 보이지 않았다(캡처 실측).  `$on_accent`(라벨 색)는 정의상 채움과 대비하므로
-   6.5:1/8.57:1 을 보장한다. 링이 라벨과 붙지 않게 안쪽 눈금을 한 겹 둔다. */
+/* ★ 포커스 링은 평상시 테두리와 **달라 보여야** 한다.  평상시가 이미 2px 청사진이라
+   포커스색(청사진과 1.2:1)으로는 링이 생긴 줄 모른다.  잉크 테두리 + 잉크 글씨로 바꾼다
+   (잉크는 버튼 면에서 16:1, 평상시 청사진 테두리와도 색이 갈린다).
+   테두리 두께가 평상시와 같으므로 패딩도 평상시와 같다. */
 QPushButton[role="primary"]:focus {
-    border: $focus_w solid $on_accent;
+    border: $focus_w solid $ink;
+    color: $ink;
     padding: $pad_control_focus;
+}
+/* primary 와 겹치는 grade — 위 padding 이 덮은 값을 되살리고 2px 테두리만큼 보정한다.
+   panel: 다른 패널 버튼과 같은 32px(내용 28 + 테두리 4).  hero: 좌우 32 − 1. */
+QPushButton[role="primary"][grade="panel"] {
+    min-height: 28px;
+    max-height: 28px;
+    padding-top: 0px;
+    padding-bottom: 0px;
+}
+QPushButton[role="primary"][grade="hero"] {
+    padding-left: 31px;
+    padding-right: 31px;
 }
 
 /* 평상시에도 옅은 위험 틴트를 깐다 — 로딩 오버레이의 [중지] 처럼 어두운 패널 위에
@@ -654,6 +649,20 @@ QPushButton[role="ghost"] {
 QPushButton[role="ghost"]:hover {
     color: $ink;
     border-color: $accent;
+    background-color: $elev;
+}
+/* 장비·LOT 줄 — 버튼 테두리는 연하게, ✕ 는 테두리 없이(사용자 결정 2026-12-05).
+   ★ :focus·:disabled 규칙보다 **앞에** 둔다 — 뒤에 두면 포커스 링을 덮는다. */
+QPushButton[edge="soft"] {
+    border-color: $edge_soft;
+}
+QPushButton[edge="none"] {
+    border-color: transparent;
+    background-color: transparent;
+}
+QPushButton[edge="none"]:hover {
+    color: $danger;
+    border-color: transparent;
     background-color: $elev;
 }
 /* 도구 레일 버튼 — 이름이 왼쪽에서 시작해 한 줄로 훑힌다(가운데 정렬은 세로 목록에서 읽기 느리다). */
@@ -1145,6 +1154,10 @@ QDoubleSpinBox[stepper="outside"]::down-button {
     width: 0px;
     border: none;
 }
+/* 허용 오차 값 — 숫자는 고정폭(개선안 S1, 2026-12-02).  '도면' 의 모노 수치. */
+QDoubleSpinBox[stepper="outside"] {
+    font-family: $font_mono;
+}
 /* ★ 순서 주의 — Qt 는 `위젯::서브컨트롤:상태` 만 인식한다.
    `QSlider:disabled::sub-page` 처럼 상태를 앞에 쓰면 규칙이 **무시**돼, 무효해진
    임계치 슬라이더가 풀 accent 로 칠해진 채 화면에서 가장 강한 요소로 남았다(실측). */
@@ -1155,11 +1168,59 @@ QSlider::sub-page:horizontal:disabled {
     background: $line2;
 }
 QSlider::handle:horizontal:disabled {
-    background: transparent;
-    border: 2px dashed $line;
+    background: $disabled_fill;
+    border: 2px solid $disabled_line;
 }
 QLabel:disabled {
     color: $mute;
+}
+
+/* 드롭다운 — 화살표 칸 + 강조 목록(사용자 결정 2026-12-02, 개선안 C6).  Qt 기본 작은
+   삼각형 대신 구분선 뒤 그린 화살표(assets/chevron_down*.svg).  목록은 입력칸 아래로
+   펼치고(combobox-popup 0), 줄을 넉넉히 · 눈금으로 나누며, 지금 고른 줄은 왼쪽 막대 +
+   청사진 면, 마우스가 올라간 줄은 그보다 옅은 청사진 색.  (::item 의 font-weight 는
+   목록 대리자가 무시해 넣지 않았다 — 실측.)
+   ★ `::item` 규칙이 있어야 Qt 가 목록을 스타일 대리자로 그린다 — 없으면 줄 높이 ·
+     패딩이 무시된다(실측: 23px → 32px). */
+QComboBox {
+    padding-right: 40px;
+    combobox-popup: 0;
+}
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 34px;
+    border: none;
+    border-left: 1px solid $line2;
+}
+QComboBox::down-arrow {
+    image: url("$assets/chevron_down.svg");
+    width: 14px;
+    height: 14px;
+}
+QComboBox::down-arrow:disabled {
+    image: url("$assets/chevron_down_disabled.svg");
+}
+QComboBox:hover {
+    border-color: $ink2;
+}
+QComboBox QAbstractItemView {
+    padding: 4px 0px;
+    border: 1px solid $ink2;
+    outline: 0;
+}
+QComboBox QAbstractItemView::item {
+    padding: 8px 12px 8px 10px;
+    border-left: 3px solid transparent;
+    border-bottom: 1px solid $line2;
+    color: $ink;
+}
+QComboBox QAbstractItemView::item:hover {
+    background: $accent_tint_hover;
+}
+QComboBox QAbstractItemView::item:selected {
+    background: $accent_tint;
+    border-left: 3px solid $accent;
 }
 
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {
@@ -1172,29 +1233,33 @@ QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {
 QSlider:horizontal {
     min-height: $target_min;
 }
+/* 제도 자 — 가는 선 + 사각 손잡이(사용자 결정 2026-12-02, 개선안 L1 · 청사진 통일).
+   굵은 파란 막대가 사진 옆에서 눈을 끌었다.  손잡이 폭은 10px 이지만 위젯 높이
+   (min-height 26)가 클릭 타깃을 지킨다. */
 QSlider::groove:horizontal {
-    height: 8px;
+    height: 2px;
     background: $line;
-    border-radius: $radius_sm;
+    border-radius: 0px;
 }
 QSlider::handle:horizontal {
-    background: $ink2;
-    border: 1px solid $ink2;
-    width: 20px;
+    background: $elev;
+    border: 2px solid $accent;
+    width: 10px;
     height: 20px;
-    margin: -7px 0;
-    border-radius: $radius;
+    margin: -10px 0;
+    border-radius: 2px;
 }
 QSlider::handle:horizontal:hover {
-    background: $ink;
-    border-color: $ink;
+    background: $accent_tint;
+    border-color: $accent_hover;
 }
 /* ★ 슬라이더 포커스 링은 QSS 로 만들 수 없다 — Qt 는 서브컨트롤에 :focus 를 지원하지
    않고, 위젯에 border 를 줘도 서브컨트롤이 스타일링된 슬라이더에선 렌더되지 않는다
    (실측).  `widgets/no_wheel_slider.py` 의 paintEvent 가 직접 그린다. */
 QSlider::sub-page:horizontal {
+    height: 2px;
     background: $accent;
-    border-radius: $radius_sm;
+    border-radius: 0px;
 }
 
 QCheckBox {
@@ -1202,19 +1267,24 @@ QCheckBox {
     spacing: 8px;
     min-height: $target_min;       /* 라벨까지가 클릭영역 — 행 높이로 타깃을 확보 */
 }
+/* 속 빈 칸 + 청사진 체크(사용자 결정 2026-12-02, 개선안 K2+K5).  예전엔 켜지면 칸이
+   파랗게 칠해지기만 하고 체크 표시가 없었고, 비활성일 때 켜짐 · 꺼짐이 똑같이 보였다.
+   체크는 그림(assets/check*.svg)이다 — QSS 는 체크 모양을 그릴 수 없다. */
 QCheckBox::indicator {
     width: $check_sz;
     height: $check_sz;
     border: 2px solid $line_strong;
-    border-radius: $radius_sm;
+    border-radius: 3px;
     background: $elev;
 }
 QCheckBox::indicator:hover {
     border-color: $accent;
+    background: $panel;
 }
 QCheckBox::indicator:checked {
-    background: $accent;
+    background: $elev;
     border-color: $accent;
+    image: url("$assets/check.svg");
 }
 /* 텍스트 색만 바꾸는 포커스 표시는 약하다 — 표시기에 링을 그린다.
    ★ `QCheckBox:focus::indicator` 로 쓰면 **포커스와 무관하게 항상** 그려져, 모든
@@ -1223,8 +1293,12 @@ QCheckBox::indicator:focus {
     border: $focus_w solid $focus;
 }
 QCheckBox::indicator:disabled {
-    border: 2px dashed $line;
+    border: 2px solid $disabled_line;
     background: transparent;
+}
+/* 비활성이어도 체크는 남긴다 — 켜짐 · 꺼짐이 구분돼야 한다. */
+QCheckBox::indicator:checked:disabled {
+    image: url("$assets/check_disabled.svg");
 }
 
 QRadioButton {
@@ -1251,23 +1325,34 @@ QRadioButton::indicator:focus {
 }
 
 /* ── 스크롤 ────────────────────────────────────────────────────────── */
+/* 얇고 투명한 트랙(사용자 결정 2026-12-02, 개선안 Z1).  예전의 10px 짙은 막대는 목록
+   옆에서 사진보다 먼저 눈에 띄었다.  마우스를 올리면 손잡이가 짙어진다. */
 QScrollBar:vertical, QScrollBar:horizontal {
-    background: $bg;
+    background: transparent;
     border: none;
-    width: 10px;
-    height: 10px;
+}
+QScrollBar:vertical {
+    width: 8px;
+    margin: 4px 2px 4px 0px;
+}
+QScrollBar:horizontal {
+    height: 8px;
+    margin: 0px 4px 2px 4px;
 }
 QScrollBar::handle:vertical, QScrollBar::handle:horizontal {
-    background: $line_strong;
-    border-radius: $radius_sm;
-    min-height: 24px;
-    min-width: 24px;
+    background: $line2;
+    border-radius: 3px;
+    min-height: 32px;
+    min-width: 32px;
 }
 QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {
     background: $mute;
 }
 QScrollBar::add-line, QScrollBar::sub-line {
     width: 0; height: 0; background: transparent;
+}
+QScrollBar::add-page, QScrollBar::sub-page {
+    background: transparent;
 }
 
 /* ── 진행 바 ────────────────────────────────────────────────────────── */
@@ -1909,4 +1994,43 @@ QSlider[role="axis"]::handle:horizontal {
 }
 QSlider[role="axis"]::handle:horizontal:hover {
     background: $panel;
+}
+
+/* ── 후보 선별 화면 — 조용한 화면(사용자 결정 2026-12-02, 개선안 R7) ──────────────
+   패널 → 안쪽 스크롤 상자 → 썸네일 카드로 테두리가 3겹이라 사진보다 선이 먼저 보였다.
+   바깥 패널만 옅은 눈금으로 남기고, 안쪽 상자 · 사진 영역 · 썸네일 카드 · 보조 버튼의
+   테두리를 없앤다.  ★ `SelectPage` 아래로만 건다 — 같은 role 을 쓰는 설정 화면 메뉴 ·
+   폴더 선택 버튼까지 회색 면이 됐다(시험 캡처).  선택된 확대 비율은 앱 기본(청사진)이
+   그대로 칠한다 — 아래 segment 규칙보다 `:checked` 규칙의 특이도가 높다. */
+SelectPage QFrame[role="section"],
+SelectPage QFrame[role="card"] {
+    border: 1px solid $line2;
+}
+SelectPage QScrollArea {
+    border: none;
+}
+SelectPage QFrame[role="section"] QScrollArea,
+SelectPage QFrame[role="section"] QScrollArea > QWidget,
+SelectPage QFrame[role="section"] QScrollArea > QWidget > QWidget {
+    background: transparent;
+}
+SelectPage QScrollArea[role="imageViewport"],
+SelectPage QLabel[role="imagePlate"] {
+    border: none;
+}
+SelectPage QFrame[role="card-soft"] {
+    border: none;
+    background: transparent;
+}
+SelectPage QPushButton[role="ghost"] {
+    border: 1px solid transparent;
+    background-color: $ghost_fill;
+}
+SelectPage QPushButton[role="ghost"]:hover {
+    border-color: transparent;
+    background-color: $ghost_fill_h;
+}
+SelectPage QPushButton[role="segment"] {
+    border-color: transparent;
+    background-color: $ghost_fill;
 }

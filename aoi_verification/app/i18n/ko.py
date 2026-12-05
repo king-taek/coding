@@ -13,6 +13,9 @@ CREDIT = "Developed by 임현택"
 SPLASH_MODULES = "구성 요소를 불러오는 중"
 SPLASH_PAGES = "화면을 준비하는 중"
 SPLASH_UPDATE_CHECK = "업데이트를 확인하는 중"
+SPLASH_UPDATE_DOWNLOADING = "새 버전을 받는 중입니다"
+SPLASH_UPDATE_SKIP = "건너뛰기"
+SPLASH_UPDATE_RESTARTING = "새 버전으로 다시 켜는 중입니다"
 SPLASH_READY = "준비 완료"
 
 # ── OpenVINO 자동 설치 안내 ───────────────────────────────────────────────
@@ -323,9 +326,6 @@ SCORE_SIMILARITY_FMT = "{pct:.1f}%"
 ENGINE_MODE_BASIC = "기본 모드"
 ENGINE_MODE_EFFICIENCY = "고효율 모드 (사진이 많을 때 권장)"
 COORD_TOLERANCE_LABEL = "허용 오차"
-# 허용 오차 ± 버튼 — Qt 기본 스핀 버튼(잘린 막대·10px 타깃) 대체.
-TOL_STEP_UP = "허용 오차 50 µm 늘리기"
-TOL_STEP_DOWN = "허용 오차 50 µm 줄이기"
 COORD_TOLERANCE_TOOLTIP = "같은 Defect 로 볼 최대 좌표 거리 (µm)"
 # 기준 폴더에서 읽어낸 die 크기 안내 — 허용 오차를 자재에 맞게 정하도록 돕는다.
 # 값을 대신 바꾸지는 않는다(기존 결과가 조용히 달라지면 안 된다).
@@ -466,7 +466,6 @@ UPDATE_CHECKING = "업데이트 확인 중"
 UPDATE_LATEST = "최신 버전입니다."
 UPDATE_CONNECT_FAILED = "업데이트 서버에 연결하지 못했습니다. 인터넷·프록시를 확인하세요."
 UPDATE_BTN_CHECKING = "확인 중"
-UPDATE_GIT_HINT = "개발(git) 환경입니다. 'git pull' 로 업데이트하세요."
 # 첫 화면 '업데이트 확인' 버튼 라벨(좌상단 도움말 메뉴 대체).
 MENU_CHECK_UPDATE = "업데이트 확인"
 # 접힌 왼쪽 메뉴 — 아이콘 아래에 붙는 짧은 이름(76px 폭 안에 들어가야 한다).
@@ -1396,7 +1395,7 @@ EXTRACT_BUTTON = "Defect 추출"
 # ★ 짧게 둔다 — [Defect 추출] 과 같은 자리를 바꿔 쓰므로, 길면 800px 창에서 액션바가
 #   페이지를 창보다 넓게 민다(실측: "← 매칭 검증으로" 일 때 864px > 840px).
 EXTRACT_TITLE = "Defect 추출"
-EXTRACT_GROUP = "대상 장비"
+EXTRACT_GROUP = "LOT"
 # 여러 LOT — 대상 장비 카드에 줄을 늘린다(최대 10개).  줄마다 슬롯을 따로 고른다.
 EXTRACT_FOLDER_PLACEHOLDER = "LOT 또는 wafer 폴더 (끌어다 놓기 가능)"
 # 끌어다 놓은 폴더가 LOT 줄 최대 개수를 넘을 때.

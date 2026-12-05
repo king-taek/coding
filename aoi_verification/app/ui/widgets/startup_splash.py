@@ -11,13 +11,15 @@ CLAUDE.md 로딩 계약을 그대로 따른다: 진행은 ``set_progress(done, t
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPixmap
 from PyQt6.QtWidgets import (QApplication, QLabel, QProgressBar, QVBoxLayout,
                              QWidget)
 
+from ... import i18n
 from .. import theme
 from .loading_overlay import _BusyStripe
+from .neon_button import NeonButton
 
 
 class StartupSplash(QWidget):
@@ -37,6 +39,8 @@ class StartupSplash(QWidget):
     _LABEL_H = 22
     _BAR_H = 6
 
+    skip_requested = pyqtSignal()       # [건너뛰기] — 시작 때 새 버전을 받는 동안만 보인다
+
     def __init__(self, logo: QPixmap) -> None:
         super().__init__(None, Qt.WindowType.SplashScreen
                          | Qt.WindowType.WindowStaysOnTopHint)
@@ -51,6 +55,7 @@ class StartupSplash(QWidget):
         self._label = None
         self._busy = None
         self._progress = None
+        self._skip_btn = None
 
         m, g = self._MARGIN, self._GAP
         inner_w = max(self._logo.width(), self.BAR_W)
@@ -83,6 +88,27 @@ class StartupSplash(QWidget):
         self._progress.hide()
         self._label.show()
         self._busy.show()
+
+    def show_skip(self, on_skip=None) -> None:
+        """[건너뛰기] 를 보인다.  창을 **아래로만** 늘려 로고·진행 표시줄이 움직이지 않게 한다.
+
+        ``on_skip`` 은 바운드 메서드를 준다(람다 금지 — 위젯보다 오래 살면 안 된다)."""
+        self.build_progress()
+        if self._skip_btn is None:
+            self._skip_btn = NeonButton(i18n.KO.SPLASH_UPDATE_SKIP, role="ghost", parent=self)
+            self._skip_btn.clicked.connect(self.skip_requested)
+            self.setFixedSize(self.width(), self.height()
+                              + self._skip_btn.sizeHint().height() + self._GAP)
+            self._skip_btn.move((self.width() - self._skip_btn.sizeHint().width()) // 2,
+                                self._bar_y + self._BAR_H + self._GAP)
+            if on_skip is not None:
+                self.skip_requested.connect(on_skip)
+        self._skip_btn.show()
+        self.repaint()
+
+    def hide_skip(self) -> None:
+        if self._skip_btn is not None:
+            self._skip_btn.hide()
 
     def _fit(self, logo: QPixmap) -> QPixmap:
         """화면 폭을 넘지 않게 로고를 줄인다(HiDPI 에서도 또렷하게)."""

@@ -3,7 +3,7 @@
 
 빈 화면(``EmptyOpen``)은 버튼 뒤에 그 화면이 데이터를 불러온 모습을 흐리게 깔아 보여 준다.
 이 도구가 그 배경을 만든다: 저장소 샘플 INI + **합성 사진**(``demo_images``)으로 화면을 실제로
-불러와 1280x800 에서 내용 영역을 찍고, **가우시안 블러만** 걸어 ``ui/assets/empty_preview_<키>.jpg`` 로 저장한다.
+불러와 2560x1440 에서 내용 영역을 찍고, **가우시안 블러만** 걸어 ``ui/assets/empty_preview_<키>.jpg`` 로 저장한다.
 덮개(배경색 60%)와 버튼 둘레 후광은 테마 색이 바뀌어도 따라가도록 앱이 그릴 때 입힌다 — 여기서 넣지 않는다.
 
 실제 결함 사진은 쓰지 않는다(사진 파일 정책). 임시 폴더 경로가 화면에 보이면 샘플 글자로 바꾼다.
@@ -25,8 +25,8 @@ ASSETS = REPO / "aoi_verification" / "app" / "ui" / "assets"
 SAMPLE_SRC = REPO / "dev" / "좌표 확인" / "멀티레시피(Height)" / "GX57527979(T254 FLU-1122N AOI-16)"
 SAMPLE_NAME = "GX57527979"
 SAMPLE_PATH = "D:\\샘플\\" + SAMPLE_NAME
-W, H = 1280, 800
-BLUR_PX = 5.0 * 1.0          # 1200 px 폭 기준 반지름 — 폭이 다르면 비례
+W, H = 2560, 1440          # 큰 화면 크기로 찍고 앱은 1:1 로 깐다(늘리면 확대돼 보인다)
+BLUR_PX = 6.0                # 1:1 로 보이므로 화면 px 그대로
 JPEG_QUALITY = 85
 KEYS = ("info", "map", "gl", "overkill", "zone")
 
@@ -121,7 +121,7 @@ def save_blurred(pm, key: str) -> Path:
     png = _TMP / f"{key}.png"
     pm.save(str(png))
     img = Image.open(png).convert("RGB")
-    img = img.filter(ImageFilter.GaussianBlur(BLUR_PX * img.width / 1200))
+    img = img.filter(ImageFilter.GaussianBlur(BLUR_PX))
     out = ASSETS / f"empty_preview_{key}.jpg"
     img.save(out, quality=JPEG_QUALITY, optimize=True)
     return out

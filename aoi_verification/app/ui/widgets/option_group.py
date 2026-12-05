@@ -257,10 +257,19 @@ class OptionGroup(QWidget):
         """``{(key, checked): pixmap}`` — 체크를 잠깐 옮겨 가며 **화면 그대로** 찍는다.
 
         시그널은 막고(`_capturing`), 눌림 이펙트는 찍는 동안 꺼서 어둡게 찍히지 않게 한다.
+        포커스 링과 마우스 올림도 잠깐 뗀다 — 굵은 링이 사본에 남으면 미끄러지는 면 밑에서
+        두 겹 테두리와 [ ] 조각으로 보인다(사용자 지적).
         클릭당 한 번, 칸 수 × 칸 수 장(세그먼트는 2칸)이다."""
         cur = self.current_key()
         looks = {}
         effs = []
+        focused = next((b for b in self._buttons.values() if b.hasFocus()), None)
+        if focused is not None:
+            focused.clearFocus()
+        hovered = [b for b in self._buttons.values()
+                   if b.testAttribute(Qt.WidgetAttribute.WA_UnderMouse)]
+        for b in hovered:
+            b.setAttribute(Qt.WidgetAttribute.WA_UnderMouse, False)
         for b in self._buttons.values():
             e = b.graphicsEffect()
             if e is not None and e.isEnabled():
@@ -277,6 +286,10 @@ class OptionGroup(QWidget):
             self._capturing = False
             for e in effs:
                 e.setEnabled(True)
+            for b in hovered:
+                b.setAttribute(Qt.WidgetAttribute.WA_UnderMouse, True)
+            if focused is not None:
+                focused.setFocus(Qt.FocusReason.OtherFocusReason)
         return looks
 
     def _reflow(self) -> None:
@@ -369,6 +382,11 @@ class _SegmentSlide(QWidget):
         self._t = 0.0
         self._fill0, self._edge0 = self._colors(looks[(old, True)])
         self._fill1, self._edge1 = self._colors(looks[(new, True)])
+        # 면 테두리 = 다 움직인 뒤의 테두리.  포커스가 있으면 QSS :focus 의 굵은 링이다.
+        self._pen_w = 1.0
+        if any(b.hasFocus() for b in group._buttons.values()):
+            self._pen_w = float(theme.PROFILE.focus_ring_px)
+            self._edge0 = self._edge1 = QColor(theme.FOCUS)
         anim = QVariantAnimation(self)
         anim.setStartValue(0.0)
         anim.setEndValue(1.0)
@@ -414,15 +432,18 @@ class _SegmentSlide(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         pill = self.cur_rect()
         pill_path = QPainterPath()
-        pill_path.addRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), self.RADIUS, self.RADIUS)
+        half = self._pen_w / 2
+        pill_path.addRoundedRect(pill.adjusted(half, half, -half, -half), self.RADIUS, self.RADIUS)
         for k, r in self._rects.items():            # 1) 전부 '선택 안 된' 모습
             p.drawPixmap(r.topLeft(), self._looks[(k, False)])
-        p.setPen(QPen(self._mix(self._edge0, self._edge1, self._t), 1.0))
+        p.setPen(QPen(self._mix(self._edge0, self._edge1, self._t), self._pen_w))
         p.setBrush(self._mix(self._fill0, self._fill1, self._t))
         p.drawPath(pill_path)                        # 2) 면
-        inner = pill.adjusted(2, 2, -2, -2)          # 3) 면 안 글자 — 테두리 2px 은 지킨다
+        # 3) 면 안 글자 — 좌우는 둥근 모서리(RADIUS)보다 안쪽만 잘라 와야 옛 테두리 조각이 안 묻는다
+        side = self.RADIUS + 1
+        inner = pill.adjusted(side, 3, -side, -3)
         for k, r in self._rects.items():
-            clip = inner.intersected(r.adjusted(2, 2, -2, -2))
+            clip = inner.intersected(r.adjusted(side, 3, -side, -3))
             if clip.isEmpty():
                 continue
             p.save()

@@ -88,6 +88,7 @@ _LIGHT: dict[str, str] = {
     # 상호작용 컨트롤의 **평상시 경계** — WCAG 1.4.11(비-텍스트 3:1) 전용 토큰.
     # line2 로는 elev/panel/bg 어디에서도 2.0 을 못 넘겨 '보이지 않는 입력란'이 됐다.
     "line_strong": "#847F75",
+    "edge_soft": "#C9C5BB",   # 장비·LOT 줄 버튼의 연한 테두리(사용자 선택 '연하게' 2026-12-05)
     "ink": "#1B1A17",
     "ink2": "#3D3B35",
     "mute": "#5A574E",
@@ -259,7 +260,22 @@ def _derive_tokens() -> dict:
         "score_rule": _tint(c["ink"], 55),
         # 사진 판독 뷰어의 잉크 — 바탕($viewer_bg)이 순검정이라 고정색을 쓴다.
         "viewer_ink": _VIEWER_INK,
+        # 드롭다운 목록에서 마우스가 올라간 줄 — 고른 줄($accent_tint)보다 한 단 옅게
+        # (사용자 결정 2026-12-02, 개선안 C6 '올렸을 때도 색').
+        "accent_tint_hover": _tint(c["accent"], 12),
+        # 후보 선별 화면의 보조 버튼 면 — 테두리 대신 옅은 잉크 면(개선안 R7).
+        "ghost_fill": _tint(c["ink"], 14),
+        "ghost_fill_h": _tint(c["ink"], 26),
+        # QSS `image: url(...)` 이 읽는 그림 폴더(체크 · 드롭다운 화살표).  ★ QSS 의
+        #   상대 경로는 **현재 작업 폴더** 기준이라 bat 런처 위치에 따라 깨진다 — 절대
+        #   경로를 넣는다.  Windows 역슬래시는 QSS 에서 이스케이프로 읽히므로 / 로 바꾼다.
+        "assets": _assets_dir(),
     }
+
+
+def _assets_dir() -> str:
+    from ..utils import paths
+    return paths.resource_path("aoi_verification/app/ui/assets").as_posix()
 
 
 TOKENS: dict[str, str] = {}

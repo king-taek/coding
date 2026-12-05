@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -919,7 +920,7 @@ def test_lot_rows_up_to_ten(qapp):
         assert page._lot_add_btn.text() == i18n.KO.EXTRACT_LOT_ADD_FMT.format(n=10, max=10)
         page._remove_lot_row(page._lot_rows[3])
         assert len(page._lot_rows) == 9 and page._lot_add_btn.isEnabled()
-        assert [r["label"].text() for r in page._lot_rows[1:]] == [
+        assert [re.sub(r"<[^>]+>", "", r["label"].text()) for r in page._lot_rows[1:]] == [
             f"LOT {k}" for k in range(2, 10)]              # 번호는 다시 매긴다
         page.set_extract_mode(False)
         assert page._lot_list.isHidden() and not page._scope_row.isHidden()

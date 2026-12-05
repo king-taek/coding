@@ -1,4 +1,4 @@
-"""마우스 휠로 값이 바뀌지 않는 **슬라이더·스핀박스** + 실제로 보이는 포커스 링.
+"""마우스 휠로 값이 바뀌지 않는 **슬라이더** · 입력 전용 **스핀박스** + 실제로 보이는 포커스 링.
 
 드래그/클릭/키보드 입력은 정상 동작하고, 휠 이벤트만 무시한다.  스크롤 영역
 안에 두어도 휠은 슬라이더가 아니라 스크롤로 전달된다.
@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPen
-from PyQt6.QtWidgets import QDoubleSpinBox, QSlider
+from PyQt6.QtWidgets import QAbstractSpinBox, QDoubleSpinBox, QSlider
 
 from .. import theme
 
@@ -52,16 +52,21 @@ class NoWheelSlider(QSlider):
         p.end()
 
 
-class NoWheelDoubleSpinBox(QDoubleSpinBox):
-    """휠로 값이 바뀌지 않는 ``QDoubleSpinBox``.
+class InputOnlyDoubleSpinBox(QDoubleSpinBox):
+    """**입력으로만** 값이 바뀌는 ``QDoubleSpinBox`` — 휠 · ↑↓ · PageUp/Down 증감이 없다.
 
-    ★ 왜 필요한가: 기본 스핀박스는 **포커스가 없어도** 커서가 위에 있으면 휠로 값이
+    ★ 휠을 막는 이유: 기본 스핀박스는 **포커스가 없어도** 커서가 위에 있으면 휠로 값이
     바뀐다.  허용 오차는 판정 기준이라, 스크롤 영역 안에서 화면을 훑으려고 굴린 휠
     3노치가 허용 오차를 통째로 바꾸고 그것이 배지·prefs·실제 검증 런까지 따라갔다(실측).
     `SwitchRow` 의 스크롤 제스처 문제와 같은 계열 — 훑는 동작이 설정을 바꿔선 안 된다.
 
-    키보드 ↑↓ · 타이핑 · ±  버튼은 그대로 동작한다.
+    ★ 키 증감도 끈다(사용자 결정 2026-12-02 — 옆의 −/+ 버튼과 함께 '입력만 가능하도록').
+    ``stepEnabled`` 가 아무 방향도 허락하지 않으면 Qt 는 키 · 휠 · 버튼 어떤 경로로도
+    ``stepBy`` 를 부르지 않는다.  타이핑 · 붙여넣기는 그대로다.
     """
 
     def wheelEvent(self, event):  # noqa: N802
         event.ignore()
+
+    def stepEnabled(self):  # noqa: N802
+        return QAbstractSpinBox.StepEnabledFlag.StepNone
