@@ -466,4 +466,5 @@ def test_combined_review_marks_refs_scored_without_coords(tmp_path, styled_qapp)
     win._notify_ready_for_review = lambda: None
     win._show_page = lambda p: None
     MW.MainWindow._show_multi_review(win)
-    assert set(got["coord_classical_refs"]) == {("S1", Path("/r/a.jpg"))}
+    # 장비 번호(구간 0)까지 넣어 넘긴다 — 다른 장비 줄에 표식이 번지지 않게.
+    assert set(got["coord_classical_refs"]) == {(0, "S1", Path("/r/a.jpg"))}

@@ -190,6 +190,22 @@ def test_wait_restarts_after_a_successful_download(main_mod, monkeypatch):
     assert splash.calls[-1] == (0, 0, i18n.KO.SPLASH_UPDATE_RESTARTING)   # busy — 0 에 멈추지 않는다
 
 
+def test_wait_clears_boot_pending_only_when_the_launcher_restarts(main_mod, monkeypatch, tmp_path):
+    """방금 교체된 버전이 창 전에 새 버전을 받아 재시작하면 ``.boot_pending`` 을 지운다 — 두면 bat 이 이 멀쩡한
+    버전을 되돌리고 받은 새 버전까지 지운다.  재시작을 못 하면 표식은 그대로(창이 뜬 뒤 `confirm_boot` 가 지운다)."""
+    fake_main = tmp_path / "main.py"
+    fake_main.write_text("", encoding="utf-8")
+    monkeypatch.setattr(main_mod, "__file__", str(fake_main))
+    marker = tmp_path / ".boot_pending"
+    for restarted in (False, True):
+        marker.write_text("123", encoding="ascii")
+        _patch_restart(monkeypatch, restarted, [])
+        checks = _checks(staged=True)
+        checks.download_done.set()
+        assert main_mod._wait_update_download(_App(), _Splash(), checks) is restarted
+        assert marker.exists() is (not restarted)
+
+
 def test_wait_opens_the_window_when_the_launcher_cannot_start(main_mod, monkeypatch):
     calls = []
     _patch_restart(monkeypatch, False, calls)
@@ -319,6 +335,19 @@ def test_auto_path_skips_the_update_popup_but_runs_startup_popups_once(window, s
     assert "update_found" not in window._popups and "async" not in window._popups
     assert window._popups.count("whats_new") == 1, "시작 팝업은 정확히 한 번"
     assert window._popups.count("resume") == 1
+
+
+def test_git_pull_with_nothing_new_neither_warns_nor_quits(window, monkeypatch):
+    """git 작업 폴더에 받을 커밋이 없었다(``git_same``) — '업데이트 실패' 도 '완료 후 종료' 도 아니고 시작 팝업을 잇는다."""
+    from aoi_verification.app.ui import main_window as mw
+    from PyQt6.QtWidgets import QApplication
+    shown = []
+    monkeypatch.setattr(mw.sheets, "warn", lambda *a, **k: shown.append("warn"))
+    monkeypatch.setattr(mw.sheets, "info", lambda *a, **k: shown.append("info"))
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: shown.append("quit")))
+    window._on_update_applied(False, {"sha": "x", "git_same": True})
+    assert shown == []
+    assert window._popups.count("whats_new") == 1
 
 
 def test_not_auto_still_asks_as_before(window):

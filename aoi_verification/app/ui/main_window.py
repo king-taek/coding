@@ -633,10 +633,12 @@ class MainWindow(MultiValFlow, QMainWindow):
 
         def _work() -> None:
             ok = False
+            same = False
             try:
                 from ..utils import updater
                 if git:
-                    ok = updater.git_pull()
+                    res = updater.git_pull()
+                    ok, same = bool(res), res is None
                 else:
                     ok = updater.download_and_apply(
                         info["repo"], info["branch"], info["sha"], progress=_report,
@@ -644,7 +646,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             except Exception:
                 _LOG.exception("업데이트 다운로드·적용 실패")
                 ok = False
-            self._update_applied.emit(bool(ok), info or {})
+            self._update_applied.emit(bool(ok), {**(info or {}), "git_same": same})
 
         threading.Thread(target=_work, name="update-apply", daemon=True).start()
 
@@ -715,6 +717,10 @@ class MainWindow(MultiValFlow, QMainWindow):
     def _on_update_applied(self, ok: bool, info: dict) -> None:
         """다운로드/교체 결과 — 성공 시 안내 후 **프로그램 자동 종료**(재시작은 사용자가)."""
         self._loading.hide_overlay()
+        if not ok and info.get("git_same"):
+            # git 작업 폴더에 받을 커밋이 없었다 — 실패도 '완료' 도 아니다.  앱을 끄지 않고 이어 간다.
+            self._run_startup_popups()
+            return
         if not ok:
             msg = i18n.KO.UPDATE_FAILED
             try:

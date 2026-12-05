@@ -191,6 +191,19 @@ def _tag_texts(row):
     return {w.text() for w in row.findChildren(QLabel) if w.property("role") == "warn"}
 
 
+def test_combined_multi_device_review_tags_only_that_devices_row(qapp):
+    """다중 검증 장비 — 장비 2 구간에서만 기본 방식으로 채점한 기준 사진은 장비 2 줄에만 표식(장비 1 줄은 아님)."""
+    import dataclasses
+    a1, a2 = _A, dataclasses.replace(_A, equip=1)
+    page = _review(qapp, [a1, a2], ((1, "A", Path("/tmp/r1.png")),))
+    try:
+        rows = {r.match.equip: r for r in page._rows}
+        assert rows[1].no_coord and not rows[0].no_coord
+        assert page.no_coord_banner.text() == i18n.KO.REVIEW_FALLBACK_BANNER_FMT.format(side=i18n.KO.COL_REF, n=1)
+    finally:
+        page.deleteLater()
+
+
 def test_mixed_efficiency_run_tags_the_fallback_row(qapp):
     page = _review(qapp, [_A, _B], (("A", Path("/tmp/r2.png")),))
     try:

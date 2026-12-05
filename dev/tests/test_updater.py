@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -964,6 +966,66 @@ def test_download_falls_back_to_the_branch_zip_when_the_commit_zip_is_blocked(
     monkeypatch.setattr(updater, "_urlopen", _open)
     assert updater.download_and_apply("o/r", "br", _SHA40) is True
     assert urls[-1].endswith("/refs/heads/br.zip") and len(urls) == 2
+
+
+def test_branch_zip_retry_unpacks_into_a_fresh_folder(tmp_path, monkeypatch):
+    """커밋 zip 을 풀다 실패해 반쯤 풀린 폴더가 남아도, 브랜치 zip 재시도는 빈 폴더에 푼다 — 같은 자리면 최상위
+    폴더가 둘이 되어 그 불완전한 쪽이 스테이징될 수 있었다."""
+    root, _app = _install_with_bat(tmp_path, monkeypatch)
+    zip_bytes = _make_branch_zip(tmp_path)
+    monkeypatch.setattr(updater, "_urlopen", lambda url, h, t: _FakeResp(zip_bytes))
+    real = updater._download_zip
+    seen = []
+
+    def _flaky(url, tmpd, timeout, emit):
+        seen.append(sorted(p.name for p in Path(tmpd).iterdir()))
+        if len(seen) == 1:                         # 커밋 zip — 풀다가 멈춘 흔적을 남기고 실패
+            (Path(tmpd) / ("coding-" + _SHA40) / "aoi_verification").mkdir(parents=True)
+            raise OSError("extract interrupted")
+        return real(url, tmpd, timeout, emit)
+
+    monkeypatch.setattr(updater, "_download_zip", _flaky)
+    assert updater.download_and_apply("o/r", "br", _SHA40) is True
+    assert seen == [[], []]                        # 재시도 자리에는 아무것도 없다
+    assert (root / "app.new" / "aoi_verification" / "app" / "ui" / "style.qss").is_file()
+
+
+def test_download_and_apply_runs_one_at_a_time(monkeypatch):
+    """두 스레드가 동시에 불러도 하나씩 돈다(같은 스테이징 폴더) — 기다리는 쪽은 busy 진행을 받는다."""
+    import threading
+    import time
+    running, overlap = [0], []
+
+    def _slow(*a, **k):
+        running[0] += 1
+        overlap.append(running[0])
+        time.sleep(0.2)
+        running[0] -= 1
+        return True
+
+    monkeypatch.setattr(updater, "_download_and_apply", _slow)
+    waited = []
+    first = threading.Thread(target=updater.download_and_apply, args=("o/r", "b", "s"))
+    first.start()
+    time.sleep(0.05)
+    assert updater.download_and_apply("o/r", "b", "s", progress=lambda *p: waited.append(p)) is True
+    first.join()
+    assert max(overlap) == 1
+    assert waited and waited[0][:2] == (0, 0)      # busy — 0 에서 멈춘 결정형 바가 아니다
+
+
+def test_git_pull_says_nothing_new_when_head_does_not_move(monkeypatch):
+    """pull 이 성공해도 HEAD 가 그대로면 None — '업데이트 완료' 로 앱을 끄지 않게(켤 때마다 되풀이됐다)."""
+    import subprocess
+    heads = iter(["A", "A", "A", "B", "B"])
+    monkeypatch.setattr(updater, "_git_head", lambda: {"sha": next(heads)})
+    codes = iter([0, 0, 1])
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(
+        returncode=next(codes), stderr=b"diverged"))
+    assert updater.git_pull() is None              # A → A: 받을 커밋 없음
+    assert updater.git_pull() is True              # A → B: 받음
+    assert updater.git_pull() is False             # 실패
+    assert "diverged" in updater.last_error()
 
 
 def test_bad_sha_is_read_from_update_bad_txt(tmp_path, monkeypatch):

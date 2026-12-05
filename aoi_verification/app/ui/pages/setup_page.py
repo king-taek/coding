@@ -1887,7 +1887,7 @@ class SetupPage(QWidget):
         fm = w.fontMetrics()
         names = (i18n.KO.SETUP_REF_GROUP, i18n.KO.SETUP_VAL_GROUP, i18n.KO.EXTRACT_GROUP)
         w_names = max(fm.horizontalAdvance(n) for n in names) + 34   # 굵은 글씨 · 자간 몫
-        # 추가 검증 줄은 같은 열에 '검증 N' + ✕ 를 담는다 — 안 잘리게 하한을 둔다.
+        # 추가 줄 라벨('검증 N' · 'LOT N') 중 가장 긴 'LOT 10' 이 안 잘리게 하한을 둔다(✕ 는 줄 맨 끝 열이라 넣지 않는다).
         w_extra = fm.horizontalAdvance(f"{i18n.KO.EXTRACT_GROUP} 10") + 24
         return max(w_names, w_extra)
 

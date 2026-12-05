@@ -51,8 +51,8 @@ from ..deferred import call_later
 from ..detached import start_detached
 from ..teardown import tolerate_teardown
 from ..undo_keys import bind_undo
-from .threshold_preview_dialog import (_CountBar, _OnMark, _ThumbBus, _Tile, _mid_key, _tile_key, expand_root,
-                                       next_sort, no_flt_dirs, notice_tint, scan_crops)
+from .threshold_preview_dialog import (_CountBar, _OnMark, _ThumbBus, _Tile, _clear_folder_caches, _mid_key,
+                                       _tile_key, expand_root, next_sort, no_flt_dirs, notice_tint, scan_crops)
 
 _LOG = logging.getLogger("aoi.zone_origin")
 _KO = i18n.KO
@@ -1885,9 +1885,3 @@ def _clear(lay) -> None:
             w.deleteLater()
         elif item.layout() is not None:
             _clear(item.layout())
-
-
-def _clear_folder_caches() -> None:
-    """폴더를 (다시) 읽기 직전에 폴더 단위 캐시를 비운다 — 매칭의 '새 검증 시작' 과 같은 규칙."""
-    from ...coords import clear_caches
-    clear_caches()

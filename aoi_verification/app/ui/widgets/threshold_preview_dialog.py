@@ -4707,6 +4707,7 @@ class ThresholdPreviewDialog(QDialog):
 
 
 def _clear_folder_caches() -> None:
-    """폴더를 (다시) 읽기 직전에 폴더 단위 캐시를 비운다 — 매칭의 '새 검증 시작' 과 같은 규칙."""
+    """폴더를 (다시) 읽기 직전에 폴더 단위 캐시를 비운다 — 매칭의 '새 검증 시작' 과 같은 규칙.
+    어느 Zone 화면(`zone_origin_dialog`)도 이것을 쓴다."""
     from ...coords import clear_caches
     clear_caches()

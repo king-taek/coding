@@ -41,6 +41,7 @@ import re
 import socket
 import ssl
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -698,11 +699,16 @@ def is_git_checkout() -> bool:
     return (_app_root() / ".git").exists()
 
 
-def git_pull() -> bool:
-    """git 작업트리의 업데이트 — ``git pull --ff-only``.  앞뒤로 갈렸으면 아무것도 안 바꾸고 False."""
+def git_pull() -> Optional[bool]:
+    """git 작업트리의 업데이트 — ``git pull --ff-only``.  앞뒤로 갈렸으면 아무것도 안 바꾸고 False.
+
+    성공했어도 HEAD 가 그대로면 ``None`` 이다(받을 것이 없었다 — 원격보다 앞선 브랜치 · 원격에 없는
+    기능 브랜치).  확인은 기본 브랜치와 견주고 pull 은 지금 브랜치의 upstream 을 당겨 둘이 다를 수 있다 —
+    그때 '업데이트 완료' 로 앱을 끄면 켤 때마다 되풀이됐다."""
     import subprocess
     global _last_error
     _last_error = ""
+    before = (_git_head() or {}).get("sha")
     try:
         done = subprocess.run(
             ["git", "-C", str(_app_root()), "pull", "--ff-only"],
@@ -714,7 +720,11 @@ def git_pull() -> bool:
         return False
     if done.returncode != 0:
         _last_error = done.stderr.decode("utf-8", "replace").strip()
-    return done.returncode == 0
+        return False
+    if before and (_git_head() or {}).get("sha") == before:
+        _LOG.info("git pull: 받을 커밋이 없다(HEAD 그대로 %s)", before[:7])
+        return None
+    return True
 
 
 def _git_head() -> Optional[dict]:
@@ -1181,10 +1191,35 @@ def _download_zip(url: str, tmpd: Path, timeout: float, emit) -> Optional[Path]:
     return roots[0] if roots else None
 
 
+# 받아 적용하기는 한 번에 하나만 — 같은 스테이징 폴더(``app.new.part``)를 쓰기 때문이다.  시작 때 받기가
+# 늦게 끝나 메인 창의 확인 · 팝업 [업데이트] 와 겹치거나, [건너뛰기] 뒤 [업데이트 확인] 이 뒤에서 도는
+# 받기와 겹치면 두 스레드가 같은 폴더를 지우고 다시 만들었다.
+_APPLY_LOCK = threading.Lock()
+
+
 def download_and_apply(repo: str, branch: str, target_sha: str,
                        timeout: float = 60.0,
                        progress: Optional[callable] = None,
                        dev: bool = False) -> bool:
+    """:func:`_download_and_apply` 를 한 번에 하나만 돌린다 — 앞의 것이 돌고 있으면 끝날 때까지 기다린다
+    (그동안 진행은 busy 로 알린다 — 로딩바가 0 에서 멈춰 보이지 않게)."""
+    if not _APPLY_LOCK.acquire(blocking=False):
+        if progress:
+            try:
+                progress(0, 0, i18n.KO.UPDATE_PHASE_DOWNLOAD)
+            except Exception:
+                pass
+        _APPLY_LOCK.acquire()
+    try:
+        return _download_and_apply(repo, branch, target_sha, timeout, progress, dev)
+    finally:
+        _APPLY_LOCK.release()
+
+
+def _download_and_apply(repo: str, branch: str, target_sha: str,
+                        timeout: float = 60.0,
+                        progress: Optional[callable] = None,
+                        dev: bool = False) -> bool:
     """브랜치 zip 을 받아 **앱 구동에 필요한 것을 전부** 담은 새 트리를 만들어 적용한다.
 
     적용 방식은 두 가지다:
@@ -1235,7 +1270,11 @@ def download_and_apply(repo: str, branch: str, target_sha: str,
                 # VERSION 은 확인한 SHA 라 다음 확인 때 다시 맞춰진다.
                 _LOG.warning("커밋 zip 받기 실패(%s) — 브랜치 zip 으로 다시 시도", exc)
                 url = branch_url
-                src_root = _download_zip(url, tmpd, timeout, _emit)
+                # 새 하위 폴더에 푼다 — 같은 자리면 반쯤 풀린 커밋 zip 폴더가 남아 최상위 폴더가 둘이 되고
+                # `_download_zip` 이 그 불완전한 쪽을 고를 수 있었다.
+                retry = tmpd / "retry"
+                retry.mkdir()
+                src_root = _download_zip(url, retry, timeout, _emit)
             if src_root is None:
                 return False
         app_root = _app_root()
