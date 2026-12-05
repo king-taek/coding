@@ -28,6 +28,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 from .. import config as _config
 from ..coords import calibration as _calib
 from ..coords import notch
+from ..coords.models import gate_cells
 from .coord_matcher import _match_neighbors
 
 __all__ = ["AutoNotch", "score_directions", "NotchAutoWorker", "MAX_SLOTS"]
@@ -63,12 +64,11 @@ def _shared_offset(groups, fixed) -> Tuple[float, float]:
             c = fixed.get(r)
             if c is None:
                 continue
-            for dc in (-1, 0, 1):
-                for dr in (-1, 0, 1):
-                    for o in vmap.get((c.col + dc, c.row + dr), ()):
-                        dx, dy = o.x - c.x, o.y - c.y
-                        if dx * dx + dy * dy <= _calib.SEARCH_RADIUS_UM ** 2:
-                            votes.append((dx, dy))
+            for cell in gate_cells(c.col, c.row):
+                for o in vmap.get(cell, ()):
+                    dx, dy = o.x - c.x, o.y - c.y
+                    if dx * dx + dy * dy <= _calib.SEARCH_RADIUS_UM ** 2:
+                        votes.append((dx, dy))
     return _calib._guess_from(votes) or (0.0, 0.0)
 
 

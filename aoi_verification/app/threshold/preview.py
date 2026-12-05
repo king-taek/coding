@@ -65,23 +65,20 @@ class Defect:
 def _layout(flt: Path):
     """``Surface.flt.md`` → ``(레코드 크기, {Defect 칸: (offset, fmt)})``.  못 읽으면 None.
 
-    레코드 배치는 장비마다 달라 늘 사이드카에서 읽는다(:mod:`coords.surface_flt` 와 같은 규칙)."""
+    레코드 배치는 장비마다 달라 늘 사이드카에서 읽는다 — 해석은 :func:`coords.surface_flt.sidecar_table` 하나다."""
     md = flt.with_name(flt.name + ".md")
     try:
-        text = md.read_bytes().decode("utf-8", errors="replace")
+        side = _flt.sidecar_table(md.read_bytes())
     except OSError:
         return None
-    m = _flt._RE_SIZE.search(text)
-    if not m:
+    if side is None:
         return None
+    size, table = side
     fields = {}
-    for fm in _flt._RE_FIELD.finditer(text):
-        a = dict(_flt._RE_ATTR.findall(fm.group(1)))
-        key = _NEED.get(a.get("Name", ""))
-        fmt = _flt._VARTYPE_FMT.get(int(a["Vartype"])) if a.get("Vartype", "").isdigit() else None
-        if key and fmt and a.get("Offset", "").isdigit():
-            fields[key] = (int(a["Offset"]), fmt)
-    size = int(m.group(1))
+    for name, off, fmt in table:
+        key = _NEED.get(name)
+        if key and fmt and off is not None:
+            fields[key] = (off, fmt)
     if set(_NEED.values()) - _OPTIONAL - set(fields) or any(
             off + struct.calcsize("<" + f) > size for off, f in fields.values()):
         return None

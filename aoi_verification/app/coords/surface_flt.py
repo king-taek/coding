@@ -53,7 +53,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-__all__ = ["load_folder", "has_flt", "RawRecord"]
+__all__ = ["load_folder", "has_flt", "RawRecord", "sidecar_table"]
 
 _LOG = logging.getLogger("aoi.coords")
 
@@ -199,6 +199,28 @@ def _parse_flt_by_field(data: bytes, size: int, fields: dict) -> tuple[RawRecord
     return tuple(out)
 
 
+def sidecar_table(raw: bytes) -> Optional[tuple[int, list]]:
+    """사이드카(``*.flt.md`` · ``*.dat.md``, 장비가 남긴 레코드 설명) 글자 → ``(RecordSize, 칸 목록)``.
+
+    사이드카를 읽는 네 곳(이 파일 · ``height_flt`` · ``threshold.preview`` · ``threshold.rich``)이 이
+    해석 하나를 쓴다.  칸 목록은 파일에 적힌 순서 그대로 ``(Name, Offset, struct 형)`` 이고, 숫자가
+    아니거나 모르는 형이면 **그 값만** ``None`` 이다 — '있는데 못 읽음' 과 '없음' 을 읽는 쪽이 가르게
+    (Surface.flt 는 recipe 칸이 있는데 못 읽으면 배치 전체를 버리고, 없으면 기본값을 쓴다).
+    RecordSize 가 없거나 0 이면 ``None``.  어느 칸이 필요한지 · 레코드 밖 칸을 어떻게 할지 · 파일을 못
+    읽으면 어떻게 할지는 읽는 쪽이 정한다."""
+    text = raw.decode("utf-8", errors="replace")
+    m = _RE_SIZE.search(text)
+    if not m or int(m.group(1)) <= 0:
+        return None
+    table = []
+    for fm in _RE_FIELD.finditer(text):
+        a = dict(_RE_ATTR.findall(fm.group(1)))
+        vt, off = a.get("Vartype", ""), a.get("Offset", "")
+        table.append((a.get("Name", ""), int(off) if off.isdecimal() else None,
+                      _VARTYPE_FMT.get(int(vt)) if vt.isdecimal() else None))
+    return int(m.group(1)), table
+
+
 def _sidecar_layout(flt: Path) -> Optional[tuple[int, dict]]:
     """``Surface.flt.md``(장비가 남긴 레코드 설명) → ``(레코드 크기, 레이아웃)``.
 
@@ -206,23 +228,20 @@ def _sidecar_layout(flt: Path) -> Optional[tuple[int, dict]]:
     md = flt.with_name(flt.name + ".md")
     if not md.exists():
         return None
-    text = md.read_bytes().decode("utf-8", errors="replace")
-    m = _RE_SIZE.search(text)
-    if not m or int(m.group(1)) <= 0:
+    side = sidecar_table(md.read_bytes())
+    if side is None:
         return None
-    size = int(m.group(1))
+    size, table = side
     fields: dict[str, tuple[Optional[int], str]] = {}
-    for fm in _RE_FIELD.finditer(text):
-        a = dict(_RE_ATTR.findall(fm.group(1)))
-        key = _SIDECAR_NAMES.get(a.get("Name", ""))
+    for name, off, fmt in table:
+        key = _SIDECAR_NAMES.get(name)
         if key is None:
             continue
-        fmt = _VARTYPE_FMT.get(int(a["Vartype"])) if a.get("Vartype", "").isdigit() else None
-        if fmt is None or not a.get("Offset", "").isdigit():
+        if fmt is None or off is None:
             if key in ("type", "reclassify"):     # 이름 표시용 칸 — 못 읽어도 수치는 그대로 쓴다
                 continue
             return None
-        fields[key] = (int(a["Offset"]), fmt)
+        fields[key] = (off, fmt)
     fields.setdefault("recipe", (None, "B"))
     fields.setdefault("type", (None, "i"))
     fields.setdefault("reclassify", (None, "h"))

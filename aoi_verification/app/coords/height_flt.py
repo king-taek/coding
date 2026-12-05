@@ -24,7 +24,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from .surface_flt import _RE_ATTR, _RE_FIELD, _RE_SIZE, _VARTYPE_FMT
+from .surface_flt import sidecar_table
 
 __all__ = ["HeightRecord", "load_folder", "has_flt", "nearest", "HEIGHT_PHOTO_TYPE"]
 
@@ -63,21 +63,17 @@ def _layout(flt: Path) -> Optional[tuple[int, dict]]:
     md = flt.with_name(flt.name + ".md")
     if not md.exists():
         return None
-    text = md.read_bytes().decode("utf-8", errors="replace")
-    m = _RE_SIZE.search(text)
-    if not m or int(m.group(1)) <= 0:
+    side = sidecar_table(md.read_bytes())
+    if side is None:
         return None
-    size = int(m.group(1))
+    size, table = side
     fields: dict[str, tuple[int, str]] = {}
-    for fm in _RE_FIELD.finditer(text):
-        a = dict(_RE_ATTR.findall(fm.group(1)))
-        key = _NAMES.get(a.get("Name", ""))
+    for name, off, fmt in table:
+        key = _NAMES.get(name)
         if key is None:
             continue
-        fmt = _VARTYPE_FMT.get(int(a["Vartype"])) if a.get("Vartype", "").isdigit() else None
-        if fmt is None or not a.get("Offset", "").isdigit():
+        if fmt is None or off is None:
             continue
-        off = int(a["Offset"])
         if off + struct.calcsize("<" + fmt) > size:
             return None
         fields[key] = (off, fmt)
