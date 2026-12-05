@@ -257,10 +257,19 @@ class OptionGroup(QWidget):
         """``{(key, checked): pixmap}`` — 체크를 잠깐 옮겨 가며 **화면 그대로** 찍는다.
 
         시그널은 막고(`_capturing`), 눌림 이펙트는 찍는 동안 꺼서 어둡게 찍히지 않게 한다.
+        포커스 링과 마우스 올림도 잠깐 뗀다 — 굵은 링이 사본에 남으면 미끄러지는 면 밑에서
+        두 겹 테두리와 [ ] 조각으로 보인다(사용자 지적).
         클릭당 한 번, 칸 수 × 칸 수 장(세그먼트는 2칸)이다."""
         cur = self.current_key()
         looks = {}
         effs = []
+        focused = next((b for b in self._buttons.values() if b.hasFocus()), None)
+        if focused is not None:
+            focused.clearFocus()
+        hovered = [b for b in self._buttons.values()
+                   if b.testAttribute(Qt.WidgetAttribute.WA_UnderMouse)]
+        for b in hovered:
+            b.setAttribute(Qt.WidgetAttribute.WA_UnderMouse, False)
         for b in self._buttons.values():
             e = b.graphicsEffect()
             if e is not None and e.isEnabled():
@@ -277,6 +286,10 @@ class OptionGroup(QWidget):
             self._capturing = False
             for e in effs:
                 e.setEnabled(True)
+            for b in hovered:
+                b.setAttribute(Qt.WidgetAttribute.WA_UnderMouse, True)
+            if focused is not None:
+                focused.setFocus(Qt.FocusReason.OtherFocusReason)
         return looks
 
     def _reflow(self) -> None:
@@ -352,8 +365,7 @@ class _SegmentSlide(QWidget):
     """세그먼트 위 임시 덮개 — 선택 면(pill)이 옛 칸에서 새 칸으로 미끄러진다(P1A).
 
     ``DUR_KNOB`` 180ms · ``EASE_PRIMARY``.  찍어 둔 **불투명** 모습으로 두 칸을 덮고:
-    면 밖은 '선택 안 된' 모습, 면은 선택 모습에서 읽은 틴트·테두리 색의 둥근 사각형,
-    면 안 글자는 선택 모습을 칸별로 잘라 그린다.  작은 영역 직접 그리기라 이펙트가 없다.
+    글자·바탕은 제자리에서 겹쳐 바뀌고, 선택 테두리만 옛 칸에서 새 칸으로 옮겨 간다.  작은 영역 직접 그리기라 이펙트가 없다.
     애니메이션은 이 위젯의 자식이고 tick 은 부모(이 위젯)만 건드린다.  끝나면 스스로 지운다."""
 
     RADIUS = 6
@@ -367,8 +379,13 @@ class _SegmentSlide(QWidget):
         self._rects = {k: QRectF(b.geometry()) for k, b in group._buttons.items()}
         self._r0 = start if start is not None else self._rects[old]
         self._t = 0.0
-        self._fill0, self._edge0 = self._colors(looks[(old, True)])
-        self._fill1, self._edge1 = self._colors(looks[(new, True)])
+        self._edge0 = self._edge_color(looks[(old, True)])
+        self._edge1 = self._edge_color(looks[(new, True)])
+        # 면 테두리 = 다 움직인 뒤의 테두리.  포커스가 있으면 QSS :focus 의 굵은 링이다.
+        self._pen_w = 1.0
+        if any(b.hasFocus() for b in group._buttons.values()):
+            self._pen_w = float(theme.PROFILE.focus_ring_px)
+            self._edge0 = self._edge1 = QColor(theme.FOCUS)
         anim = QVariantAnimation(self)
         anim.setStartValue(0.0)
         anim.setEndValue(1.0)
@@ -381,13 +398,10 @@ class _SegmentSlide(QWidget):
         anim.start()
 
     @staticmethod
-    def _colors(pm) -> tuple[QColor, QColor]:
-        """선택 모습에서 면 색(왼쪽 안쪽)과 테두리 색(위 가운데)을 읽는다 — QSS 토큰을 따른다."""
+    def _edge_color(pm) -> QColor:
+        """선택 모습의 테두리 색(위 가운데) — QSS 토큰을 따른다."""
         img = pm.toImage()
-        d = pm.devicePixelRatio() or 1.0
-        fill = img.pixelColor(int(8 * d), img.height() // 2)
-        edge = img.pixelColor(img.width() // 2, 0)
-        return fill, edge
+        return img.pixelColor(img.width() // 2, 0)
 
     def cur_rect(self) -> QRectF:
         r0, r1 = self._r0, self._rects[self._new]
@@ -413,19 +427,22 @@ class _SegmentSlide(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         pill = self.cur_rect()
-        pill_path = QPainterPath()
-        pill_path.addRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), self.RADIUS, self.RADIUS)
-        for k, r in self._rects.items():            # 1) 전부 '선택 안 된' 모습
-            p.drawPixmap(r.topLeft(), self._looks[(k, False)])
-        p.setPen(QPen(self._mix(self._edge0, self._edge1, self._t), 1.0))
-        p.setBrush(self._mix(self._fill0, self._fill1, self._t))
-        p.drawPath(pill_path)                        # 2) 면
-        inner = pill.adjusted(2, 2, -2, -2)          # 3) 면 안 글자 — 테두리 2px 은 지킨다
         for k, r in self._rects.items():
-            clip = inner.intersected(r.adjusted(2, 2, -2, -2))
-            if clip.isEmpty():
-                continue
-            p.save()
-            p.setClipRect(clip)
-            p.drawPixmap(r.topLeft(), self._looks[(k, True)])
-            p.restore()
+            # 1) 글자는 제자리에 통째로 — 면이 덮은 만큼 '선택' 모습(색·바탕)으로 겹쳐 바꾼다.
+            #    잘라 옮기면 움직이는 동안 글자가 반씩 쪼개져 보인다.
+            p.drawPixmap(r.topLeft(), self._looks[(k, False)])
+            share = max(0.0, min(1.0, pill.intersected(r).width() / r.width())) if r.width() else 0.0
+            if share > 0:
+                inner = QPainterPath()                  # 테두리 안쪽만 — 옛 테두리는 안 묻는다
+                inner.addRoundedRect(r.adjusted(2, 2, -2, -2), self.RADIUS - 2, self.RADIUS - 2)
+                p.save()
+                p.setClipPath(inner)
+                p.setOpacity(share)
+                p.drawPixmap(r.topLeft(), self._looks[(k, True)])
+                p.restore()
+        half = self._pen_w / 2                          # 2) 테두리만 미끄러진다
+        pill_path = QPainterPath()
+        pill_path.addRoundedRect(pill.adjusted(half, half, -half, -half), self.RADIUS, self.RADIUS)
+        p.setPen(QPen(self._mix(self._edge0, self._edge1, self._t), self._pen_w))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(pill_path)

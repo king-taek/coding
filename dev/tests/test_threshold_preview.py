@@ -117,6 +117,20 @@ def test_classes_read_only_general_section(tmp_path):
     assert c[20].name == "EDC Good" and c[20].good and c[0].good and not c[29].good   # [Customers] 20=Cust 아님
 
 
+
+def test_classes_empty_value_does_not_swallow_next_line(tmp_path):
+    """``5=`` 처럼 값이 빈 줄이 다음 줄을 삼키면 안 된다 — 사진 정보 · 엑셀(`coords.class_names`)과 같은 줄 규칙.
+
+    예전 정규식(``\\s*``)은 줄을 넘어 5 번 이름을 '6=Scratch' 로 읽고 6 번을 잃었다."""
+    w = tmp_path / "w"
+    w.mkdir()
+    (w / "ManReClassify.ini").write_text("[General]\n5=\n6=Scratch,Defect\n7=Particle,Good\n", encoding="utf-8")
+    R.read_classes.cache_clear()
+    c = R.read_classes(w)
+    assert 5 not in c                                   # 값이 없는 줄은 분류가 아니다
+    assert c[6].name == "Scratch" and not c[6].good
+    assert c[7].name == "Particle" and c[7].good
+
 def test_defects_bundles_or_and_counts(tmp_path):
     """묶음끼리 OR — 29 를 못 넘어도 28 을 넘으면 남는다.  EDC Good(첫 분류 20)은 안 세고 Accept 는 센다."""
     w = _wafer(tmp_path, [

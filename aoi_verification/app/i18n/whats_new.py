@@ -18,6 +18,12 @@
 
 ENTRIES = [
     {
+        "id": "2026-12-06-release",
+        "date": "2026-12-06",
+        "headline": "업데이트가 더 빨라지고,\n화면을 더 깔끔하게 다듬었습니다.",
+        "others": [],
+    },
+    {
         "id": "2026-11-30-overkill-ux",
         "date": "2026-11-30",
         "headline": "Overkill 튜닝: Zone 마다 따로 추천,\n손으로 바꾼 값은 지킵니다",

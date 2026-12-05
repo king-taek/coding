@@ -50,6 +50,7 @@ from .widgets import sheet_host as sheets
 from .widgets.sheet_host import SheetHost
 from .widgets.window_controls import add_fullscreen_shortcut
 from .multi_val_flow import MultiValFlow
+from .detached import start_detached
 
 # ★ 무거운 것은 **여기서 import 하지 않는다**(시작 속도).  나머지 네 페이지와
 #   썸네일러는 cv2·OpenVINO·numpy·PIL 을 줄줄이 끌고 오는데, 첫 화면(SetupPage)은
@@ -171,6 +172,26 @@ class _FolderScan(QThread):
         if not self._stop:
             self.signals.done.emit(self._token, sr)
 
+
+
+class _BgCall(QThread):
+    """함수 하나를 일꾼 스레드에서 부르고 ``done(결과)`` 를 보낸다 — 예외면 ``failed`` 값(로그를 남긴다).
+
+    폴더 판정(KLA 정보파일 · Notch 헤더)은 폴더마다 NAS 열거 · 헤더 읽기라 화면 스레드에서 돌면 창이
+    멈췄다(최적화 검토 6).  부모 없이 ``start_detached(…, _LIVE_SCANS)`` 로 띄운다."""
+    done = pyqtSignal(object)
+
+    def __init__(self, fn, failed=None) -> None:
+        super().__init__()
+        self._fn, self._failed = fn, failed
+
+    def run(self) -> None:  # type: ignore[override]
+        try:
+            result = self._fn()
+        except Exception:
+            _LOG.warning("폴더 판정 실패 — 기본값으로 진행합니다", exc_info=True)
+            result = self._failed
+        self.done.emit(result)
 
 
 class _CalibPrepWorker(QThread):
@@ -369,6 +390,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._notch_dirs = ()
         self._notch_worker = None
         self._notch_guess = None
+        self._bg_check = None                # 지금 도는 폴더 판정(`_BgCall`) — 늦게 온 결과를 가른다
         self._calib_next = None
         self._calib_worker = None
         self._calib_side = None
@@ -436,6 +458,10 @@ class MainWindow(MultiValFlow, QMainWindow):
         checks = self._startup_checks
         if checks is None or not checks.done.is_set():
             self._check_for_update_async()
+        elif getattr(checks, "auto_handled", False):
+            # 로딩창에서 묻지 않고 받는 경로를 탔다(건너뛰기·실패·재시작 못 함 포함) — 이 세션에서는
+            # 다시 묻지 않는다.  그래도 나머지 시작 팝업(whats_new → 이어하기 → OpenVINO)은 한 번 나간다.
+            self._startup_proceed.emit()
         elif checks.info:
             self._update_found.emit(checks.info)
         else:
@@ -524,7 +550,9 @@ class MainWindow(MultiValFlow, QMainWindow):
                 self._update_none.emit(i18n.KO.UPDATE_LATEST)
             else:
                 reason = (info or {}).get("error", "")
-                msg = i18n.KO.UPDATE_CONNECT_FAILED
+                from ..utils import updater
+                msg = (i18n.KO.UPDATE_GIT_CHECK_FAILED if updater.is_git_checkout()
+                       else i18n.KO.UPDATE_CONNECT_FAILED)
                 if reason:
                     _LOG.warning("업데이트 확인 실패: %s", reason)   # 기술 사유는 로그로
                 self._update_none.emit(msg)
@@ -599,22 +627,25 @@ class MainWindow(MultiValFlow, QMainWindow):
             self._run_startup_popups()       # 거절 → 나머지 시작 팝업 진행
             return
         from ..utils import updater
-        self._start_update_download(info, dev=updater.dev_target() is not None)
+        self._start_update_download(
+            info, dev=updater.dev_target() is not None and not updater.is_git_checkout())
 
     def _start_update_download(self, info: dict, dev: bool = False) -> None:
         """``info`` 의 repo/branch/sha 를 받아 적용한다(백그라운드 + 로딩바).
 
         ``dev`` 는 개발자 모드에서 고른 대상이라는 표식(VERSION 에 남는다)."""
-        # 개발(git) 작업트리에서는 자동 덮어쓰기로 로컬 변경을 날릴 수 있어 막는다.
+        # 개발(git) 작업트리는 덮어쓰지 않고 `git pull --ff-only` 한다(로컬 변경 보존).
+        git = False
         try:
             from ..utils import updater
-            if updater.is_git_checkout():
-                sheets.info(
-                    self, i18n.KO.UPDATE_AVAILABLE_TITLE, i18n.KO.UPDATE_GIT_HINT)
-                self._run_startup_popups()
-                return
+            git = updater.is_git_checkout()
         except Exception:
             pass
+        if git and dev:
+            # 다른 저장소·브랜치 설치는 작업트리에 하지 않는다 — 말없이 넘어가지 않는다.
+            sheets.info(self, i18n.KO.UPDATE_CHECK_TITLE, i18n.KO.UPDATE_GIT_NO_INSTALL)
+            self._run_startup_popups()
+            return
         self._update_step = 1
         self._loading.show_overlay(i18n.KO.UPDATE_DOWNLOADING, step=(1, 2),
                                    steps=i18n.KO.UPDATE_JOURNEY_STEPS)
@@ -628,15 +659,20 @@ class MainWindow(MultiValFlow, QMainWindow):
 
         def _work() -> None:
             ok = False
+            same = False
             try:
                 from ..utils import updater
-                ok = updater.download_and_apply(
-                    info["repo"], info["branch"], info["sha"], progress=_report,
-                    dev=dev)
+                if git:
+                    res = updater.git_pull()
+                    ok, same = bool(res), res is None
+                else:
+                    ok = updater.download_and_apply(
+                        info["repo"], info["branch"], info["sha"], progress=_report,
+                        dev=dev)
             except Exception:
                 _LOG.exception("업데이트 다운로드·적용 실패")
                 ok = False
-            self._update_applied.emit(bool(ok), info or {})
+            self._update_applied.emit(bool(ok), {**(info or {}), "git_same": same})
 
         threading.Thread(target=_work, name="update-apply", daemon=True).start()
 
@@ -707,6 +743,10 @@ class MainWindow(MultiValFlow, QMainWindow):
     def _on_update_applied(self, ok: bool, info: dict) -> None:
         """다운로드/교체 결과 — 성공 시 안내 후 **프로그램 자동 종료**(재시작은 사용자가)."""
         self._loading.hide_overlay()
+        if not ok and info.get("git_same"):
+            # git 작업 폴더에 받을 커밋이 없었다 — 실패도 '완료' 도 아니다.  앱을 끄지 않고 이어 간다.
+            self._run_startup_popups()
+            return
         if not ok:
             msg = i18n.KO.UPDATE_FAILED
             try:
@@ -714,8 +754,11 @@ class MainWindow(MultiValFlow, QMainWindow):
                 if updater.deps_blocked():
                     # 실패가 아니라 '의도적 보류' 다 — 무엇을 받아야 하는지 정확히 알린다.
                     msg = i18n.KO.UPDATE_NEEDS_NEW_BUNDLE
-                elif updater.last_error():
-                    _LOG.warning("업데이트 적용 실패: %s", updater.last_error())
+                else:
+                    if updater.is_git_checkout():
+                        msg = i18n.KO.UPDATE_GIT_FAILED
+                    if updater.last_error():
+                        _LOG.warning("업데이트 적용 실패: %s", updater.last_error())
             except Exception:
                 pass
             sheets.warn(self, i18n.KO.UPDATE_FAILED_TITLE, msg)
@@ -730,7 +773,8 @@ class MainWindow(MultiValFlow, QMainWindow):
             elif updater.deps_changed():     # 필요한 패키지 목록이 바뀐 경우 갱신 안내 추가
                 # 개발 트리용 명령(pip install -r requirements.txt / run_this_before.py)은 화면에 두지 않는다.
                 _LOG.warning("requirements.txt 가 바뀌었다 — 의존성 갱신 필요(개발 트리: scripts/run_this_before.py)")
-                msg = msg + i18n.KO.UPDATE_DEPS_CHANGED
+                msg = msg + (i18n.KO.UPDATE_GIT_DEPS if updater.is_git_checkout()
+                             else i18n.KO.UPDATE_DEPS_CHANGED)
         except Exception:
             pass
         sheets.info(
@@ -1032,7 +1076,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             dlg.deleteLater()
 
     def _resolve_and_merge_kla(self, sr: ScanResult, kla_side: str,
-                               on_done) -> None:
+                               on_done, message: Optional[str] = None) -> None:
         """KLA(``kla_side``) 미매칭 폴더의 slot명(WaferID)을 **정보파일 우선·OCR 폴백**
         으로 해석해 ref↔val 을 자동 병합한다.
 
@@ -1050,12 +1094,12 @@ class MainWindow(MultiValFlow, QMainWindow):
             on_done()
 
         try:
-            self._kla_resolve_impl(sr, kla_side, once)
+            self._kla_resolve_impl(sr, kla_side, once, message=message)
         except Exception:
             _LOG.exception("KLA 정보파일/OCR 해석 실패 — 해석 없이 다음 단계로 진행")
             once()
 
-    def _read_kla_info(self, jobs: list, then) -> None:
+    def _read_kla_info(self, jobs: list, then, message: Optional[str] = None) -> None:
         """정보파일 읽기를 백그라운드에서 돌리고 끝나면 ``then({(side, 이름): WaferID})`` 를 부른다.
 
         UI 스레드에서 폴더마다 읽으면 덮개 애니메이션까지 멈춘다 — 진행은 시그널로 덮개에 보낸다."""
@@ -1063,20 +1107,24 @@ class MainWindow(MultiValFlow, QMainWindow):
             then({})
             return
         from ..workers.kla_info_read import KlaInfoReadWorker
-        self._loading.set_progress(0, 0, i18n.KO.LOAD_KLA_INFO)    # busy → 0 에서 안 멈춤
-        worker = KlaInfoReadWorker(jobs, parent=self)
-        self._kla_info_worker = worker         # GC 방지 참조 보관
+        msg = message or i18n.KO.LOAD_KLA_INFO
+        self._loading.set_progress(0, 0, msg)    # busy → 0 에서 안 멈춤
+        # 부모 없이 `_LIVE_SCANS` 가 수명을 잡는다 — 창의 자식이면 읽는 중에 창을 닫을 때 실행 중인
+        # QThread 가 같이 파괴돼 Qt 가 앱을 강제 종료했다(Notch 자동 판정 · 폴더 스캔과 같은 방식).
+        worker = KlaInfoReadWorker(jobs, parent=None)
+        self._kla_info_worker = worker
         worker.signals.progress.connect(
-            lambda d, t: self._loading.set_progress(d, t, i18n.KO.LOAD_KLA_INFO))
+            lambda d, t: self._loading.set_progress(d, t, msg))
 
         def _done(read: dict) -> None:
             self._kla_info_worker = None
             then(read)
 
         worker.signals.done.connect(_done)
-        worker.start()
+        start_detached(worker, _LIVE_SCANS)
 
-    def _kla_resolve_impl(self, sr: ScanResult, kla_side: str, on_done) -> None:
+    def _kla_resolve_impl(self, sr: ScanResult, kla_side: str, on_done,
+                          message: Optional[str] = None) -> None:
         do_ref = kla_side in ("ref", "both")
         do_val = kla_side in ("val", "both")
 
@@ -1099,7 +1147,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         #   step 없이 띄우면 `_apply_stage(None, None)` 이 서수 줄과 여정 행을 지운다 —
         #   KLA 해석은 스캔(1단계)의 뒷부분이므로 그 자리를 그대로 유지한다
         #   (i18n `LOAD_JOURNEY_STEPS` 주석의 '단계 수를 바꾸지 않는다' 가 이 뜻이다).
-        self._loading.show_overlay(i18n.KO.LOAD_KLA_INFO,
+        self._loading.show_overlay(message or i18n.KO.LOAD_KLA_INFO,
                                    step=(1, 3),
                                    steps=self._journey_steps())
         QApplication.processEvents()
@@ -1261,7 +1309,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                 _LOG.exception("KLA 정보파일/OCR 해석 실패 — 해석 없이 다음 단계로 진행")
                 on_done()
 
-        self._read_kla_info(read_jobs, _after_info_safe)
+        self._read_kla_info(read_jobs, _after_info_safe, message=message)
 
     def _apply_slot_pairs(self, sr: ScanResult, pairs) -> None:
         """(ref폴더명, val폴더명) 쌍을 통합 — val 사진을 ref slot명으로 합치고 제거."""
@@ -1301,8 +1349,8 @@ class MainWindow(MultiValFlow, QMainWindow):
             rerank_components = frozenset({"orb"})
             orb_center_weight = 0.5
         else:
-            rerank_components = None       # 전체 항(전수 고전)
-            orb_center_weight = 0.0
+            rerank_components = config.BASIC_RERANK_COMPONENTS   # 전체 항(전수 고전)
+            orb_center_weight = config.BASIC_ORB_CENTER_WEIGHT
         return config.SimilarityConfig(
             engine=engine,
             center_crop=False,
@@ -1367,6 +1415,9 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 좌표 파서 캐시도 실행마다 새로 — 앱을 켠 채 장비가 파일을 다시 쓰면 옛 좌표가 남았다.
         from .. import coords as _coords
         _coords.clear_caches()
+        # 매칭 점수 · 특징 캐시도 실행마다 새로 — 같은 경로 사진이 다시 쓰였으면 옛 점수가 남았다.
+        if self._match_page is not None:
+            self._match_page.clear_session_caches()
         self._kla_folders: dict[str, str] = {}      # KLA slot명→폴더명(엑셀 회색 표기)
         # KLA 폴더별 판독 메타 — `_kla_resolve_impl` 이 채운다.  안 지우면 KLA 가 아닌 다음
         # 실행에서도 옛 메타가 엑셀·실행 로그에 새어 나간다.
@@ -1402,10 +1453,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         worker.signals.progress.connect(self._on_scan_progress)
         worker.signals.done.connect(self._on_scan_done)
         worker.signals.failed.connect(self._on_scan_failed)
-        _LIVE_SCANS.add(worker)
-        worker.finished.connect(lambda w=worker: _LIVE_SCANS.discard(w))
         self._scan_worker = worker
-        worker.start()
+        start_detached(worker, _LIVE_SCANS)
 
     def _stage_clock(self, label: str = "", **info) -> None:
         """단계별 소요 시간을 app.log 에 남긴다 — 느린 단계를 실측으로 가리기 위해.
@@ -1472,22 +1521,66 @@ class MainWindow(MultiValFlow, QMainWindow):
         #   짝지을 수 있는 폴더를 놓친다.
 
         # slot(폴더)명이 ref/val 간 일치하지 않으면, KLA 장비의 위치(기준/검증)를
-        # 정한다 — 호기가 'K-n' 이면 그 쪽이 KLA(묻지 않음), 아니면 사용자에게 묻는다.
-        # KLA 쪽은 정보파일→OCR 순으로 WaferID 를 읽어 자동 매칭하고,
-        # 나머지는 수동 매핑.  '공통 slot 없음' 검사는 매칭 확정 이후로 미룬다.
+        # 정한다 — 호기가 'K-n' 이면 그 쪽이 KLA(묻지 않음).  아니면 짝 없는 폴더의
+        # KLA 정보파일(WaferID 헤더)을 먼저 읽어 보고, 그래도 모르면 사용자에게 묻는다
+        # (B9 · R6, 사용자 결정 2026-12-05).  KLA 쪽은 정보파일→OCR 순으로 WaferID 를
+        # 읽어 자동 매칭하고, 나머지는 수동 매핑.  '공통 slot 없음' 검사는 매칭 확정 이후로 미룬다.
         if sr.ref_only or sr.val_only:
             side = self._kla_machine_side(inp)
             if side is None:
-                side = self._ask_kla_side()
-                if side == kla_side_dialog.CANCEL:
-                    # [취소]·Esc — 'KLA 아님' 과 달리 진행하지 않고 설정 화면으로.
-                    self._cancel_scan()
-                    return
-            if side:
-                # OCR 은 백그라운드 워커에서 → 끝나면 on_done 으로 다음 단계 진행.
-                self._resolve_and_merge_kla(
-                    sr, side, on_done=lambda: self._after_slot_resolved(sr))
+                token = self._scan_token
+                self._detect_kla_side(
+                    sr, lambda found: self._on_kla_side_found(token, sr, found))
                 return
+            self._kla_side_decided(sr, side)
+            return
+        self._after_slot_resolved(sr)
+
+    def _detect_kla_side(self, sr: ScanResult, then) -> None:
+        """짝 없는 폴더의 KLA 정보파일 헤더로 KLA 쪽을 정한다 → ``then("ref"/"val"/"both"/None)``.
+
+        좌표 보정 단계(`_kla_camtek_side`)와 같은 판정(`kla_info.read_wafer_id`)이다.  헤더가 없거나
+        비어 있으면(깨진 .001) None — 그때는 지금처럼 묻는다.  읽은 헤더는 `read_header_ids` 캐시에
+        남아 이어지는 `_kla_resolve_impl` 이 다시 읽지 않는다.  읽는 동안 [중지] 는 스캔 취소다."""
+        jobs = [(side, n, d)
+                for side, names in (("ref", sr.ref_only), ("val", sr.val_only))
+                for n in names
+                if (d := getattr(sr.slots.get(n), f"{side}_dir", None))]
+        self._stage = "scan"
+        self._loading.set_progress(0, 0, i18n.KO.LOAD_KLA_DETECT)
+
+        def _done(read: dict) -> None:
+            sides = {side for side, _n in read}
+            then("both" if len(sides) == 2 else next(iter(sides), None))
+
+        self._read_kla_info(jobs, _done, message=i18n.KO.LOAD_KLA_DETECT)
+
+    def _on_kla_side_found(self, token: int, sr: ScanResult, found: Optional[str]) -> None:
+        if token != self._scan_token:
+            return                          # 읽는 중에 [중지]·재시작 — 옛 스캔
+        self._stage = ""
+        if found is None:
+            self._kla_side_decided(sr, None, ask=True)
+            return
+        _LOG.info("KLA 장비 자동 확인(정보파일): %s", found)
+        self._kla_side_decided(
+            sr, found,
+            message=i18n.KO.KLA_FOUND_FMT.format(side=i18n.KO.KLA_FOUND_SIDE[found]))
+
+    def _kla_side_decided(self, sr: ScanResult, side: Optional[str], *,
+                          ask: bool = False, message: Optional[str] = None) -> None:
+        """KLA 쪽이 정해졌다(``ask`` 면 지금 묻는다) — 그 쪽 WaferID 를 읽어 짝짓고 다음 단계로."""
+        if ask:
+            side = self._ask_kla_side()
+            if side == kla_side_dialog.CANCEL:
+                # [취소]·Esc — 'KLA 아님' 과 달리 진행하지 않고 설정 화면으로.
+                self._cancel_scan()
+                return
+        if side:
+            # OCR 은 백그라운드 워커에서 → 끝나면 on_done 으로 다음 단계 진행.
+            self._resolve_and_merge_kla(
+                sr, side, on_done=lambda: self._after_slot_resolved(sr), message=message)
+            return
         self._after_slot_resolved(sr)
 
     def _after_slot_resolved(self, sr: ScanResult) -> None:
@@ -2152,10 +2245,28 @@ class MainWindow(MultiValFlow, QMainWindow):
             self._after_notch()
 
     def _after_notch(self) -> None:
-        """Notch 방향이 정해진 뒤 — KLA ↔ Camtek 이면 좌표 보정, 아니면 바로 Stage 2."""
+        """Notch 방향이 정해진 뒤 — KLA ↔ Camtek 이면 좌표 보정, 아니면 바로 Stage 2.
+
+        KLA 판정(폴더마다 정보파일 찾기 · 헤더 읽기)은 일꾼에서 한다 — 예전엔 Notch 덮개를 내린 채
+        화면 스레드에서 돌아(24슬롯: 목록 48 · open 약 1.7천) 창이 로딩 표시 없이 멈췄다."""
         engine = getattr(self._input, "engine_mode", EngineMode.COORDINATE)
-        side = (self._kla_camtek_side()
-                if EngineMode.is_coordinate(engine) else None)
+        if not EngineMode.is_coordinate(engine):
+            self._start_stage2()
+            return
+        self._loading.show_overlay(i18n.KO.KLA_SIDE_CHECKING)
+        self._loading.set_progress(0, 0, i18n.KO.KLA_SIDE_CHECKING)     # busy — 0 에 멈추지 않는다
+        w = _BgCall(self._kla_camtek_side)
+        w.done.connect(self._on_kla_side)
+        self._bg_check = w
+        start_detached(w, _LIVE_SCANS)
+
+    def _on_kla_side(self, side) -> None:
+        if self.sender() is not self._bg_check:
+            return                          # 새 세션으로 밀려난 옛 판정
+        self._bg_check = None
+        self._loading.hide_overlay()
+        if self._input is None or self._calib_next is None:
+            return                          # 그 사이 세션이 접혔다(스캔이 없으면 예전처럼 side None → Stage 2)
         if side is None:
             self._start_stage2()
             return
@@ -2168,11 +2279,13 @@ class MainWindow(MultiValFlow, QMainWindow):
                 groups.append((refs, pool[slot_name]))
         self._loading.show_overlay(i18n.KO.COORD_CAL_LOADING)
         self._loading.set_progress(0, 0, i18n.KO.COORD_CAL_LOADING)
-        worker = _CalibPrepWorker(groups, side, self, self._notch_dirs)
+        # 부모 없이 `_LIVE_SCANS` 가 수명을 잡는다 — 창의 자식이면 준비(최대 20초 + 좌표 읽기) 중에
+        # 창을 닫을 때 실행 중인 QThread 가 같이 파괴돼 Qt 가 앱을 강제 종료했다.
+        worker = _CalibPrepWorker(groups, side, None, self._notch_dirs)
         worker.progress.connect(self._on_calib_progress)
         worker.ready.connect(self._on_calib_ready)
         self._calib_worker = worker
-        worker.start()
+        start_detached(worker, _LIVE_SCANS)
 
     def _start_notch_auto(self) -> bool:
         """Notch 방향을 **자동으로** 확인한다(백그라운드) — 시작했으면 True.
@@ -2182,7 +2295,6 @@ class MainWindow(MultiValFlow, QMainWindow):
         if self._scan is None or self._input is None:
             return False
         from ..coords import notch
-        from ..workers.notch_auto import NotchAutoWorker
         sr = self._scan
         names = sr.common_slot_names[:5]
 
@@ -2192,25 +2304,42 @@ class MainWindow(MultiValFlow, QMainWindow):
             # 동률이면 앞 슬롯의 값 — set 을 돌면 실행마다 순서가 달라 결과가 바뀐다.
             return max(found, key=found.count) if found else notch.DEFAULT
 
+        self._loading.show_overlay(i18n.KO.NOTCH_CHECKING)
+        self._loading.set_progress(0, 0, i18n.KO.NOTCH_CHECKING)
+        # 폴더의 Notch 표기(KLA 정보파일 헤더)도 일꾼에서 읽는다 — 슬롯마다 폴더 전체 열거라
+        # 덮개가 뜨기도 전에 창이 멈췄다(최적화 검토 6).
+        w = _BgCall(lambda: (guess("ref_dir"), guess("val_dir")),
+                    failed=(notch.DEFAULT, notch.DEFAULT))
+        w.done.connect(self._on_notch_guess)
+        self._bg_check = w
+        start_detached(w, _LIVE_SCANS)
+        return True
+
+    def _on_notch_guess(self, dirs) -> None:
+        """폴더에서 읽은 Notch 표기를 받아 자동 감지(네 방향 점수)를 띄운다."""
+        if self.sender() is not self._bg_check:
+            return                          # 새 세션으로 밀려난 옛 판정
+        self._bg_check = None
+        if self._input is None or self._scan is None or self._calib_next is None:
+            self._loading.hide_overlay()
+            return
+        from ..workers.notch_auto import NotchAutoWorker
+        sr = self._scan
+        names = sr.common_slot_names[:5]
         groups = [([it.path for it in sr.slots[n].ref_images],
                    [it.path for it in sr.slots[n].val_images]) for n in names]
         tol = float(getattr(self._input, "coord_tolerance", config.DEFAULT_COORD_TOLERANCE))
-        ref_dir, val_dir = guess("ref_dir"), guess("val_dir")
+        ref_dir, val_dir = dirs
         auto_args = (groups, self._input.ref_root, self._input.val_root, tol)
         self._notch_guess = (ref_dir, val_dir, auto_args)
-        self._loading.show_overlay(i18n.KO.NOTCH_CHECKING)
-        self._loading.set_progress(0, 0, i18n.KO.NOTCH_CHECKING)
         # 부모 없이 `_LIVE_SCANS` 가 수명을 잡는다 — 감지 중에 창을 닫아도 실행 중인 QThread 가
         # 창과 함께 파괴되지 않는다(폴더 스캔 워커와 같은 방식).
         worker = NotchAutoWorker(groups, self._input.ref_root, self._input.val_root,
                                  ref_dir, tol, None)
         worker.progress.connect(self._on_notch_progress)
         worker.done.connect(self._on_notch_auto_done)
-        _LIVE_SCANS.add(worker)
-        worker.finished.connect(lambda w=worker: _LIVE_SCANS.discard(w))
         self._notch_worker = worker
-        worker.start()
-        return True
+        start_detached(worker, _LIVE_SCANS)
 
     def _on_notch_progress(self, done: int, total: int) -> None:
         self._loading.set_progress(done, total, i18n.KO.NOTCH_CHECKING)
@@ -2565,8 +2694,26 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 짝이 안 맞을 때만 묻지만 예전 추출은 Camtek 폴더에도 매번 물었다.  호기가 K-n
         # 이거나, 폴더에 KLA 정보파일(`WaferID "…";`)이 하나라도 있으면 KLA 다 —
         # 좌표 보정의 장비 판별(`_kla_camtek_side`)과 같은 기준이다.
-        is_kla = (self._kla_machine_side(self._input) is not None
-                  or self._has_kla_info(sr))
+        if self._kla_machine_side(self._input) is not None:
+            self._extract_after_kla_check((sr, True))
+            return
+        # 폴더 헤더 확인은 일꾼에서 — 슬롯마다 NAS 열거 · 헤더 읽기라 화면이 멈췄다(최적화 검토 6).
+        self._loading.set_progress(0, 0, i18n.KO.KLA_SIDE_CHECKING)     # busy — 0 에 멈추지 않는다
+        w = _BgCall(lambda: (sr, self._has_kla_info(sr)), failed=(sr, False))
+        w.done.connect(self._on_extract_kla_checked)
+        self._bg_check = w
+        start_detached(w, _LIVE_SCANS)
+
+    def _on_extract_kla_checked(self, res) -> None:
+        if self.sender() is not self._bg_check:
+            return                          # 새 세션으로 밀려난 옛 판정
+        self._bg_check = None
+        if self._input is None or self._scan is not res[0]:
+            return
+        self._extract_after_kla_check(res)
+
+    def _extract_after_kla_check(self, res) -> None:
+        sr, is_kla = res
         # 이름은 **해석이 끝난 뒤** 센다 — KLA 면 그 사이 slot명이 WaferID 로 바뀐다.
         proceed = lambda: self._continue_start_after_scan(sorted(sr.slots))  # noqa: E731
         if is_kla:
@@ -2649,11 +2796,15 @@ class MainWindow(MultiValFlow, QMainWindow):
     def _finish_extract(self, picked: dict[str, list[ImageItem]]) -> None:
         """간단한 요약 → 이름 확인 → 저장(사용자 결정: 결과 화면 없이 바로 저장)."""
         assert self._input is not None
+        from ..models.slot import lot_names
         result = extract_result(
             self._input.ref_machine,
             {slot: [it.path for it in items] for slot, items in picked.items()},
             kla_folders=getattr(self, "_kla_folders", {}),
-            slot_numbers=self._slot_numbers())
+            slot_numbers=self._slot_numbers(),
+            lot_machines=dict(zip(
+                lot_names(getattr(self._input, "extract_roots", None) or []),
+                getattr(self._input, "extract_machines", None) or [])))
         from ..workers import exporter as ex
 
         from_select = self._stack.currentWidget() is self._select_page
@@ -3043,6 +3194,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 준비 중인 좌표 보정은 버린다(뒤늦은 ready 는 `_on_calib_ready` 가 무시한다).
         self._calib_worker = None
         self._notch_worker = None
+        self._bg_check = None
         self._calib_next = None
         self._coord_offset = None
         self._notch_dirs = ()
@@ -3666,4 +3818,18 @@ class MainWindow(MultiValFlow, QMainWindow):
                     exporter.wait(3000)
             except Exception:
                 _LOG.warning("종료 중 엑셀/추출 저장 워커 정리 실패 — 계속 종료합니다", exc_info=True)
+        # GL 엑셀 · PNG 저장은 기다린다 — 저장이 일꾼으로 옮겨져 이제 저장 중에도 창을 닫을 수 있다.
+        try:
+            from .widgets.gl_viewer_dialog import wait_for_saves
+            wait_for_saves()
+        except Exception:
+            _LOG.warning("종료 중 GL 저장 대기 실패 — 계속 종료합니다", exc_info=True)
+        # ★ 썸네일 스레드 풀(Overkill · Zone · 검토 · 사진 미리 읽기) — 줄 선 작업을 버리고 닫는다
+        #   (최적화 검토 15).  예전엔 창을 닫아도 파이썬이 끝나며 일꾼이 줄 선 NAS 썸네일을 다 만들
+        #   때까지 프로세스가 남았다.  기다리지 않는다 — 도는 작업 하나씩만 끝까지 간다.
+        try:
+            from .thread_pools import shutdown_all
+            shutdown_all()
+        except Exception:
+            _LOG.warning("종료 중 썸네일 풀 정리 실패 — 계속 종료합니다", exc_info=True)
         super().closeEvent(event)

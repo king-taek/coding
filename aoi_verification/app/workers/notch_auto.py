@@ -28,6 +28,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 from .. import config as _config
 from ..coords import calibration as _calib
 from ..coords import notch
+from ..coords.models import gate_cells
 from .coord_matcher import _match_neighbors
 
 __all__ = ["AutoNotch", "score_directions", "NotchAutoWorker", "MAX_SLOTS"]
@@ -63,12 +64,11 @@ def _shared_offset(groups, fixed) -> Tuple[float, float]:
             c = fixed.get(r)
             if c is None:
                 continue
-            for dc in (-1, 0, 1):
-                for dr in (-1, 0, 1):
-                    for o in vmap.get((c.col + dc, c.row + dr), ()):
-                        dx, dy = o.x - c.x, o.y - c.y
-                        if dx * dx + dy * dy <= _calib.SEARCH_RADIUS_UM ** 2:
-                            votes.append((dx, dy))
+            for cell in gate_cells(c.col, c.row):
+                for o in vmap.get(cell, ()):
+                    dx, dy = o.x - c.x, o.y - c.y
+                    if dx * dx + dy * dy <= _calib.SEARCH_RADIUS_UM ** 2:
+                        votes.append((dx, dy))
     return _calib._guess_from(votes) or (0.0, 0.0)
 
 
@@ -135,8 +135,12 @@ def _turn_allowed(groups, coords, pitch_of: Callable = _pitch_of) -> Optional[bo
 def score_directions(groups: Sequence[Tuple[Sequence, Sequence]],
                      ref_root, val_root, ref_dir: str, tol: float, *,
                      resolve: Callable = None,
-                     progress: Callable[[int, int], None] = None) -> AutoNotch:
-    """``groups`` = 슬롯마다 ``(기준 경로들, 검증 경로들)``.  기준 방향은 ``ref_dir`` 로 고정."""
+                     progress: Callable[[int, int], None] = None,
+                     stop: Callable[[], bool] = None) -> AutoNotch:
+    """``groups`` = 슬롯마다 ``(기준 경로들, 검증 경로들)``.  기준 방향은 ``ref_dir`` 로 고정.
+
+    ``stop()`` 이 참이면 다음 방향을 세기 전에 그만두고 '판단 안 함' 을 돌려준다 — Notch 창을 닫으면
+    결과를 버리므로 끝까지 셀 까닭이 없다(C10③).  멈추지 않으면 결과는 예전과 같다."""
     if resolve is None:
         from ..coords import resolve_batch as resolve
     paths = [p for refs, vals in groups for p in (*refs, *vals)]
@@ -154,6 +158,9 @@ def score_directions(groups: Sequence[Tuple[Sequence, Sequence]],
         _LOG.info("Notch 자동 감지: die 가로·세로(파일 값)로 보아 %s 방향은 후보에서 뺍니다",
                   sorted(d for d in notch.DIRECTIONS if (d in quarter) != turn))
     for i, d in enumerate(notch.DIRECTIONS):
+        if stop is not None and stop():
+            _LOG.info("Notch 자동 감지: 멈춤 — 판단하지 않음")
+            return AutoNotch(None, 0, 0, total)
         if progress:
             progress(i, n)
         if turn is not None and (d in quarter) != turn:
@@ -205,7 +212,8 @@ class NotchAutoWorker(QThread):
 
     def run(self) -> None:  # type: ignore[override]
         try:
-            self.done.emit(score_directions(*self._args, progress=self.progress.emit))
+            self.done.emit(score_directions(*self._args, progress=self.progress.emit,
+                                            stop=self.isInterruptionRequested))
         except Exception:
             _LOG.exception("Notch 자동 감지 실패")
             self.done.emit(AutoNotch(None, 0, 0, 0))

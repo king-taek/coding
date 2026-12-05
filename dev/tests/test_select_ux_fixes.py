@@ -107,9 +107,10 @@ def test_bulk_dialog_drag_selects_intersecting_tiles(qapp):
     vp = dlg._scroll.viewport()
     dlg._select_in_rect(QRect(QPoint(0, 0), vp.size()))   # 전체 덮는 드래그
     assert len(dlg._selected_keys) == len(dlg._tiles_by_key) == 4
-    # 선택 테두리는 최외곽 프레임(#selTile)에만 — 내부 라벨엔 번지지 않음.
+    # 선택 테두리는 최외곽 프레임에만 — QSS 규칙 `[role="card-soft"][picked="true"]`(C8)는
+    # 그 두 속성을 가진 타일 자신만 고른다(내부 라벨엔 번지지 않음).
     tile = next(iter(dlg._tiles_by_key.values()))
-    assert "#selTile" in tile.styleSheet()
+    assert tile.property("picked") == "true" and tile.styleSheet() == ""
 
 
 # ---------------------------------------------------------------------------
@@ -163,9 +164,12 @@ def test_candidate_tile_border_is_object_scoped(qapp):
         ImageItem(slot="A1", path=Path("/tmp/v.jpg"), side="val"), 0.8,
     )
     tile.set_selected(True)
-    # objectName 스코프 셀렉터 → 내부 QLabel(이미지/점수/캡션)엔 테두리가 번지지 않음.
-    assert "#candTile" in tile.styleSheet()
+    # QSS 규칙 `[role="card-soft"][picked="true"]`(C8) → 내부 QLabel(이미지/점수/캡션)엔
+    # 그 속성이 없어 테두리가 번지지 않음.
+    assert tile.property("picked") == "true" and tile.styleSheet() == ""
     assert tile._img_label.styleSheet() == ""
+    assert tile._img_label.property("picked") is None
+    assert tile._img_label.property("role") != "card-soft"
 
 
 def test_candidates_keep_two_columns_when_narrow(qapp):

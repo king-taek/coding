@@ -5,7 +5,7 @@
   2) 상위 K(=40) 후보를 CPU 고전(pHash+ORB+SSIM, ``score_ref_classical``)으로 채점.
   3) ref별 **z-점수 융합** ``z(코사인)+z(고전)`` 으로 최종 순위(단일 신호 약점 보완).
 
-GPU/OpenVINO 가 없으면 CPU 고전 단독으로 폴백한다(절대 크래시 없음).
+GPU/OpenVINO 가 없으면 CPU 고전 단독(기본 모드와 같은 채점)으로 폴백한다(절대 크래시 없음).
 
 결과는 ``results[(slot, ref_path)] = [(val_path, score), ...]`` (내림차순) 으로
 저장되어 ``match_page`` 가 무수정 소비한다.
@@ -19,10 +19,11 @@ import queue
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
+from .. import config as _config
 from ..learning import embedder_openvino as _ov
 from ..models.slot import ImageItem
 from ..similarity import embedding_index as _ann
@@ -181,6 +182,10 @@ class EfficiencyScheduler(QThread):
         self._threshold = float(threshold)
         self._auto = bool(auto)
         self._results = results if results is not None else {}
+        # 임베딩 없이 **기본 모드 방식**으로 채점한 기준 사진 {(slot, ref_path)} — 그 점수는 융합 점수
+        # (0.80~0.98)와 척도가 달라 검토 화면이 '기본 방식 점수' 로 표시한다(사용자 결정 2026-12-05 'A1').
+        # 좌표 스케줄러의 같은 이름 속성과 같은 통로(``ReviewContext.coord_classical_refs``)로 간다.
+        self.classical_refs: Set[Tuple[str, Path]] = set()
         self._stop = threading.Event()
         self.signals = _SchedSignals()
 
@@ -327,18 +332,22 @@ class EfficiencyScheduler(QThread):
         return out
 
     def _rerank_one(self, r, vals, built, ref_emb, by_path, vfmap):
-        """ref 1장 재채점(직렬 버전과 동일 결과) — 풀 워커에서 병렬 실행."""
+        """ref 1장 재채점(직렬 버전과 동일 결과) — 풀 워커에서 병렬 실행.
+
+        ``(후보, 기본 방식으로 채점했나)`` 를 돌려준다.  임베딩이 없으면(GPU 없음 · 실패) **기본 모드와
+        같은 채점**(:func:`config.basic_scoring`)으로 전부 저장하고 — 융합 경로처럼 임계값은 화면이
+        거른다(그래야 '재시도' 로 임계값을 낮췄을 때 기본 모드처럼 후보가 더 나온다)."""
         try:
             cands = self._fuse_ref(r, vals, built, ref_emb, by_path, vfmap)
         except Exception:
-            _LOG.warning("융합 재채점 실패 — 고전 점수로 폴백: %s", r.path, exc_info=True)
+            _LOG.warning("융합 재채점 실패 — 기본 방식으로 채점: %s", r.path, exc_info=True)
             cands = None
-        if cands is None:                            # 고전 폴백(임베딩 실패/미가용)
-            cc = score_ref_classical(r, vals, threshold=self._threshold,
-                                     cfg=self._cfg, val_features=vfmap,
-                                     stop_cb=self._stop.is_set)
-            cands = [(c.item.path, float(c.score)) for c in cc]
-        return cands
+        if cands is not None:
+            return cands, False
+        cc = score_ref_classical(r, vals, threshold=0.0,
+                                 cfg=_config.basic_scoring(self._cfg), val_features=vfmap,
+                                 stop_cb=self._stop.is_set)
+        return [(c.item.path, float(c.score)) for c in cc], True
 
     def _consume_slot(self, slot, refs, vals, built, ref_emb) -> None:
         """슬롯 val 특징 1회 캐시 + ref들을 멀티코어로 병렬 재채점(결과는 직렬과 동일)."""
@@ -354,7 +363,9 @@ class EfficiencyScheduler(QThread):
         for fut in as_completed(futs):
             r = futs[fut]
             try:
-                cands = fut.result()
+                cands, basic = fut.result()
+                if basic:
+                    self.classical_refs.add((slot, Path(r.path)))
             except Exception:
                 _LOG.warning("재채점 실패 — 이 기준은 빈 결과: 슬롯 %s %s",
                              slot, r.path, exc_info=True)

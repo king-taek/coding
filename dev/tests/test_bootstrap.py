@@ -238,7 +238,11 @@ def test_run_bat_that_names_a_launcher_also_swaps():
     i_start = body.index('start ""')
     assert i_swap < i_home < i_start, "교체 → 런처 알림 → 실행 순서여야 한다"
     # 교체 실패 경로는 '구버전 복귀' 여야 한다(exe_launcher.swap_pending 과 같은 계약).
-    assert 'ren "app" "app.old" && (ren "app.new" "app" || ren "app.old" "app")' in body
+    # 교체는 재시도 있는 서브루틴(:swap)이다 — app→app.old 가 안 되면 아무것도 안 바꾸고,
+    # app.new→app 이 안 되면 app.old 를 되돌린다.
+    swap = body[body.index("\n:swap\n"):body.index("\n:rollback\n")]
+    assert swap.index("call :ren_retry app app.old") < swap.index("call :ren_retry app.new app")
+    assert "call :ren_retry app.old app" in swap
     # 지난 교체가 끊겨 app 이 없으면 먼저 복구한다.
     assert body.index('if not exist "app\\"') < i_swap
 
@@ -483,3 +487,98 @@ def test_bootstrap_reinstall_on_changed_requirements_never_upgrades(tmp_path):
     assert len(pip_cmds) == 1                          # 바뀌었으니 한 번 설치
     assert "--upgrade" not in pip_cmds[0]
     assert "--upgrade" not in bs.pip_install_cmd("py", req)   # 기본값도 False
+
+
+# ── run_aoi.bat 의 새 계약(`AOI-LAUNCHER 2`): 기다림 · 재시도 · 되돌리기 ──────────────
+def _bat_text():
+    from pathlib import Path as _P
+    return (_P(__file__).resolve().parents[2] / "scripts" / "run_aoi.bat"
+            ).read_text(encoding="utf-8")
+
+
+def _bat_code():
+    """REM 줄을 뺀 실행 줄들."""
+    return "\n".join(ln.strip() for ln in _bat_text().splitlines()
+                     if not ln.strip().upper().startswith("REM"))
+
+
+def test_bat_carries_the_exact_marker_line_the_app_looks_for():
+    assert "\nREM AOI-LAUNCHER 2\n" in _bat_text().replace("\r\n", "\n")
+    # 앱이 같은 줄을 읽는다 — 두 곳이 어긋나면 자동 재시작이 영영 꺼진다.
+    from pathlib import Path as _P
+    import tempfile
+    from aoi_verification.app.utils import updater
+    with tempfile.TemporaryDirectory() as d:
+        (_P(d) / "run_aoi.bat").write_text(_bat_text(), encoding="utf-8")
+        assert updater.launcher_supports_restart(_P(d)) is True
+
+
+def test_bat_waits_by_ping_never_timeout_and_no_script_hosts():
+    code = _bat_code().lower()
+    assert "ping -n 2 127.0.0.1" in code
+    assert "timeout" not in code, "창 없는 cmd 에서 timeout 은 바로 끝나 기다리지 못한다"
+    for banned in ("powershell", "wscript", "cscript", ".vbs", "mshta"):
+        assert banned not in _bat_text().lower()
+    assert 'tasklist /fi "pid eq %aoi_restart_pid%"' in code
+    assert "if defined aoi_restart_pid call :wait_pid" in code
+    assert code.index("call :wait_pid") < code.index("call :swap"), "기다린 뒤에 교체한다"
+
+
+def test_bat_retries_the_renames_ten_times():
+    code = _bat_code()
+    body = code[code.index("\n:ren_retry\n"):code.index("\n:swap\n")]
+    assert "%_r% geq 10" in body and "ping -n 2" in body
+    assert 'ren "%~1" "%~2"' in body
+
+
+def test_bat_marks_a_swap_and_rolls_back_when_the_marker_survives():
+    code = _bat_code()
+    assert 'type nul > "app\\.boot_pending"' in code
+    assert code.index('type nul > "app\\.boot_pending"') > code.index("\n:swap\n")
+    # 되돌리기는 교체보다 먼저 판단한다(지난번 새 버전이 창까지 못 갔다).
+    assert code.index('if exist "app\\.boot_pending" if exist "app.old\\" call :rollback') \
+        < code.index("call :swap")
+    rb = code[code.index("\n:rollback\n"):]
+    assert rb.index("call :ren_retry app app.bad") < rb.index("call :ren_retry app.old app")
+    assert 'copy /y "app.bad\\VERSION" "%ROOT%\\update_bad.txt"' in rb
+    assert "rd /s /q \"app.bad\"" in rb                  # 이미 있는 app.bad 는 먼저 치운다
+    assert "SWAPLOG" in code and "%date% %time%" in code
+
+
+def test_bat_keeps_app_old_until_the_app_confirms_the_boot():
+    """실행 전에 app.old 를 지우면 되돌릴 곳이 없다 — 정리는 앱이 창을 띄운 뒤(confirm_boot)."""
+    code = _bat_code()
+    launch = code[code.index('set "PYTHONNOUSERSITE=1"'):code.index("exit /b 0\n\n")]
+    assert "app.old" not in launch and "rd /s" not in launch
+    swap = code[code.index("\n:swap\n"):code.index("\n:rollback\n")]
+    # 교체 시작 전에 이전 app.old 를 치우는 줄은 유지한다.
+    assert 'if exist "app.old\\" rd /s /q "app.old"' in swap
+    assert swap.index('rd /s /q "app.old"') < swap.index("call :ren_retry app app.old")
+
+
+def test_bat_exits_after_start_and_keeps_subroutines_below_it():
+    code = _bat_code()
+    i_start = code.rindex('start "" "%ROOT%\\python\\pythonw.exe"')
+    assert code[i_start:].split("\n")[1] == "exit /b 0"
+    for label in (":log", ":wait_pid", ":ren_retry", ":swap", ":rollback"):
+        assert code.index("\n" + label + "\n") > i_start, label
+    assert 'set "AOI_RESTART_PID="' in code          # 자식 앱에게 넘기지 않는다
+
+
+def test_bat_does_not_roll_back_a_new_version_that_is_still_starting():
+    """첫 실행이 로딩 중일 때 또 켜면, 멀쩡히 뜨는 중인 새 버전을 되돌리면 안 된다.
+    새 버전은 시작하자마자 ``.boot_pending`` 에 PID 를 적고(`main._stamp_boot_pending`),
+    bat 은 그 PID 가 살아 있는 python 이면 되돌리기·교체를 둘 다 건너뛴다."""
+    text = _bat_text()
+    assert 'if exist "app\\.boot_pending" call :booting' in text
+    assert 'if not defined BOOTING if exist "app\\.boot_pending" if exist "app.old\\" call :rollback' in text
+    assert 'if exist "app.new\\" if not defined BOOTING (' in text
+    assert 'set /p BPID=<"app\\.boot_pending"' in text
+    assert 'find /i "python"' in text
+
+
+def test_bat_is_stored_with_crlf_line_ends():
+    """라벨(call :swap 등)을 쓰는 bat 은 LF 만 있으면 cmd 가 라벨을 못 찾는 일이 있다."""
+    from pathlib import Path as _P
+    raw = (_P(__file__).resolve().parents[2] / "scripts" / "run_aoi.bat").read_bytes()
+    assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")

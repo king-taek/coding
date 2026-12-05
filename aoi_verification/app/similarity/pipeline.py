@@ -186,3 +186,12 @@ def score(a: Feature, b: Feature,
     total = sum(wt * sv for wt, sv in parts) / wsum
     return max(0.0, min(1.0, float(total)))
 
+
+def score_pair(a: Feature, b: Feature, cfg=None, *, components=None) -> float:
+    """채점 한 벌 — 중앙가중은 ``cfg.orb_center_weight`` 에서 읽는다.
+
+    ``workers.matcher.score_ref_classical`` 와 기본 모드 사전 계산(``slot_features``)이 이 해석
+    하나를 쓴다.  재채점 항(``components``)은 cfg 에서 읽지 않고 부르는 쪽이 넘긴다 — 고효율 cfg 의
+    ``{"orb"}`` 를 원점수로 임계값을 거르는 경로가 집어 들면 후보가 거의 다 떨어진다."""
+    center = float(getattr(cfg, "orb_center_weight", 0.0) or 0.0) if cfg is not None else 0.0
+    return score(a, b, components=components, center_strength=center)

@@ -10,14 +10,16 @@
 """
 from __future__ import annotations
 
-from typing import Optional
+from typing import Callable, Optional
 
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QPoint, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PyQt6.QtWidgets import QApplication, QWidget
 
+from .. import i18n
 from . import theme
+from .drop_paths import guess_kinds, local_paths
 
 _INSET = 3          # 창 전체 표적: 가장자리에서 테두리까지(안쪽)
 _OUTSET = 3         # 카드 표적: 카드 바깥으로 이만큼 띄운다(안의 글자·버튼을 안 가리게)
@@ -110,3 +112,37 @@ def drop_clear(host: QWidget) -> None:
     ov = getattr(host, "_drop_overlay", None)
     if ov is not None and not sip.isdeleted(ov):
         ov.clear()
+
+
+def drag_paths(host: QWidget, event, judge: Callable[[list[str]], tuple[str, bool]]) -> None:
+    """창 전체가 표적인 화면의 dragEnter/dragMove 공용 — 로컬 경로(파일 URL 또는 경로 글자)가 없으면
+    표시를 끄고 거절, 있으면 ``judge(경로) -> (알약 글자, 받음)`` 으로 표시한다.  디스크는 보지 않는다.
+
+    다섯 화면이 같은 몇 줄을 따로 들고 있다가 어떤 곳은 경로 글자를 안 받고, 어떤 곳은 글자만 끌어도
+    빨간 표시를 띄웠다(C4③, 2026-12-05) — 붙여넣기(``local_paths``)와 같은 규칙으로 모았다."""
+    md = event.mimeData()
+    paths = local_paths(md) if md is not None else []
+    if not paths:
+        drop_clear(host)
+        event.ignore()
+        return
+    text, ok = judge(paths)
+    drop_feedback(host, event, None, text, ok)
+
+
+def add_folder_judge(paths: list[str]) -> tuple[str, bool]:
+    """Overkill · Zone 의 판정 — 폴더 · 사진(그 사진의 폴더를 더한다)이면 받는다."""
+    ok = bool(guess_kinds(paths) & {"folder", "image"})
+    return (i18n.KO.DROP_PILL_ADD_FOLDER if ok else i18n.KO.DROP_PILL_ONLY_FOLDER_PHOTO), ok
+
+
+def dropped_paths(host: QWidget, event) -> list[str]:
+    """dropEvent 공용 — 표시를 끄고 놓인 로컬 경로를 돌려준다(없으면 거절하고 빈 목록)."""
+    drop_clear(host)
+    md = event.mimeData()
+    paths = local_paths(md) if md is not None else []
+    if paths:
+        event.acceptProposedAction()
+    else:
+        event.ignore()
+    return paths

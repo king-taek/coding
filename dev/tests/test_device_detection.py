@@ -67,3 +67,27 @@ def test_openvino_installer_offers_when_intel_and_missing(monkeypatch):
     monkeypatch.setattr(_oi, "is_openvino_installed", lambda: False)
     monkeypatch.setattr(_oi, "is_intel_cpu", lambda: True)
     assert _oi.should_offer_install(declined=False) is True
+
+
+def test_device_list_is_remembered_only_after_a_successful_query(monkeypatch):
+    """A8 — 장치 목록은 조회에 성공했을 때만 기억한다(실패 · 빈 목록은 다음에 다시 조회)."""
+    calls = []
+    answers = iter([RuntimeError("driver"), [], ["CPU", "GPU"]])
+
+    class _Core:
+        @property
+        def available_devices(self):
+            calls.append(1)
+            a = next(answers)
+            if isinstance(a, Exception):
+                raise a
+            return a
+
+    monkeypatch.setattr(embedder_openvino, "_HAS_OPENVINO", True)
+    monkeypatch.setattr(embedder_openvino, "ov", type("OV", (), {"Core": _Core}), raising=False)
+    monkeypatch.setattr(embedder_openvino, "_ov_devices", None)
+    assert embedder_openvino._list_ov_devices() == []          # 예외 — 기억하지 않는다
+    assert embedder_openvino._list_ov_devices() == []          # 빈 목록 — 기억하지 않는다
+    assert embedder_openvino._list_ov_devices() == ["CPU", "GPU"]
+    assert embedder_openvino._list_ov_devices() == ["CPU", "GPU"]
+    assert len(calls) == 3                                     # 성공한 뒤로는 다시 묻지 않는다

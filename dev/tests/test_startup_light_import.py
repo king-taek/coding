@@ -49,7 +49,7 @@ def _run_probe(code: str) -> str:
     #   (cp949)로 나온다.  여기에 `encoding="utf-8"` 을 주면 실패 시 보여 주려던
     #   한국어 트레이스백이 통째로 치환문자가 된다(실측으로 확인).
     #   ※ git 처럼 **외부 C 프로그램**은 반대다 — UTF-8 로 쓰므로 그쪽은 utf-8 을
-    #     명시해야 한다(`test_manual_captures_never_committed` 참조).  출처마다 답이
+    #     명시해야 한다(`test_update_payload` 의 `git` 호출 참조).  출처마다 답이
     #     다르니 한 벌로 통일하지 마라.
     # ★ `errors="replace"` 만 더한다.  이게 없으면 디코드 실패가 리더 스레드를 죽여
     #   stdout/stderr 가 None 이 되고, 아래 assert 가 진짜 원인 대신

@@ -15,7 +15,9 @@ VCS/캐시는 제외하고, 무거운 ``python/`` 런타임도 건드리지 않�
 
 - **exe 모드**(런처가 ``AOI_APP_HOME`` 을 넘겨준 경우) — ``app.new`` 로 스테이징만 하고
   끝낸다.  실제 교체는 다음 실행 때 런처(``scripts/run_aoi.bat``)가 한다.  실행 중인
-  앱은 자기가 돌아가는 폴더를 안전하게 바꿀 수 없기 때문이다.
+  앱은 자기가 돌아가는 폴더를 안전하게 바꿀 수 없기 때문이다.  조건이 맞으면
+  (``auto_restart_ok``) 시작 때 묻지 않고 받아 ``restart_via_launcher`` 로 런처를 다시 띄워
+  끝낸다.  교체 뒤 새 버전이 창을 못 띄우면 런처가 ``app.old`` 로 되돌린다(``confirm_boot``).
 - **포터블/온라인** — 교체해 줄 런처가 없으므로 제자리에 항목 단위로 적용한다(실패 시 롤백).
 
 의존성 패키지는 다시 설치하지 않는다.  포터블/온라인은 ``requirements.txt`` 변경을 감지해
@@ -35,9 +37,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import socket
 import ssl
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -52,7 +56,9 @@ from . import paths
 #   `scripts/internal/online.spec` 의 hiddenimports 에도 i18n 을 명시해 두었다.
 from .. import i18n
 
-_LOG = logging.getLogger(__name__)
+# ★ 이름을 "aoi.…" 로 둔다 — main._setup_logging 이 "aoi" 로거에만 핸들러(app.log)를 붙인다.
+#   모듈 이름(aoi_verification.…)을 쓰면 업데이트 실패 사유가 어디에도 남지 않는다.
+_LOG = logging.getLogger("aoi.updater")
 
 DEFAULT_REPO = "king-taek/coding"
 # 자동 업데이트의 단일 기준은 **저장소의 GitHub 기본(default) 브랜치**다(과거엔 main 이었으나
@@ -66,6 +72,8 @@ _API = "https://api.github.com/repos/{repo}/commits/{branch}"
 # 저장소의 커밋 Atom 피드(github.com 호스트)에서 최신 커밋 SHA 를 읽는다.
 _ATOM = "https://github.com/{repo}/commits/{branch}.atom"
 _ZIP = "https://github.com/{repo}/archive/refs/heads/{branch}.zip"
+# 확인한 **그 커밋**을 받는 zip — 브랜치 zip 은 확인 뒤 새 커밋이 올라오면 다른 내용이 온다.
+_ZIP_SHA = "https://codeload.github.com/{repo}/zip/{sha}"
 _UA = {"User-Agent": "AOI-Verify-Updater"}
 # 개발자 모드 설치(배포분 + dev/) — 브랜치 zip 은 `.gitattributes` 의 export-ignore 로 배포용만
 # 담기므로, 커밋의 파일 목록(trees API)을 받아 파일마다 raw 로 내려받는다.
@@ -160,10 +168,14 @@ def _opener(insecure: bool = False):
 
 
 def _is_ssl_verify_error(exc: Exception) -> bool:
-    if isinstance(exc, ssl.SSLError):
+    """인증서 **검증** 실패일 때만 True — 그때만 검증 없이 재시도한다.
+
+    예전엔 ``ssl.SSLError`` 전부였다.  핸드셰이크 끊김·프로토콜 오류 같은 다른 SSL 오류까지
+    '검증 끄기' 로 넘어가 보안을 불필요하게 낮췄다."""
+    if isinstance(exc, ssl.SSLCertVerificationError):
         return True
     reason = getattr(exc, "reason", None)
-    return isinstance(reason, ssl.SSLError)
+    return isinstance(reason, ssl.SSLCertVerificationError)
 
 
 def _urlopen(url: str, headers: dict, timeout: float):
@@ -241,6 +253,127 @@ def update_pending() -> bool:
     '다시 실행하면 적용된다' 가 사실이다."""
     root = _install_root()
     return bool(root and _pending_dir(root).exists())
+
+
+# ── 시작 때 받고 스스로 다시 켜기(런처 bat `AOI-LAUNCHER 2` 와 짝) ───────────────────────
+# bat 이 새 버전을 넣은 직후 ``app\.boot_pending`` 을 만든다.  앱이 창을 띄우면 지운다
+# (``confirm_boot``).  다음 실행 때 그 표식이 남아 있으면 새 버전이 창까지 못 간 것이라
+# bat 이 ``app.old`` 로 되돌리고 그 버전을 ``update_bad.txt`` 에 적는다.
+_BOOT_PENDING = ".boot_pending"
+_BAD_FILE = "update_bad.txt"
+_LAUNCHER_BAT = "run_aoi.bat"
+_LAUNCHER_MARK_RE = r"^[ \t]*REM[ \t]+AOI-LAUNCHER[ \t]+(\d+)[ \t]*$"
+_LAUNCHER_MIN = 2          # 자동 재시작을 지원하는 bat 표시 번호
+
+
+def _is_windows() -> bool:
+    """테스트가 바꿔 끼우는 지점 — 진짜 재시작은 Windows 에서만 일어난다."""
+    return sys.platform == "win32"
+
+
+def bad_sha() -> str:
+    """직전에 되돌려진 버전의 커밋 SHA(설치 루트 ``update_bad.txt``).  없으면 빈 문자열.
+
+    bat 이 되돌릴 때 ``app.bad\\VERSION`` 을 그대로 복사한다 — ``_write_version_to`` 와 같은
+    JSON 이라 같은 방식으로 읽는다.  이 SHA 는 다시 제안하지 않는다(같은 문제가 되풀이된다)."""
+    root = _install_root()
+    if root is None:
+        return ""
+    try:
+        data = json.loads((root / _BAD_FILE).read_text(encoding="utf-8"))
+        return str(data.get("sha") or "") if isinstance(data, dict) else ""
+    except Exception:
+        return ""
+
+
+def launcher_supports_restart(root: Path) -> bool:
+    """설치 루트의 ``run_aoi.bat`` 이 자동 재시작을 아는 새 bat 인지.
+
+    bat 은 앱 폴더 밖이라 업데이트로 바뀌었는지 알 수 없다 — **PC 마다** 자기 bat 에 표시 줄
+    (``REM AOI-LAUNCHER <번호>``)이 있을 때만 자동 재시작한다.  번호는 이상이면 된다(정수 비교)."""
+    try:
+        text = (Path(root) / _LAUNCHER_BAT).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    for m in re.finditer(_LAUNCHER_MARK_RE, text, re.MULTILINE | re.IGNORECASE):
+        if int(m.group(1)) >= _LAUNCHER_MIN:
+            return True
+    return False
+
+
+def auto_restart_ok(info: Optional[dict]) -> tuple[bool, str]:
+    """시작 때 **묻지 않고** 받아 스스로 다시 켜도 되는 환경인가 → ``(가능, 사유)``.
+
+    모두 참일 때만 True 다 — 하나라도 어긋나면 지금 흐름(묻는 팝업)으로 간다.  사유(영문)는 로그용이다."""
+    if not info:
+        return False, "no update info"
+    root = _install_root()
+    if root is None:
+        return False, "not a launcher install (no AOI_APP_HOME)"
+    if is_git_checkout():
+        return False, "git checkout"
+    if Path(sys.executable).stem.lower() != "pythonw":
+        return False, "not pythonw (console run)"
+    if dev_target() is not None:
+        return False, "developer-mode target"
+    if os.environ.get("AOI_RESTARTED"):
+        return False, "already auto-restarted once (AOI_RESTARTED)"
+    text = str(root)
+    if text.startswith("\\\\"):
+        return False, "UNC install path"
+    if "onedrive" in text.lower():
+        return False, "OneDrive folder"
+    if not launcher_supports_restart(root):
+        return False, "run_aoi.bat has no AOI-LAUNCHER marker (old bat)"
+    return True, ""
+
+
+def restart_via_launcher(root: Path) -> bool:
+    """설치 루트의 ``run_aoi.bat`` 을 새 프로세스로 띄운다 — bat 이 이 프로세스가 끝나길 기다렸다
+    (``AOI_RESTART_PID``) 교체하고 앱을 다시 켠다.  Windows 에서만.  띄웠으면 True.
+
+    호출한 쪽이 곧바로 끝내야 한다.  ``AOI_RESTARTED`` 는 다시 켜진 앱이 또 재시작하지 않게 하는
+    표시다(무한 재시작 방지)."""
+    if not _is_windows():
+        return False
+    import subprocess
+
+    root = Path(root)
+    try:
+        subprocess.Popen(
+            ["cmd.exe", "/c", str(root / _LAUNCHER_BAT)], cwd=str(root),
+            env={**os.environ, "AOI_RESTARTED": "1", "AOI_RESTART_PID": str(os.getpid())},
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            close_fds=True,
+            creationflags=0x08000000 | 0x00000200)   # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+    except Exception as exc:
+        _LOG.warning("런처 재시작 실패: %s", exc)
+        return False
+    return True
+
+
+def confirm_boot() -> None:
+    """앱 창이 뜬 뒤 부른다 — 새 버전이 무사히 떴다는 뜻이므로 되돌릴 준비물을 치운다.
+
+    ``app\\.boot_pending`` 을 지운 **뒤에만** 설치 루트의 ``app.old``(되돌릴 옛 버전)·
+    ``app.bad`` 를 치운다(표식이 남아 있으면 다음 실행이 되돌린다).  백그라운드 스레드에서
+    불러도 되게 예외는 삼키고 로그만 남긴다."""
+    import shutil
+
+    try:
+        try:
+            (_app_root() / _BOOT_PENDING).unlink()
+        except FileNotFoundError:
+            pass
+        root = _install_root()
+        if root is None:
+            return
+        for name in ("app.old", "app.bad"):
+            trash = _move_aside(root / name, lambda *_a: None)
+            if trash is not None:
+                shutil.rmtree(trash, ignore_errors=True)
+    except Exception as exc:
+        _LOG.warning("부팅 확인 정리 실패: %s", exc)
 
 
 def _staging_dir(root: Optional[Path], app_root: Path) -> Path:
@@ -414,6 +547,7 @@ def _latest_via_api(repo: str, branch: str, timeout: float) -> Optional[dict]:
         data = json.loads(raw.decode("utf-8"))
     except Exception as exc:
         _last_error = _describe_err(exc, url)
+        _LOG.warning("커밋 확인(API) 실패: %s", _last_error)
         return None
     sha = data.get("sha")
     if not sha:
@@ -434,6 +568,7 @@ def _latest_via_atom(repo: str, branch: str, timeout: float) -> Optional[dict]:
         text = _http_get(url, _UA, timeout).decode("utf-8", "replace")
     except Exception as exc:
         _last_error = _describe_err(exc, url)
+        _LOG.warning("커밋 확인(Atom) 실패: %s", _last_error)
         return None
     m = re.search(r"Commit/([0-9a-fA-F]{40})", text)
     if not m:
@@ -442,17 +577,24 @@ def _latest_via_atom(repo: str, branch: str, timeout: float) -> Optional[dict]:
     return {"sha": m.group(1).lower(), "message": "", "date": ""}
 
 
-def latest_commit(repo: str, branch: str, timeout: float = 15.0) -> Optional[dict]:
+def latest_commit(repo: str, branch: str, timeout: float = 15.0,
+                  prefer_atom: bool = False) -> Optional[dict]:
     """브랜치 HEAD 커밋 ``{"sha","message","date"}``.  api.github.com → 실패 시
-    github.com Atom 폴백.  둘 다 실패하면 None(사유는 ``last_error()``)."""
-    info = _latest_via_api(repo, branch, timeout)
+    github.com Atom 폴백.  둘 다 실패하면 None(사유는 ``last_error()``).
+
+    ``prefer_atom`` 이면 순서를 뒤집는다(Atom 먼저).  시작 때마다 하는 자동 확인용이다 —
+    회사 공용 IP 는 API 무인증 한도(시간당 60회)를 같이 쓰다 403 이 나기 쉽다."""
+    first, second = ((_latest_via_atom, _latest_via_api) if prefer_atom
+                     else (_latest_via_api, _latest_via_atom))
+    info = first(repo, branch, timeout)
     if info:
         return info
-    return _latest_via_atom(repo, branch, timeout)
+    _LOG.info("%s 로 커밋 확인 실패 — %s 로 다시 시도", first.__name__, second.__name__)
+    return second(repo, branch, timeout)
 
 
-def _latest_self_healing(repo: str, branch: str,
-                         heal: bool = True) -> tuple[Optional[dict], str]:
+def _latest_self_healing(repo: str, branch: str, heal: bool = True,
+                         prefer_atom: bool = False) -> tuple[Optional[dict], str]:
     """``latest_commit`` 을 시도하되, 추적 브랜치가 삭제/이름변경(404)돼 실패하면
     저장소의 **실제 기본 브랜치**로 한 번 더 시도한다.
 
@@ -462,14 +604,15 @@ def _latest_self_healing(repo: str, branch: str,
 
     ``heal=False`` 면 기본 브랜치로 바꾸지 않는다 — 개발자 모드에서 고른 브랜치가 없을 때
     조용히 다른 브랜치를 받으면 안 된다."""
-    info = latest_commit(repo, branch)
+    info = latest_commit(repo, branch, prefer_atom=prefer_atom)
     if info:
         return info, branch
     if not heal:
         return None, branch
     db = _default_branch(repo)
     if db and db != branch:
-        info = latest_commit(repo, db)
+        _LOG.info("추적 브랜치 %s 확인 실패 — 기본 브랜치 %s 로 다시 시도", branch, db)
+        info = latest_commit(repo, db, prefer_atom=prefer_atom)
         if info:
             return info, db
     return None, branch
@@ -534,10 +677,15 @@ def check_for_update() -> Optional[dict]:
     repo, branch, cur_sha = _identity(pinned)
     if not branch:
         return None
-    latest, branch = _latest_self_healing(repo, branch, heal=pinned is None)
+    # 시작 때마다 부르는 자동 확인이라 Atom 을 먼저 본다(API 무인증 한도 회피).
+    latest, branch = _latest_self_healing(repo, branch, heal=pinned is None,
+                                          prefer_atom=True)
     if not latest or not latest.get("sha"):
         return None
     if cur_sha and str(latest["sha"]) == str(cur_sha):
+        return None
+    if bad_sha() and str(latest["sha"]) == bad_sha():
+        _LOG.info("되돌린 버전(%s)이라 업데이트를 제안하지 않는다", str(latest["sha"])[:7])
         return None
     info = {"repo": repo, "branch": branch, "sha": latest["sha"],
             "message": latest.get("message", ""), "date": latest.get("date", "")}
@@ -549,6 +697,71 @@ def check_for_update() -> Optional[dict]:
 def is_git_checkout() -> bool:
     """앱 소스가 git 작업트리인지 — 개발/클론 실행(포터블 아님)."""
     return (_app_root() / ".git").exists()
+
+
+def _git(*args: str):
+    """작업트리에서 git 을 돌린다.  ``(성공, 표준출력)`` — 실패 사유는 ``last_error`` 에."""
+    import subprocess
+    global _last_error
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(_app_root()), *args], capture_output=True, timeout=180,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},   # 인증을 묻느라 멈추지 않게
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception as exc:
+        _last_error = str(exc)
+        return False, ""
+    if done.returncode != 0:
+        _last_error = done.stderr.decode("utf-8", "replace").strip()
+    return done.returncode == 0, done.stdout.decode("utf-8", "replace").strip()
+
+
+def git_check() -> tuple:
+    """git 작업트리의 '업데이트 확인' — 지금 브랜치의 원격(upstream)에 **받을 커밋이 있을 때만** 'update'.
+
+    SHA 가 다른 것만 보면, 안 올린 커밋이 있을 때 받을 것이 없는데도 계속 '업데이트 있음' 이 된다."""
+    global _last_error
+    _last_error = ""
+    ok, _ = _git("fetch", "--quiet")
+    if ok:
+        ok, behind = _git("rev-list", "--count", "HEAD..@{u}")
+    if not ok:
+        return ("unknown", {"error": _last_error})
+    if behind == "0":
+        return ("latest", {})
+    return ("update", {"repo": DEFAULT_REPO, "branch": _git("rev-parse", "--abbrev-ref", "HEAD")[1],
+                       "sha": _git("rev-parse", "@{u}")[1], "message": ""})
+
+
+def git_pull() -> Optional[bool]:
+    """git 작업트리의 업데이트 — ``git pull --ff-only``.  앞뒤로 갈렸으면 아무것도 안 바꾸고 False.
+
+    성공했어도 HEAD 가 그대로면 ``None`` 이다(받을 것이 없었다 — 원격보다 앞선 브랜치 · 원격에 없는
+    기능 브랜치).  (확인은 ``git_check`` 가 upstream 과 견주지만, 그 사이에 바뀔 수 있다.)  예전에 이때 '업데이트 완료' 로 앱을 끄면 켤 때마다 되풀이됐다."""
+    import subprocess
+    global _last_error, _deps_changed
+    _last_error = ""
+    _deps_changed = False
+    req = _app_root() / "requirements.txt"
+    old_req = _file_text(req)
+    before = (_git_head() or {}).get("sha")
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(_app_root()), "pull", "--ff-only"],
+            capture_output=True, timeout=180,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},   # 인증을 묻느라 멈추지 않게
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception as exc:
+        _last_error = str(exc)
+        return False
+    if done.returncode != 0:
+        _last_error = done.stderr.decode("utf-8", "replace").strip()
+        return False
+    if before and (_git_head() or {}).get("sha") == before:
+        _LOG.info("git pull: 받을 커밋이 없다(HEAD 그대로 %s)", before[:7])
+        return None
+    _deps_changed = _file_text(req) != old_req   # 받은 뒤 패키지 목록이 달라졌는지
+    return True
 
 
 def _git_head() -> Optional[dict]:
@@ -611,6 +824,8 @@ def manual_check() -> tuple:
     (한 번 받으면 VERSION 이 기록돼 이후엔 정상 비교)"""
     global _last_error
     _last_error = ""
+    if is_git_checkout():
+        return git_check()      # 작업트리는 지금 브랜치의 원격과 비교한다(개발자 모드 대상과 무관)
     pinned = dev_target()
     repo, branch, cur_sha = _identity(pinned)
     latest, branch = _latest_self_healing(repo, branch, heal=pinned is None)
@@ -720,10 +935,11 @@ _UPDATE_SKIP_TOP = {
 #   여기 적은 이름이 실제 저장소 파일과 어긋나면 사용자에게 그 파일이 안 간다 —
 #   `dev/tests/test_update_payload.py` 가 이름이 실재하는지 대조해 막는다.
 _UPDATE_KEEP_ONLY = {
-    # 사용자용 설명서.  빌드는 docs/ 를 아예 담지 않으므로(portable_build 는
+    # 사용자용 체험판.  빌드는 docs/ 를 아예 담지 않으므로(portable_build 는
     # aoi_verification·main.py·requirements.txt·양식.xlsx·IR 만 넣는다) 사용자 PC 에
-    # 매뉴얼이 도달하는 **유일한 경로가 이 업데이트**다.  빼면 설명서가 영영 안 간다.
-    "docs": {"사용설명서.pdf", "상세설명서.pdf", "체험하기.html"},
+    # 도달하는 **유일한 경로가 이 업데이트**다.  빼면 영영 안 간다.
+    # (설명서 PDF 둘은 없앴다 — 사용자 결정 2026-12-05.  이미 받은 PC 에서도 다음 업데이트 때 빠진다.)
+    "docs": {"체험하기.html"},
     # 사용자가 더블클릭하는 실행·갱신 bat.
     # ★ 실제로 **실행되는 사본은 설치 루트**에 있다 — 빌드가 거기로 복사하고
     #   (`portable_build.run_build` 의 bats 루프), 안내 문서도 그 자리만 가리킨다.
@@ -1014,10 +1230,35 @@ def _download_zip(url: str, tmpd: Path, timeout: float, emit) -> Optional[Path]:
     return roots[0] if roots else None
 
 
+# 받아 적용하기는 한 번에 하나만 — 같은 스테이징 폴더(``app.new.part``)를 쓰기 때문이다.  시작 때 받기가
+# 늦게 끝나 메인 창의 확인 · 팝업 [업데이트] 와 겹치거나, [건너뛰기] 뒤 [업데이트 확인] 이 뒤에서 도는
+# 받기와 겹치면 두 스레드가 같은 폴더를 지우고 다시 만들었다.
+_APPLY_LOCK = threading.Lock()
+
+
 def download_and_apply(repo: str, branch: str, target_sha: str,
                        timeout: float = 60.0,
                        progress: Optional[callable] = None,
                        dev: bool = False) -> bool:
+    """:func:`_download_and_apply` 를 한 번에 하나만 돌린다 — 앞의 것이 돌고 있으면 끝날 때까지 기다린다
+    (그동안 진행은 busy 로 알린다 — 로딩바가 0 에서 멈춰 보이지 않게)."""
+    if not _APPLY_LOCK.acquire(blocking=False):
+        if progress:
+            try:
+                progress(0, 0, i18n.KO.UPDATE_PHASE_DOWNLOAD)
+            except Exception:
+                pass
+        _APPLY_LOCK.acquire()
+    try:
+        return _download_and_apply(repo, branch, target_sha, timeout, progress, dev)
+    finally:
+        _APPLY_LOCK.release()
+
+
+def _download_and_apply(repo: str, branch: str, target_sha: str,
+                        timeout: float = 60.0,
+                        progress: Optional[callable] = None,
+                        dev: bool = False) -> bool:
     """브랜치 zip 을 받아 **앱 구동에 필요한 것을 전부** 담은 새 트리를 만들어 적용한다.
 
     적용 방식은 두 가지다:
@@ -1049,14 +1290,30 @@ def download_and_apply(repo: str, branch: str, target_sha: str,
             except Exception:
                 pass
 
+    # 확인한 커밋 그대로 받는다(받는 사이 새 커밋이 올라와도 VERSION 과 내용이 어긋나지 않는다).
+    pinned = (not dev) and re.fullmatch(r"[0-9a-f]{40}", target_sha or "") is not None
+    branch_url = _ZIP.format(repo=repo, branch=branch)
     url = (_API_TREE.format(repo=repo, sha=target_sha) if dev
-           else _ZIP.format(repo=repo, branch=branch))
+           else _ZIP_SHA.format(repo=repo, sha=target_sha) if pinned else branch_url)
     tmpd = Path(tempfile.mkdtemp(prefix="aoi_update_"))
     try:
         if dev:
             src_root = _download_full_tree(repo, target_sha, tmpd, timeout, _emit)
         else:
-            src_root = _download_zip(url, tmpd, timeout, _emit)
+            try:
+                src_root = _download_zip(url, tmpd, timeout, _emit)
+            except Exception as exc:
+                if not pinned:
+                    raise
+                # 커밋 zip 이 막혔으면(사내망 등) 브랜치 zip 으로 — 내용이 더 새로울 수는 있어도
+                # VERSION 은 확인한 SHA 라 다음 확인 때 다시 맞춰진다.
+                _LOG.warning("커밋 zip 받기 실패(%s) — 브랜치 zip 으로 다시 시도", exc)
+                url = branch_url
+                # 새 하위 폴더에 푼다 — 같은 자리면 반쯤 풀린 커밋 zip 폴더가 남아 최상위 폴더가 둘이 되고
+                # `_download_zip` 이 그 불완전한 쪽을 고를 수 있었다.
+                retry = tmpd / "retry"
+                retry.mkdir()
+                src_root = _download_zip(url, retry, timeout, _emit)
             if src_root is None:
                 return False
         app_root = _app_root()

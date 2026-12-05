@@ -88,6 +88,8 @@ _LIGHT: dict[str, str] = {
     # 상호작용 컨트롤의 **평상시 경계** — WCAG 1.4.11(비-텍스트 3:1) 전용 토큰.
     # line2 로는 elev/panel/bg 어디에서도 2.0 을 못 넘겨 '보이지 않는 입력란'이 됐다.
     "line_strong": "#847F75",
+    "row_num": "#6B675D",     # 줄 번호 — 제목보다 연하되 글자 대비 4.5 는 지킨다
+    "edge_soft": "#C9C5BB",   # 장비·LOT 줄 버튼의 연한 테두리(사용자 선택 '연하게' 2026-12-05)
     "ink": "#1B1A17",
     "ink2": "#3D3B35",
     "mute": "#5A574E",
@@ -110,11 +112,11 @@ COLORS: dict[str, str] = dict(_LIGHT)
 # 사진 판독 뷰어의 잉크 — 바탕(`viewer_bg`)이 순검정이라 화면 색의 mute 를 쓰면 안 된다
 # (벨럼의 mute #5A574E 는 검정 위에서 거의 안 보인다).  검정 위 대비를 위한 고정 밝은 회색.
 _VIEWER_INK = "#AEA798"
-# 같은 검정 바탕 위의 강조선(Scan 위치 상자 등) — 화면의 ACCENT(#2C5A86)는 검정 위에서
-# 묻힌다.  옛 다크 팔레트의 강조색을 고정값으로 남긴다.
-VIEWER_ACCENT = "#8FBEEA"
 # 흑백 Scan 사진 위 범위 박스 — 회색조 위에서 가장 잘 갈리는 밝은 노랑(검정 테두리와 함께 쓴다).
+# 같은 Scan 의 **다른** Defect 는 이 색의 가는 선이다(사용자 결정 R1, 2026-12-05).
 VIEWER_BOX = "#FFD60A"
+# 고른 Defect 의 범위 — 빨강 굵은 선(검정 테두리와 함께, 사용자 결정 Q1 · R1 2026-12-05).
+VIEWER_PICK = "#FF453A"
 
 # LoadingOverlay·시트 스크림 — 뒤 화면이 보이도록 옅게(실측 뒤 텍스트 대비 7.07).
 SCRIM_RGBA = (27, 26, 23, 84)
@@ -250,7 +252,8 @@ def _derive_tokens() -> dict:
         #   불투명($panel)이라, 더 구체적인 선택자가 반투명 배경으로 덮으면 면이
         #   통째로 사라져 뒤의 바탕이 비쳐 보인다(실측: 선택 타일만 배경이 뚫렸다).
         #   `slotTile` 처럼 처음부터 transparent 인 컨트롤만 틴트를 쓸 수 있다.
-        "card_selected_bg": _mix(c["panel"], c["accent"], 0.10),
+        #   E1a 의 옅은 강조 틴트(ACCENT_TINT_SOFT, 알파 20)를 면 위에 얹은 색과 같게 섞는다(C8).
+        "card_selected_bg": _mix(c["panel"], c["accent"], 20 / 255),
         # 행 — 면 없이 하이라인 눈금만(제도 시트).
         "row_bg": "transparent", "row_border": "transparent",
         "row_divider": c["line"],
@@ -258,7 +261,22 @@ def _derive_tokens() -> dict:
         "score_rule": _tint(c["ink"], 55),
         # 사진 판독 뷰어의 잉크 — 바탕($viewer_bg)이 순검정이라 고정색을 쓴다.
         "viewer_ink": _VIEWER_INK,
+        # 드롭다운 목록에서 마우스가 올라간 줄 — 고른 줄($accent_tint)보다 한 단 옅게
+        # (사용자 결정 2026-12-02, 개선안 C6 '올렸을 때도 색').
+        "accent_tint_hover": _tint(c["accent"], 12),
+        # 후보 선별 화면의 보조 버튼 면 — 테두리 대신 옅은 잉크 면(개선안 R7).
+        "ghost_fill": _tint(c["ink"], 14),
+        "ghost_fill_h": _tint(c["ink"], 26),
+        # QSS `image: url(...)` 이 읽는 그림 폴더(체크 · 드롭다운 화살표).  ★ QSS 의
+        #   상대 경로는 **현재 작업 폴더** 기준이라 bat 런처 위치에 따라 깨진다 — 절대
+        #   경로를 넣는다.  Windows 역슬래시는 QSS 에서 이스케이프로 읽히므로 / 로 바꾼다.
+        "assets": _assets_dir(),
     }
+
+
+def _assets_dir() -> str:
+    from ..utils import paths
+    return paths.resource_path("aoi_verification/app/ui/assets").as_posix()
 
 
 TOKENS: dict[str, str] = {}
@@ -297,6 +315,17 @@ def _init_colors() -> None:
 
     TOKENS.clear()
     TOKENS.update(_derive_tokens())
+
+
+def set_picked(widget, on: bool) -> None:
+    """고른 사진 타일 표시 — ``style.qss`` 의 ``QFrame[role="card-soft"][picked="true"]`` 한 규칙(E1a · C8).
+
+    인스턴스 스타일시트를 걸지 않는다(전체 선택 때 수백 장마다 스타일을 다시 계산했다).
+    ★ `setProperty` 만으로는 화면이 안 바뀐다 — 동적 프로퍼티는 재계산을 트리거하지 않으므로
+    unpolish/polish 를 반드시 함께 부른다."""
+    widget.setProperty("picked", "true" if on else "false")
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
 
 
 def render_qss(template_text: str) -> str:

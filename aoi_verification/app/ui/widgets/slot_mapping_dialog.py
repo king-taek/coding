@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from PyQt6.QtCore import QSize, Qt
-from PyQt6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout, QLabel,
                              QListWidget, QListWidgetItem, QVBoxLayout, QWidget)
 
@@ -72,10 +72,8 @@ class SlotMapping:
 
 def _pil_to_qpixmap(pil) -> Optional[QPixmap]:
     try:
-        pil = pil.convert("RGBA")
-        data = pil.tobytes("raw", "RGBA")
-        qimg = QImage(data, pil.width, pil.height, QImage.Format.Format_RGBA8888)
-        return QPixmap.fromImage(qimg.copy())
+        from ...utils import image_io
+        return QPixmap.fromImage(image_io.pil_to_qimage(pil))
     except Exception:
         return None
 

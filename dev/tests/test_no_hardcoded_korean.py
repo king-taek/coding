@@ -69,7 +69,7 @@ def _logging_arg_ids(tree: ast.AST) -> set[int]:
 # i18n 으로 옮길 수 없다(옮기면 번역이 파일을 못 찾게 만든다).  정확히 일치할 때만
 # 봐준다 — 문장은 절대 여기 들어올 수 없다.
 _FILE_NAMES = {
-    "양식.xlsx", "사용설명서.pdf", "상세설명서.pdf", "체험하기.html",
+    "양식.xlsx", "체험하기.html",
 }
 
 

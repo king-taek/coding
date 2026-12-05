@@ -149,17 +149,10 @@ def test_bulk_dialog_e2e(qapp, monkeypatch):
     dlg._apply_tile_size()       # 크기 적용은 150ms 디바운스 — 테스트는 강제 발화
     assert any(t._tile_px == 240 for t in dlg._tiles_by_key.values())
 
-    # 우클릭 확대 — FullscreenViewer 를 가짜로 대체(디스플레이/블로킹 회피)
+    # 우클릭 확대 — 모든 화면 공용 입구(photo_menu.open_large)로 간다(디스플레이/블로킹 회피로 가로챈다)
     opened = []
-
-    class _FakeViewer:
-        def __init__(self, path, parent=None):
-            opened.append(path)
-
-        def exec(self):
-            return 0
-    monkeypatch.setattr("aoi_verification.app.ui.widgets.zoom_window.FullscreenViewer",
-                        _FakeViewer)
+    monkeypatch.setattr("aoi_verification.app.ui.widgets.photo_menu.open_large",
+                        lambda owner, path, **k: opened.append(path))
     dlg._open_zoom(last)
     assert opened == [last.path]
 
@@ -227,3 +220,21 @@ def test_ref_history_match_logic(isolated_cache, tmp_path):
     wanted = {(s, n) for s, names in chosen.items() for n in names}
     matched = [it for it in queue if (it.slot, it.filename) in wanted]
     assert sorted(i.filename for i in matched) == ["a.png", "c.png"]
+
+
+def test_saved_score_key_uses_the_same_mtime_as_the_features(tmp_path):
+    """저장 점수 키의 mtime 은 특징을 만든 값(실행 동안 기억한 `memo_mtime`)이다(최적화 검토 5).
+
+    실행 중 사진이 다시 쓰이면 예전엔 키만 새 mtime 이 되어 옛 사진 점수가 새 이름으로 굳었다."""
+    import os
+    from aoi_verification.app.similarity import slot_features as sf
+    from aoi_verification.app.utils import cache
+    p = tmp_path / "a.jpg"
+    p.write_bytes(b"x")
+    os.utime(p, (1_000_000_000, 1_000_000_000))
+    cache.reset_mtime_cache()
+    first = sf._stat_mtime(p, {})                         # 실행 시작 — 특징도 이 값으로 찾는다
+    os.utime(p, (1_000_000_500, 1_000_000_500))           # 장비가 다시 씀
+    assert sf._stat_mtime(p, {}) == first == int(cache.memo_mtime(p))
+    cache.reset_mtime_cache()                             # 다음 실행
+    assert sf._stat_mtime(p, {}) == 1_000_000_500

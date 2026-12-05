@@ -154,14 +154,20 @@ def _live_extent(folder: Path) -> Optional[tuple[float, float]]:
 
 
 def _folder_lot_key(folder: Path):
-    from .camtek_live import lot_key
     try:
-        for f in folder.iterdir():
-            k = lot_key(f.stem)
-            if k is not None:
-                return k
-    except OSError:
-        pass
+        return _folder_lot_key_cached(folder)
+    except OSError:                   # NAS 일시 오류는 기억하지 않는다
+        return None
+
+
+@lru_cache(maxsize=1024)
+def _folder_lot_key_cached(folder: Path):
+    """폴더 목록은 슬롯마다 형제 전부를 비교할 때 다시 읽혀(슬롯²) 폴더 단위로 기억한다."""
+    from .camtek_live import lot_key
+    for f in folder.iterdir():
+        k = lot_key(f.stem)
+        if k is not None:
+            return k
     return None
 
 

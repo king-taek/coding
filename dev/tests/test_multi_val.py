@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -350,11 +351,14 @@ def test_setup_val_rows_are_numbered_from_one(styled_qapp, isolated_cache):
     assert head.text() == i18n.KO.SETUP_VAL_GROUP
     page._add_val_row()
     page._add_val_row()
-    assert [head.text()] + [r["label"].text() for r in page._val_rows] == \
-        ["검증 1", "검증 2", "검증 3"]
+
+    def plain():          # 숫자는 연한 색 서식 — 글자만 본다
+        return [re.sub(r"<[^>]+>", "", t)
+                for t in [head.text()] + [r["label"].text() for r in page._val_rows]]
+
+    assert plain() == ["검증 1", "검증 2", "검증 3"]
     page._remove_val_row(page._val_rows[0])
-    assert [head.text()] + [r["label"].text() for r in page._val_rows] == \
-        ["검증 1", "검증 2"]
+    assert plain() == ["검증 1", "검증 2"]
     page._remove_val_row(page._val_rows[0])
     assert head.text() == i18n.KO.SETUP_VAL_GROUP
     page.deleteLater()
@@ -382,7 +386,7 @@ def test_setup_val_row_labels_and_remove_buttons_line_up(styled_qapp, isolated_c
     edits = [x_of(r["edit"]) for r in page._val_rows]
     assert set(labels) == {x_of(head)}, f"라벨 시작이 어긋났다: {x_of(head)} vs {labels}"
     assert len(set(removes)) == 1, f"✕ 가 한 열이 아니다: {removes}"
-    assert removes[0] > labels[0], "✕ 는 라벨 오른쪽"
+    assert removes[0] > edits[0], "✕ 는 줄 맨 끝(입력란 오른쪽)"
     assert set(edits) == {x_of(page.val_path_edit)}, "입력란이 첫 장비와 같은 자리에서 시작해야 한다"
     assert {r["label"].property("role") for r in page._val_rows} == {head.property("role")}
     assert all(r["label"].width() >= r["label"].sizeHint().width() for r in page._val_rows), \
@@ -441,3 +445,45 @@ def test_slot_mismatch_sheet_has_header_style(isolated_cache, tmp_path):
     assert ws["B3"].border.bottom.style == "thin"
     assert ws.freeze_panes == "A2"
     assert ws.column_dimensions["A"].width == ws.column_dimensions["B"].width == 15
+
+
+def test_combined_review_marks_refs_scored_without_coords(tmp_path, styled_qapp):
+    """A6 — 구간 하나라도 '좌표 없이 유사도로 채점' 한 기준 사진은 합친 검토에서도 '좌표 없음' 으로 표시한다.
+
+    예전엔 다중 검증 경로만 이 인자를 빠뜨려 그 사진의 유사도(예: 0.72)가 거리(56 µm)로 읽혔다."""
+    MW, win, pages = _window(tmp_path, styled_qapp)
+    import dataclasses
+    win._matches_a.append(_m("S1", "/r/a.jpg", "/v4/1.jpg"))
+    win._match_page.review_context = lambda: dataclasses.replace(
+        _ctx(), coord_classical_refs=frozenset({("S1", Path("/r/a.jpg"))}))
+    win._multi_after_match()
+    win._match_page.review_context = lambda: _ctx()
+    win._matches_a.append(_m("S1", "/r/b.jpg", "/v5/1.jpg"))
+    win._multi_after_match()
+    got = {}
+    win._match_review_page = SimpleNamespace(set_reverse=lambda *a, **k: None,
+                                             load_state=lambda *a, **k: got.update(k))
+    win._notify_ready_for_review = lambda: None
+    win._show_page = lambda p: None
+    MW.MainWindow._show_multi_review(win)
+    # 장비 번호(구간 0)까지 넣어 넘긴다 — 다른 장비 줄에 표식이 번지지 않게.
+    assert set(got["coord_classical_refs"]) == {(0, "S1", Path("/r/a.jpg"))}
+
+
+def test_rows_keep_one_pitch_and_columns(styled_qapp, isolated_cache):
+    """첫 줄과 추가 줄의 간격·칸이 같다(2026-12-05 검토)."""
+    from PyQt6.QtCore import QPoint
+    from aoi_verification.app.ui.pages.setup_page import SetupPage
+    page = SetupPage()
+    page.resize(1440, 900)
+    page._add_val_row()
+    page._add_val_row()
+    page.show()
+    for _ in range(5):
+        styled_qapp.processEvents()
+    edits = [page.ref_path_edit, page.val_path_edit] + [r["edit"] for r in page._val_rows]
+    ys = [e.mapTo(page, QPoint(0, 0)).y() for e in edits]
+    assert len({b - a for a, b in zip(ys, ys[1:])}) == 1, f"줄 간격이 제각각: {ys}"
+    assert len({e.width() for e in edits}) == 1
+    page.close()
+    page.deleteLater()

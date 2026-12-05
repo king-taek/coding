@@ -151,12 +151,44 @@ def _open_main_window(app, splash, checks):
     _boot_mark("백엔드 대기")
     _wait_startup_checks(app, splash, checks)
     _boot_mark("시작 점검 대기")
+    if _wait_update_download(app, splash, checks):
+        _boot_mark("업데이트 받기")
+        _exit_for_restart()          # 새 버전을 받아 둠 → 런처가 교체하고 다시 켠다(창은 띄우지 않는다)
     window.show()
     _boot_mark("창 표시")
+    _confirm_boot_async()
     _log_boot_timing("메인 창 표시")
     splash.set_progress(1, 1, i18n.KO.SPLASH_READY)
     splash.finish(window)
     return window
+
+
+def _confirm_boot_async() -> None:
+    """창이 떴다 = 새 버전이 무사히 떴다 → 되돌릴 준비물(``.boot_pending``·``app.old``)을 치운다.
+
+    폴더 지우기가 오래 걸릴 수 있어(보안 검사) 백그라운드에서 한다.  실패는 삼킨다."""
+    import threading
+
+    def _work() -> None:
+        try:
+            from aoi_verification.app.utils import updater
+
+            updater.confirm_boot()
+        except Exception:
+            pass
+
+    threading.Thread(target=_work, name="confirm-boot", daemon=True).start()
+
+
+def _exit_for_restart() -> None:
+    """런처를 이미 띄웠다 — 로그를 비우고 곧바로 끝낸다(런처 bat 이 이 프로세스가 사라지길 기다린다).
+
+    ``os._exit`` 라 정리 코드(atexit·Qt 소멸)가 돌지 않는다 — 창도 없고 쓰던 파일도 없다."""
+    import logging
+    import os
+
+    logging.shutdown()
+    os._exit(0)
 
 
 def _ensure_deps_installed() -> bool:
@@ -322,7 +354,7 @@ class _StartupChecks:
       1) 설치 루트의 실행 bat 을 최신으로 바꾸고 아이콘 달린 바로가기를 둔다.  bat 은 자동
          업데이트가 안 닿는 설치 루트에 있어서, 앱이 ``app\\scripts\\`` 사본을 직접 옮겨
          놓는다(재빌드 없이 새 런처 bat 을 전하는 유일한 길).
-      2) 새 버전이 있는지 확인한다(네트워크).  결과는 메인 창이 받아 안내만 한다.
+      2) 새 버전이 있는지 확인한다(네트워크 — 1 의 대기와 겹쳐 돈다).  결과는 메인 창이 받아 안내만 한다.
 
     ★ bat 교체는 ``pythonw`` 일 때만, 시작 후 ``_BAT_SETTLE`` 초가 지난 뒤 한다 — 그때는
       bat 이 ``start`` 를 끝으로 이미 빠져나갔다.  ``python.exe``(디버그 bat·lite 첫 실행)는
@@ -338,9 +370,23 @@ class _StartupChecks:
         self.info = None
         self.done = threading.Event()
         self._started = started
+        # ── 시작 때 묻지 않고 받는 경로(`updater.auto_restart_ok` 가 참일 때만) ──
+        # auto_handled: 이 경로를 탔다 — 메인 창은 업데이트 팝업을 건너뛴다(시작 팝업 흐름만 잇는다).
+        # progress: 받는 진행 (done, total, phase) — 메인 스레드가 읽어 로딩바에 올린다.
+        # download_done: 받기 스레드가 끝남(성공·실패 모두).  staged: app.new 가 완성됐다.
+        # skipped: 사용자가 [건너뛰기] — 받기는 계속 돌고 다음 실행 때 bat 이 교체한다.
+        self.auto_handled = False
+        self.progress = (0, 0, "")
+        self.download_done = threading.Event()
+        self.staged = False
+        self.skipped = False
         threading.Thread(target=self._run, name="startup-checks", daemon=True).start()
 
-    def _run(self) -> None:
+    def skip(self) -> None:
+        """[건너뛰기] — 바운드 메서드라 시그널에 바로 이을 수 있다(람다 금지)."""
+        self.skipped = True
+
+    def _refresh_bats(self) -> None:
         import time
 
         try:
@@ -353,13 +399,58 @@ class _StartupChecks:
                 shortcut.ensure_shortcut(paths.install_root(), app_root)
         except Exception:
             pass
+
+    def _run(self) -> None:
+        import logging
+        import threading
+
+        # 업데이트 확인(네트워크)을 bat 정리 대기(``_BAT_SETTLE``)와 **겹쳐** 돌린다 — 예전엔 대기가
+        # 끝난 뒤에야 확인을 시작해 메인 창이 그만큼 늦게 떴다(최적화 검토 A7).  자동 재시작 판단
+        # (``auto_restart_ok``)은 설치 루트 bat 의 표시 줄을 보므로 지금처럼 bat 을 바꾼 **뒤에** 한다.
+        bats = threading.Thread(target=self._refresh_bats, name="startup-bats", daemon=True)
+        bats.start()
         try:
             from aoi_verification.app.utils import updater
 
-            self.info = updater.check_for_update()
+            info = updater.check_for_update()
+        except Exception:
+            info = None
+        bats.join()
+        try:
+            self.info = info
+            if self.info:
+                ok, why = updater.auto_restart_ok(self.info)
+                if ok:
+                    self.auto_handled = True      # done 을 알리기 **전에** 정해 둔다
+                else:
+                    logging.getLogger("aoi.updater").info("시작 때 자동 받기 안 함: %s", why)
         except Exception:
             self.info = None
         self.done.set()
+        if self.auto_handled:
+            self._download()
+
+    def _download(self) -> None:
+        """묻지 않고 받는다 — 메인 창 생성과 겹쳐 돈다.  결과는 ``staged`` / ``download_done``."""
+        import logging
+
+        log = logging.getLogger("aoi.updater")
+        try:
+            from aoi_verification.app.utils import updater
+
+            ok = updater.download_and_apply(
+                self.info["repo"], self.info["branch"], self.info["sha"],
+                progress=self._on_progress)
+            self.staged = bool(ok) and updater.update_pending()
+            if not self.staged:
+                log.warning("시작 때 받기 실패: %s", updater.last_error())
+        except Exception:
+            log.exception("시작 때 받기 중 예외")
+            self.staged = False
+        self.download_done.set()
+
+    def _on_progress(self, done: int, total: int, phase: str) -> None:
+        self.progress = (done, total, phase)      # 튜플 통째 대입 — 읽는 쪽이 잠금 없이 봐도 된다
 
 
 def _wait_backend(app, splash, window, timeout: float = 120.0) -> None:
@@ -403,8 +494,79 @@ def _wait_startup_checks(app, splash, checks, timeout: float = 10.0) -> None:
         checks.done.wait(0.03)
 
 
+def _wait_update_download(app, splash, checks) -> bool:
+    """시작 때 받는 새 버전이 끝나길 로딩창에서 기다린다.  True = 런처를 띄웠다(호출자가 곧바로 끝낸다).
+
+    자동 경로(``checks.auto_handled``)가 아니면 아무것도 하지 않는다 — 지금 흐름(묻는 팝업) 그대로.
+    · 받기 성공 → ``restart_via_launcher``.  띄우지 못하면 창을 열고 다음 실행 때 bat 이 교체한다.
+    · [건너뛰기] → 바로 창을 연다(받기는 뒤에서 계속 돈다).  · 받기 실패 → 창을 열고 로그만 남는다.
+    진행은 ``set_progress`` 로만 올린다 — 총량을 모르면 busy 라 0 에서 멈춰 보이지 않는다."""
+    import logging
+
+    from aoi_verification.app import i18n
+
+    if not getattr(checks, "auto_handled", False):
+        return False
+    log = logging.getLogger("aoi.updater")
+    if not checks.download_done.is_set():
+        splash.show_skip(checks.skip)
+    while not checks.download_done.is_set() and not checks.skipped:
+        done, total, _phase = checks.progress
+        splash.set_progress(done, total, i18n.KO.SPLASH_UPDATE_DOWNLOADING)
+        app.processEvents()
+        checks.download_done.wait(0.03)
+    splash.hide_skip()
+    if not checks.download_done.is_set():
+        log.info("사용자가 새 버전 받기를 건너뜀 — 받기는 계속, 다음 실행 때 적용")
+        return False
+    if not checks.staged:
+        return False
+    splash.set_progress(0, 0, i18n.KO.SPLASH_UPDATE_RESTARTING)     # busy
+    app.processEvents()
+    try:
+        from aoi_verification.app.utils import paths, updater
+
+        root = paths.install_root()
+        if root is not None and updater.restart_via_launcher(root):
+            log.info("새 버전을 받아 런처로 다시 켠다")
+            _clear_boot_pending()
+            return True
+    except Exception:
+        log.exception("런처 재시작 실패")
+    log.warning("자동 재시작을 못 했다 — 다음 실행 때 bat 이 교체한다")
+    return False
+
+
+def _stamp_boot_pending() -> None:
+    """``app\\.boot_pending`` 이 있으면(방금 교체된 새 버전의 첫 실행) 내 PID 를 적는다.
+
+    bat 은 이 표식이 남아 있으면 '새 버전이 창까지 못 갔다' 고 보고 되돌린다.  그런데
+    첫 실행이 아직 로딩 중일 때 사용자가 또 켜면, 멀쩡히 뜨는 중인 새 버전을 되돌리게
+    된다.  그래서 bat 은 여기 적힌 PID 가 살아 있으면 되돌리지 않는다(`run_aoi.bat`)."""
+    import os
+
+    marker = Path(__file__).resolve().parent / ".boot_pending"
+    try:
+        if marker.is_file():
+            marker.write_text(str(os.getpid()), encoding="ascii")
+    except OSError:
+        pass
+
+
+def _clear_boot_pending() -> None:
+    """자동 재시작 직전에 ``app\\.boot_pending`` 을 지운다 — 이 버전은 새 버전을 받기까지 왔으니 멀쩡하다.
+
+    표식을 두면 bat 이 이 버전을 '창까지 못 간 버전' 으로 보고 되돌리고, 방금 받은 새 버전(app.new)까지
+    지운다(`run_aoi.bat` :rollback).  bat 은 이 프로세스가 끝나길 기다린 뒤 표식을 보므로 여기서 지우면 된다."""
+    try:
+        (Path(__file__).resolve().parent / ".boot_pending").unlink()
+    except OSError:
+        pass
+
+
 def main() -> int:
     _ensure_package_on_path()
+    _stamp_boot_pending()
     _setup_logging()
     import time
 

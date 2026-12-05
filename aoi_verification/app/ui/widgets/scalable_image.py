@@ -15,6 +15,7 @@ from PyQt6.QtGui import QColor, QImage, QPixmap
 from PyQt6.QtWidgets import QLabel
 
 from ...utils import image_io
+from ..thread_pools import alive, thread_pool
 
 #: 다음 사진 미리 읽기 — 한 줄짜리 작업자 하나면 된다(넘기는 순서대로 한 장씩).
 #: QPixmap 은 메인 스레드 전용이라 여기서는 QImage 까지만 만든다.
@@ -23,9 +24,8 @@ _PREFETCH_POOL: Optional[ThreadPoolExecutor] = None
 
 def _prefetch_pool() -> ThreadPoolExecutor:
     global _PREFETCH_POOL
-    if _PREFETCH_POOL is None:
-        _PREFETCH_POOL = ThreadPoolExecutor(max_workers=1,
-                                            thread_name_prefix="img-prefetch")
+    if not alive(_PREFETCH_POOL):
+        _PREFETCH_POOL = thread_pool(1, "img-prefetch")   # 앱을 닫으면 줄 선 작업은 버린다
     return _PREFETCH_POOL
 
 

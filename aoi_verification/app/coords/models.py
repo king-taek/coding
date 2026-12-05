@@ -13,7 +13,8 @@ __all__ = ["DefectCoord", "DefectGeometry", "CAMTEK_PITCH_X", "CAMTEK_PITCH_Y",
            "NUMBER_WARN_NO_GRID", "NUMBER_WARN_NO_TABLE", "NUMBER_WARN_KLA_GUESS",
            "CAMTEK_COL_OFFSET", "DEFAULT_WAFER_DIAMETER",
            "KLA_ZERO_X", "KLA_ZERO_Y",
-           "SURFACE_AREA_FACTOR", "SURFACE_LEN_FACTOR"]
+           "SURFACE_AREA_FACTOR", "SURFACE_LEN_FACTOR",
+           "DIE_GATE", "gate_cells", "in_gate"]
 
 
 # col/row 번호가 **틀렸을 수 있는** 이유 — :attr:`DefectCoord.number_warn`.  빈 문자열이면
@@ -55,6 +56,27 @@ class DefectCoord:
     def screen_row(self) -> int:
         """장비 화면에 보이는 row 번호."""
         return self.row + self.row_shift
+
+
+# 같은 die 로 보는 번호 차이 — 정답 도구(AOI Data Viewer VBA ``Module_Compare``)의
+# ``Abs(col차)<=1 And Abs(row차)<=1``.  KLA ↔ Camtek 처럼 두 장비의 die 인덱스가 1 어긋날 수 있어
+# 정확 일치만 하면 매칭이 전멸한다.  매칭(`coord_matcher._match_neighbors`) · 좌표 보정
+# (`calibration`) · Notch 자동(`notch_auto`)이 이 한 곳을 쓴다 — 한쪽만 고치면 보정 · Notch 가
+# 매칭과 다른 짝을 보고 값을 낸다.  가드: ``dev/tests/test_die_gate.py``.
+DIE_GATE = 1
+
+
+def gate_cells(col: int, row: int) -> list:
+    """``(col, row)`` 와 같은 die 로 보는 칸들 — col 바깥 · row 안쪽 순서.
+
+    순서를 바꾸지 마라: 거리가 같은 후보 · 보정 투표의 동점이 들어온 순서로 갈린다."""
+    span = range(-DIE_GATE, DIE_GATE + 1)
+    return [(col + dc, row + dr) for dc in span for dr in span]
+
+
+def in_gate(a: DefectCoord, b: DefectCoord) -> bool:
+    """두 좌표가 같은 die 로 보는 번호 차이 안인가(:func:`gate_cells` 와 같은 규칙)."""
+    return abs(a.col - b.col) <= DIE_GATE and abs(a.row - b.row) <= DIE_GATE
 
 
 @dataclass(frozen=True)

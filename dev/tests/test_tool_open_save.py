@@ -41,7 +41,10 @@ def _check_empty(dlg, text: str) -> None:
     assert eo.isVisibleTo(dlg) and eo.geometry() == dlg.rect()
     assert eo.btn.text() == text and eo.btn.property("role") == "primary"
     c = eo.btn.mapTo(dlg, eo.btn.rect().center())
-    assert abs(c.x() - dlg.width() / 2) <= 2 and abs(c.y() - dlg.height() / 2) <= 40
+    assert abs(c.x() - dlg.width() / 2) <= 2
+    # 그림 + 버튼 + 안내 한 묶음이 세로 가운데에 선다.
+    block = eo.icon.geometry().united(eo.hint.geometry())
+    assert abs(eo.mapTo(dlg, block.center()).y() - dlg.height() / 2) <= 40
     assert eo.btn.width() >= 240 and eo.btn.height() >= 56
     assert eo.hint.text() == i18n.KO.EMPTY_DROP_HINT
     if not _no_top_pick(dlg):
@@ -203,9 +206,14 @@ def test_gl_save_shows_the_saved_line(styled_qapp, tmp_path, monkeypatch):
         rng = np.random.default_rng(1)
         dlg.show_view(loader.ViewLoad(loader.GlImage(rng.integers(0, 255, (40, 60)).astype(np.uint8),
                                                      8, False, "y.png", [])))
-        monkeypatch.setattr(dlg, "save_xlsx", lambda p: None)
+        monkeypatch.setattr(dlg, "_xlsx_job", lambda p: (lambda: None))   # 쓰기는 일꾼에서(A2)
         assert dlg.saved_line.isHidden()
         dlg._on_xlsx_picked(str(tmp_path / "g.xlsx"))
+        import time
+        end = time.monotonic() + 5
+        while dlg.saved_line.isHidden() and time.monotonic() < end:
+            styled_qapp.processEvents()
+            time.sleep(0.01)
         assert not dlg.saved_line.isHidden() and dlg.saved_line.saved_path() == tmp_path / "g.xlsx"
         assert dlg.saved_line.label.text().startswith("저장 완료 ")
     finally:

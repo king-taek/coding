@@ -48,6 +48,7 @@ from PyQt6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout,
 from ... import config, i18n
 from .. import motion, theme
 from ..score_fmt import fmt_score
+from ..detached import start_detached
 from ...models.result import MatchResult, MissEntry
 from ...models.slot import ImageItem
 from ...utils import image_io
@@ -215,17 +216,6 @@ class _CandidateTile(QFrame):
     selected = pyqtSignal(object)          # ImageItem (클릭 선택)
     view_requested = pyqtSignal(object)    # ImageItem (크게보기)
 
-    # objectName 스코프 셀렉터 — 최외곽 프레임에만 테두리. (QLabel 이 QFrame
-    # 서브클래스라 ``QFrame {…}`` 는 내부 이미지/점수/캡션 라벨까지 번진다.)
-    # ★ 색을 **클래스 본문에서 굽지 않는다** — 클래스 본문은 import 시점에 한 번만
-    #   평가돼 그때의 팔레트가 영구히 박힌다.
-    #   배경 틴트도 옛 네온 초록 리터럴 대신 팔레트의 강조 틴트를 쓴다 — 다중 선택 타일과
-    #   같은 옅은 틴트(E1a, 여기만 한 단계 진했다).
-    @staticmethod
-    def _sel_style() -> str:
-        return (f"#candTile {{ border: 2px solid {theme.ACCENT}; border-radius: 8px; "
-                f"background: {theme.ACCENT_TINT_SOFT}; }}")
-
     def __init__(self, item: ImageItem, score: float, parent=None,
                  *, size: int = _CAND_PX,
                  coord_mode: bool = False, tolerance: float = _DFLT_TOL,
@@ -338,7 +328,7 @@ class _CandidateTile(QFrame):
         if selected == self._is_selected:
             return
         self._is_selected = bool(selected)
-        self.setStyleSheet(self._sel_style() if self._is_selected else "")
+        theme.set_picked(self, self._is_selected)   # 고른 모양은 QSS 한 규칙(E1a · C8)
 
     def mousePressEvent(self, event):  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -665,10 +655,15 @@ class UnmatchedReviewDialog(QDialog):
         않고(인덱싱 보존) 표시 순서만 만든다.  매치 확정된 항목은 목록에서
         제외한다(확정 시 사라지게).
         """
-        normal = [i for i, e in enumerate(self._unmatched)
-                  if not self._is_cancelled(e) and not self._entry_resolved(i)]
-        cancelled = [i for i, e in enumerate(self._unmatched)
-                     if self._is_cancelled(e) and not self._entry_resolved(i)]
+        # 확정한 기준 사진을 한 번 집합으로 — 항목마다 확정 목록 전체를 다시 훑으면 [확정] 할수록
+        # 느려졌다(최적화 검토 A5).  Path 의 같음 · 해시는 같은 규칙(Windows 대소문자)이라 결과가 같다.
+        # `_entry_resolved` 는 그대로 둔다 — `_finalize_pending` 은 도는 중에 목록이 늘어난다.
+        done = {(r.slot, Path(r.path)) for r in self.resolved_refs}
+        normal, cancelled = [], []
+        for i, e in enumerate(self._unmatched):
+            if (e.slot, Path(e.path)) in done:
+                continue
+            (cancelled if self._is_cancelled(e) else normal).append(i)
         return normal, cancelled
 
     def _entry_resolved(self, idx: int) -> bool:
@@ -864,10 +859,8 @@ class UnmatchedReviewDialog(QDialog):
         worker.signals.done.connect(
             lambda tk, scored, c=cur, k=cand_key:
                 self._on_scoring_done(tk, c, k, scored))
-        _LIVE_SCORINGS.add(worker)
-        worker.finished.connect(lambda w=worker: _LIVE_SCORINGS.discard(w))
         self._scoring = worker
-        worker.start()
+        start_detached(worker, _LIVE_SCORINGS)
 
     def _on_scoring_progress(self, token: int, done: int, need: int) -> None:
         if token != self._score_token:

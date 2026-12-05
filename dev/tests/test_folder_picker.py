@@ -240,7 +240,7 @@ def test_cancel_logs_open_and_close(host, qapp, caplog):
     """다음 app.log 가 어느 창에서 멈췄는지 말해 주도록 — 열기 · 닫힘(취소) · 입력 상태."""
     import logging
     picker = FilePicker(host, purpose="t_log")
-    with caplog.at_level(logging.INFO, logger=fp.__name__):
+    with caplog.at_level(logging.INFO, logger="aoi.ui"):   # app.log 에 남는 이름(test_logger_names)
         picker.open("사진")
         picker._dialog.reject()
         qapp.processEvents()

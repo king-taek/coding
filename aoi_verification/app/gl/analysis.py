@@ -139,15 +139,40 @@ def to_display(img: np.ndarray, rng: tuple[int, int]) -> np.ndarray:
     return np.clip(f, 0, 255).astype(np.uint8)
 
 
+def _apply_lut(img: np.ndarray, lut: np.ndarray) -> np.ndarray:
+    """``lut[img]`` 과 같은 H×W×3 uint8 — 더 빠른 길로(2차원 팬시 인덱싱은 느리다)."""
+    if img.dtype == np.uint8:
+        try:
+            import cv2
+            return cv2.LUT(cv2.merge([img, img, img]), lut.reshape(256, 1, 3))
+        except Exception:
+            pass
+    return np.take(lut, img, axis=0)
+
+
 def overlay_rgb(img: np.ndarray, rng: tuple[int, int], lo: int, hi: int,
                 scope: str, rois: list[Roi]) -> np.ndarray:
     """화면용 RGB(H×W×3 uint8): 회색 위에 하한 이하=파랑, 상한 이상=빨강.
 
-    ``scope`` — 전체 / ROI 안쪽만(``rois`` 합집합) / 끄기.  하한<상한이라 두 색은 겹치지 않는다."""
-    g = to_display(img, rng)
-    rgb = np.repeat(g[:, :, None], 3, axis=2)
-    if scope == SCOPE_OFF:
-        return rgb
+    ``scope`` — 전체 / ROI 안쪽만(``rois`` 합집합) / 끄기.  하한<상한이라 두 색은 겹치지 않는다.
+
+    8 · 16 bit 는 값마다 색을 한 번 정한 표(LUT)로 칠한다 — 문턱을 끌 때마다 화소 전체를 float 로
+    바꾸던 것을 피한다(4000² 한 번: 8-bit 약 400 → 40 ms, 16-bit 약 290 → 100 ms, 최적화 검토 A3).
+    값마다 같은 계산이라 바이트가 같다(`test_overlay_lut_is_byte_identical`)."""
+    if img.dtype in (np.uint8, np.uint16):
+        values = np.arange(np.iinfo(img.dtype).max + 1, dtype=img.dtype)
+        lut = np.repeat(to_display(values, rng)[:, None], 3, axis=1)
+        if scope == SCOPE_ALL:
+            lut[values <= lo] = LOW_RGB
+            lut[values >= hi] = HIGH_RGB
+        rgb = _apply_lut(img, lut)
+        if scope != SCOPE_ROI:
+            return rgb
+    else:
+        g = to_display(img, rng)
+        rgb = np.repeat(g[:, :, None], 3, axis=2)
+        if scope == SCOPE_OFF:
+            return rgb
     low = img <= lo
     high = img >= hi
     if scope == SCOPE_ROI:

@@ -88,20 +88,33 @@ def unit_busy(device: str, window: float = 2.0) -> bool:
 # ---------------------------------------------------------------------------
 # Device 감지
 # ---------------------------------------------------------------------------
+_ov_devices: Optional[List[str]] = None       # 조회에 성공한 목록(앱 수명 동안)
+_ov_devices_lock = threading.Lock()
+
+
 def _list_ov_devices() -> List[str]:  # pragma: no cover — 환경 의존
+    """OpenVINO 가 보는 장치 목록.  조회에 성공해 장치가 있으면 기억한다 — 매칭을 시작할 때마다
+    화면 스레드에서 ``Core`` 를 두 번 새로 만들었다(최적화 검토 A8).  실패 · 빈 목록은 기억하지
+    않고 다음에 다시 조회한다(드라이버가 늦게 뜬 PC 가 그 세션 내내 CPU 로 굳지 않게)."""
+    global _ov_devices
     import logging
     log = logging.getLogger("aoi.openvino")
     if not _HAS_OPENVINO:
         log.warning("OpenVINO 미설치 — GPU 가속 불가 (requirements 의 "
                     "openvino 설치 필요).")
         return []
-    try:
-        devs = list(ov.Core().available_devices)
-        log.info("OpenVINO available_devices: %s", devs)
+    with _ov_devices_lock:
+        if _ov_devices is not None:
+            return list(_ov_devices)
+        try:
+            devs = list(ov.Core().available_devices)
+            log.info("OpenVINO available_devices: %s", devs)
+        except Exception:
+            log.warning("OpenVINO 디바이스 조회 실패", exc_info=True)
+            return []
+        if devs:
+            _ov_devices = list(devs)
         return devs
-    except Exception:
-        log.warning("OpenVINO 디바이스 조회 실패", exc_info=True)
-        return []
 
 
 def _pick_target() -> Optional[str]:  # pragma: no cover — 환경 의존
@@ -533,7 +546,9 @@ def _l2(vec: np.ndarray) -> np.ndarray:  # pragma: no cover - 환경 의존
 # 적중해 **같은 슬롯 안에서 옛 벡터와 새 벡터를 코사인 비교**하게 된다.  느려지는 게
 # 아니라 **매칭 결과가 틀리는** 사고라, 파일을 지우라고 안내하는 대신 키로 분리한다.
 #   ir1 — 백본 IR 을 빌드 때 만들어 동봉(FP32).  이전: 런타임 ov.convert_model.
-_EMB_VERSION = "ir1"
+#   ir2 — 저장소에 커밋한 IR(`runtime/ir`, torch 2.2 · OpenVINO 2024.0 으로 구움, FP32 · torch 와
+#         최대 5e-6 차이).  배포 PC 마다 빌드가 구운 ir1 IR 과 마지막 자리까지 같다는 보장이 없어 올린다.
+_EMB_VERSION = "ir2"
 
 
 def _emb_signature(model_kind: str, cfg, side) -> str:

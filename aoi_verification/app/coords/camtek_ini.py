@@ -305,7 +305,7 @@ def _sections(folder: Path) -> tuple:
     return _parse_sections(ini, st.st_mtime_ns, st.st_size)
 
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=256)
 def _parse_sections(ini: Path, _mtime_ns: int, _size: int) -> tuple:
     text = read_ini_text(ini) or ""
     parts = _SECTION_PAT.split(text)
@@ -337,7 +337,7 @@ def load_name_folder(folder: Path) -> dict[str, str]:
         return {}
 
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=256)
 def _section_names(ini: Path, _mtime_ns: int, _size: int) -> tuple:
     text = read_ini_text(ini) or ""
     return tuple((Path(n.strip()).stem.lower(), n.strip())

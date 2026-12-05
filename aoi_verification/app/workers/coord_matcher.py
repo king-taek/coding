@@ -52,6 +52,7 @@ from ..coords import number_risk as _number_risk
 from ..coords import calibration as _calib
 from ..coords import notch as _notch
 from ..coords import scan_start as _scan_start
+from ..coords.models import gate_cells
 from .. import i18n
 from ..models.slot import ImageItem
 from .matcher import score_ref_classical
@@ -108,16 +109,16 @@ def _match_neighbors(
 
     정답 도구(AOI Data Viewer VBA ``Module_Compare.AOIMapCompare``)가 die 인덱스를
     ``Abs(col차)<=1 And Abs(row차)<=1`` 로 ±1 허용하므로 그대로 따른다(정확 일치만 하면
-    KLA↔Camtek 처럼 한쪽 인덱스가 1 어긋날 때 매칭이 전멸한다).  거리 tol·후보 선택은
+    KLA↔Camtek 처럼 한쪽 인덱스가 1 어긋날 때 매칭이 전멸한다).  게이트 자체는
+    :func:`~..coords.models.gate_cells` 한 곳이 정한다(보정 · Notch 자동과 공유).  거리 tol·후보 선택은
     기존 :func:`_select_coord_candidates` 를 재사용한다."""
     tol3 = tol * 3.0 if tol > 0 else 0.0
     within3: List[Tuple[Path, float]] = []
-    for dc in (-1, 0, 1):
-        for dr in (-1, 0, 1):
-            for vpath, vx, vy in val_coord_map.get((ref_col + dc, ref_row + dr), ()):
-                dist = math.hypot(ref_x - vx, ref_y - vy)
-                if dist <= tol3:
-                    within3.append((vpath, dist))
+    for cell in gate_cells(ref_col, ref_row):
+        for vpath, vx, vy in val_coord_map.get(cell, ()):
+            dist = math.hypot(ref_x - vx, ref_y - vy)
+            if dist <= tol3:
+                within3.append((vpath, dist))
     return _select_coord_candidates(within3, tol)
 
 
@@ -188,6 +189,67 @@ class CoordScheduler(QThread):
             self.signals.failed.emit(str(exc))
 
     # ------------------------------------------------------------------
+    def _score_fallback(self, slot: str, refs: List[ImageItem], vals: List[ImageItem],
+                        done_pairs: int, total_pairs: int) -> int:
+        """좌표 없는 기준 사진을 고전 유사도로 — 슬롯의 검증 특징을 **한 번** 읽고 여러 스레드로
+        채점한다.  예전엔 한 장씩, 장마다 검증 사진 특징을 디스크에서 다시 읽었다(최적화 검토 11).
+        쌍마다 같은 계산이라 점수 · 후보 순서는 그대로다.  돌려주는 값은 갱신된 ``done_pairs``."""
+        from concurrent.futures import ThreadPoolExecutor
+        from ..similarity import pipeline as sim
+        from ..similarity.slot_features import _worker_count
+
+        def _feature(v: ImageItem):
+            if self._stop.is_set():
+                return v.path, None
+            try:
+                return v.path, sim.extract(v.path, cfg=self._cfg, side="val", need_orb=True)
+            except Exception:
+                return v.path, None        # 채점이 다시 읽어 보고 실패로 빼며 경고를 남긴다(예전과 같다)
+
+        lock = threading.Lock()
+        counter = [done_pairs]
+
+        def _on_pair(_idx: int, _total: int) -> None:
+            # 잠근 채 보낸다 — 여러 스레드의 tick 이 순서가 뒤바뀌어 바가 뒤로 튀지 않게.
+            with lock:
+                counter[0] += 1
+                # emit 폭주를 막는다 — 후보 수백 장이면 tick 이 그만큼 나온다.
+                if counter[0] % 25 == 0:
+                    self.signals.progress.emit(min(counter[0], total_pairs), total_pairs)
+
+        def _one(ref: ImageItem):
+            if self._stop.is_set():
+                return None
+            try:
+                cands = score_ref_classical(
+                    ref, vals, threshold=0.0, cfg=self._cfg, val_features=feats,
+                    progress_cb=_on_pair, stop_cb=self._stop.is_set,
+                )
+            except Exception:
+                # 기준 사진 1장이 못 읽히면(깨진 파일·NAS 끊김) ``sim.extract`` 가 던져
+                # 예전엔 **실행 전체가 중단**됐다.  좌표 경로와 똑같이 이 ref 만
+                # 빈 결과 + 실패 목록으로 처리하고 나머지는 계속한다.
+                _LOG.warning("좌표 폴백 채점 실패 — 이 기준은 매치 실패로 처리합니다: %s",
+                             ref.path, exc_info=True)
+                return None, True
+            return [(c.item.path, float(c.score)) for c in cands], False
+
+        with ThreadPoolExecutor(max_workers=_worker_count()) as pool:
+            feats = {p: f for p, f in pool.map(_feature, vals) if f is not None}
+            outcomes = list(pool.map(_one, refs))
+        for ref, got in zip(refs, outcomes):          # 기준 순서대로 기록(예전과 같은 순서)
+            if got is None:                            # 멈춤 — 시작하지 않은 기준은 남기지 않는다
+                break
+            pairs, failed = got
+            self._results[(slot, ref.path)] = pairs or []
+            if failed:
+                self.failed_set.add((slot, ref.path))
+            # 이 ref 의 점수는 유사도다 — 거리 인코딩과 섞이지 않게 표식을 남긴다.
+            self.classical_refs.add((slot, ref.path))
+            done_pairs += len(vals)
+        self.signals.progress.emit(min(done_pairs, total_pairs), total_pairs)
+        return done_pairs
+
     def _run(self) -> None:
         total_slots = len(self._tasks)
 
@@ -295,38 +357,8 @@ class CoordScheduler(QThread):
             #   슬롯당 후보 수만큼 걸리므로 사용자가 '왜 안 끝나지' 를 알아야 한다.
             if fallback_refs:
                 self.signals.phase.emit(i18n.KO.PHASE_SCORING)
-            for ref in fallback_refs:
-                if self._stop.is_set():
-                    break
-                base = done_pairs
-
-                def _on_pair(idx: int, _total: int, _b=base) -> None:
-                    # emit 폭주를 막는다 — 후보 수백 장이면 tick 이 그만큼 나온다.
-                    if idx % 25 == 0:
-                        self.signals.progress.emit(min(_b + idx, total_pairs),
-                                                   total_pairs)
-
-                try:
-                    cands = score_ref_classical(
-                        ref, vals, threshold=0.0, cfg=self._cfg,
-                        progress_cb=_on_pair,
-                        stop_cb=self._stop.is_set,
-                    )
-                except Exception:
-                    # 기준 사진 1장이 못 읽히면(깨진 파일·NAS 끊김) ``sim.extract`` 가 던져
-                    # 예전엔 **실행 전체가 중단**됐다.  좌표 경로와 똑같이 이 ref 만
-                    # 빈 결과 + 실패 목록으로 처리하고 나머지는 계속한다.
-                    _LOG.warning("좌표 폴백 채점 실패 — 이 기준은 매치 실패로 처리합니다: %s",
-                                 ref.path, exc_info=True)
-                    cands = []
-                    self.failed_set.add((slot, ref.path))
-                self._results[(slot, ref.path)] = [
-                    (c.item.path, float(c.score)) for c in cands
-                ]
-                # 이 ref 의 점수는 유사도다 — 거리 인코딩과 섞이지 않게 표식을 남긴다.
-                self.classical_refs.add((slot, ref.path))
-                done_pairs += len(vals)
-                self.signals.progress.emit(min(done_pairs, total_pairs), total_pairs)
+                done_pairs = self._score_fallback(slot, fallback_refs, vals,
+                                                  done_pairs, total_pairs)
             if fallback_refs and not self._stop.is_set():
                 self.signals.phase.emit(i18n.KO.PHASE_COORD)   # 다음 슬롯을 위해 되돌린다
 

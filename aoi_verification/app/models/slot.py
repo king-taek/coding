@@ -98,7 +98,10 @@ def has_t_token(name: str) -> bool:
 
     :func:`is_ignored_name` 이 열거에서 쓴다 — 걸린 사진은 어느 단계에도 오지 않는다."""
     stem = name.rsplit(".", 1)[0]        # 확장자 한 단계 제거
-    return "t" in stem.split(".")
+    # 대문자 ``T`` 도 같은 Scan 사진이다 — Scan 찾기(`coords.scan_image.is_scan_name`)는 대소문자를
+    # 가리지 않는데 여기만 가려 ``X.Y.T.1.jpeg`` 가 매칭 목록에 들어갔다.  넓은 판정은 유지한다
+    # ('.t. 사진은 늘 뺀다' 결정 — 좁히면 빠지던 사진이 매칭에 들어온다).
+    return "t" in stem.lower().split(".")
 
 
 def _list_images(folder: Path) -> list[Path]:
@@ -385,6 +388,18 @@ def slot_label(slot_name: str) -> str:
     return slot_name.split(LOT_SEP, 1)[1] if LOT_SEP in slot_name else slot_name
 
 
+def lot_names(roots) -> list[str]:
+    """여러 LOT 의 이름(폴더명) — 같은 이름의 폴더가 둘이면 ``이름 (2)``.  ``roots`` 와 같은 순서."""
+    names: list[str] = []
+    for root in map(Path, roots):
+        lot, n = root.name or str(root), 2
+        while lot in names:
+            lot = f"{root.name} ({n})"
+            n += 1
+        names.append(lot)
+    return names
+
+
 def scan_lots(roots, progress=None, only=None) -> ScanResult:
     """Defect 추출 — 폴더 **여러 개**(LOT·wafer 섞여도 된다)를 한 번에 훑는다.
 
@@ -401,13 +416,7 @@ def scan_lots(roots, progress=None, only=None) -> ScanResult:
     if len(roots) == 1:
         return scan_one_side(roots[0], progress=progress, only=only[0])
     dirs: dict[str, Path] = {}
-    used: set = set()
-    for k, root in enumerate(roots):
-        lot, n = root.name or str(root), 2
-        while lot in used:
-            lot = f"{root.name} ({n})"
-            n += 1
-        used.add(lot)
+    for k, (root, lot) in enumerate(zip(roots, lot_names(roots))):
         for name, d in _one_side_dirs(root, only[k]).items():
             dirs[f"{lot}{LOT_SEP}{name}"] = d
     return _scan_dirs(dirs, progress)

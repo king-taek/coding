@@ -1216,7 +1216,8 @@ def test_empty_overkill_shows_one_big_pick_button_and_disables_modes(styled_qapp
         assert eo.isVisibleTo(dlg) and eo.geometry() == dlg.rect()
         assert eo.btn.text() == i18n.KO.OVERKILL_ADD_FOLDER and eo.btn.property("role") == "primary"
         c = eo.btn.mapTo(dlg, eo.btn.rect().center())
-        assert abs(c.x() - dlg.width() // 2) <= 2 and abs(c.y() - dlg.height() // 2) <= 40
+        block = eo.icon.geometry().united(eo.hint.geometry())      # 그림+버튼+안내 묶음이 가운데
+        assert abs(c.x() - dlg.width() // 2) <= 2 and abs(eo.mapTo(dlg, block.center()).y() - dlg.height() // 2) <= 40
         assert not any(b.isEnabled() for b in dlg.mode_btns.values())
         assert not dlg._zone_head.isVisibleTo(dlg) and not dlg.summary.isVisibleTo(dlg)
     finally:
@@ -1456,6 +1457,9 @@ def test_right_click_on_scan_tile_opens_full_scan_with_overlay_or_falls_back_to_
         class _V:
             def __init__(self, path, parent=None, *, image=None, overlay=None, others=()):
                 opened.append((Path(path), image, overlay))
+
+            def deleteLater(self):
+                pass
         monkeypatch.setattr(Z, "FullscreenViewer", _V)
         monkeypatch.setattr(T.sheets, "run", lambda viewer, **k: None)
         dlg.tiles[T.key_of(target)].customContextMenuRequested.emit(QPoint(5, 5))
@@ -1464,10 +1468,11 @@ def test_right_click_on_scan_tile_opens_full_scan_with_overlay_or_falls_back_to_
         assert th is not None
         th.wait(20000)
         styled_qapp.processEvents()
-        assert len(opened) == 1 and opened[0][1] is not None               # 원본(없으면 Crop 그 자체) 이 열렸다
-        if opened[0][2] is not None:
-            assert len(opened[0][2]) == 4                                  # Scan 원본 위 Crop 범위
-        dlg._on_full_scan(img, None, None, "")                             # 원본을 못 읽으면 Crop 을 크게 본다
+        assert len(opened) == 1                                            # 전체 Scan(2000x1000) + 고른 Defect 범위
+        assert opened[0][0].name == "1.2.t.1.jpeg" and opened[0][1].width() == 2000
+        assert opened[0][2] is not None and len(opened[0][2]) == 4
+        dlg._full_scan_crop = img
+        dlg._on_full_scan(None)                                            # 원본을 못 읽으면 Crop 을 크게 본다
         assert opened[-1][1] is img and opened[-1][2] is None
         n = len(opened)
         dlg._enlarge_tile(T.key_of(target))                                # 빠른 두 번 클릭 — 읽는 중에는 한 번만
@@ -2022,9 +2027,9 @@ def _enlarged_viewer(dlg, T, monkeypatch, styled_qapp, defect):
     return viewer
 
 
-def test_enlarged_color_photo_shows_scan_indicator_and_switches_to_scan_crop(styled_qapp, tmp_path, monkeypatch):
-    """Color 사진 크게보기 — 그 Defect 의 Scan 이 있으면 '있음' 표시 + [Scan image 보기] 로 Scan Crop 을 같은 자리에서 본다
-    (다시 누르면 Color 로 돌아간다).  Scan 이 없으면 '없음' 이고 버튼은 안 나온다."""
+def test_enlarged_color_photo_shows_scan_indicator_and_switches_to_full_scan(styled_qapp, tmp_path, monkeypatch):
+    """Color 사진 크게보기 — 그 Defect 의 Scan 이 있으면 '있음' 표시 + [Scan image 보기] 로 전체 Scan 을 같은 자리에서
+    본다(고른 Defect 상자 · 박스 버튼, 다시 누르면 Color 로 돌아간다, R1).  Scan 이 없으면 '없음' 이고 버튼은 안 나온다."""
     from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
     w, target = _scan_wafer(tmp_path)
     colored = next(d for d in P.load_defects(w)[0] if d is not target and (0, d.index) in T.load_wafer(w).photos)
@@ -2043,10 +2048,12 @@ def test_enlarged_color_photo_shows_scan_indicator_and_switches_to_scan_crop(sty
         assert v._scan_tag.text() == T._KO.VIEWER_SCAN_YES and not v._btn_scan.isHidden()
         color_pix = v._pix
         v._btn_scan.click()
-        assert v._scan_on and v._pix is not color_pix and v._pix.width() == v._scan_img.width()
+        assert v._scan_on and v._pix is not color_pix and v._pix.width() == 2000          # Crop 이 아니라 전체 Scan
+        assert v._overlay is not None and not v._btn_box.isHidden()
         assert v._btn_scan.text() == T._KO.VIEWER_SCAN_BACK
         v._btn_scan.click()
         assert not v._scan_on and v._pix is color_pix and v._btn_scan.text() == T._KO.VIEWER_SCAN_VIEW
+        assert v._overlay is None and v._btn_box.isHidden()
         v2 = _enlarged_viewer(dlg, T, monkeypatch, styled_qapp, dlg._w.defects[far.index])
         assert v2._scan_tag.text() == T._KO.VIEWER_SCAN_NONE and v2._btn_scan.isHidden()
     finally:

@@ -30,6 +30,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
 from ..models.slot import ImageItem
+from ..utils import cache as _cache
 from . import pipeline as _pipeline
 from .pipeline import Feature
 
@@ -75,12 +76,14 @@ def _score_signature(cfg) -> str:
 
 
 def _stat_mtime(path: Path, cache: Dict[Path, int]) -> int:
+    """저장 점수 키의 mtime — **특징을 만든 것과 같은 값**(`utils.cache.memo_mtime`, 실행 동안 기억).
+
+    예전엔 여기서 새로 stat 했다.  실행 중 사진이 다시 쓰이면 옛 사진 특징으로 낸 점수가 새 mtime
+    이름으로 저장돼 다음 실행부터 계속 옛 값이 맞았다(최적화 검토 5).  바뀌지 않은 사진은 같은
+    정수라(둘 다 ``int(st_mtime)``) 이미 저장된 점수가 그대로 맞는다.  실패는 예전처럼 0."""
     m = cache.get(path)
     if m is None:
-        try:
-            m = int(Path(path).stat().st_mtime)
-        except OSError:
-            m = 0
+        m = int(_cache.memo_mtime(path))
         cache[path] = m
     return m
 
@@ -546,16 +549,15 @@ class SlotPrecomputeWorker(QThread):
 
         # 점수 시그니처(`_score_signature`)가 키로 삼는 재채점 항·중앙가중을 **실제 채점에도
         # 똑같이** 넘긴다 — 키에는 있는데 채점엔 안 쓰면, 다른 설정으로 만든 점수가 이
-        # 설정의 이름으로 디스크에 저장된다.  값은 ``score_ref_classical`` 과 동일하게 해석.
+        # 설정의 이름으로 디스크에 저장된다.  중앙가중 해석은 ``score_ref_classical`` 과 같은
+        # ``pipeline.score_pair`` 하나다.
         _comps = getattr(self._cfg, "rerank_components", None)
         comps = set(_comps) if _comps else None
-        center_strength = float(getattr(self._cfg, "orb_center_weight", 0.0) or 0.0)
 
         def _score(args):
             rp, vp, rf, vf = args
             try:
-                return rp, vp, float(_pipeline.score(
-                    rf, vf, components=comps, center_strength=center_strength))
+                return rp, vp, float(_pipeline.score_pair(rf, vf, self._cfg, components=comps))
             except Exception:
                 _LOG.warning("점수 계산 실패 — 이 쌍은 건너뜁니다: %s ↔ %s",
                              rp, vp, exc_info=True)

@@ -33,6 +33,7 @@ from .. import i18n
 from ..coords import abs_coord, camtek_ini, class_names
 from ..coords import wafer_geometry as WG
 from ..coords.ini_text import read_ini_text
+from ..coords.zone_name import recipe_of
 from ..coords import height_flt as H
 from ..coords.geometry import GEOMETRY_MATCH_TOL
 from ..coords.pixel_size import scan_pixel_size_xy
@@ -120,7 +121,12 @@ def _ini_value(text: str, key: str) -> str:
 
 def read_lot_ids(folder: Path) -> tuple[str, str]:
     """``(LOT, 웨이퍼 ID)`` — ``WaferInfo.ini`` 의 ``GlobalLotId``(없으면 ``UseLot``) · ``UseWaferID``.
-    못 읽으면 LOT = 부모 폴더 이름, 웨이퍼 ID = 폴더 이름."""
+    못 읽으면 LOT = 부모 폴더 이름, 웨이퍼 ID = 폴더 이름.
+
+    ⚠ 예외(사용자 결정 2026-12-05, R7 '예외로 유지'): 매칭 · 엑셀 · Defect 정보 조회
+    (``models.lot_info.read_wafer_ids``)는 '폴더 이름으로 짐작하지 않는다'(2026-11-24)인데, Zone 화면만
+    폴더 이름을 쓴다 — LOT · 웨이퍼로 묶어 훑는 목록이라 빈 칸이면 묶을 수 없어서다.  이 값을 매칭 결과 ·
+    Defect 정보 조회 쪽으로 가져가지 마라."""
     folder = Path(folder)
     text = read_ini_text(folder / "WaferInfo.ini") or ""
     lot = next((v for v in (_ini_value(text, k) for k in _LOT_KEYS) if v), "") or folder.parent.name
@@ -148,10 +154,6 @@ def _name(classes: dict, no: int) -> str:
     c = classes.get(abs(int(no)))
     return _KO.ZO_CLASS_FMT.format(no=abs(int(no)), name=c.name) if c is not None and c.name else \
         _KO.ZO_CLASS_UNKNOWN.format(no=abs(int(no)))
-
-
-def _recipe_no(zone_dir: str) -> int:
-    return int(zone_dir[len("Recipe"):-len("-Zones")]) if zone_dir.startswith("Recipe") else 1
 
 
 def _type_label(folder: Path, photo_type: int, bits, surface_types: dict) -> str:
@@ -225,7 +227,7 @@ def load_folder(folder: Path, wafer: int = 0, report: Callable = lambda msg, don
 
         def zone_of(zone_dir: str, zid: int) -> tuple:
             z = zones.get((zone_dir, zid))
-            n = _recipe_no(zone_dir)
+            n = recipe_of(zone_dir)
             return (names.get(n) or _KO.ZO_RECIPE_FMT.format(n=n),
                     (z.name if z is not None and z.name else _KO.ZO_ZONE_FMT.format(n=zid)))
 

@@ -32,6 +32,7 @@ import logging
 import math
 import re
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
 
@@ -139,14 +140,31 @@ def _camtek_frame(folder: Path, live: bool) -> Optional[Frame]:
 
 
 def folder_frame(folder: Path, source: str) -> Optional[Frame]:
+    """폴더의 notch 틀 — 실행 동안 기억한다(Notch 자동은 방향마다 :func:`apply_notch` 를 불러
+    같은 폴더 틀을 최대 네 번 다시 읽었다).  못 구한 틀(None · 예외)은 기억하지 않는다."""
     try:
-        if source == "kla":
-            return _kla_frame(folder)
-        if source in ("camtek_ini", "camtek_live"):
-            return _camtek_frame(folder, live=(source == "camtek_live"))
+        return _frame_cached(Path(folder), source)
+    except _NoFrame:
+        pass
     except Exception:
         _LOG.warning("notch 보정용 die 격자 기하를 읽지 못했다: %s", folder, exc_info=True)
     return None
+
+
+class _NoFrame(Exception):
+    """틀을 못 구함 — lru_cache 가 None 을 기억하지 않게 예외로 넘긴다."""
+
+
+@lru_cache(maxsize=1024)
+def _frame_cached(folder: Path, source: str) -> Frame:
+    f = None
+    if source == "kla":
+        f = _kla_frame(folder)
+    elif source in ("camtek_ini", "camtek_live"):
+        f = _camtek_frame(folder, live=(source == "camtek_live"))
+    if f is None:
+        raise _NoFrame
+    return f
 
 
 # ---------------------------------------------------------------------------

@@ -66,6 +66,8 @@ from ...coords import scan_crop_cache as SCC
 from ...coords import scan_image as SI
 from ...coords import surface_flt as _flt
 from ...coords.pixel_size import scan_pixel_size_xy
+from ...coords.zone_name import recipe_of
+from ..thread_pools import thread_pool
 from ...models.lot_info import read_active_slot, read_wafer_ids
 from ...models.slot import _list_images, list_slot_dirs
 from ...threshold import classify as CL
@@ -79,8 +81,8 @@ from ...utils import image_io
 from .. import theme
 from .. import motion
 from ..deferred import call_later
-from ..drop_overlay import drop_clear, drop_feedback
-from ..drop_paths import guess_kinds, install_paste, local_paths, split_paths
+from ..drop_overlay import add_folder_judge, drag_paths, drop_clear, dropped_paths
+from ..drop_paths import folders_of, install_paste
 from ..folder_picker import FilePicker, FolderPicker, SavePicker
 from ..undo_keys import bind_undo
 from . import photo_menu
@@ -137,6 +139,23 @@ def sort_value(w: "WaferData", d: P.Defect, key: str) -> Optional[float]:
     if key == "length":
         return w.to_um(R.FEATURE_WIDTH, d.length)      # Length 는 길이 — Width 와 같은 단위(_DETECT_ROWS)
     return d.contrast or None
+
+
+def notice_tint(kind: str) -> str:
+    """알림 줄 바탕 — ``info`` 파랑 · ``ok`` 초록 · ``warn`` 노랑.  Overkill · Zone 이 같이 쓴다
+    (예전엔 Zone 만 경고도 파란 줄이었다 — B5 · R5②, 사용자 결정 2026-12-05).  테마가 바뀔 수
+    있어 부를 때마다 읽는다."""
+    return {"info": theme.ACCENT_TINT, "ok": theme.PASS_TINT, "warn": theme.WARN_TINT}[kind]
+
+
+def next_sort(cur: Optional[tuple[str, bool]], key: str) -> Optional[tuple[str, bool]]:
+    """정렬 칸 누름 — 한 번 = 큰 순, 두 번 = 작은 순, 세 번 = 끄기.  Zone · Overkill 이 같이 쓴다.
+
+    예전엔 Overkill 만 '다시 누르면 방향만' 이라 두 화면이 달랐다(Q6, 사용자 결정 2026-12-05: Zone 방식).
+    Overkill 의 [기본] 버튼은 남는다 — 그 버튼은 이 함수를 거치지 않고 정렬을 끈다."""
+    if cur is None or cur[0] != key:
+        return (key, True)
+    return (key, False) if cur[1] else None
 
 
 def sort_in_groups(items: list, group_of: Callable, value_of: Callable, desc: bool) -> list:
@@ -652,13 +671,12 @@ def zone_label(zone_dir: str, zone: R.Zone | None, zone_id: int, names: dict | N
     name = zone.name if zone is not None and zone.name else f"Zone {zone_id}"
     if zone_dir == "Zones" and not multi:
         return name, ""
-    n = 1 if zone_dir == "Zones" else int(zone_dir.removeprefix("Recipe").removesuffix("-Zones"))
+    n = recipe_no(zone_dir)
     return name, (names or {}).get(n) or _KO.THRESH_PREVIEW_RECIPE.format(n=n)
 
 
-def recipe_no(zone_dir: str) -> int:
-    """Zone 폴더 이름 → 레시피 번호(``Zones`` = 1, ``RecipeN-Zones`` = N) — Zone 목록을 레시피 순으로 놓는 데 쓴다."""
-    return 1 if zone_dir == "Zones" else int(zone_dir.removeprefix("Recipe").removesuffix("-Zones"))
+# Zone 폴더 이름 → 레시피 번호 — 하나뿐인 변환(`coords.zone_name.recipe_of`).  Zone 목록을 레시피 순으로 놓는 데 쓴다.
+recipe_no = recipe_of
 
 
 def recipe_head(zone_dir: str, rec: str) -> str:
@@ -1018,9 +1036,7 @@ def group_by_source(found) -> dict:
     return groups
 
 
-def _to_qimage(im) -> QImage:
-    im = im.convert("RGB")
-    return QImage(im.tobytes(), im.width, im.height, 3 * im.width, QImage.Format.Format_RGB888).copy()
+_to_qimage = image_io.pil_to_qimage              # 하나뿐인 변환(`utils.image_io`) — 흑백은 흑백 그대로(메모리 1/3)
 
 
 def scan_crops(items, report=lambda done, total: None, stop=lambda: False, on_batch=None) -> dict:
@@ -1649,62 +1665,6 @@ def _fill_photos(text: str, photos: list, progress=lambda i, n: None) -> str:
     return _PHOTO_TOKEN.sub(lambda m: uris[int(m.group(1))], text)
 
 
-class _FullScanLoad(QThread):
-    """Scan Crop 의 [크게보기] — 같은 폴더의 Scan 원본 전체와 Crop 범위를 뒤에서 읽는다(UI 를 막지 않는다).
-    사진 정보 화면(:mod:`image_info_dialog`)과 같은 :mod:`coords.scan_image` 가 계산한다.  못 읽으면 원본 · 범위 없이 알린다."""
-
-    class _Signals(QObject):
-        done = pyqtSignal(object, object, object, str, object)   # Crop QImage · 원본 QImage | None · 범위 | None · 원본 경로 · 같은 Scan 의 다른 Defect 범위들
-
-    def __init__(self, crop: QImage, folder: Path, xy: tuple, src: str) -> None:
-        super().__init__()
-        self._crop, self._folder, self._xy, self._src = crop, folder, xy, src
-        self.signals = self._Signals()
-        _LIVE.add(self)
-        self.finished.connect(lambda: _LIVE.discard(self))
-
-    def run(self) -> None:      # type: ignore[override]
-        full = box = None
-        path = ""
-        others: list = []
-        try:
-            m = SI.resolve_xy(self._folder, self._xy)
-            if m.ok:
-                cand = next((c for c in m.candidates if str(c.path) == self._src), m.best)
-                im = SI.load_full(cand)
-                if im is not None:
-                    full, box, path = _to_qimage(im), tuple(cand.box), str(cand.path)
-                    d = SI.defects_in(cand.path)        # 크게 볼 때 이 Scan 의 Defect 를 모두 보이게 — 실패하면 하나만
-                    if d.ok:
-                        others = [tuple(h.box) for h in d.hits]
-        except Exception:       # noqa: BLE001 — 못 읽으면 Crop 을 크게 보여 준다
-            _LOG.exception("Overkill 튜닝 Scan 원본 읽기 실패")
-        self.signals.done.emit(self._crop, full, box, path, others)
-
-
-class _ScanProbe(QThread):
-    """크게보기에서 이 Defect 의 Scan Crop 이 있는지 · 그 그림을 뒤에서 찾는다 — 타일과 같은 :func:`scan_crops`(Crop 캐시 포함).
-    ``done`` 은 Crop ``QImage`` 또는 ``None``(없음 · 못 읽음)."""
-
-    class _Signals(QObject):
-        done = pyqtSignal(object)
-
-    def __init__(self, item: tuple) -> None:
-        super().__init__()
-        self._item = item
-        self.signals = self._Signals()
-        _LIVE.add(self)
-        self.finished.connect(lambda: _LIVE.discard(self))
-
-    def run(self) -> None:      # type: ignore[override]
-        got = None
-        try:
-            got = scan_crops([self._item]).get(self._item[0])
-        except Exception:       # noqa: BLE001 — 못 찾으면 '없음' 으로 알린다
-            _LOG.exception("Overkill 튜닝 크게보기 Scan 확인 실패")
-        self.signals.done.emit(got)
-
-
 def _settle_layout(_h: int = 0) -> None:
     """띠 높이를 바꾼 틱에서 밀린 재배치(호스트 크기 갱신)를 바로 끝낸다 — 한 프레임 늦으면 그 사이 위쪽 줄이 눌려 출렁인다."""
     for _ in range(3):                       # 재배치가 다음 재배치를 부른다(띠 → 호스트 → 스크롤 영역 안 위젯)
@@ -1860,8 +1820,8 @@ class ThresholdPreviewDialog(QDialog):
         self._scan_token = 0
         self._thumb_bus = _ThumbBus(self)      # 사진 썸네일 · 상세 중간 이미지는 백그라운드에서 만들고 GUI 가 받아 올린다
         self._thumb_bus.ready.connect(self._on_thumb)
-        self._thumb_pool = ThreadPoolExecutor(max_workers=THUMB_WORKERS, thread_name_prefix="overkill-thumb")
-        self._mid_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="overkill-mid")
+        self._thumb_pool = thread_pool(THUMB_WORKERS, "overkill-thumb")    # 앱을 닫으면 줄 선 작업은 버린다
+        self._mid_pool = thread_pool(1, "overkill-mid")
         self._wanted: set = set()              # 지금 화면에 필요한 (경로, 크기, 종류) — 여기서 빠진 대기 작업은 건너뛴다(취소)
         self._pending: set = set()             # 이미 맡긴 작업
         self._detail_pic: Optional[tuple] = None
@@ -1877,7 +1837,8 @@ class ThresholdPreviewDialog(QDialog):
         self._row_of: dict = {}           # 타일 키 → 그 타일이 든 줄 위젯
         self._col_of: dict = {}           # 타일 키 → 줄 안 몇 번째(삼각형 x 계산)
         self._tile_why: dict = {}         # 타일 키 → 빠진 이유(상세를 새로 만들 때)
-        self._full_scan: Optional[_FullScanLoad] = None
+        self._full_scan = None              # Scan Crop 크게보기 — 원본을 읽는 중인 photo_menu.ScanLoad(두 번 열지 않게)
+        self._full_scan_crop: Optional[QImage] = None
         self._shown = PAGE_TILES
         self._token = 0
         self._thread: Optional[_Load] = None
@@ -2332,6 +2293,7 @@ class ThresholdPreviewDialog(QDialog):
             self._overlay_on = True
             self._loading.repaint()
             QApplication.processEvents()
+        _clear_folder_caches()               # 장비가 다시 쓴 파일 · NAS 오류로 캐시된 빈 값을 버린다
         th = _Load(self._token, self._roots, self._expand, set(self._cache))
         th.signals.progress.connect(self._on_progress)
         th.signals.expanded.connect(self._on_expanded)
@@ -2653,8 +2615,7 @@ class ThresholdPreviewDialog(QDialog):
         self._render_chips()
 
     def _show_notice(self, text: str, kind: str = "info", undo: Optional[dict] = None) -> None:
-        bg = {"info": theme.ACCENT_TINT, "ok": theme.PASS_TINT, "warn": theme.WARN_TINT}[kind]
-        self.notice.setStyleSheet(f"QFrame#notice {{ background: {bg}; border-radius: 6px; }}")
+        self.notice.setStyleSheet(f"QFrame#notice {{ background: {notice_tint(kind)}; border-radius: 6px; }}")
         self.notice_label.setText(text)
         self._undo_snap = undo
         self.undo_btn.setVisible(undo is not None)
@@ -2670,14 +2631,7 @@ class ThresholdPreviewDialog(QDialog):
         super().hideEvent(event)
 
     def dragEnterEvent(self, e):    # noqa: N802
-        paths = local_paths(e.mimeData())       # 디스크는 drop 에서만 본다
-        if not paths:
-            drop_clear(self)
-            e.ignore()
-            return
-        ok = bool(guess_kinds(paths) & {"folder", "image"})
-        drop_feedback(self, e, None, i18n.KO.DROP_PILL_ADD_FOLDER if ok
-                      else i18n.KO.DROP_PILL_ONLY_FOLDER_PHOTO, ok)
+        drag_paths(self, e, add_folder_judge)
 
     def dragMoveEvent(self, e):     # noqa: N802
         self.dragEnterEvent(e)
@@ -2687,22 +2641,14 @@ class ThresholdPreviewDialog(QDialog):
         e.accept()
 
     def dropEvent(self, e):         # noqa: N802
-        drop_clear(self)
-        paths = local_paths(e.mimeData())
+        paths = dropped_paths(self, e)
         if paths:
-            e.acceptProposedAction()
             self._add_dropped(paths)
 
     def _add_dropped(self, paths) -> None:
-        """끌어놓기·붙여넣기 경로 — 폴더는 그대로, 사진은 들어 있는 폴더를 더한다."""
-        folders, images, _ = split_paths(
-            paths, is_dir=lambda p: Path(p).is_dir(),
-            is_image=lambda p: CONFIG.is_image(Path(p).name))
-        dirs = [Path(f) for f in folders]
-        for im in images:
-            d = Path(im).parent
-            if d not in dirs:
-                dirs.append(d)
+        """끌어놓기·붙여넣기 경로 — 폴더는 그대로, 사진은 들어 있는 폴더를 더한다(`drop_paths.folders_of`)."""
+        dirs = [Path(f) for f in folders_of(paths, is_dir=lambda p: Path(p).is_dir(),
+                                             is_image=lambda p: CONFIG.is_image(Path(p).name))]
         if dirs:
             self.add_folders(dirs)
         else:
@@ -3399,15 +3345,15 @@ class ThresholdPreviewDialog(QDialog):
     def _thumb_job(self, path: Path, size: int, kind: str) -> None:
         """워커 스레드 — 화면에서 빠진 것은 건너뛰고, QImage 까지만 만든다(QPixmap 금지)."""
         key = (str(path), size, kind)
-        sent = False
+        sent = skipped = False
         try:
             if key not in self._wanted:
+                skipped = True
                 return
             tp = image_io.get_mid_path(path) if kind == "mid" else image_io.get_thumb_path(path)
-            img = QImage(str(tp))
-            if img.isNull():
+            img = image_io.read_qimage_fit(tp, size)
+            if img is None:
                 return
-            img = img.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             self._thumb_bus.ready.emit(path, size, kind, img)
             sent = True
         except Exception:                       # 한 장 실패가 나머지를 막지 않는다 — 자리표시로 남는다
@@ -3415,6 +3361,10 @@ class ThresholdPreviewDialog(QDialog):
         finally:
             if not sent:
                 self._pending.discard(key)
+                # 건너뛴 사이 새 그리기가 다시 원했으면(그때는 '이미 맡긴 중' 이라 안 맡겼다) 여기서 다시 맡긴다 —
+                # 안 그러면 그 칸이 회색 자리표시로 남는다(Zone 과 같은 수정, C6).  못 읽은 사진은 다시 맡기지 않는다.
+                if skipped and key in self._wanted:
+                    self._want(path, size, kind)
 
     def _on_thumb(self, path, size: int, kind: str, img) -> None:
         """GUI 스레드 — 받은 그림을 캐시에 넣고 기다리던 타일·상세에 올린다."""
@@ -3780,14 +3730,12 @@ class ThresholdPreviewDialog(QDialog):
         self._render_tiles()
 
     def set_sort(self, key: str) -> None:
-        """정렬 줄 — 같은 글자를 다시 누르면 방향만 바꾸고, 다른 글자는 높은 순부터.  '기본' 은 원래 순서."""
-        cur = self._sort.get(self._tab)
-        if key == "base":
+        """정렬 줄 — `next_sort`(큰 순 → 작은 순 → 끄기, Zone 과 같다).  '기본' 은 바로 원래 순서."""
+        nxt = None if key == "base" else next_sort(self._sort.get(self._tab), key)
+        if nxt is None:
             self._sort.pop(self._tab, None)
-        elif cur is not None and cur[0] == key:
-            self._sort[self._tab] = (key, not cur[1])
         else:
-            self._sort[self._tab] = (key, True)
+            self._sort[self._tab] = nxt
         self._shown = PAGE_TILES
         self._render_tiles()
 
@@ -3954,29 +3902,16 @@ class ThresholdPreviewDialog(QDialog):
         self._render_tiles()
 
     def _enlarge(self, photo: Path, d: Optional[P.Defect] = None) -> None:
-        """Color 사진 크게보기.  ``d`` 를 주면 그 Defect 의 Scan 이 있는지 알리고 [Scan image 보기] 를 단다."""
-        from .zoom_window import FullscreenViewer
-        viewer = FullscreenViewer(photo, self, scan_slot=d is not None)
-        if d is not None:
-            self._probe_scan(viewer, d)
-        sheets.run(viewer, full_bleed=True)
-
-    def _probe_scan(self, viewer, d: P.Defect) -> None:
-        """뷰어에 이 Defect 의 Scan Crop 을 알린다 — 이미 잘라 둔 것은 바로, 아니면 뒤에서 찾는다(UI 를 막지 않는다)."""
-        idx = self._scan_index().get(key_of(d))
-        if idx is None:                                    # 이 웨이퍼 폴더에는 Scan 목록이 없다
-            viewer.set_scan_crop(None)
-            return
-        crop = self._scans.get(idx[0])
-        if crop is not None:
-            viewer.set_scan_crop(crop)
-            return
-        th = _ScanProbe(idx)
-        th.signals.done.connect(viewer.set_scan_crop)       # 뷰어가 닫혀도 안전하다 — 묶인 메서드는 위젯이 죽으면 끊긴다
-        th.start()
+        """Color 사진 크게보기.  ``d`` 를 주면 그 Defect 의 Surface.flt 좌표로 Scan 을 찾아 [Scan image 보기] 를 단다
+        (찾는 중 · 없음도 표시) — 모든 화면과 같은 :func:`photo_menu.open_large`."""
+        if d is not None and self._w is not None:
+            photo_menu.open_large(self, photo, scan_at=(_folder_of(self._w, d), (d.x, d.y)))
+        else:
+            photo_menu.open_large(self, photo)
 
     def _enlarge_tile(self, k) -> None:
-        """우클릭 [크게보기] — Color 사진은 바로, Scan Crop 은 Scan 원본 위에 Crop 범위를 그려(뒤에서 읽어) 연다."""
+        """우클릭 [크게보기] — Color 사진은 바로, Scan Crop 은 전체 Scan 위에 이 Defect(빨강) · 다른 Defect(노랑)를
+        그려(뒤에서 읽어) 연다."""
         d = self._tile_defects.get(k)
         if d is None and self._w is not None:
             d = next((x for x in self._w.defects + self._w.goods if key_of(x) == k), None)
@@ -3988,24 +3923,20 @@ class ThresholdPreviewDialog(QDialog):
             return
         idx = self._scan_index().get(key_of(d))
         if idx is None:
-            self._on_full_scan(photo, None, None, "")
+            photo_menu.open_scan(self, None, photo, _KO.OVERKILL_SCAN_TAG)
             return
         if self._full_scan is not None:         # 이미 원본을 읽는 중 — 빠른 두 번 클릭이 뷰어를 두 장 띄우지 않게
             return
-        th = _FullScanLoad(photo, idx[1], idx[2], photo.text("src"))
+        folder, xy = idx[1], idx[2]
+        th = photo_menu.ScanLoad(lambda: SI.resolve_xy(folder, xy), prefer=photo.text("src"))
         th.signals.done.connect(self._on_full_scan)
-        self._full_scan = th
+        self._full_scan, self._full_scan_crop = th, photo
         th.start()
 
-    def _on_full_scan(self, crop: QImage, full, box, path: str, others=()) -> None:
-        """Scan 원본을 읽었다 — 원본 + 범위, 못 읽었으면 Crop 그 자체를 크게 본다."""
-        self._full_scan = None
-        from .zoom_window import FullscreenViewer
-        if full is not None and box is not None:
-            viewer = FullscreenViewer(Path(path), self, image=full, overlay=box, others=others)
-        else:
-            viewer = FullscreenViewer(Path(crop.text("src") or _KO.OVERKILL_SCAN_TAG), self, image=crop)
-        sheets.run(viewer, full_bleed=True)
+    def _on_full_scan(self, shown) -> None:
+        """Scan 원본을 읽었다 — 전체 Scan + 상자, 못 읽었으면(``None``) Crop 그 자체를 크게 본다."""
+        crop, self._full_scan, self._full_scan_crop = self._full_scan_crop, None, None
+        photo_menu.open_scan(self, shown, crop, _KO.OVERKILL_SCAN_TAG)
 
     def _zone_dirty(self) -> bool:
         """지금 Zone 에 바꾼 값이나 고른 Defect 가 있다 — [레시피 값으로 되돌리기] 를 켜는 기준."""
@@ -4774,3 +4705,10 @@ class ThresholdPreviewDialog(QDialog):
         if self._rich_thread is not None and self._rich_thread.isRunning():
             self._rich_thread.requestInterruption()
         super().closeEvent(e)
+
+
+def _clear_folder_caches() -> None:
+    """폴더를 (다시) 읽기 직전에 폴더 단위 캐시를 비운다 — 매칭의 '새 검증 시작' 과 같은 규칙.
+    어느 Zone 화면(`zone_origin_dialog`)도 이것을 쓴다."""
+    from ...coords import clear_caches
+    clear_caches()

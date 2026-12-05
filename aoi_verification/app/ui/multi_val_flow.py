@@ -261,6 +261,19 @@ class MultiValFlow:
             for leg in self._legs
             if leg["state"] and leg["state"].get("_leg_ctx")))
 
+    def _multi_coord_classical_refs(self) -> frozenset:
+        """장비 구간마다 '주 방식이 아닌 채점' 기준 사진을 ``(장비 번호, 슬롯, 기준)`` 으로 합친다 — 합친 검토
+        화면의 표식용.  장비 번호를 넣는 까닭: 한 구간에서만 그렇게 채점된 기준 사진이 다른 장비 줄에까지
+        표식이 붙었다(장비 번호 = `multi_val.tag` 의 구간 번호).
+
+        빠뜨리면 그 사진의 유사도가 거리로 읽히고 안내 배너도 뜨지 않았다(단일 실행은 넘긴다)."""
+        out: set = set()
+        for k, leg in enumerate(self._legs):
+            if leg["state"] and leg["state"].get("_leg_ctx"):
+                refs = getattr(leg["state"]["_leg_ctx"].ctx, "coord_classical_refs", ()) or ()
+                out |= {(k, s, p) for s, p in refs}
+        return frozenset(out)
+
     def _show_multi_review(self) -> None:
         """구간 전부의 1차 매칭 → 검토 화면 한 번(기준 사진 1장 + 장비별 줄)."""
         self._save_leg()
@@ -276,7 +289,8 @@ class MultiValFlow:
             review_scores=ctx.review_scores, candidates_by_ref=None,
             coord_mode=ctx.coord_mode, tolerance=ctx.tolerance,
             coord_failed_count=failed, unmatched_keys=marked, lanes=lanes,
-            number_risk=self._multi_number_risk())
+            number_risk=self._multi_number_risk(),
+            coord_classical_refs=self._multi_coord_classical_refs())
         self._notify_ready_for_review()
         self._show_page(self._match_review_page)
 
@@ -381,7 +395,8 @@ class MultiValFlow:
             coord_mode=ctx.coord_mode, tolerance=ctx.tolerance,
             coord_failed_count=ctx.coord_failed_count,
             unmatched_keys=self._b_unmatched_keys,
-            number_risk=getattr(ctx, "number_risk", ()))
+            number_risk=getattr(ctx, "number_risk", ()),
+            coord_classical_refs=getattr(ctx, "coord_classical_refs", ()))
         self._legs[self._leg_idx]["b_done"] = False
         self._show_page(self._match_review_page)
         return True

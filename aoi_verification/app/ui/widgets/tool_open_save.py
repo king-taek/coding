@@ -13,9 +13,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
-from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QUrl
-from PyQt6.QtGui import (QBrush, QColor, QDesktopServices, QPainter, QPixmap,
-                         QRadialGradient)
+from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, QUrl
+from PyQt6.QtGui import (QBrush, QColor, QDesktopServices, QIcon, QPainter,
+                         QPixmap, QRadialGradient)
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ... import i18n
@@ -23,17 +23,19 @@ from ...utils import paths
 from ..teardown import tolerate_teardown
 from .neon_button import NeonButton
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("aoi.ui")
 
 #: 빈 화면 가운데 버튼의 최소 폭 — 화면에 하나뿐인 할 일이라 크게(높이 56 은 QSS ``grade="hero"``).
 EMPTY_BTN_W = 240
+#: 버튼 위 그림 크기(assets/drop_photo.svg).
+ICON_SIZE = QSize(192, 160)
 
 #: 배경 그림 위 덮개(테마 배경색)의 불투명도 · 버튼 둘레 후광의 세기 — 현택님이 시안 B 로 고른 값.
 VEIL_ALPHA = 0.60
 HALO_MAX = 0.90
-#: 후광 반지름 = 버튼+안내 덩어리 크기 × 배율 + 여유(px).
+#: 후광 반지름 = 그림+버튼+안내 덩어리 크기 × 배율 + 여유(px).
 HALO_RX = (1.1, 60)
-HALO_RY = (1.6, 60)
+HALO_RY = (0.8, 40)      # 덩어리에 그림이 들어가 키가 커졌다 — 배경이 너무 지워지지 않게
 
 
 class EmptyOpen(QWidget):
@@ -51,6 +53,7 @@ class EmptyOpen(QWidget):
         super().__init__(host)
         self._host = host
         self._preview = self._load_preview(preview)
+        self._centered = preview == "map"      # 웨이퍼 맵은 가운데를 보여야 알아본다
         self._scaled: Optional[QPixmap] = None     # 위젯 크기별 캐시 — 크기가 바뀔 때만 다시 만든다
         self.setObjectName("emptyOpen")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -59,6 +62,11 @@ class EmptyOpen(QWidget):
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
         lay.addStretch(1)
+        # 버튼 위 큰 '떨어뜨리는 사진' 그림 — 무엇을 올리는 자리인지(사용자가 고른 6번).
+        self.icon = QLabel(self)
+        self.icon.setStyleSheet("background: transparent;")
+        self.icon.setPixmap(QIcon(str(paths.logo_path("drop_photo.svg"))).pixmap(ICON_SIZE))
+        lay.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignHCenter)
         self.btn = NeonButton(text, role="primary")
         self.btn.setProperty("grade", "hero")      # 높이는 QSS 가 정한다(QSS min-height 가 setMinimumHeight 를 이긴다)
         self.btn.setMinimumWidth(EMPTY_BTN_W)
@@ -93,12 +101,21 @@ class EmptyOpen(QWidget):
         return pm
 
     def _cover_pixmap(self) -> QPixmap:
-        """그림을 위젯을 덮도록(비율 유지, 왼쪽 위 기준, 오른쪽·아래 잘림) 키워 캐시한다."""
+        """실제 화면 크기(1:1)로 깐다 — 늘리면 확대돼 보인다(사용자 지적).
+
+        그림이 위젯보다 크면 왼쪽 위(맵은 가운데) 기준으로 자르고, 작으면 남는 곳은 배경색이다."""
         size = self.size()
         if self._scaled is None or self._scaled.size() != size:
-            pm = self._preview.scaled(size, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                                      Qt.TransformationMode.SmoothTransformation)
-            self._scaled = pm.copy(QRect(0, 0, size.width(), size.height()))
+            from .. import theme
+            pm = self._preview
+            out = QPixmap(size)
+            out.fill(QColor(theme.BG))
+            x = (size.width() - pm.width()) // 2 if self._centered else 0
+            y = (size.height() - pm.height()) // 2 if self._centered else 0
+            p = QPainter(out)
+            p.drawPixmap(x, y, pm)
+            p.end()
+            self._scaled = out
         return self._scaled
 
     def paintEvent(self, event):  # noqa: N802
@@ -112,7 +129,7 @@ class EmptyOpen(QWidget):
         veil = QColor(bg)
         veil.setAlphaF(VEIL_ALPHA)
         p.fillRect(self.rect(), veil)
-        block = self.btn.geometry()
+        block = self.btn.geometry().united(self.icon.geometry())
         if self.hint.isVisible():
             block = block.united(self.hint.geometry())
         rx = block.width() * HALO_RX[0] + HALO_RX[1]

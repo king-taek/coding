@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -653,8 +654,9 @@ def test_extract_save_dialog_back_esc_enter(qapp, how):
         assert back.text() == K.EXTRACT_SUMMARY_BACK
         assert back.height() == theme.PROFILE.control_h_lg
         first = d.rows["single"]
-        assert back.x() <= first.x() + 2 and back.y() > d.rows["columns"].y(), \
-            "[돌아가기] 가 왼쪽 아래가 아니다"
+        # Q4(사용자 결정 2026-12-05): 다른 팝업처럼 오른쪽 아래(`popup_layout.dialog_row`).
+        assert back.geometry().right() >= first.geometry().right() - 2 \
+            and back.y() > d.rows["columns"].y(), "[돌아가기] 가 오른쪽 아래가 아니다"
         assert not any(r.autoDefault() or r.isDefault() for r in d.rows.values())
         if how == "back":
             back.click()
@@ -918,7 +920,7 @@ def test_lot_rows_up_to_ten(qapp):
         assert page._lot_add_btn.text() == i18n.KO.EXTRACT_LOT_ADD_FMT.format(n=10, max=10)
         page._remove_lot_row(page._lot_rows[3])
         assert len(page._lot_rows) == 9 and page._lot_add_btn.isEnabled()
-        assert [r["label"].text() for r in page._lot_rows[1:]] == [
+        assert [re.sub(r"<[^>]+>", "", r["label"].text()) for r in page._lot_rows[1:]] == [
             f"LOT {k}" for k in range(2, 10)]              # 번호는 다시 매긴다
         page.set_extract_mode(False)
         assert page._lot_list.isHidden() and not page._scope_row.isHidden()
@@ -957,7 +959,7 @@ def test_lot_rows_folders_and_slots(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(ssd, "SlotSelectDialog", _Dlg)
         monkeypatch.setattr(sp.sheets, "run", lambda dlg, **k: True)
         page._pick_lot_slots(1)
-        assert row["sel"] == {"S2"} and row["slot_btn"].text() == "슬롯 1/3"
+        assert row["sel"] == {"S2"} and row["slot_btn"].text() == "슬롯: 1/3"
         assert page._lot_rows[0]["sel"] is None
 
         inp = page._collect_input()
@@ -1067,3 +1069,51 @@ def test_rail_follows_extract_mode(qapp, monkeypatch):
         assert win._rail._labels == i18n.KO.JOURNEY_RAIL_STEPS
     finally:
         win.close()
+
+
+def test_lot_rows_carry_their_own_machine(qapp, tmp_path):
+    """LOT 줄마다 호기 — 비운 줄은 첫 줄 호기, 이름은 scan_lots 와 같은 규칙."""
+    from aoi_verification.app.models.slot import lot_names
+    from aoi_verification.app.ui.pages.setup_page import SetupPage
+    for n in ("A", "B", "C"):
+        (tmp_path / n).mkdir()
+    page = SetupPage()
+    try:
+        page.set_extract_mode(True)
+        page.ref_path_edit.setText(str(tmp_path / "A"))
+        page.ref_machine_edit.setText("AOI-1")
+        page._add_lot_row()
+        page._add_lot_row()
+        page._lot_rows[1]["edit"].setText(str(tmp_path / "B"))
+        page._lot_rows[1]["machine"].setText("AOI-7")
+        page._lot_rows[2]["edit"].setText(str(tmp_path / "C"))
+        inp = page._collect_extract_input()
+        assert inp.extract_machines == ["AOI-1", "AOI-7", "AOI-1"]
+        assert lot_names([tmp_path / "A", tmp_path / "x" / "A"]) == ["A", "A (2)"]
+    finally:
+        page.deleteLater()
+
+
+def test_single_picked_lot_uses_its_machine():
+    from aoi_verification.app.models.result import extract_result
+    res = extract_result("AOI-1", {"B/S1": [Path("p.jpg")]},
+                         lot_machines={"A": "AOI-1", "B": "AOI-7"})
+    assert res.ref_machine == "AOI-7"
+
+
+def test_row_probe_does_not_hide_main_probe_result(qapp, tmp_path):
+    """줄별 확인이 먼저 끝나도 [추출 시작] 은 본 확인 결과로 켜진다."""
+    from aoi_verification.app.ui.pages.setup_page import SetupPage
+    page = SetupPage()
+    try:
+        page.set_extract_mode(True)
+        page._sync_probe = False
+        page._start_dir_probe = lambda *a: None
+        page._backend_ready = True
+        text = str(tmp_path)
+        page.ref_path_edit.setText(text)
+        page._on_extra_probe_done(0, text, "", "", "")
+        page._on_dir_probe_done(page._probe_token, text, "", text, "")
+        assert page.start_btn.isEnabled()
+    finally:
+        page.deleteLater()

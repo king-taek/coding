@@ -42,7 +42,7 @@ from .ini_text import decode_ini_bytes
 __all__ = ["SCAN_LIST_NAME", "CROP_SIDE_UM", "Candidate", "ScanMatch", "ScanHit", "ScanDefects",
            "is_scan_name", "defects_in", "load_image",
            "parse_manifest", "scan_uv", "crop_box", "rank_candidates", "resolve", "resolve_xy", "resolve_xy_many",
-           "cut", "load_crop", "crops_from", "load_full", "clear_caches"]
+           "cut", "load_crop", "crops_from", "load_full", "ScanView", "view_of", "clear_caches"]
 
 _LOG = logging.getLogger("aoi.scan")
 
@@ -220,7 +220,7 @@ _index_lock = threading.Lock()
 
 
 def _index(folder: str, list_mtime: int, dir_mtime: int):
-    """(상태, [(실제 경로, 중심XY, (W, H))]) — 폴더당 한 번만 만든다.
+    """(상태, [(실제 경로, 중심XY, (W, H), 레시피 픽셀XY)]) — 폴더당 한 번만 만든다.
 
     목록 + 폴더 열거 한 번(대소문자 매핑) + Scan 머리 읽기를 **폴더 단위로** 캐시한다.
     예전에는 사진을 열 때마다 목록의 Scan 전부를 하나씩 stat 해(NAS 왕복 × 수백) 캐시가
@@ -255,12 +255,9 @@ def _index_cached(folder: str, list_mtime: int, dir_mtime: int):
         return OK, ()
     with ThreadPoolExecutor(max_workers=min(_SIZE_WORKERS, len(found))) as pool:
         sizes = list(pool.map(lambda r: _image_size(str(r[0])), found))
-    return OK, tuple((p, c, wh) for (p, c), wh in zip(found, sizes) if wh is not None)
-
-
-@lru_cache(maxsize=64)
-def _abs_map(folder: str, ini_mtime: int) -> dict:
-    return camtek_ini.load_abs_folder(Path(folder)) if ini_mtime >= 0 else {}
+    # 레시피별 픽셀 크기도 여기서 붙인다 — 사진마다 행 전부를 다시 훑지 않게(폴더당 1회).
+    return OK, _with_recipe_px(Path(folder), tuple(
+        (p, c, wh) for (p, c), wh in zip(found, sizes) if wh is not None))
 
 
 def _image_size(path: str) -> Optional[tuple[int, int]]:
@@ -275,9 +272,8 @@ def _image_size(path: str) -> Optional[tuple[int, int]]:
 
 
 def _defect_xy(color: Path) -> Optional[tuple[float, float]]:
-    folder = color.parent
-    ini = camtek_ini._find_ini(folder)
-    xy = _abs_map(str(folder), _mtime(ini) if ini else -1).get(color.stem.lower())
+    # 폴더 단위 캐시(검증 시작 때 비운다) — 사진마다 INI 를 찾고 stat 하지 않는다.
+    xy = camtek_ini.load_abs_folder(color.parent).get(color.stem.lower())
     return xy if xy is not None else abs_coord.dotted_xy(color.name)
 
 
@@ -454,7 +450,6 @@ def _prepare(folder: Path, color: Path):
                               _mtime(folder))
         if status != OK:
             return status, rows, None, None
-        rows = _with_recipe_px(folder, rows)
         base = pixel_size.scan_pixel_size_xy(folder)
         return status, rows, (base or next((r[3] for r in rows if r[3]), None)), None
     except Exception as e:
@@ -623,8 +618,35 @@ def load_full(cand: Candidate):
         return None
 
 
+@dataclass(frozen=True)
+class ScanView:
+    """Scan 크게 보기 한 벌 — 전체 Scan 원본(raw) + 고른 Defect 의 Crop 범위 + 같은 Scan 의 다른 Defect 범위들.
+    범위는 원본 픽셀 (left, top, w, h) 이고, 화면은 :func:`mark_box` 로 줄여 그린다."""
+    path: Path
+    image: object
+    box: tuple[int, int, int, int]
+    others: tuple[tuple[int, int, int, int], ...] = ()
+
+
+def view_of(match: ScanMatch, prefer=None) -> Optional[ScanView]:
+    """``match`` 의 Scan 을 통째로 읽는다 — 후보 중 ``prefer`` 경로(그 Crop 을 자른 Scan)가 있으면 그것, 아니면 첫 후보.
+
+    사진 정보 · Overkill · Zone · 모든 화면의 크게 보기가 이 하나를 쓴다(B2 · R1, 2026-12-05 — 예전엔
+    화면마다 따로 읽어 어떤 곳은 Crop 만, 어떤 곳은 전체 + 상자를 보였다).  다른 Defect 는
+    :func:`defects_in` 이고 실패하면 고른 것 하나만 그린다.  Scan 이 없거나 못 읽으면 None.
+    파일 I/O 라 UI 스레드에서 부르지 않는다.  예외를 밖으로 내지 않는다."""
+    if not match.ok:
+        return None
+    cand = next((c for c in match.candidates if prefer and str(c.path) == str(prefer)), match.best)
+    im = load_full(cand)
+    if im is None:
+        return None
+    d = defects_in(cand.path)
+    others = tuple(tuple(h.box) for h in d.hits) if d.ok else ()
+    return ScanView(cand.path, im, tuple(cand.box), others)
+
+
 def clear_caches() -> None:
     _index_cached.cache_clear()
-    _abs_map.cache_clear()
     with _decoded_lock:
         _decoded.clear()
