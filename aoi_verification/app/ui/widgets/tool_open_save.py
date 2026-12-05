@@ -13,9 +13,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
-from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QUrl
-from PyQt6.QtGui import (QBrush, QColor, QDesktopServices, QPainter, QPixmap,
-                         QRadialGradient)
+from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, QUrl
+from PyQt6.QtGui import (QBrush, QColor, QDesktopServices, QIcon, QPainter,
+                         QPixmap, QRadialGradient)
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ... import i18n
@@ -27,6 +27,8 @@ log = logging.getLogger(__name__)
 
 #: 빈 화면 가운데 버튼의 최소 폭 — 화면에 하나뿐인 할 일이라 크게(높이 56 은 QSS ``grade="hero"``).
 EMPTY_BTN_W = 240
+#: 버튼 위 그림 크기(assets/drop_photo.svg).
+ICON_SIZE = QSize(192, 160)
 
 #: 배경 그림 위 덮개(테마 배경색)의 불투명도 · 버튼 둘레 후광의 세기 — 현택님이 시안 B 로 고른 값.
 VEIL_ALPHA = 0.60
@@ -59,6 +61,11 @@ class EmptyOpen(QWidget):
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
         lay.addStretch(1)
+        # 버튼 위 큰 '떨어뜨리는 사진' 그림 — 무엇을 올리는 자리인지(사용자가 고른 6번).
+        self.icon = QLabel(self)
+        self.icon.setStyleSheet("background: transparent;")
+        self.icon.setPixmap(QIcon(str(paths.logo_path("drop_photo.svg"))).pixmap(ICON_SIZE))
+        lay.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignHCenter)
         self.btn = NeonButton(text, role="primary")
         self.btn.setProperty("grade", "hero")      # 높이는 QSS 가 정한다(QSS min-height 가 setMinimumHeight 를 이긴다)
         self.btn.setMinimumWidth(EMPTY_BTN_W)
@@ -76,6 +83,7 @@ class EmptyOpen(QWidget):
         self.note.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.note.setMinimumHeight(self.note.fontMetrics().height() + 4)   # 자리 예약 — 뜰 때 버튼이 밀리지 않게
         lay.addWidget(self.note, 0, Qt.AlignmentFlag.AlignHCenter)
+        lay.addSpacing(ICON_SIZE.height())          # 그림만큼 아래도 비워 버튼은 가운데에 남긴다
         lay.addStretch(1)
         host.installEventFilter(self)
         self.setGeometry(host.rect())
@@ -116,7 +124,7 @@ class EmptyOpen(QWidget):
         veil = QColor(bg)
         veil.setAlphaF(VEIL_ALPHA)
         p.fillRect(self.rect(), veil)
-        block = self.btn.geometry()
+        block = self.btn.geometry().united(self.icon.geometry())
         if self.hint.isVisible():
             block = block.united(self.hint.geometry())
         rx = block.width() * HALO_RX[0] + HALO_RX[1]
