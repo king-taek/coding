@@ -13,6 +13,9 @@ CREDIT = "Developed by 임현택"
 SPLASH_MODULES = "구성 요소를 불러오는 중"
 SPLASH_PAGES = "화면을 준비하는 중"
 SPLASH_UPDATE_CHECK = "업데이트를 확인하는 중"
+SPLASH_UPDATE_DOWNLOADING = "새 버전을 받는 중입니다"
+SPLASH_UPDATE_SKIP = "건너뛰기"
+SPLASH_UPDATE_RESTARTING = "새 버전으로 다시 켜는 중입니다"
 SPLASH_READY = "준비 완료"
 
 # ── OpenVINO 자동 설치 안내 ───────────────────────────────────────────────

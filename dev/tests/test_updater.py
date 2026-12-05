@@ -61,7 +61,7 @@ def test_check_detects_new_commit(tmp_path, monkeypatch):
     _write_version(tmp_path, monkeypatch,
                    {"sha": "OLD", "branch": "feat", "repo": "o/r"})
     monkeypatch.setattr(updater, "latest_commit",
-                        lambda repo, branch: {"sha": "NEW", "message": "fix"})
+                        lambda repo, branch, **kw: {"sha": "NEW", "message": "fix"})
     info = updater.check_for_update()
     assert info and info["sha"] == "NEW" and info["branch"] == "feat"
     assert info["repo"] == "o/r"
@@ -71,7 +71,7 @@ def test_check_none_when_up_to_date(tmp_path, monkeypatch):
     _write_version(tmp_path, monkeypatch,
                    {"sha": "SAME", "branch": "feat", "repo": "o/r"})
     monkeypatch.setattr(updater, "latest_commit",
-                        lambda repo, branch: {"sha": "SAME"})
+                        lambda repo, branch, **kw: {"sha": "SAME"})
     assert updater.check_for_update() is None
 
 
@@ -86,7 +86,7 @@ def test_check_none_in_git_checkout(tmp_path, monkeypatch):
     (tmp_path / ".git").mkdir()
     called = {"n": 0}
 
-    def _boom(repo, branch):
+    def _boom(repo, branch, **kw):
         called["n"] += 1
         raise AssertionError("개발 모드에선 원격 조회를 하면 안 됨")
 
@@ -104,7 +104,7 @@ def test_check_creates_version_and_offers_update_when_missing(tmp_path,
     _write_version(tmp_path, monkeypatch, None)
     monkeypatch.setattr(updater, "_git_head", lambda: None)
     monkeypatch.setattr(updater, "latest_commit",
-                        lambda r, b: {"sha": "NEW", "message": "fix"})
+                        lambda r, b, **kw: {"sha": "NEW", "message": "fix"})
 
     info = updater.check_for_update()
 
@@ -143,7 +143,7 @@ def test_check_none_when_already_latest_with_seeded_version(tmp_path,
     """초기 VERSION 을 만든 뒤 한 번 적용하면, 다음부터는 정상 비교로 돌아간다."""
     _write_version(tmp_path, monkeypatch, None)
     monkeypatch.setattr(updater, "_git_head", lambda: None)
-    monkeypatch.setattr(updater, "latest_commit", lambda r, b: {"sha": "NEW"})
+    monkeypatch.setattr(updater, "latest_commit", lambda r, b, **kw: {"sha": "NEW"})
     assert updater.check_for_update() is not None       # 1회차: 미상 → 제안
     updater._write_version("NEW", _STUB_DEFAULT, updater.DEFAULT_REPO)
     assert updater.check_for_update() is None           # 2회차: 최신 → 조용
@@ -152,7 +152,7 @@ def test_check_none_when_already_latest_with_seeded_version(tmp_path,
 def test_check_none_when_network_fails(tmp_path, monkeypatch):
     _write_version(tmp_path, monkeypatch,
                    {"sha": "OLD", "branch": "feat", "repo": "o/r"})
-    monkeypatch.setattr(updater, "latest_commit", lambda repo, branch: None)
+    monkeypatch.setattr(updater, "latest_commit", lambda repo, branch, **kw: None)
     assert updater.check_for_update() is None
 
 
@@ -162,7 +162,7 @@ def test_check_none_when_network_fails(tmp_path, monkeypatch):
 def test_manual_check_latest(tmp_path, monkeypatch):
     _write_version(tmp_path, monkeypatch,
                    {"sha": "SAME", "branch": "feat", "repo": "o/r"})
-    monkeypatch.setattr(updater, "latest_commit", lambda r, b: {"sha": "SAME"})
+    monkeypatch.setattr(updater, "latest_commit", lambda r, b, **kw: {"sha": "SAME"})
     assert updater.manual_check() == ("latest", {})
 
 
@@ -170,7 +170,7 @@ def test_manual_check_update(tmp_path, monkeypatch):
     _write_version(tmp_path, monkeypatch,
                    {"sha": "OLD", "branch": "feat", "repo": "o/r"})
     monkeypatch.setattr(updater, "latest_commit",
-                        lambda r, b: {"sha": "NEW", "message": "fix"})
+                        lambda r, b, **kw: {"sha": "NEW", "message": "fix"})
     status, info = updater.manual_check()
     assert status == "update" and info["sha"] == "NEW" and info["branch"] == "feat"
 
@@ -179,7 +179,7 @@ def test_manual_check_git_fallback_when_no_version(tmp_path, monkeypatch):
     _write_version(tmp_path, monkeypatch, None)            # VERSION 없음
     monkeypatch.setattr(updater, "_git_head",
                         lambda: {"sha": "G", "branch": "dev", "repo": "o/r"})
-    monkeypatch.setattr(updater, "latest_commit", lambda r, b: {"sha": "H"})
+    monkeypatch.setattr(updater, "latest_commit", lambda r, b, **kw: {"sha": "H"})
     status, info = updater.manual_check()
     assert status == "update" and info["branch"] == "dev"
 
@@ -188,7 +188,7 @@ def test_manual_check_offers_latest_when_current_unknown(tmp_path, monkeypatch):
     # VERSION·git 모두 없어도 내장 기본 repo/branch 로 최신을 받아 적용 제안.
     _write_version(tmp_path, monkeypatch, None)
     monkeypatch.setattr(updater, "_git_head", lambda: None)
-    monkeypatch.setattr(updater, "latest_commit", lambda r, b: {"sha": "NEW"})
+    monkeypatch.setattr(updater, "latest_commit", lambda r, b, **kw: {"sha": "NEW"})
     status, info = updater.manual_check()
     assert status == "update"
     assert info["current_unknown"] is True
@@ -199,7 +199,7 @@ def test_manual_check_offers_latest_when_current_unknown(tmp_path, monkeypatch):
 def test_manual_check_unknown_on_network_fail(tmp_path, monkeypatch):
     _write_version(tmp_path, monkeypatch,
                    {"sha": "OLD", "branch": "feat", "repo": "o/r"})
-    monkeypatch.setattr(updater, "latest_commit", lambda r, b: None)
+    monkeypatch.setattr(updater, "latest_commit", lambda r, b, **kw: None)
     status, info = updater.manual_check()
     assert status == "unknown" and "error" in info
 
@@ -225,7 +225,7 @@ def test_resolve_branch_normalizes_legacy_to_default():
 
 def test_latest_self_healing_retries_default_branch(monkeypatch):
     # 추적 브랜치엔 None(삭제됨), 기본 브랜치엔 커밋 → 기본 브랜치로 자기교정.
-    def _latest(repo, branch):
+    def _latest(repo, branch, **kw):
         return {"sha": "NEW"} if branch == _STUB_DEFAULT else None
 
     monkeypatch.setattr(updater, "latest_commit", _latest)
@@ -235,7 +235,7 @@ def test_latest_self_healing_retries_default_branch(monkeypatch):
 
 
 def test_latest_self_healing_returns_none_when_both_fail(monkeypatch):
-    monkeypatch.setattr(updater, "latest_commit", lambda r, b: None)
+    monkeypatch.setattr(updater, "latest_commit", lambda r, b, **kw: None)
     info, used = updater._latest_self_healing("o/r", "release")
     assert info is None and used == "release"
 
@@ -245,7 +245,7 @@ def test_manual_check_recovers_from_dead_branch(tmp_path, monkeypatch):
     _write_version(tmp_path, monkeypatch,
                    {"sha": "OLD", "branch": "release", "repo": "o/r"})
 
-    def _latest(repo, branch):
+    def _latest(repo, branch, **kw):
         return {"sha": "NEW", "message": "fix"} if branch == _STUB_DEFAULT else None
 
     monkeypatch.setattr(updater, "latest_commit", _latest)
@@ -284,7 +284,7 @@ def test_check_migrates_legacy_version_branch_to_default(tmp_path, monkeypatch):
                     "repo": "o/r"})
     seen = {}
 
-    def _latest(repo, branch):
+    def _latest(repo, branch, **kw):
         seen["branch"] = branch
         return {"sha": "NEW", "message": "fix"}
 
@@ -299,7 +299,7 @@ def test_manual_check_migrates_legacy_version_branch_to_default(tmp_path, monkey
     _write_version(tmp_path, monkeypatch,
                    {"sha": "OLD", "branch": "claude/anything", "repo": "o/r"})
     monkeypatch.setattr(updater, "latest_commit",
-                        lambda r, b: {"sha": "NEW", "message": "fix"})
+                        lambda r, b, **kw: {"sha": "NEW", "message": "fix"})
     status, info = updater.manual_check()
     assert status == "update" and info["branch"] == _STUB_DEFAULT
 
@@ -869,3 +869,271 @@ def test_promote_in_place_rolls_back_the_in_flight_item_when_move_fails(
         assert (root / name / "f.txt").read_text(encoding="utf-8") == f"old-{name}"
         assert not (root / name / "partial.txt").exists()
     assert not list(root.glob("*.old-update"))
+
+
+# ── 시작 때 받고 스스로 다시 켜기 (런처 bat `AOI-LAUNCHER 2` 와 짝) ─────────────
+_SHA40 = "a" * 40
+
+
+def _install_with_bat(tmp_path, monkeypatch, bat="@echo off\nREM AOI-LAUNCHER 2\n"):
+    root, app = _exe_install(tmp_path, monkeypatch)
+    if bat is not None:
+        (root / "run_aoi.bat").write_text(bat, encoding="utf-8")
+    return root, app
+
+
+def test_ssl_fallback_only_for_certificate_verification_errors():
+    """검증 실패만 '검증 없이 재시도' 한다 — 핸드셰이크 끊김 같은 다른 SSL 오류는 아니다."""
+    import ssl
+    import urllib.error
+    assert updater._is_ssl_verify_error(ssl.SSLCertVerificationError("bad")) is True
+    assert updater._is_ssl_verify_error(
+        urllib.error.URLError(ssl.SSLCertVerificationError("bad"))) is True
+    assert updater._is_ssl_verify_error(ssl.SSLError("handshake")) is False
+    assert updater._is_ssl_verify_error(
+        urllib.error.URLError(ssl.SSLError("eof"))) is False
+    assert updater._is_ssl_verify_error(ConnectionError("x")) is False
+
+
+def test_prefer_atom_reads_atom_first_and_manual_keeps_api_first(monkeypatch):
+    order = []
+    monkeypatch.setattr(updater, "_latest_via_api",
+                        lambda r, b, t: order.append("api") or {"sha": "A"})
+    monkeypatch.setattr(updater, "_latest_via_atom",
+                        lambda r, b, t: order.append("atom") or {"sha": "B"})
+    assert updater.latest_commit("o/r", "b")["sha"] == "A"
+    assert updater.latest_commit("o/r", "b", prefer_atom=True)["sha"] == "B"
+    assert order == ["api", "atom"]
+    monkeypatch.setattr(updater, "_latest_via_atom", lambda r, b, t: None)
+    order.clear()
+    assert updater.latest_commit("o/r", "b", prefer_atom=True)["sha"] == "A"
+    assert order == ["api"]                       # Atom 이 실패하면 API 로 넘어간다
+
+
+def test_auto_check_prefers_atom_but_manual_check_does_not(tmp_path, monkeypatch):
+    _write_version(tmp_path, monkeypatch, {"sha": "OLD", "branch": "feat", "repo": "o/r"})
+    seen = []
+
+    def _latest(repo, branch, timeout=15.0, prefer_atom=False):
+        seen.append(prefer_atom)
+        return {"sha": "NEW"}
+
+    monkeypatch.setattr(updater, "latest_commit", _latest)
+    updater.check_for_update()
+    updater.manual_check()
+    assert seen == [True, False]
+
+
+def test_download_pins_the_zip_to_the_checked_commit(tmp_path, monkeypatch):
+    root, _app = _install_with_bat(tmp_path, monkeypatch)
+    urls = []
+    zip_bytes = _make_branch_zip(tmp_path)
+
+    def _open(url, headers, timeout):
+        urls.append(url)
+        return _FakeResp(zip_bytes)
+
+    monkeypatch.setattr(updater, "_urlopen", _open)
+    assert updater.download_and_apply("o/r", "br", _SHA40) is True
+    assert urls == [f"https://codeload.github.com/o/r/zip/{_SHA40}"]
+    assert (root / "app.new" / "main.py").is_file()      # 최상위 폴더 이름(coding-x)과 무관
+
+
+def test_download_without_a_full_sha_uses_the_branch_zip(tmp_path, monkeypatch):
+    _install_with_bat(tmp_path, monkeypatch)
+    urls = []
+    zip_bytes = _make_branch_zip(tmp_path)
+    monkeypatch.setattr(updater, "_urlopen",
+                        lambda url, h, t: urls.append(url) or _FakeResp(zip_bytes))
+    assert updater.download_and_apply("o/r", "br", "NEWSHA") is True
+    assert urls == ["https://github.com/o/r/archive/refs/heads/br.zip"]
+
+
+def test_download_falls_back_to_the_branch_zip_when_the_commit_zip_is_blocked(
+        tmp_path, monkeypatch):
+    _install_with_bat(tmp_path, monkeypatch)
+    urls = []
+    zip_bytes = _make_branch_zip(tmp_path)
+
+    def _open(url, h, t):
+        urls.append(url)
+        if "codeload" in url:
+            raise urllib_error_403()
+        return _FakeResp(zip_bytes)
+
+    monkeypatch.setattr(updater, "_urlopen", _open)
+    assert updater.download_and_apply("o/r", "br", _SHA40) is True
+    assert urls[-1].endswith("/refs/heads/br.zip") and len(urls) == 2
+
+
+def test_bad_sha_is_read_from_update_bad_txt(tmp_path, monkeypatch):
+    root, _app = _install_with_bat(tmp_path, monkeypatch)
+    assert updater.bad_sha() == ""
+    (root / "update_bad.txt").write_text(
+        json.dumps({"sha": "BAD", "branch": "b", "repo": "r"}), encoding="utf-8")
+    assert updater.bad_sha() == "BAD"
+    (root / "update_bad.txt").write_text("not json", encoding="utf-8")
+    assert updater.bad_sha() == ""                        # 못 읽으면 막지 않는다
+
+
+def test_a_rolled_back_version_is_not_offered_again(tmp_path, monkeypatch):
+    root, _app = _install_with_bat(tmp_path, monkeypatch)
+    (root / "update_bad.txt").write_text(json.dumps({"sha": "BAD"}), encoding="utf-8")
+    monkeypatch.setattr(updater, "latest_commit", lambda r, b, **kw: {"sha": "BAD"})
+    assert updater.check_for_update() is None
+    monkeypatch.setattr(updater, "latest_commit", lambda r, b, **kw: {"sha": "FIXED"})
+    assert updater.check_for_update()["sha"] == "FIXED"   # 그 다음 커밋은 받는다
+
+
+def test_launcher_supports_restart_reads_the_marker_line(tmp_path):
+    assert updater.launcher_supports_restart(tmp_path) is False           # bat 없음
+    bat = tmp_path / "run_aoi.bat"
+    bat.write_text("@echo off\nREM old launcher\ncd /d %~dp0\n", encoding="utf-8")
+    assert updater.launcher_supports_restart(tmp_path) is False           # 옛 bat
+    bat.write_text("@echo off\nREM AOI-LAUNCHER 2\n", encoding="utf-8")
+    assert updater.launcher_supports_restart(tmp_path) is True
+    bat.write_text("@echo off\r\nREM AOI-LAUNCHER 3\r\n", encoding="utf-8")
+    assert updater.launcher_supports_restart(tmp_path) is True            # 이상 버전도 허용
+    bat.write_text("@echo off\nREM AOI-LAUNCHER 1\n", encoding="utf-8")
+    assert updater.launcher_supports_restart(tmp_path) is False
+    bat.write_text("@echo off\necho AOI-LAUNCHER 2\n", encoding="utf-8")
+    assert updater.launcher_supports_restart(tmp_path) is False           # REM 줄만 인정
+
+
+def _auto_ok_env(tmp_path, monkeypatch):
+    root, app = _install_with_bat(tmp_path, monkeypatch)
+    monkeypatch.setattr(updater.sys, "executable", "C:/AOI/python/pythonw.exe")
+    monkeypatch.setattr(updater, "dev_target", lambda: None)
+    monkeypatch.delenv("AOI_RESTARTED", raising=False)
+    return root, app
+
+
+def test_auto_restart_ok_when_everything_holds(tmp_path, monkeypatch):
+    _auto_ok_env(tmp_path, monkeypatch)
+    assert updater.auto_restart_ok({"sha": "x"}) == (True, "")
+
+
+def test_auto_restart_ok_names_the_first_failing_condition(tmp_path, monkeypatch):
+    root, app = _auto_ok_env(tmp_path, monkeypatch)
+    info = {"sha": "x"}
+
+    def _why():
+        ok, why = updater.auto_restart_ok(info)
+        assert ok is False and why
+        return why
+
+    monkeypatch.setattr(updater.sys, "executable", "C:/AOI/python/python.exe")
+    assert "pythonw" in _why()
+    monkeypatch.setattr(updater.sys, "executable", "C:/AOI/python/pythonw.exe")
+
+    monkeypatch.setattr(updater, "dev_target", lambda: ("o/r", "dev"))
+    assert "developer" in _why()
+    monkeypatch.setattr(updater, "dev_target", lambda: None)
+
+    monkeypatch.setenv("AOI_RESTARTED", "1")
+    assert "AOI_RESTARTED" in _why()
+    monkeypatch.delenv("AOI_RESTARTED")
+
+    (app / ".git").mkdir()
+    assert "git" in _why()
+    (app / ".git").rmdir()
+
+    (root / "run_aoi.bat").write_text("@echo off\n", encoding="utf-8")
+    assert "AOI-LAUNCHER" in _why()
+    (root / "run_aoi.bat").write_text("REM AOI-LAUNCHER 2\n", encoding="utf-8")
+
+    assert updater.auto_restart_ok(None)[0] is False
+    monkeypatch.delenv("AOI_APP_HOME")
+    assert "AOI_APP_HOME" in _why()
+
+
+def test_auto_restart_refused_on_unc_and_onedrive_paths(tmp_path, monkeypatch):
+    _auto_ok_env(tmp_path, monkeypatch)
+    info = {"sha": "x"}
+    for bad in ("\\\\server\\share\\AOI_Verify", str(tmp_path / "OneDrive - Corp" / "AOI")):
+        monkeypatch.setenv("AOI_APP_HOME", bad)
+        monkeypatch.setattr(updater, "launcher_supports_restart", lambda root: True)
+        ok, why = updater.auto_restart_ok(info)
+        assert ok is False and why, bad
+
+
+def test_restart_via_launcher_starts_the_bat_with_restart_markers(tmp_path, monkeypatch):
+    import subprocess
+    calls = []
+    monkeypatch.setattr(updater, "_is_windows", lambda: True)
+    monkeypatch.setattr(subprocess, "Popen",
+                        lambda args, **kw: calls.append((args, kw)) or object())
+    assert updater.restart_via_launcher(tmp_path) is True
+    args, kw = calls[0]
+    assert args == ["cmd.exe", "/c", str(tmp_path / "run_aoi.bat")]
+    assert kw["cwd"] == str(tmp_path)
+    assert kw["env"]["AOI_RESTARTED"] == "1"
+    assert kw["env"]["AOI_RESTART_PID"] == str(__import__("os").getpid())
+    assert kw["creationflags"] == 0x08000000 | 0x00000200   # NO_WINDOW | NEW_PROCESS_GROUP
+    assert kw["close_fds"] is True
+    assert kw["stdin"] == kw["stdout"] == kw["stderr"] == subprocess.DEVNULL
+
+
+def test_restart_via_launcher_is_false_on_error_and_off_windows(tmp_path, monkeypatch):
+    import subprocess
+
+    def _boom(*a, **k):
+        raise OSError("blocked")
+
+    monkeypatch.setattr(subprocess, "Popen", _boom)
+    assert updater.restart_via_launcher(tmp_path) is False       # Windows 가 아니면 시도도 안 한다
+    monkeypatch.setattr(updater, "_is_windows", lambda: True)
+    assert updater.restart_via_launcher(tmp_path) is False       # 예외는 삼키고 False
+
+
+def test_confirm_boot_removes_the_marker_and_the_rollback_leftovers(tmp_path, monkeypatch):
+    root, app = _install_with_bat(tmp_path, monkeypatch)
+    (app / ".boot_pending").write_text("", encoding="utf-8")
+    for name in ("app.old", "app.bad"):
+        (root / name).mkdir()
+        (root / name / "x.py").write_text("old", encoding="utf-8")
+    updater.confirm_boot()
+    assert not (app / ".boot_pending").exists()
+    assert not (root / "app.old").exists() and not (root / "app.bad").exists()
+    assert not list(root.glob("app.*trash*"))
+    assert (app / "main.py").read_text() == "OLD"                # 살아있는 앱은 그대로
+    updater.confirm_boot()                                       # 지울 게 없어도 조용하다
+
+
+def test_confirm_boot_keeps_app_old_if_the_marker_cannot_be_removed(tmp_path, monkeypatch):
+    """표식이 남으면 다음 실행이 되돌린다 — 그때 app.old 가 있어야 한다."""
+    root, app = _install_with_bat(tmp_path, monkeypatch)
+    (app / ".boot_pending").write_text("", encoding="utf-8")
+    (root / "app.old").mkdir()
+    from pathlib import Path
+    real = Path.unlink
+
+    def _locked(self, *a, **k):
+        if self.name == ".boot_pending":
+            raise PermissionError("locked")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", _locked)
+    updater.confirm_boot()                                       # 예외를 밖으로 내지 않는다
+    assert (root / "app.old").is_dir()
+
+
+def test_months_old_install_jumps_to_the_latest_in_one_go(tmp_path, monkeypatch):
+    """몇 달 전 VERSION(옛 sha · claude/ 브랜치)에서 한 번에 최신 커밋으로 받는다."""
+    root, app = _install_with_bat(tmp_path, monkeypatch, bat="@echo off\n")   # 옛 bat
+    (app / "VERSION").write_text(
+        json.dumps({"sha": "0" * 40, "branch": "claude/old-work", "repo": "o/r"}),
+        encoding="utf-8")
+    monkeypatch.setattr(updater, "latest_commit",
+                        lambda r, b, **kw: {"sha": _SHA40, "message": "m"}
+                        if b == _STUB_DEFAULT else None)
+    info = updater.check_for_update()
+    assert info["branch"] == _STUB_DEFAULT and info["sha"] == _SHA40
+    zip_bytes = _make_branch_zip(tmp_path)
+    monkeypatch.setattr(updater, "_urlopen", lambda u, h, t: _FakeResp(zip_bytes))
+    assert updater.download_and_apply(info["repo"], info["branch"], info["sha"]) is True
+    assert json.loads((root / "app.new" / "VERSION").read_text())["sha"] == _SHA40
+    # 옛 bat 이라 자동 재시작은 하지 않는다 — 지금 흐름(묻는 팝업)으로 간다.
+    monkeypatch.setattr(updater.sys, "executable", "C:/AOI/python/pythonw.exe")
+    monkeypatch.setattr(updater, "dev_target", lambda: None)
+    assert updater.auto_restart_ok(info)[0] is False
