@@ -91,7 +91,31 @@ def test_copy_before_original_loaded_waits_on_background_decode(styled_qapp, tmp
     assert v._wait_orig is None
     got = QApplication.clipboard().image()
     assert (got.width(), got.height()) == (400, 300)
+    # 알림은 따로 뜨는 토스트 — 기다림 문구는 거두고 힌트 줄은 원래 안내로(B5 · R5③).
+    assert v._toast.text() == i18n.KO.VIEWER_COPIED_FULL
+    assert v._hint.text() == i18n.KO.VIEWER_HINT
     v.close()
+
+
+def test_viewer_notice_is_a_toast_and_keeps_the_hint(styled_qapp, monkeypatch):
+    """B5 · R5③(사용자 결정 2026-12-05): 알림은 공용 토스트 — 힌트 줄을 덮어쓰지 않는다.
+
+    예전엔 1.6초 뒤 힌트로 되돌리는 타이머를 호출마다 새로 걸어, 1초 간격 두 번째 알림이
+    0.6초 만에 지워졌다.  `motion.flash_text` 는 타이머 하나를 다시 건다."""
+    from aoi_verification.app.ui import motion
+    seen = []
+    monkeypatch.setattr(motion, "flash_text",
+                        lambda label, text, *, hold_ms: seen.append((label, text, hold_ms)))
+    img = QImage(64, 48, QImage.Format.Format_RGB32)
+    img.fill(QColor(10, 20, 30))
+    v = FullscreenViewer(Path("x.png"), image=img)
+    try:
+        v._flash("A")
+        v._flash("B")
+        assert [(lb is v._toast, t) for lb, t, _ms in seen] == [(True, "A"), (True, "B")]
+        assert v._hint.text() == i18n.KO.VIEWER_HINT
+    finally:
+        v.close()
 
 
 def _count(v, color):

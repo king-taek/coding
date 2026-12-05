@@ -315,6 +315,8 @@ SCORE_DIST_FMT = "{dist:.0f} µm"
 # ★ 낱말은 '허용 초과' 다 — 통계 타일(STAT_OVER_TOLERANCE)·판정 칩(CHIP_OVER)·
 #   탤리(TALLY_OVER_FMT)가 전부 그렇게 부른다.  여기만 '허용범위 초과' 였다.
 SCORE_DIST_OVER_FMT = "{dist:.0f} µm (허용 초과)"
+# 차순위 타일처럼 칩이 없는 좁은 자리 — 색 대신 낱말로 초과를 알린다(Q7, 사용자 결정 2026-12-05).
+SCORE_DIST_OVER_SHORT_FMT = "{dist:.0f} µm 초과"
 # 구형(유사도) 엔진의 점수 표기 — 좌표 모드의 µm 거리에 대응.  같은 포맷이 네 곳
 # (매치 검토 행·차순위 타일·매칭 목록·실패 검토)에 흩어져 갈라져 있었다.
 SCORE_SIMILARITY_FMT = "{pct:.1f}%"
@@ -794,6 +796,10 @@ REF_REUSE_BODY_FMT = "이 기준 폴더에서 전에 고른 기준 사진 {n}장
 # KLA slot 해석 단계 — 로딩창에 현재 진행 단계(정보파일/OCR)를 실시간 표시.
 LOAD_KLA_INFO = "KLA 정보파일 읽는 중"
 LOAD_KLA_OCR = "KLA 웨이퍼 번호 읽는 중"
+# 묻기 전에 정보파일(WaferID 헤더)로 KLA 쪽을 먼저 확인한다(B9 · R6, 사용자 결정 2026-12-05).
+LOAD_KLA_DETECT = "KLA 장비인지 정보파일로 확인하는 중"
+KLA_FOUND_SIDE = {"ref": "기준", "val": "검증", "both": "기준 · 검증"}
+KLA_FOUND_FMT = "{side} 폴더를 KLA 장비로 확인했어요 (정보파일) — WaferID 읽는 중"
 
 # slot 매칭 실패 시 'KLA 가 어느 쪽?' 확인 — 호기가 K-n 이면 자동, 아니면 묻는다.
 # 그림 카드 넷 + [취소](BTN_CANCEL) — 설명문 없음(현택님 2026-11-24, K1 A안).

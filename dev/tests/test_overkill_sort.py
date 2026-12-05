@@ -1,4 +1,4 @@
-"""Overkill 튜닝 사진 칸 정렬 줄 — 묶음 안에서만 · 값 없음은 맨 뒤 · 다시 누르면 방향 · 탭마다 따로."""
+"""Overkill 튜닝 사진 칸 정렬 줄 — 묶음 안에서만 · 값 없음은 맨 뒤 · 큰 순 → 작은 순 → 끄기 · 탭마다 따로."""
 
 from __future__ import annotations
 
@@ -70,6 +70,11 @@ def test_click_sorts_toggles_direction_and_shows_value(styled_qapp, tmp_path):
         dlg.sort_btns["area"].click()                                  # 다시 누르면 낮은 순
         a = _areas(dlg)
         assert a == sorted(a) and dlg.sort_btns["area"].text() == "Area ▲"
+        dlg.sort_btns["area"].click()                                  # 세 번째 = 끄기(Zone 과 같다, Q6 2026-12-05)
+        assert dlg.sort_btns["base"].isChecked() and dlg.sort_btns["area"].text() == "Area"
+        assert list(dlg.tiles) == base
+        assert not any(t.cap.isVisibleTo(t) for t in dlg.tiles.values())
+        dlg.sort_btns["area"].click()
         dlg.sort_btns["width"].click()                                 # 다른 글자는 높은 순부터
         assert dlg.sort_btns["width"].text() == "Width ▼" and dlg.sort_btns["area"].text() == "Area"
         dlg._set_tab("keep")                                           # 탭마다 따로 — 남음은 기본
@@ -80,3 +85,16 @@ def test_click_sorts_toggles_direction_and_shows_value(styled_qapp, tmp_path):
         assert list(dlg.tiles) == base
     finally:
         dlg.deleteLater()
+
+
+def test_next_sort_is_one_rule_for_zone_and_overkill():
+    """Zone · Overkill 정렬 칸은 같은 함수 — 큰 순 → 작은 순 → 끄기, 다른 칸은 큰 순부터."""
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    from aoi_verification.app.ui.widgets import zone_origin_dialog as Z
+    assert Z.next_sort is T.next_sort
+    seq, cur = [], None
+    for _ in range(4):
+        cur = T.next_sort(cur, "area")
+        seq.append(cur)
+    assert seq == [("area", True), ("area", False), None, ("area", True)]
+    assert T.next_sort(("area", False), "width") == ("width", True)

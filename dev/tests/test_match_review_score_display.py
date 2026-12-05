@@ -106,12 +106,20 @@ def test_val_score_uses_similarity_in_legacy_mode(qapp):
 
 
 def test_val_score_marks_over_tolerance(qapp):
-    """허용 초과(score<0)는 차순위 타일과 같은 위험색 + 툴팁."""
+    """허용 초과(score<0)는 숫자 색이 아니라 칩 · 툴팁으로 알린다.
+
+    Q7(사용자 결정 2026-12-05): 거리 숫자는 초과여도 중립색이다 — 예전 C21 '초과는
+    어디서나 위험색' 을 바꿨다.  실패 검토 창이 이미 그랬다(글자로 알림)."""
     page = _page(qapp, coord_mode=True, score=-1.5)
     try:
         row = page._rows[0]
         assert row._val_score_label.text() == "750 µm"      # 1.5*500
-        assert theme.DANGER.lower() in row._val_score_label.styleSheet().lower()
+        assert theme.DANGER.lower() not in row._val_score_label.styleSheet().lower()
+        assert row._val_score_label.property("role") == "scoreSmall"
+        assert theme.DANGER.lower() not in row._metric_label.styleSheet().lower()
+        # 초과는 칩이 알린다 — 행 테두리(rowState)도 그대로.
+        assert row._chip.text() == i18n.KO.CHIP_OVER
+        assert row.property("rowState") == "over"
         # 낱말은 '허용 초과' 로 통일했다(통계 타일·판정 칩·탤리와 같은 말) —
         # 예전엔 이 툴팁만 '허용범위 초과' 였다.  i18n 에서 읽어 대조한다.
         assert i18n.KO.SCORE_DIST_OVER_FMT.format(dist=750) \
@@ -155,8 +163,41 @@ def test_coord_score_round_trip_boundary():
     # 음수 = 허용범위 초과 (verbose 면 접미어까지)
     assert "초과" in fmt_score(-1.0, True, 500.0)
     assert "초과" not in fmt_score(-1.0, True, 500.0, verbose=False)
+    # 칩이 없는 차순위 타일은 짧은 '초과' 낱말(Q7) — 허용 내면 붙지 않는다.
+    assert fmt_score(-1.0, True, 500.0, verbose=False, mark_over=True) == \
+        i18n.KO.SCORE_DIST_OVER_SHORT_FMT.format(dist=500.0)
+    assert "초과" not in fmt_score(0.0, True, 500.0, verbose=False, mark_over=True)
     # 허용 오차가 0 이하면 **기본값**으로 클램프.  리터럴로 적지 않는다 —
     # 기본값을 바꿔도 이 테스트가 옛 값을 계속 재던 적이 있다(단일 출처를 읽는다).
     from aoi_verification.app import config
     assert fmt_score(0.0, True, 0.0) == \
         fmt_score(0.0, True, config.DEFAULT_COORD_TOLERANCE)
+
+
+def test_runner_tile_says_over_in_words_not_color(qapp):
+    """차순위 타일엔 칩이 없다 — 초과는 짧은 '초과' 낱말로, 숫자는 중립색(Q7)."""
+    from aoi_verification.app.models.slot import ImageItem
+    from aoi_verification.app.ui.pages.match_review_page import _RunnerUpTile
+    item = ImageItem(slot="A", path=Path("/tmp/c.png"), side="val")
+    over = _RunnerUpTile(item, -1.5, coord_mode=True, tolerance=500.0)
+    ok = _RunnerUpTile(item, 0.6, coord_mode=True, tolerance=500.0)
+    try:
+        assert over._score_label.text() == \
+            i18n.KO.SCORE_DIST_OVER_SHORT_FMT.format(dist=750)
+        assert ok._score_label.text() == "200 µm"
+        for t in (over, ok):
+            assert t._score_label.styleSheet() == ""
+            assert t._score_label.property("role") == "scoreSmall"
+        assert over._score_label.toolTip() == \
+            i18n.KO.SCORE_DIST_OVER_FMT.format(dist=750)
+    finally:
+        over.deleteLater()
+        ok.deleteLater()
+
+
+def test_score_small_role_is_neutral():
+    """사진 밑 거리의 색은 style.qss 한 곳(`scoreSmall`) — 중립 보조색, 위험색 아님(Q7)."""
+    import re
+    qss = (Path(theme.__file__).with_name("style.qss")).read_text(encoding="utf-8")
+    rule = re.search(r'QLabel\[role="scoreSmall"\]\s*\{[^}]*\}', theme.render_qss(qss)).group(0)
+    assert theme.INK2 in rule and theme.DANGER not in rule

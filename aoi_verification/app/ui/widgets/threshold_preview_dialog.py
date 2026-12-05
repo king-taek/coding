@@ -140,6 +140,23 @@ def sort_value(w: "WaferData", d: P.Defect, key: str) -> Optional[float]:
     return d.contrast or None
 
 
+def notice_tint(kind: str) -> str:
+    """알림 줄 바탕 — ``info`` 파랑 · ``ok`` 초록 · ``warn`` 노랑.  Overkill · Zone 이 같이 쓴다
+    (예전엔 Zone 만 경고도 파란 줄이었다 — B5 · R5②, 사용자 결정 2026-12-05).  테마가 바뀔 수
+    있어 부를 때마다 읽는다."""
+    return {"info": theme.ACCENT_TINT, "ok": theme.PASS_TINT, "warn": theme.WARN_TINT}[kind]
+
+
+def next_sort(cur: Optional[tuple[str, bool]], key: str) -> Optional[tuple[str, bool]]:
+    """정렬 칸 누름 — 한 번 = 큰 순, 두 번 = 작은 순, 세 번 = 끄기.  Zone · Overkill 이 같이 쓴다.
+
+    예전엔 Overkill 만 '다시 누르면 방향만' 이라 두 화면이 달랐다(Q6, 사용자 결정 2026-12-05: Zone 방식).
+    Overkill 의 [기본] 버튼은 남는다 — 그 버튼은 이 함수를 거치지 않고 정렬을 끈다."""
+    if cur is None or cur[0] != key:
+        return (key, True)
+    return (key, False) if cur[1] else None
+
+
 def sort_in_groups(items: list, group_of: Callable, value_of: Callable, desc: bool) -> list:
     """분류 묶음 순서는 그대로 두고 묶음 안만 값으로 정렬한다.  값 없음은 어느 방향이든 묶음 맨 뒤, 같은 값은 원래 순서."""
     rank: dict = {}
@@ -2652,8 +2669,7 @@ class ThresholdPreviewDialog(QDialog):
         self._render_chips()
 
     def _show_notice(self, text: str, kind: str = "info", undo: Optional[dict] = None) -> None:
-        bg = {"info": theme.ACCENT_TINT, "ok": theme.PASS_TINT, "warn": theme.WARN_TINT}[kind]
-        self.notice.setStyleSheet(f"QFrame#notice {{ background: {bg}; border-radius: 6px; }}")
+        self.notice.setStyleSheet(f"QFrame#notice {{ background: {notice_tint(kind)}; border-radius: 6px; }}")
         self.notice_label.setText(text)
         self._undo_snap = undo
         self.undo_btn.setVisible(undo is not None)
@@ -3773,14 +3789,12 @@ class ThresholdPreviewDialog(QDialog):
         self._render_tiles()
 
     def set_sort(self, key: str) -> None:
-        """정렬 줄 — 같은 글자를 다시 누르면 방향만 바꾸고, 다른 글자는 높은 순부터.  '기본' 은 원래 순서."""
-        cur = self._sort.get(self._tab)
-        if key == "base":
+        """정렬 줄 — `next_sort`(큰 순 → 작은 순 → 끄기, Zone 과 같다).  '기본' 은 바로 원래 순서."""
+        nxt = None if key == "base" else next_sort(self._sort.get(self._tab), key)
+        if nxt is None:
             self._sort.pop(self._tab, None)
-        elif cur is not None and cur[0] == key:
-            self._sort[self._tab] = (key, not cur[1])
         else:
-            self._sort[self._tab] = (key, True)
+            self._sort[self._tab] = nxt
         self._shown = PAGE_TILES
         self._render_tiles()
 

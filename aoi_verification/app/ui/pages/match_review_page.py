@@ -354,15 +354,14 @@ class _RunnerUpTile(QFrame):
                                enable_context_menu=False, parent=self)
         lay.addWidget(self._img, alignment=Qt.AlignmentFlag.AlignCenter)
 
-        # 타일 아래 점수는 간결하게 — '허용범위 초과' 같은 긴 접미어는 빼고
-        # 거리만, 초과 여부는 색으로 신호한다(허용 내=밝게, 초과=주의색).
+        # 타일 아래 점수는 간결하게 — 거리에 짧은 '초과' 낱말만 붙인다.  숫자는 늘
+        # 중립색이다(Q7, 사용자 결정 2026-12-05: 예전 C21 '초과는 위험색' 을 바꿈 —
+        # 실패 검토 창처럼 색이 아니라 글자로 알린다).
         over = coord_mode and score < 0
         self._score_label = QLabel(
-            fmt_score(score, coord_mode, tolerance, verbose=False), self)
-        # µm 신호 통일(C21): '허용 초과'는 어디서나 위험색(빨강), 정상은 중립 보조색.
-        color = theme.DANGER if over else theme.INK2
-        self._score_label.setStyleSheet(
-            f"color: {color}; font-size: 12px; font-family: {theme.FONT_MONO};")
+            fmt_score(score, coord_mode, tolerance, verbose=False,
+                      mark_over=True), self)
+        self._score_label.setProperty("role", "scoreSmall")
         self._score_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         if over:
             self._score_label.setToolTip(
@@ -652,14 +651,13 @@ class _MatchRow(QFrame):
             self._first_line_host.setVisible(False)
 
     def _style_val_score(self, score: float) -> None:
-        """사진 밑 점수의 색 — 차순위 타일과 같은 규칙(초과=위험색, 정상=보조색).
+        """사진 밑 점수 — 차순위 타일과 같은 중립 보조색, 초과면 툴팁.
 
-        µm 신호 통일(C21): '허용 초과'는 어디서나 위험색으로 읽힌다.
+        Q7(사용자 결정 2026-12-05): 거리 숫자는 초과여도 중립색이다.  초과는 이 행의
+        '허용 초과' 칩과 빨간 행 테두리가 알린다(예전 C21 '위험색' 을 바꿈).
         """
         over = self._coord_mode and score < 0
-        color = theme.DANGER if over else theme.INK2
-        self._val_score_label.setStyleSheet(
-            f"color: {color}; font-size: 12px; font-family: {theme.FONT_MONO};")
+        self._val_score_label.setProperty("role", "scoreSmall")
         self._val_score_label.setToolTip(
             self._format_score(score, verbose=True) if over else "")
 
@@ -981,8 +979,8 @@ class _MatchRow(QFrame):
                                else i18n.KO.CHIP_NO_MATCH)
             self._chip.setProperty("chip", "over" if st == "over" else "none")
         self.setProperty("rowState", st if st != "ok" else "")
-        metric_color = (theme.DANGER if st == "over"
-                        else theme.MUTE if st == "unmatched" else theme.INK)
+        # 거리 숫자는 초과여도 중립색 — 초과는 칩 · 행 테두리가 알린다(Q7, 2026-12-05).
+        metric_color = theme.MUTE if st == "unmatched" else theme.INK
         # 매치 없음 — 거리에 취소선(짝을 지웠으니 이 거리는 더 이상 결과가 아니다).
         strike = " text-decoration: line-through;" if st == "unmatched" else ""
         self._metric_label.setStyleSheet(

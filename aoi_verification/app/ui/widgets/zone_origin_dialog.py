@@ -50,7 +50,7 @@ from ..deferred import call_later
 from ..teardown import tolerate_teardown
 from ..undo_keys import bind_undo
 from .threshold_preview_dialog import (_CountBar, _OnMark, _ThumbBus, _Tile, _mid_key, _tile_key, expand_root,
-                                       no_flt_dirs, scan_crops)
+                                       next_sort, no_flt_dirs, notice_tint, scan_crops)
 
 _LOG = logging.getLogger("aoi.zone_origin")
 _KO = i18n.KO
@@ -452,7 +452,7 @@ class ZoneOriginDialog(QDialog):
         self.notice = QFrame(self)
         self.notice.setObjectName("notice")
         # 알림·경고 줄은 Overkill 튜닝과 같은 '둥근 안쪽 줄'(E2a) — 창 가장자리에 붙지 않게 좌우 12 를 띄운다.
-        self.notice.setStyleSheet(f"QFrame#notice {{ background: {theme.ACCENT_TINT}; {_INNER_BAR} }}")
+        self.notice.setStyleSheet(f"QFrame#notice {{ background: {notice_tint('info')}; {_INNER_BAR} }}")
         nl = QHBoxLayout(self.notice)
         nl.setContentsMargins(16, 4, 8, 4)
         self.notice_label = QLabel("", self.notice)
@@ -711,7 +711,9 @@ class ZoneOriginDialog(QDialog):
                     out.append(d)
         return out
 
-    def _show_notice(self, text: str, undo: bool = False) -> None:
+    def _show_notice(self, text: str, undo: bool = False, kind: str = "info") -> None:
+        """알림 줄 — 경고(``warn``)는 노랑, 그 밖은 파랑(Overkill 과 같은 `notice_tint`)."""
+        self.notice.setStyleSheet(f"QFrame#notice {{ background: {notice_tint(kind)}; {_INNER_BAR} }}")
         self.notice_label.setText(text)
         self.undo_btn.setVisible(undo)
         motion.banner_in(self.notice)
@@ -778,7 +780,7 @@ class ZoneOriginDialog(QDialog):
             return
         self._hide_overlay()
         if not ok:
-            self._show_notice(_KO.ZO_READ_FAIL.format(err="—"))
+            self._show_notice(_KO.ZO_READ_FAIL.format(err="—"), kind="warn")
         self._after_roots()
 
     def set_wafers(self, roots: list, wafers: dict) -> None:
@@ -1544,13 +1546,8 @@ class ZoneOriginDialog(QDialog):
         self._render()
 
     def set_sort(self, key: str) -> None:
-        """한 번 = 큰 순, 두 번 = 작은 순, 세 번 = 끄기(분류 이름별 묶음으로)."""
-        if self._sort is None or self._sort[0] != key:
-            self._sort = (key, True)
-        elif self._sort[1]:
-            self._sort = (key, False)
-        else:
-            self._sort = None
+        """한 번 = 큰 순, 두 번 = 작은 순, 세 번 = 끄기(분류 이름별 묶음으로) — Overkill 과 같은 `next_sort`."""
+        self._sort = next_sort(self._sort, key)
         self._render()
 
     def set_view(self, view: str) -> None:
@@ -1726,7 +1723,7 @@ class ZoneOriginDialog(QDialog):
         picked, numbers = self.excel_picks()
         n = sum(len(v) for v in picked.values())
         if not n:
-            self._show_notice(_KO.ZO_EXCEL_NONE)
+            self._show_notice(_KO.ZO_EXCEL_NONE, kind="warn")
             return
         layouts = [(ex.RECIPE_LAYOUT_SINGLE, _KO.EXTRACT_SAVE_SINGLE), (ex.RECIPE_LAYOUT_SHEETS, _KO.EXTRACT_SAVE_SHEETS),
                    (ex.RECIPE_LAYOUT_COLUMNS, _KO.EXTRACT_SAVE_COLUMNS)]
@@ -1841,10 +1838,10 @@ class ZoneOriginDialog(QDialog):
         if dirs:
             self.add_folders(dirs)
         else:
-            self._show_notice(_KO.DROP_WRONG_KIND_FOLDER)
+            self._show_notice(_KO.DROP_WRONG_KIND_FOLDER, kind="warn")
 
     def _on_paste_no_path(self, has_image: bool) -> None:
-        self._show_notice(_KO.DROP_NO_PATH_IMAGE if has_image else _KO.DROP_NOTHING_TO_PASTE)
+        self._show_notice(_KO.DROP_NO_PATH_IMAGE if has_image else _KO.DROP_NOTHING_TO_PASTE, kind="warn")
 
 
 

@@ -28,6 +28,7 @@ from . import photo_menu
 from . import sheet_host as sheets
 
 _BOX_PX = 3     # Scan 범위 박스 선 두께(화면 픽셀)
+_TOAST_MS = 1600  # 복사됨 알림 — 예전 힌트 줄 덮어쓰기와 같은 길이
 
 # source 종류 ----------------------------------------------------------------
 SOURCE_TARGET = "target"        # 검증 대상 (Right)
@@ -39,7 +40,7 @@ SOURCE_CANDIDATES = "candidate" # 후보 (Left)
 class _MidTile(QFrame):
     """800px 중간 이미지 + 파일명 + 선택 상태.
 
-    ★ 선택 강조는 **QSS 동적 프로퍼티**(`role="card-soft"` + `inlineSelected`)로 한다 —
+    ★ 선택 강조는 **QSS 동적 프로퍼티**(`role="card-soft"` + `picked`)로 한다 —
       thumb_grid._ThumbTile 과 같은 경로다.  예전엔 스코프 없는 `QWidget {…}` 인스턴스
       스타일이었는데, 색이 생성 시점에 굳었고 자식 라벨까지 테두리가
       번져 캡션이 `border:none` 으로 개별 우회해야 했다(그 우회도 함께 지웠다).
@@ -60,7 +61,7 @@ class _MidTile(QFrame):
         self._selected = False
         self.setFixedSize(self.TILE_W, self.TILE_H + 30)
         self.setProperty("role", "card-soft")
-        self.setProperty("inlineSelected", "false")
+        self.setProperty("picked", "false")
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
@@ -119,11 +120,7 @@ class _MidTile(QFrame):
 
     def set_selected(self, on: bool) -> None:
         self._selected = on
-        # ★ `setProperty` 만으로는 화면이 안 바뀐다 — 동적 프로퍼티는 재계산을
-        #   트리거하지 않으므로 unpolish/polish 를 반드시 함께 부른다.
-        self.setProperty("inlineSelected", "true" if on else "false")
-        self.style().unpolish(self)
-        self.style().polish(self)
+        theme.set_picked(self, on)                  # 고른 모양은 QSS 한 규칙(E1a · C8)
         self.toggled.emit(self.item, on)
 
     def mousePressEvent(self, e):  # noqa: N802
@@ -321,6 +318,12 @@ class FullscreenViewer(QDialog):
             self._btn_scan.clicked.connect(self._toggle_scan)
             self._btn_scan.setVisible(False)            # Scan 이 있다고 확인된 뒤에만
             row.addWidget(self._btn_scan)
+        # 짧은 알림(복사됨 등) — 힌트 줄과 따로 둔다.  예전엔 힌트 줄을 덮어썼다가 1.6초 뒤
+        # 되돌려, 연달아 복사하면 앞 타이머가 뒤 알림을 일찍 지웠다(B5 · R5③, 2026-12-05).
+        self._toast = QLabel("", self)
+        self._toast.setProperty("role", "viewerHint")
+        self._toast.setStyleSheet(f"color: {theme.VIEWER_BOX};")
+        row.addWidget(self._toast)
         row.addWidget(self._hint, 1)
         lay.addLayout(row)
         QShortcut(QKeySequence.StandardKey.Copy, self, activated=self._copy_original)
@@ -371,12 +374,9 @@ class FullscreenViewer(QDialog):
         return False
 
     def _flash(self, text: str) -> None:
-        """조작 힌트 줄을 잠깐 알림으로 쓴다(부모 있는 타이머 — 창과 함께 죽는다)."""
-        self._hint.setText(text)
-        t = QTimer(self)
-        t.setSingleShot(True)
-        t.timeout.connect(lambda: self._hint.setText(i18n.KO.VIEWER_HINT))
-        t.start(1600)
+        """짧은 알림 — 앱 공용 토스트(`motion.flash_text`, 사진 정보 · GL 과 같다).  힌트 줄은 그대로."""
+        from .. import motion
+        motion.flash_text(self._toast, text, hold_ms=_TOAST_MS)
 
     def _copy_original(self) -> None:
         if not self._after_original(self._copy_original):
@@ -489,6 +489,8 @@ class FullscreenViewer(QDialog):
         self._orig = img                # 복사용 — 아래 상한 축소 전의 원본
         act, self._wait_orig = self._wait_orig, None
         if act is not None:             # 원본을 기다리던 복사·자르기를 이어서 한다
+            if self._hint.text() == i18n.KO.VIEWER_ORIG_WAIT:
+                self._hint.setText(i18n.KO.VIEWER_HINT)     # 알림은 토스트가 — 기다림 문구만 거둔다
             act()
         # 지나치게 큰 원본은 뷰포트의 몇 배 선까지만 — 휠 줌 응답을 지키기 위해.
         cap = self._WORK_OVERSAMPLE * max(1, self.width(), self.height())

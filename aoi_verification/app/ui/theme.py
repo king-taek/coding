@@ -250,7 +250,8 @@ def _derive_tokens() -> dict:
         #   불투명($panel)이라, 더 구체적인 선택자가 반투명 배경으로 덮으면 면이
         #   통째로 사라져 뒤의 바탕이 비쳐 보인다(실측: 선택 타일만 배경이 뚫렸다).
         #   `slotTile` 처럼 처음부터 transparent 인 컨트롤만 틴트를 쓸 수 있다.
-        "card_selected_bg": _mix(c["panel"], c["accent"], 0.10),
+        #   E1a 의 옅은 강조 틴트(ACCENT_TINT_SOFT, 알파 20)를 면 위에 얹은 색과 같게 섞는다(C8).
+        "card_selected_bg": _mix(c["panel"], c["accent"], 20 / 255),
         # 행 — 면 없이 하이라인 눈금만(제도 시트).
         "row_bg": "transparent", "row_border": "transparent",
         "row_divider": c["line"],
@@ -297,6 +298,17 @@ def _init_colors() -> None:
 
     TOKENS.clear()
     TOKENS.update(_derive_tokens())
+
+
+def set_picked(widget, on: bool) -> None:
+    """고른 사진 타일 표시 — ``style.qss`` 의 ``QFrame[role="card-soft"][picked="true"]`` 한 규칙(E1a · C8).
+
+    인스턴스 스타일시트를 걸지 않는다(전체 선택 때 수백 장마다 스타일을 다시 계산했다).
+    ★ `setProperty` 만으로는 화면이 안 바뀐다 — 동적 프로퍼티는 재계산을 트리거하지 않으므로
+    unpolish/polish 를 반드시 함께 부른다."""
+    widget.setProperty("picked", "true" if on else "false")
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
 
 
 def render_qss(template_text: str) -> str:

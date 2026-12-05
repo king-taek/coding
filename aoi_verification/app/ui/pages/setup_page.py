@@ -84,6 +84,8 @@ _SIDE_BY_SIDE_MIN_W = 900
 # 왼쪽 메뉴를 이름까지 펼쳐 둘 최소 폭 — 이보다 좁으면 아이콘만 남긴다
 # (800×600 에서 메뉴 200px 가 카드 폭을 갉아 가로 스크롤이 생기는 것을 막는다).
 _RAIL_SIDE_MIN_W = 1000
+# 끌어놓기 안내 토스트 — GL 뷰어의 보통 알림과 같은 길이(짧은 경고라 읽을 시간을 준다).
+_DROP_TOAST_MS = 4000
 
 
 # 살아 있는 die 기하 스캔을 여기에 붙잡아 둔다 — **페이지의 자식으로 두지 않는다.**
@@ -876,7 +878,11 @@ class SetupPage(QWidget):
         return None
 
     def _drop_notice(self, text: str) -> None:
-        sheets.info(self, i18n.KO.APP_TITLE, text)
+        """끌어놓기 · 붙여넣기 안내 — 아래 바의 토스트(사진 정보 · GL 과 같은 `motion.flash_text`).
+
+        예전엔 [확인] 을 눌러야 닫히는 모달이었다(B5 · R5①, 사용자 결정 2026-12-05 '통합')."""
+        from .. import motion
+        motion.flash_text(self._toast, text, hold_ms=_DROP_TOAST_MS)
 
     def _apply_match_paths(self, paths: list[str], target: Optional[QLineEdit]) -> None:
         """놓거나 붙여 넣은 경로를 입력란에 넣는다.  ``target`` 이 없으면 빈 기준 → 빈 검증 순."""
@@ -971,9 +977,8 @@ class SetupPage(QWidget):
             todo.remove(f)
             added += 1
         if todo:
-            sheets.info(self, i18n.KO.APP_TITLE,
-                        i18n.KO.EXTRACT_DROP_TOO_MANY_FMT.format(
-                            max=self.MAX_LOTS, n=len(todo)))
+            self._drop_notice(i18n.KO.EXTRACT_DROP_TOO_MANY_FMT.format(
+                max=self.MAX_LOTS, n=len(todo)))
         return added
 
     def _reset_lot_slots(self, idx: int) -> None:
@@ -1824,6 +1829,14 @@ class SetupPage(QWidget):
         bar.addWidget(self._build_mode_badge())   # 판정 기준 — 바 왼쪽 끝(사용자 결정 2026-10-28)
         self._refresh_mode_badge()
         bar.addStretch(1)
+        # 끌어놓기 안내 토스트(`_drop_notice`) — stretch 뒤라 주 액션 자리를 밀지 않는다.
+        # 두 줄까지 접혀 판정 기준 배지를 밀어내지 않는다.
+        self._toast = QLabel("", host)
+        self._toast.setProperty("role", "muted")
+        self._toast.setWordWrap(True)
+        self._toast.setMaximumWidth(380)
+        bar.addWidget(self._toast)
+        bar.addSpacing(20)        # 옆 시작 힌트와 한 문장으로 읽히지 않게(직접 실행 점검 2026-12-05)
         # 왜 시작할 수 없는지 — 툴팁이 아니라 버튼 옆에 보이게.
         self._start_hint = QLabel("", host)
         self._start_hint.setProperty("role", "muted")

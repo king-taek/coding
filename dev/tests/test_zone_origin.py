@@ -918,3 +918,18 @@ def test_lot_x_removes_its_roots_and_one_undo_restores(dlg25):
     dlg25._undo()
     assert dlg25._roots == before
 
+
+
+def test_zone_warning_is_yellow_like_overkill(dlg, tmp_path):
+    """B5 · R5②(사용자 결정 2026-12-05): 경고(못 넣은 경로 등)는 Overkill 처럼 노란 줄, 알림은 파란 줄."""
+    from aoi_verification.app import i18n
+    from aoi_verification.app.ui import theme
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    junk = tmp_path / "memo.txt"
+    junk.write_text("x", encoding="utf-8")
+    dlg._add_dropped([str(junk)])
+    assert dlg.notice_label.text() == i18n.KO.DROP_WRONG_KIND_FOLDER
+    assert theme.WARN_TINT.lower() in dlg.notice.styleSheet().lower()
+    dlg._show_notice("x")
+    assert theme.ACCENT_TINT.lower() in dlg.notice.styleSheet().lower()
+    assert T.notice_tint("warn") == theme.WARN_TINT

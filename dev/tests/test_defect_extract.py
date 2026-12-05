@@ -653,8 +653,9 @@ def test_extract_save_dialog_back_esc_enter(qapp, how):
         assert back.text() == K.EXTRACT_SUMMARY_BACK
         assert back.height() == theme.PROFILE.control_h_lg
         first = d.rows["single"]
-        assert back.x() <= first.x() + 2 and back.y() > d.rows["columns"].y(), \
-            "[돌아가기] 가 왼쪽 아래가 아니다"
+        # Q4(사용자 결정 2026-12-05): 다른 팝업처럼 오른쪽 아래(`popup_layout.dialog_row`).
+        assert back.geometry().right() >= first.geometry().right() - 2 \
+            and back.y() > d.rows["columns"].y(), "[돌아가기] 가 오른쪽 아래가 아니다"
         assert not any(r.autoDefault() or r.isDefault() for r in d.rows.values())
         if how == "back":
             back.click()

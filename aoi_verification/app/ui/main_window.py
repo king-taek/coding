@@ -1032,7 +1032,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             dlg.deleteLater()
 
     def _resolve_and_merge_kla(self, sr: ScanResult, kla_side: str,
-                               on_done) -> None:
+                               on_done, message: Optional[str] = None) -> None:
         """KLA(``kla_side``) 미매칭 폴더의 slot명(WaferID)을 **정보파일 우선·OCR 폴백**
         으로 해석해 ref↔val 을 자동 병합한다.
 
@@ -1050,12 +1050,12 @@ class MainWindow(MultiValFlow, QMainWindow):
             on_done()
 
         try:
-            self._kla_resolve_impl(sr, kla_side, once)
+            self._kla_resolve_impl(sr, kla_side, once, message=message)
         except Exception:
             _LOG.exception("KLA 정보파일/OCR 해석 실패 — 해석 없이 다음 단계로 진행")
             once()
 
-    def _read_kla_info(self, jobs: list, then) -> None:
+    def _read_kla_info(self, jobs: list, then, message: Optional[str] = None) -> None:
         """정보파일 읽기를 백그라운드에서 돌리고 끝나면 ``then({(side, 이름): WaferID})`` 를 부른다.
 
         UI 스레드에서 폴더마다 읽으면 덮개 애니메이션까지 멈춘다 — 진행은 시그널로 덮개에 보낸다."""
@@ -1063,7 +1063,8 @@ class MainWindow(MultiValFlow, QMainWindow):
             then({})
             return
         from ..workers.kla_info_read import KlaInfoReadWorker
-        self._loading.set_progress(0, 0, i18n.KO.LOAD_KLA_INFO)    # busy → 0 에서 안 멈춤
+        msg = message or i18n.KO.LOAD_KLA_INFO
+        self._loading.set_progress(0, 0, msg)    # busy → 0 에서 안 멈춤
         # 부모 없이 `_LIVE_SCANS` 가 수명을 잡는다 — 창의 자식이면 읽는 중에 창을 닫을 때 실행 중인
         # QThread 가 같이 파괴돼 Qt 가 앱을 강제 종료했다(Notch 자동 판정 · 폴더 스캔과 같은 방식).
         worker = KlaInfoReadWorker(jobs, parent=None)
@@ -1071,7 +1072,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         worker.finished.connect(lambda w=worker: _LIVE_SCANS.discard(w))
         self._kla_info_worker = worker
         worker.signals.progress.connect(
-            lambda d, t: self._loading.set_progress(d, t, i18n.KO.LOAD_KLA_INFO))
+            lambda d, t: self._loading.set_progress(d, t, msg))
 
         def _done(read: dict) -> None:
             self._kla_info_worker = None
@@ -1080,7 +1081,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         worker.signals.done.connect(_done)
         worker.start()
 
-    def _kla_resolve_impl(self, sr: ScanResult, kla_side: str, on_done) -> None:
+    def _kla_resolve_impl(self, sr: ScanResult, kla_side: str, on_done,
+                          message: Optional[str] = None) -> None:
         do_ref = kla_side in ("ref", "both")
         do_val = kla_side in ("val", "both")
 
@@ -1103,7 +1105,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         #   step 없이 띄우면 `_apply_stage(None, None)` 이 서수 줄과 여정 행을 지운다 —
         #   KLA 해석은 스캔(1단계)의 뒷부분이므로 그 자리를 그대로 유지한다
         #   (i18n `LOAD_JOURNEY_STEPS` 주석의 '단계 수를 바꾸지 않는다' 가 이 뜻이다).
-        self._loading.show_overlay(i18n.KO.LOAD_KLA_INFO,
+        self._loading.show_overlay(message or i18n.KO.LOAD_KLA_INFO,
                                    step=(1, 3),
                                    steps=self._journey_steps())
         QApplication.processEvents()
@@ -1265,7 +1267,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                 _LOG.exception("KLA 정보파일/OCR 해석 실패 — 해석 없이 다음 단계로 진행")
                 on_done()
 
-        self._read_kla_info(read_jobs, _after_info_safe)
+        self._read_kla_info(read_jobs, _after_info_safe, message=message)
 
     def _apply_slot_pairs(self, sr: ScanResult, pairs) -> None:
         """(ref폴더명, val폴더명) 쌍을 통합 — val 사진을 ref slot명으로 합치고 제거."""
@@ -1476,22 +1478,66 @@ class MainWindow(MultiValFlow, QMainWindow):
         #   짝지을 수 있는 폴더를 놓친다.
 
         # slot(폴더)명이 ref/val 간 일치하지 않으면, KLA 장비의 위치(기준/검증)를
-        # 정한다 — 호기가 'K-n' 이면 그 쪽이 KLA(묻지 않음), 아니면 사용자에게 묻는다.
-        # KLA 쪽은 정보파일→OCR 순으로 WaferID 를 읽어 자동 매칭하고,
-        # 나머지는 수동 매핑.  '공통 slot 없음' 검사는 매칭 확정 이후로 미룬다.
+        # 정한다 — 호기가 'K-n' 이면 그 쪽이 KLA(묻지 않음).  아니면 짝 없는 폴더의
+        # KLA 정보파일(WaferID 헤더)을 먼저 읽어 보고, 그래도 모르면 사용자에게 묻는다
+        # (B9 · R6, 사용자 결정 2026-12-05).  KLA 쪽은 정보파일→OCR 순으로 WaferID 를
+        # 읽어 자동 매칭하고, 나머지는 수동 매핑.  '공통 slot 없음' 검사는 매칭 확정 이후로 미룬다.
         if sr.ref_only or sr.val_only:
             side = self._kla_machine_side(inp)
             if side is None:
-                side = self._ask_kla_side()
-                if side == kla_side_dialog.CANCEL:
-                    # [취소]·Esc — 'KLA 아님' 과 달리 진행하지 않고 설정 화면으로.
-                    self._cancel_scan()
-                    return
-            if side:
-                # OCR 은 백그라운드 워커에서 → 끝나면 on_done 으로 다음 단계 진행.
-                self._resolve_and_merge_kla(
-                    sr, side, on_done=lambda: self._after_slot_resolved(sr))
+                token = self._scan_token
+                self._detect_kla_side(
+                    sr, lambda found: self._on_kla_side_found(token, sr, found))
                 return
+            self._kla_side_decided(sr, side)
+            return
+        self._after_slot_resolved(sr)
+
+    def _detect_kla_side(self, sr: ScanResult, then) -> None:
+        """짝 없는 폴더의 KLA 정보파일 헤더로 KLA 쪽을 정한다 → ``then("ref"/"val"/"both"/None)``.
+
+        좌표 보정 단계(`_kla_camtek_side`)와 같은 판정(`kla_info.read_wafer_id`)이다.  헤더가 없거나
+        비어 있으면(깨진 .001) None — 그때는 지금처럼 묻는다.  읽은 헤더는 `read_header_ids` 캐시에
+        남아 이어지는 `_kla_resolve_impl` 이 다시 읽지 않는다.  읽는 동안 [중지] 는 스캔 취소다."""
+        jobs = [(side, n, d)
+                for side, names in (("ref", sr.ref_only), ("val", sr.val_only))
+                for n in names
+                if (d := getattr(sr.slots.get(n), f"{side}_dir", None))]
+        self._stage = "scan"
+        self._loading.set_progress(0, 0, i18n.KO.LOAD_KLA_DETECT)
+
+        def _done(read: dict) -> None:
+            sides = {side for side, _n in read}
+            then("both" if len(sides) == 2 else next(iter(sides), None))
+
+        self._read_kla_info(jobs, _done, message=i18n.KO.LOAD_KLA_DETECT)
+
+    def _on_kla_side_found(self, token: int, sr: ScanResult, found: Optional[str]) -> None:
+        if token != self._scan_token:
+            return                          # 읽는 중에 [중지]·재시작 — 옛 스캔
+        self._stage = ""
+        if found is None:
+            self._kla_side_decided(sr, None, ask=True)
+            return
+        _LOG.info("KLA 장비 자동 확인(정보파일): %s", found)
+        self._kla_side_decided(
+            sr, found,
+            message=i18n.KO.KLA_FOUND_FMT.format(side=i18n.KO.KLA_FOUND_SIDE[found]))
+
+    def _kla_side_decided(self, sr: ScanResult, side: Optional[str], *,
+                          ask: bool = False, message: Optional[str] = None) -> None:
+        """KLA 쪽이 정해졌다(``ask`` 면 지금 묻는다) — 그 쪽 WaferID 를 읽어 짝짓고 다음 단계로."""
+        if ask:
+            side = self._ask_kla_side()
+            if side == kla_side_dialog.CANCEL:
+                # [취소]·Esc — 'KLA 아님' 과 달리 진행하지 않고 설정 화면으로.
+                self._cancel_scan()
+                return
+        if side:
+            # OCR 은 백그라운드 워커에서 → 끝나면 on_done 으로 다음 단계 진행.
+            self._resolve_and_merge_kla(
+                sr, side, on_done=lambda: self._after_slot_resolved(sr), message=message)
+            return
         self._after_slot_resolved(sr)
 
     def _after_slot_resolved(self, sr: ScanResult) -> None:

@@ -3,7 +3,8 @@
 설명문(어느 방식이 무엇인지 풀어 쓴 두 줄)을 없애고, 줄마다 작은 그림이 뜻을 말한다:
 한 시트(시트 한 장) · Recipe별 시트(겹친 시트) · Recipe별 열(한 시트 안 나란한 열).
 줄은 모두 같은 등급 — 파랑 강조·기본값이 없고, 누르면 바로 그 방식으로 간다.
-왼쪽 아래 [돌아가기]·Esc 는 저장하지 않는다.  결과는 :attr:`choice`(``"back"`` = 돌아가기).
+오른쪽 아래 [돌아가기]·Esc 는 저장하지 않는다(다른 팝업처럼 `popup_layout.dialog_row` 로 놓는다 —
+Q4, 사용자 결정 2026-12-05).  결과는 :attr:`choice`(``"back"`` = 돌아가기).
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from PyQt6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPushButton,
 from ... import i18n
 from ...workers import exporter as ex
 from .. import theme
+from . import popup_layout
 from .neon_button import NeonButton
 
 __all__ = ["BACK", "ExtractSaveDialog"]
@@ -92,15 +94,11 @@ class ExtractSaveDialog(QDialog):
             row.clicked.connect(lambda _c=False, k=key: self._pick(k))
             v.addWidget(row)
             self.rows[key] = row
-        foot = QHBoxLayout()
-        foot.setContentsMargins(0, 10, 0, 0)
         self.back_btn = NeonButton(K.EXTRACT_SUMMARY_BACK, role="ghost", parent=self)
         self.back_btn.setAutoDefault(False)
-        self.back_btn.setFixedHeight(theme.PROFILE.control_h_lg)
         self.back_btn.clicked.connect(self.reject)
-        foot.addWidget(self.back_btn)
-        foot.addStretch(1)
-        v.addLayout(foot)
+        v.addSpacing(10)
+        v.addLayout(popup_layout.dialog_row(QHBoxLayout(), cancels=[self.back_btn]))
         self.setMinimumWidth(420)
 
     def _pick(self, key) -> None:
