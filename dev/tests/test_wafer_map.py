@@ -1673,6 +1673,8 @@ def test_hover_tooltip_builds_the_picture_off_the_ui_thread(qapp, tmp_path, monk
         assert "<img" in QToolTip.text()                 # 같은 점이면 사진까지 다시 띄운다
         view._show_tip(p)                                # 다음부터는 바로 사진까지
         assert "<img" in QToolTip.text()
+        view._on_tip_ready(tmp_path / "broken.jpeg", None)
+        assert tmp_path / "broken.jpeg" not in view._tips  # 못 만든 사진은 다음 호버에 다시 시도
     finally:
         QToolTip.hideText()
         view.deleteLater()

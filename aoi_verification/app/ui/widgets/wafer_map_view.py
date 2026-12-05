@@ -294,7 +294,7 @@ class WaferMapView(QWidget):
         self._drag_from: Optional[QPoint] = None
         self._hover: Optional[MapPoint] = None
         # 툴팁 사진 — 점마다 화면 스레드에서 원본(NAS)을 읽고 썸네일을 만들던 것을 일꾼 하나로(최적화 검토 7).
-        self._tips: dict = {}                    # 사진 → 툴팁 썸네일 경로(못 만들면 None)
+        self._tips: dict = {}                    # 사진 → 만든 툴팁 썸네일 경로
         self._tip_pos = QPoint()
         self._tip_pool = None
         self._tip_job = None
@@ -600,7 +600,8 @@ class WaferMapView(QWidget):
             pass
 
     def _on_tip_ready(self, path, thumb) -> None:
-        self._tips[path] = thumb
+        if thumb is not None:                  # 못 만든 사진은 기억하지 않는다 — 다음에 올리면 다시 시도(예전과 같다)
+            self._tips[path] = thumb
         h = self._hover
         if h is not None and h.path == path and self.underMouse():
             QToolTip.showText(self._tip_pos, self._tip_html(h, thumb), self)

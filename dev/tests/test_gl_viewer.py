@@ -1063,3 +1063,20 @@ def test_picked_saves_run_off_the_ui_thread_with_the_same_bytes(dlg, tmp_path, s
         styled_qapp.processEvents()
         time.sleep(0.01)
     assert toasts and toasts[0][1] is True
+
+
+def test_app_close_waits_for_a_running_gl_save(dlg, tmp_path, styled_qapp):
+    """저장이 일꾼으로 옮겨져 저장 중에도 창을 닫을 수 있다 — 앱 종료는 저장이 끝나길 기다린다."""
+    import threading
+    import time
+    from aoi_verification.app.ui.widgets import gl_viewer_dialog as G
+
+    gate, done = threading.Event(), []
+    dlg._save_in_background(lambda: (gate.wait(5), done.append(1)), str(tmp_path / "x.png"))
+    assert G._LIVE_SAVES
+    threading.Timer(0.2, gate.set).start()
+    t = time.monotonic()
+    G.wait_for_saves(5000)
+    assert done == [1] and time.monotonic() - t >= 0.15
+    for _ in range(20):
+        styled_qapp.processEvents()

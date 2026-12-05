@@ -32,6 +32,7 @@ from ...gl import roi as R
 from ...gl.export import build_workbook, save_workbook
 from .. import motion, theme
 from ..deferred import call_later
+from ..detached import start_detached
 from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker, SavePicker
@@ -53,6 +54,18 @@ _WARN_TEXT = {loader.W_COLOR: _KO.GL_WARN_COLOR, loader.W_JPEG: _KO.GL_WARN_JPEG
 
 # 열려 있는 읽기 스레드 — 창이 먼저 닫혀도 QThread 가 도는 채로 지워지지 않게 붙들어 둔다.
 _LIVE_WORKERS: set = set()
+# 그중 저장 일꾼 — 앱을 닫을 때 끝나길 기다린다(`wait_for_saves`).  예전엔 저장 동안 창이 멈춰 닫을 수 없었다.
+_LIVE_SAVES: set = set()
+
+
+def wait_for_saves(ms: int = 10000) -> None:
+    """도는 GL 엑셀 · PNG 저장이 끝나길 기다린다(앱 종료).  쓰기는 임시 파일 → 교체라 반쯤 쓴 파일은 없다."""
+    for w in list(_LIVE_SAVES):
+        try:
+            if w.isRunning():
+                w.wait(ms)
+        except RuntimeError:
+            pass
 
 # 두 사진 비교 — A(기준)는 청사진 파랑, B(검증)는 주황.  명도 차가 커서 색만으로도 갈린다.
 _CMP_A, _CMP_B = "#2C5A86", "#C2410C"
@@ -1077,7 +1090,7 @@ class GlViewerDialog(QDialog):
         w.signals.done.connect(self._on_saved)        # 바운드 메서드 — 창이 먼저 닫히면 Qt 가 끊는다
         self._loading.show_overlay(_KO.GL_SAVING)
         self._loading.set_progress(0, 0, _KO.GL_SAVING)            # busy — 0 에 멈추지 않는다
-        w.start()
+        start_detached(w, _LIVE_SAVES)                # 앱을 닫을 때 끝나길 기다린다(`wait_for_saves`)
 
     def _on_saved(self, key: int, exc, _err: str) -> None:
         path = self._saving.pop(key, "")

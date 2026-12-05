@@ -2256,8 +2256,8 @@ class MainWindow(MultiValFlow, QMainWindow):
             return                          # 새 세션으로 밀려난 옛 판정
         self._bg_check = None
         self._loading.hide_overlay()
-        if self._input is None or self._scan is None or self._calib_next is None:
-            return
+        if self._input is None or self._calib_next is None:
+            return                          # 그 사이 세션이 접혔다(스캔이 없으면 예전처럼 side None → Stage 2)
         if side is None:
             self._start_stage2()
             return
@@ -3805,6 +3805,12 @@ class MainWindow(MultiValFlow, QMainWindow):
                     exporter.wait(3000)
             except Exception:
                 _LOG.warning("종료 중 엑셀/추출 저장 워커 정리 실패 — 계속 종료합니다", exc_info=True)
+        # GL 엑셀 · PNG 저장은 기다린다 — 저장이 일꾼으로 옮겨져 이제 저장 중에도 창을 닫을 수 있다.
+        try:
+            from .widgets.gl_viewer_dialog import wait_for_saves
+            wait_for_saves()
+        except Exception:
+            _LOG.warning("종료 중 GL 저장 대기 실패 — 계속 종료합니다", exc_info=True)
         # ★ 썸네일 스레드 풀(Overkill · Zone · 검토 · 사진 미리 읽기) — 줄 선 작업을 버리고 닫는다
         #   (최적화 검토 15).  예전엔 창을 닫아도 파이썬이 끝나며 일꾼이 줄 선 NAS 썸네일을 다 만들
         #   때까지 프로세스가 남았다.  기다리지 않는다 — 도는 작업 하나씩만 끝까지 간다.
