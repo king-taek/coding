@@ -886,10 +886,11 @@ _UPDATE_SKIP_TOP = {
 #   여기 적은 이름이 실제 저장소 파일과 어긋나면 사용자에게 그 파일이 안 간다 —
 #   `dev/tests/test_update_payload.py` 가 이름이 실재하는지 대조해 막는다.
 _UPDATE_KEEP_ONLY = {
-    # 사용자용 설명서.  빌드는 docs/ 를 아예 담지 않으므로(portable_build 는
+    # 사용자용 체험판.  빌드는 docs/ 를 아예 담지 않으므로(portable_build 는
     # aoi_verification·main.py·requirements.txt·양식.xlsx·IR 만 넣는다) 사용자 PC 에
-    # 매뉴얼이 도달하는 **유일한 경로가 이 업데이트**다.  빼면 설명서가 영영 안 간다.
-    "docs": {"사용설명서.pdf", "상세설명서.pdf", "체험하기.html"},
+    # 도달하는 **유일한 경로가 이 업데이트**다.  빼면 영영 안 간다.
+    # (설명서 PDF 둘은 없앴다 — 사용자 결정 2026-12-05.  이미 받은 PC 에서도 다음 업데이트 때 빠진다.)
+    "docs": {"체험하기.html"},
     # 사용자가 더블클릭하는 실행·갱신 bat.
     # ★ 실제로 **실행되는 사본은 설치 루트**에 있다 — 빌드가 거기로 복사하고
     #   (`portable_build.run_build` 의 bats 루프), 안내 문서도 그 자리만 가리킨다.

@@ -119,7 +119,7 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
 - **겹칠 때 우선순위**: 이 CLAUDE.md(정확도 · 좌표 골든 · 로딩바 · 업데이트 불변식) → 위 일반 지침(Karpathy) → 작업 절차(superpowers) →
   관점(Addy · ECC · ponytail) → 디자인 스킬. 예: 좌표 수정은 `systematic-debugging` 으로 재현하되 골든 기대값은 절대 고치지 않는다.
 - 디자인 스킬은 웹 기준이 많다. PyQt6 화면에는 원칙(위계 · 간격 · 대비)만 옮기고 공통 버튼(`NeonButton`) · `ko.py` 문자열 규칙을 따른다.
-  `diagram-design` 은 설명서(`dev/사용설명서_자료`) 그림용이며 사진 파일 정책은 그대로다.
+  `diagram-design` 은 문서 그림용이며 사진 파일 정책은 그대로다.
 - 2026-10-20 추가: `motion-reference` — 모션 이름 · 시간 · 이징 사전(motion-reference.takayustudio.jp, 라이선스 명시 없음 → 링크만, 코드 복사 금지).
   우선순위는 디자인 스킬 **다음**이고, 구현은 `ui/motion.py` 상수로만 한다(로딩바 규칙 · motion.py 원칙이 사이트 값보다 먼저).
 - 2026-10-25 추가: `deep-interview` — 모호한 요구를 질문 하나씩 다듬어 스펙으로(oh-my-claudecode 원본, 그 플러그인의 후속 스킬 · `.omc/` 는 없음 → 실행은 `writing-plans`).
@@ -155,7 +155,7 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
   - 새 최상위 폴더/파일이 **구동에 필요하면 자동 포함**된다(별도 작업 불필요). 구동에 불필요한
     대용량/개발 전용이면 `_UPDATE_SKIP_TOP` 에 추가한다.
   - ⚠ **`docs/`·`scripts/` 두 폴더만은 반대다** — `_UPDATE_KEEP_ONLY` 에 적은 것만 나간다
-    (docs 는 사용자 설명서 3개, scripts 는 사용자용 bat 3개). 이 둘은 개발이 진행될수록
+    (docs 는 사용자 체험판 `체험하기.html` 1개, scripts 는 사용자용 bat 3개). 이 둘은 개발이 진행될수록
     파일이 느는데 대부분이 개발 산출물이라, '빼는 목록' 으로 두면 **새로 추가한 문서·빌드
     도구가 조용히 사용자에게 나간다**(실제로 개발 기록 14개·좌표 샘플 36개·빌드 스크립트
     20개가 나가고 있었다). 여기에 사용자용 파일을 새로 추가했다면 `_UPDATE_KEEP_ONLY` 에도
@@ -166,10 +166,11 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
     GitHub zip 을 사용자 PC 임시 폴더에 **전부 푼 뒤** 거르므로, zip 단계에서 빼지 않으면
     개발 파일이 사용자 디스크에 쏟아진다 — `.claude` 스킬 스크립트가 그렇게 풀린 뒤 회사
     보안이 앱 exe 를 지웠다. `test_update_payload` 가 `git archive` 결과와 배포분을 대조한다.
-  - **설명서 PDF 는 자동 업데이트가 유일한 전달 경로다.** 빌드는 `docs/` 를 담지 않는다
+  - **`docs/` 파일은 자동 업데이트가 유일한 전달 경로다.** 빌드는 `docs/` 를 담지 않는다
     (`portable_build` 는 `aoi_verification`·`main.py`·`requirements.txt`·`양식.xlsx`·IR 만).
-    `docs/사용설명서.pdf`·`docs/상세설명서.pdf` 를 `_UPDATE_KEEP_ONLY` 에서 빼면 사용자에게
-    설명서가 영영 가지 않는다. 회귀 가드: `dev/tests/test_update_payload.py`.
+    `docs/체험하기.html` 을 `_UPDATE_KEEP_ONLY` 에서 빼면 사용자에게 영영 가지 않는다.
+    회귀 가드: `dev/tests/test_update_payload.py`. 설명서 PDF(사용 · 상세)와 그 재료 · 캡처 스크립트는
+    없앴다(사용자 결정 2026-12-05) — 다시 만들라는 지시 없이 되살리지 마라.
 - **실행은 `scripts/run_aoi.bat` 이 런처다**(회사 보안이 서명 없는 exe 를 지운다). bat 이 하는 일은
   `app.new` 교체(실패 시 구버전) → `AOI_APP_HOME` 설정 → 실행이다(`test_bootstrap`). bat 은 아이콘을 못 가지므로 앱이 켜질 때 설치 루트에 `.lnk` 를 만든다
   (`utils/shortcut.py`, 파일 직접 작성 — PowerShell·VBScript 로 만들지 마라: 보안을 다시 자극한다).
@@ -512,12 +513,6 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
   `stem` 으로 조회하므로 사진 실물이 없어도 그대로 돈다.  ⚠ **이름을 고치면 좌표
   해석이 달라진다** — 원본 그대로 유지할 것.  골든 테스트는 폴더를 glob 하지 말고
   `사진목록.txt` 를 읽는다(`test_wafer_geometry._photo_names`).
-- **설명서 화면 캡처** — `dev/사용설명서_자료/*.png`·`*.jpg`.  PDF 를 굽고 나면
-  `make_manual_pdf.py` 가 **자동으로 치운다**(`sweep_captures`).  PDF 는 자기완결적이라
-  그림이 이미 안에 박혀 있고, 캡처는 `capture_manual_shots.py` 가 같은 이름으로 다시
-  찍어 주는 재생성물이다.  그래서 설명서를 고칠 때는 **늘 캡처 스크립트부터** 돌린다
-  (건너뛰고 인쇄만 하면 `_check_images` 가 막는다).  `shots.json`·HTML·CSS 는 캡처가
-  아니라 **원본**이므로 지우지 않는다.  회귀 가드: `dev/tests/test_manual_pdf_sweep.py`.
 - 새로 사진이 필요해지면 같은 규칙을 따른다 — 커밋 전에 지우고 이름만 남긴다.
   `Thumbs.db` 처럼 **썸네일이 박혀 있는 부산물도 사진으로 친다**(실제로 지운 결함 사진
   7장이 그 안에 남아 있었다).

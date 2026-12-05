@@ -5,8 +5,8 @@
 헷갈리기 쉽고, 틀리면 두 방향 모두 조용히 아프다:
 
   · 너무 많이 보내면 — 개발 기록·빌드 도구가 사용자 PC 로 나간다(예전 상태).
-  · 너무 적게 보내면 — 사용자 설명서가 영영 안 간다(빌드는 docs/ 를 담지 않으므로
-    자동 업데이트가 매뉴얼의 **유일한 전달 경로**다).
+  · 너무 적게 보내면 — 사용자 체험판이 영영 안 간다(빌드는 docs/ 를 담지 않으므로
+    자동 업데이트가 docs 의 **유일한 전달 경로**다).
 
 무거운 의존성 없이 도는 순수 파일 조작이라 헤드리스로 검증한다.
 """
@@ -31,7 +31,7 @@ def _fake_repo(tmp_path: Path) -> Path:
         "main.py", "requirements.txt", "README.md", "CLAUDE.md",
         ".gitignore", ".coverage", "pytest.ini",
         "aoi_verification/app/ui/theme.py",
-        "docs/사용설명서.pdf", "docs/상세설명서.pdf", "docs/체험하기.html",
+        "docs/체험하기.html",
         "docs/규칙_배경.md", "docs/좌표변환_분석_보고서.pdf",
         "docs/KLA 좌표 예시(TB500, T254)/2026-08-02/사진목록.txt",
         "scripts/run_aoi.bat", "scripts/run_aoi_debug.bat", "scripts/update_app.bat",
@@ -57,12 +57,11 @@ def _stage(tmp_path: Path) -> Path:
     return staging
 
 
-def test_keeps_only_the_user_manual_from_docs(tmp_path):
-    """★ 개발 기록은 안 보내고, 사용자 설명서 3개는 **반드시** 보낸다."""
+def test_keeps_only_the_user_demo_from_docs(tmp_path):
+    """★ 개발 기록은 안 보내고, 사용자 체험판은 **반드시** 보낸다(설명서 PDF 는 2026-12-05 에 없앴다)."""
     staging = _stage(tmp_path)
 
-    assert sorted(p.name for p in (staging / "docs").iterdir()) == [
-        "사용설명서.pdf", "상세설명서.pdf", "체험하기.html"]
+    assert sorted(p.name for p in (staging / "docs").iterdir()) == ["체험하기.html"]
     assert not (staging / "docs" / "규칙_배경.md").exists()
     assert not (staging / "docs" / "좌표변환_분석_보고서.pdf").exists()
     assert not (staging / "docs" / "KLA 좌표 예시(TB500, T254)").exists()
@@ -102,7 +101,7 @@ def test_keep_list_names_exist_in_the_repo():
 
     이 목록은 이름이 틀려도 조용히 지나간다(상류 이름 변경에도 업데이트가 계속 돌아야
     하므로 일부러 그렇게 뒀다).  그래서 오타·개명을 잡아 줄 자리가 여기뿐이다 —
-    틀리면 사용자에게 설명서가 안 간다."""
+    틀리면 그 파일이 사용자에게 안 간다."""
     for top, names in updater._UPDATE_KEEP_ONLY.items():
         for name in names:
             assert (_REPO / top / name).exists(), f"{top}/{name} 이 저장소에 없다"
