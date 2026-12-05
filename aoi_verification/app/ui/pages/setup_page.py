@@ -2262,9 +2262,7 @@ class SetupPage(QWidget):
                     self._extra_probing.add(text)
                     worker = _DirProbe(0, text, "", multi=False)
                     worker.signals.done.connect(self._on_extra_probe_done)
-                    _LIVE_DIR_PROBES.add(worker)
-                    worker.finished.connect(lambda p=worker: _LIVE_DIR_PROBES.discard(p))
-                    worker.start()
+                    start_detached(worker, _LIVE_DIR_PROBES)
             self._set_field_state(edit, state if state in ("missing", "nophoto") else "")
 
     def _on_extra_probe_done(self, _token: int, text: str, state: str, _v: str, _s: str) -> None:
