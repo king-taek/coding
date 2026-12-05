@@ -613,9 +613,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         try:
             from ..utils import updater
             if updater.is_git_checkout():
-                sheets.info(
-                    self, i18n.KO.UPDATE_AVAILABLE_TITLE, i18n.KO.UPDATE_GIT_HINT)
-                self._run_startup_popups()
+                self._run_startup_popups()       # 안내창 없이 넘어간다(사용자 요청)
                 return
         except Exception:
             pass

@@ -464,7 +464,6 @@ UPDATE_CHECKING = "업데이트 확인 중"
 UPDATE_LATEST = "최신 버전입니다."
 UPDATE_CONNECT_FAILED = "업데이트 서버에 연결하지 못했습니다. 인터넷·프록시를 확인하세요."
 UPDATE_BTN_CHECKING = "확인 중"
-UPDATE_GIT_HINT = "개발(git) 환경입니다. 'git pull' 로 업데이트하세요."
 # 첫 화면 '업데이트 확인' 버튼 라벨(좌상단 도움말 메뉴 대체).
 MENU_CHECK_UPDATE = "업데이트 확인"
 # 접힌 왼쪽 메뉴 — 아이콘 아래에 붙는 짧은 이름(76px 폭 안에 들어가야 한다).
