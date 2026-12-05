@@ -71,6 +71,8 @@ class SetupInput:
     extract_wafer_map: bool = True
     # LOT 별 '일부 슬롯'(``extract_roots`` 와 같은 순서, ``None`` = 전체).
     extract_slots: Optional[list] = None
+    # LOT 별 호기(``extract_roots`` 와 같은 순서).  결과 엑셀의 LOT 시트 머리칸이 쓴다.
+    extract_machines: Optional[list] = None
     # 기준 1 ↔ 검증 여러 장비 — 두 번째부터의 검증 장비 ``[(폴더, 호기), …]``.
     # 첫 검증 장비는 ``val_root``/``val_machine`` 그대로다(비면 예전과 똑같은 실행).
     # 흐름은 `models/multi_val.py`.
@@ -209,6 +211,7 @@ class SetupPage(QWidget):
         # 지금 워커가 확인 중인 (기준, 검증) 경로 쌍 — 같은 쌍으로 `_validate` 가 다시
         # 와도 스레드를 새로 띄우지 않는다(die 스캔의 `_die_scanning_for` 와 같은 뜻).
         self._probing_for: Optional[tuple[str, str]] = None
+        self._extra_probing: set[str] = set()     # 추가 검증 줄의 확인 중 경로
         # [폴더 선택…] 의 OS 브라우저 — 비동기(`ui/folder_picker.py`).  어느 입력란이
         # 눌렀는지는 `_browse_target` 에 기억해 두고 `picked` 에서 채운다.
         # 정지 로그는 이 페이지가 쓴다 — 페이지가 돌리는 워커(폴더 확인 · die 스캔)를 덧붙인다.
@@ -401,6 +404,9 @@ class SetupPage(QWidget):
         ref, val = self.ref_group, self.val_group
         run, eng = self._setting_cards
         lay, left, right = self._device_lay, self._col_left, self._col_right
+        # 위아래로 쌓을 때는 두 카드 사이도 줄 간격과 같게(카드 틈·위 여백 0).
+        lay.setSpacing(theme.PROFILE.section_gap if side_by_side else 0)
+        val.body().setContentsMargins(0, 12 if side_by_side else 0, 0, 0)
         for box in (left, right, lay):       # 전부 비운다(위젯은 지우지 않는다)
             while box.count():
                 box.takeAt(0)
@@ -488,6 +494,9 @@ class SetupPage(QWidget):
         name, value = self.judgement_text()
         badge.setText(name)
         self._mode_badge_value.setText(value)
+        for label in (badge, self._mode_badge_value):     # 좁아도 '허용 오차' 가 잘리지 않게
+            label.ensurePolished()
+            label.setMinimumWidth(label.sizeHint().width())
         # 구형은 예외 경로 — 배지가 색으로도 말하게 한다(모르고 켜둔 채 실행 방지).
         card = getattr(self, "_mode_badge_card", None)
         if card is not None:
@@ -537,6 +546,7 @@ class SetupPage(QWidget):
         # Defect 추출 — 첫 LOT 줄의 [슬롯 선택](추출 모드에서만 보인다).
         self._lot1_slot_btn = NeonButton(i18n.KO.EXTRACT_SLOT_BTN_ALL, role="ghost")
         self._lot1_slot_btn.setProperty("edge", "soft")
+        self._fix_slot_width(self._lot1_slot_btn)
         self._lot1_slot_btn.setVisible(False)
         self.ref_group, self.ref_path_edit, self.ref_machine_edit = \
             self._make_machine_group(i18n.KO.SETUP_REF_GROUP,
@@ -560,7 +570,7 @@ class SetupPage(QWidget):
     MAX_LOTS = 10
 
     def _build_lot_list(self) -> None:
-        """대상 장비 카드 안, 첫 폴더 줄 아래의 추가 LOT 줄들 + [+ LOT 추가].
+        """LOT 카드 안, 첫 폴더 줄 아래의 추가 LOT 줄들 + [+ LOT 추가].
 
         첫 LOT 은 원래의 폴더 입력란(``ref_path_edit``)이다 — 매칭과 같은 칸을 쓴다.
         추가 줄마다 [폴더 선택…] · [슬롯 선택] · [✕](검증 장비 줄과 같은 모양).  추출 모드에서만 보인다."""
@@ -573,14 +583,15 @@ class SetupPage(QWidget):
         host.setProperty("role", "rowHost")
         lay = QVBoxLayout(host)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
+        lay.setSpacing(0)
         self._lot_rows_lay = QVBoxLayout()
-        self._lot_rows_lay.setSpacing(0)      # 줄 사이 틈은 줄 안에 — 접힐 때 함께 접힌다
+        self._lot_rows_lay.setSpacing(0)      # 줄 사이 틈은 줄의 오류 자리 — 접힐 때 함께 접힌다
         lay.addLayout(self._lot_rows_lay)
         self._lot_add_btn = NeonButton("", role="ghost")
         self._lot_add_btn.setProperty("edge", "soft")
         self._lot_add_btn.clicked.connect(self._add_lot_row)
         add_row = QHBoxLayout()
+        add_row.setContentsMargins(0, 0, 0, 8)      # 아래 구분선에 닿지 않게
         add_row.addWidget(self._lot_add_btn)
         add_row.addStretch(1)
         lay.addLayout(add_row)
@@ -592,19 +603,19 @@ class SetupPage(QWidget):
     def _add_lot_row(self) -> None:
         if len(self._lot_rows) >= self.MAX_LOTS:
             return
-        host, row, label, edit = self._new_row(
+        host, body, row, label, edit, _err = self._new_row(
             self._lot_list, i18n.KO.EXTRACT_FOLDER_PLACEHOLDER)
-        edit.setMinimumWidth(self._PATH_MIN_W)
-        spacer = QWidget(host)                      # 첫 줄 '호기' 칸 자리
-        spacer.setProperty("role", "rowHost")
-        spacer.setFixedWidth(self._MACHINE_W)
+        edit.setMinimumWidth(self._VAL_ROW_EDIT_MIN_W)
+        machine_edit = self._row_machine_edit(body, i18n.KO.SETUP_MACHINE_PLACEHOLDER)
         browse = self._row_button(i18n.KO.BTN_BROWSE, field=True)
         slot_btn = self._row_button(i18n.KO.EXTRACT_SLOT_BTN_ALL)
+        self._fix_slot_width(slot_btn)
         remove = self._row_remove_button(i18n.KO.EXTRACT_LOT_REMOVE)
-        for w in (label, edit, spacer, browse, slot_btn, remove):
-            row.addWidget(w, 1 if w is edit else 0)
-        rec = {"host": host, "edit": edit, "slot_btn": slot_btn, "sel": None,
-               "total": 0, "label": label}
+        for w in (label, self._path_with_machine(edit, machine_edit), browse, slot_btn, remove):
+            self._add_to_row(row, w)
+        rec = {"host": host, "body": body, "edit": edit, "machine": machine_edit,
+               "slot_btn": slot_btn, "sel": None, "total": 0, "label": label,
+               "tab": (edit, machine_edit, browse, slot_btn, remove)}
         self._lot_rows.append(rec)
         browse.clicked.connect(lambda: self._browse(edit) if rec in self._lot_rows else None)
         slot_btn.clicked.connect(lambda: self._pick_lot_slots(self._lot_rows.index(rec))
@@ -615,6 +626,7 @@ class SetupPage(QWidget):
                         self._schedule_validate()) if rec in self._lot_rows else None)
         self._lot_rows_lay.addWidget(host)
         self._refresh_lot_add_btn()
+        self._chain_tab(self._lot1_slot_btn, self._lot_rows[1:], self._lot_add_btn)
         self._open_row(host)
         edit.setFocus()
 
@@ -622,6 +634,7 @@ class SetupPage(QWidget):
         if rec not in self._lot_rows:
             return                      # 접히는 중에 ✕ 를 한 번 더 눌렀다
         self._lot_rows.remove(rec)
+        rec["label"].setText("")    # 접히는 동안 같은 번호가 둘 보이지 않게
         self._refresh_lot_add_btn()
         self._close_row(rec["host"])
         self._schedule_validate()
@@ -643,29 +656,85 @@ class SetupPage(QWidget):
     # ------------------------------------------------------------------
     _MACHINE_W = 120         # '호기' 칸 폭
     _ROW_REMOVE_W = 44       # ✕ 열 폭
-    _ROW_GAP = 8             # 줄 위 틈
 
     @staticmethod
     def _numbered(base: str, n: int) -> str:
         """'검증 2' · 'LOT 2' — 숫자는 연하게."""
-        return (f'{base} <span style="color:{theme.LINE_STRONG}; '
+        return (f'{base} <span style="color:{theme.COLORS["row_num"]}; '
                 f'font-weight:400">{n}</span>')
 
     def _new_row(self, parent: QWidget, placeholder: str):
-        """``(host, row 레이아웃, 라벨, 입력란)`` — 놓기는 페이지가 받는다."""
+        """``(host, body, body 레이아웃, 라벨, 입력란, 오류 줄)`` — 놓기는 페이지가 받는다.
+
+        첫 줄과 같은 짜임(줄 + 4px + 오류 자리)이라 모든 줄의 간격이 같다.  접힐 때는 host 째
+        접히고, 놓기 강조는 ``body`` 에만 칠한다."""
         host = QWidget(parent)
         host.setProperty("role", "rowHost")
-        host.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)   # 놓기 강조 배경이 칠해지게
-        row = QHBoxLayout(host)
-        row.setContentsMargins(0, self._ROW_GAP, 0, 0)
+        outer = QVBoxLayout(host)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(4)
+        body = QWidget(host)
+        body.setProperty("role", "rowHost")
+        body.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)   # 놓기 강조 배경이 칠해지게
+        row = QHBoxLayout(body)
+        row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(10)
-        label = QLabel("", host)
+        label = QLabel("", body)
         label.setProperty("role", "cardTitle")   # 첫 줄 제목과 같은 글씨
         label.setFixedWidth(self._row_label_w(label))
-        edit = QLineEdit(host)
+        edit = QLineEdit(body)
         edit.setPlaceholderText(placeholder)
         edit.setAcceptDrops(False)               # 놓기는 페이지가 받는다(`dropEvent`)
-        return host, row, label, edit
+        err = QLabel("", host)
+        err.setProperty("role", "error")
+        err.setMinimumHeight(12)
+        err.setContentsMargins(label.width() + 10, 0, 0, 0)
+        outer.addWidget(body)
+        outer.addWidget(err)
+        edit.setProperty("_errLabel", err)
+        return host, body, row, label, edit, err
+
+    _PATH_MACHINE_GAP = 5    # 폴더 칸과 호기 칸 사이 — 한 묶음으로 보이게 다른 틈(10)의 절반
+
+    def _row_machine_edit(self, parent: QWidget, placeholder: str) -> QLineEdit:
+        edit = QLineEdit(parent)
+        edit.setAcceptDrops(False)           # 폴더를 놓아도 글자로 안 들어가게(페이지가 받는다)
+        edit.setPlaceholderText(placeholder)
+        edit.setFixedWidth(self._MACHINE_W)  # 모든 줄이 같은 폭 — 줄 끝이 맞는다
+        return edit
+
+    def _path_with_machine(self, path_edit: QLineEdit, machine_edit: QLineEdit) -> QHBoxLayout:
+        pair = QHBoxLayout()
+        pair.setContentsMargins(0, 0, 0, 0)
+        pair.setSpacing(self._PATH_MACHINE_GAP)
+        pair.addWidget(path_edit, 1)
+        pair.addWidget(machine_edit)
+        return pair
+
+    @staticmethod
+    def _add_to_row(row: QHBoxLayout, item) -> None:
+        if isinstance(item, QHBoxLayout):
+            row.addLayout(item, 1)
+        else:
+            row.addWidget(item)
+
+    @staticmethod
+    def _fix_slot_width(btn: NeonButton) -> None:
+        """슬롯 버튼은 옆 [폴더 선택…] 과 같은 높이, 가장 긴 글자의 고정 폭 — 고른 수에 따라 칸이 밀리지 않게."""
+        btn.setProperty("grade", "field")
+        text = btn.text()
+        btn.setText(i18n.KO.EXTRACT_SLOT_BTN_FMT.format(n=25, total=25))
+        btn.ensurePolished()
+        btn.setFixedWidth(btn.sizeHint().width())
+        btn.setText(text)
+
+    def _chain_tab(self, first: QWidget, rows: list, last: QWidget) -> None:
+        """Tab 순서: 첫 줄 → 추가한 줄들 → [+ 추가]."""
+        for rec in rows:
+            for w in rec["tab"]:
+                QWidget.setTabOrder(first, w)
+                first = w
+        QWidget.setTabOrder(first, last)
 
     @staticmethod
     def _row_button(text: str, field: bool = False) -> NeonButton:
@@ -740,14 +809,15 @@ class SetupPage(QWidget):
         host.setProperty("role", "rowHost")
         lay = QVBoxLayout(host)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
+        lay.setSpacing(0)
         self._val_rows_lay = QVBoxLayout()
-        self._val_rows_lay.setSpacing(0)      # 줄 사이 틈은 줄 안에 — 접힐 때 함께 접힌다
+        self._val_rows_lay.setSpacing(0)      # 줄 사이 틈은 줄의 오류 자리 — 접힐 때 함께 접힌다
         lay.addLayout(self._val_rows_lay)
         self._val_add_btn = NeonButton("", role="ghost")
         self._val_add_btn.setProperty("edge", "soft")
         self._val_add_btn.clicked.connect(lambda: self._add_val_row())
         add_row = QHBoxLayout()
+        add_row.setContentsMargins(0, 0, 0, 8)      # 아래 구분선에 닿지 않게
         add_row.addWidget(self._val_add_btn)
         add_row.addStretch(1)
         lay.addLayout(add_row)
@@ -758,27 +828,29 @@ class SetupPage(QWidget):
     def _add_val_row(self, path: str = "", machine: str = "") -> None:
         if len(self._val_rows) + 1 >= self.MAX_VALS:
             return
-        host, row, label, edit = self._new_row(
+        host, body, row, label, edit, _err = self._new_row(
             self._val_list, i18n.KO.SETUP_FOLDER_PLACEHOLDER)
         edit.setMinimumWidth(self._VAL_ROW_EDIT_MIN_W)
         edit.setText(path)
         edit.textEdited.connect(lambda t: self._normalize_pasted(edit, t))
-        machine_edit = QLineEdit(host)
-        machine_edit.setAcceptDrops(False)   # 폴더를 놓아도 글자로 안 들어가게(페이지가 받는다)
-        machine_edit.setPlaceholderText(i18n.KO.MULTI_VAL_MACHINE_PLACEHOLDER)
-        machine_edit.setFixedWidth(self._MACHINE_W)   # 첫 장비와 같은 폭 — 줄 끝이 맞는다
+        edit.textChanged.connect(lambda _t: self._schedule_validate())
+        machine_edit = self._row_machine_edit(body, i18n.KO.MULTI_VAL_MACHINE_PLACEHOLDER)
         machine_edit.setText(machine)
         browse = self._row_button(i18n.KO.BTN_BROWSE, field=True)
         remove = self._row_remove_button(i18n.KO.MULTI_VAL_REMOVE)
-        for w in (label, edit, machine_edit, browse, remove):   # 라벨 · 경로 · 호기 · 폴더 선택 · ✕
-            row.addWidget(w, 1 if w is edit else 0)
-        rec = {"host": host, "edit": edit, "machine": machine_edit, "label": label}
+        # 라벨 · 경로+호기 · 폴더 선택 · ✕
+        for w in (label, self._path_with_machine(edit, machine_edit), browse, remove):
+            self._add_to_row(row, w)
+        rec = {"host": host, "body": body, "edit": edit, "machine": machine_edit,
+               "label": label, "tab": (edit, machine_edit, browse, remove)}
         self._val_rows.append(rec)
         browse.clicked.connect(lambda: self._browse(edit) if rec in self._val_rows else None)
         remove.clicked.connect(lambda: self._remove_val_row(rec))
         self._val_rows_lay.addWidget(host)
         self._refresh_val_add_btn()
+        self._chain_tab(self.val_group.property("_browse"), self._val_rows, self._val_add_btn)
         self._open_row(host)
+        self._schedule_validate()
         if not path:
             edit.setFocus()
 
@@ -786,6 +858,7 @@ class SetupPage(QWidget):
         if rec not in self._val_rows:
             return                      # 접히는 중에 ✕ 를 한 번 더 눌렀다
         self._val_rows.remove(rec)
+        rec["label"].setText("")    # 접히는 동안 같은 번호가 둘 보이지 않게
         self._refresh_val_add_btn()
         self._close_row(rec["host"])
 
@@ -914,7 +987,7 @@ class SetupPage(QWidget):
 
         추가 검증 줄 → 검증 카드 → 기준 카드 순이다(추가 줄은 검증 카드 안에 있다).
         위젯의 위치만 본다 — 디스크를 만지지 않는다."""
-        rows = [(r["host"], r["edit"]) for r in self._val_rows]
+        rows = [(r["body"], r["edit"]) for r in self._val_rows]
         rows += [(self.val_group, self.val_path_edit),
                  (self.ref_group, self.ref_path_edit)]
         for w, e in rows:
@@ -1103,6 +1176,9 @@ class SetupPage(QWidget):
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
         self._reflow_device_row()
+        hint = getattr(self, "_start_hint", None)
+        if hint is not None:     # 좁으면 두 줄 — 한 줄로 두면 왼쪽 '허용 오차' 가 잘린다
+            hint.setWordWrap(self.width() < 1100)
 
     def _build_run_options_card(self) -> QWidget:
         """실행 옵션 — '자동화 수준' 과 '진행 범위' 를 **한 카드**에 작은 세그먼트로.
@@ -1882,14 +1958,17 @@ class SetupPage(QWidget):
 
     # ------------------------------------------------------------------
     @staticmethod
-    def _row_label_w(w: QWidget) -> int:
-        """폴더 줄 왼쪽 라벨(기준/검증 장비 · LOT)의 공통 폭 — 굵은 글씨 여유 포함."""
-        fm = w.fontMetrics()
-        names = (i18n.KO.SETUP_REF_GROUP, i18n.KO.SETUP_VAL_GROUP, i18n.KO.EXTRACT_GROUP)
-        w_names = max(fm.horizontalAdvance(n) for n in names) + 34   # 굵은 글씨 · 자간 몫
-        # 추가 줄 라벨('검증 N' · 'LOT N') 중 가장 긴 'LOT 10' 이 안 잘리게 하한을 둔다(✕ 는 줄 맨 끝 열이라 넣지 않는다).
-        w_extra = fm.horizontalAdvance(f"{i18n.KO.EXTRACT_GROUP} 10") + 24
-        return max(w_names, w_extra)
+    def _row_label_w(w: QLabel) -> int:
+        """폴더 줄 왼쪽 라벨(기준/검증 장비 · LOT n)의 공통 폭 — 실제 글씨(QSS 적용)로 잰다."""
+        old = w.text()
+        need = 0
+        for name in (i18n.KO.SETUP_REF_GROUP, i18n.KO.SETUP_VAL_GROUP,
+                     f"{i18n.KO.EXTRACT_GROUP} 10"):
+            w.setText(name)
+            w.ensurePolished()
+            need = max(need, w.sizeHint().width())
+        w.setText(old)
+        return need + 8
 
     def _make_machine_group(self, title: str, extra: Optional[QWidget] = None
                             ) -> tuple[QWidget, QLineEdit, QLineEdit]:
@@ -1899,14 +1978,15 @@ class SetupPage(QWidget):
         일치하고, 두 카드의 필드가 같은 열에 정렬된다."""
         card = NeonCard(role="card", parent=self)
         card.setProperty("flat", True)
-        card.body().setContentsMargins(0, 8, 0, 0)
+        card.body().setContentsMargins(0, 12, 0, 0)
+        card.body().setSpacing(0)     # 줄 간격 = 오류 자리 하나 — 추가한 줄과 같다
         head = QLabel(title, card)
         head.setProperty("role", "cardTitle")
         card.setProperty("_headLabel", head)      # 추출 모드가 제목을 바꾼다
         head.setFixedWidth(self._row_label_w(head))     # 모든 줄이 같은 폭 — 입력란이 같은 선
 
         grid = QGridLayout()
-        grid.setContentsMargins(0, 4, 0, 0)
+        grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(4)
         grid.setColumnStretch(1, 1)          # 입력란이 늘어난다
@@ -1923,15 +2003,17 @@ class SetupPage(QWidget):
         browse.setProperty("grade", "field")
         browse.setProperty("edge", "soft")
         browse.clicked.connect(lambda: self._browse(path_edit))
+        card.setProperty("_browse", browse)      # 추가 줄의 Tab 순서가 여기서 이어진다
         grid.addWidget(head, 0, 0)           # 목업: '기준' 이 폴더 줄의 라벨이다
-        grid.addWidget(path_edit, 0, 1)
-        grid.addWidget(browse, 0, 3)
+        machine_edit = self._row_machine_edit(card, i18n.KO.SETUP_MACHINE_PLACEHOLDER)
+        grid.addLayout(self._path_with_machine(path_edit, machine_edit), 0, 1)
+        grid.addWidget(browse, 0, 2)
         if extra is not None:                # 추출 모드의 첫 LOT [슬롯 선택]
-            grid.addWidget(extra, 0, 4)
+            grid.addWidget(extra, 0, 3)
         gap = QWidget(card)                  # 추가 줄의 ✕ 열만큼 비워 칸을 맞춘다
         gap.setProperty("role", "rowHost")
         gap.setFixedWidth(self._ROW_REMOVE_W)
-        grid.addWidget(gap, 0, 5)
+        grid.addWidget(gap, 0, 4)
 
         # 이유를 말하는 인라인 오류 줄.
         # ★ show/hide 하면 카드 높이가 30px, 옆 카드 정렬이 23px 흔들린다(실측 지적) —
@@ -1940,15 +2022,10 @@ class SetupPage(QWidget):
         err.setProperty("role", "error")
         err.setMinimumHeight(12)
         err.setWordWrap(True)
-        grid.addWidget(err, 1, 1, 1, 3)
+        grid.addWidget(err, 1, 1, 1, 2)
 
-        machine_edit = QLineEdit(card)
-        machine_edit.setAcceptDrops(False)   # 폴더를 놓아도 글자로 안 들어가게(페이지가 받는다)
-        machine_edit.setPlaceholderText(i18n.KO.SETUP_MACHINE_PLACEHOLDER)
         machine_label = QLabel(i18n.KO.SETUP_MACHINE_LABEL, card)
         machine_label.hide()
-        machine_edit.setFixedWidth(self._MACHINE_W)
-        grid.addWidget(machine_edit, 0, 2)
 
         card.body().addLayout(grid)
         # 유효성 표시를 위해 오류 라벨을 입력란에 붙여 둔다.
@@ -2077,7 +2154,7 @@ class SetupPage(QWidget):
         """Defect 추출 ↔ 매칭 검증.  **같은 화면**에서 한쪽만 받도록 바꾼다(사용자 결정).
 
         감추는 것: 검증 장비 카드 · 매칭 설정 카드 · 모드 배지(판정 기준은 매칭에만 있다).
-        남기는 것: 기준 장비 카드(제목만 '대상 장비') · 실행 옵션(자동화 수준 = 선별
+        남기는 것: 기준 장비 카드(제목만 'LOT') · 실행 옵션(자동화 수준 = 선별
         건너뛰기, 진행 범위 = 일부 슬롯).  입력값은 그대로 둔다 — 되돌아오면 이어서 쓴다."""
         on = bool(on)
         self._extract_mode = on
@@ -2096,6 +2173,8 @@ class SetupPage(QWidget):
         self._map_switch.setVisible(on)                    # 추출 전용 옵션
         self._cross_switch.setVisible(not on)              # 매칭 전용 옵션
         self._lot1_slot_btn.setVisible(on)
+        # 추출 첫 줄은 [슬롯] 이 더 붙는다 — 800px 창에서 가로 스크롤이 생기지 않게 하한을 낮춘다.
+        self.ref_path_edit.setMinimumWidth(self._VAL_ROW_EDIT_MIN_W if on else self._PATH_MIN_W)
         self._lot_list.setVisible(on)
         self._scope_row.setVisible(not on)
         # 자동화 툴팁 — 매칭 문구는 '매치·검토 화면' 을 말한다(추출에는 없다).
@@ -2159,6 +2238,38 @@ class SetupPage(QWidget):
         if changed:
             self._validate()          # 새 답으로 화면을 다시 그린다(재귀는 1회).
 
+    def _row_edits(self) -> list:
+        """첫 줄과 별도로 상태를 말하는 입력란 — 매칭은 추가 검증 줄, 추출은 LOT 줄 전부."""
+        if self._extract_mode:
+            return [r["edit"] for r in getattr(self, "_lot_rows", ())]
+        return [r["edit"] for r in getattr(self, "_val_rows", ())]
+
+    def _validate_extra_rows(self, probe: bool = True) -> None:
+        """줄마다 '폴더 없음 · 사진 0장' 을 말한다(시작 가부는 바꾸지 않는다).
+
+        부를 때마다 다시 확인한다(그 사이 폴더를 만들었을 수 있다) — 확인 중인 경로는 건너뛴다."""
+        for edit in self._row_edits():
+            text = edit.text().strip()
+            if not text:
+                state: Optional[str] = ""
+            elif self._sync_probe:
+                state = self._dir_input_state(text)
+            else:
+                state = self._probed.get(text)
+                if probe and text not in self._extra_probing:
+                    self._extra_probing.add(text)
+                    worker = _DirProbe(0, text, "", multi=False)
+                    worker.signals.done.connect(self._on_extra_probe_done)
+                    _LIVE_DIR_PROBES.add(worker)
+                    worker.finished.connect(lambda p=worker: _LIVE_DIR_PROBES.discard(p))
+                    worker.start()
+            self._set_field_state(edit, state if state in ("missing", "nophoto") else "")
+
+    def _on_extra_probe_done(self, _token: int, text: str, state: str, _v: str, _s: str) -> None:
+        self._extra_probing.discard(text.strip())
+        self._probed[text.strip()] = state
+        self._validate_extra_rows(probe=False)
+
     def _validate(self) -> bool:
         """두 폴더가 모두 유효하고 **구성 요소가 준비됐을 때만** [검증 시작] 활성화.
 
@@ -2182,10 +2293,12 @@ class SetupPage(QWidget):
         checking = ref_state is None or val_state is None
         # 비어 있는 초기 상태에서 빨간 테두리로 겁주지 않는다 — 문구만 조용히.
         # 확인 중(None)도 마찬가지다 — 아직 모르는 것을 틀렸다고 칠할 수는 없다.
-        self._set_field_state(self.ref_path_edit,
-                              ref_state if ref_state in ("missing", "nophoto") else "")
+        if not self._extract_mode:
+            self._set_field_state(self.ref_path_edit,
+                                  ref_state if ref_state in ("missing", "nophoto") else "")
         self._set_field_state(self.val_path_edit,
                               val_state if val_state in ("missing", "nophoto") else "")
+        self._validate_extra_rows()
         dirs_ok = ref_state == "" and val_state == ""
         ok = dirs_ok and self._backend_ready
         # P2B — 눌러도 되게 **된 순간만** 회색→파랑을 겹쳐 바꾼다(꺼질 때는 즉시).
@@ -2625,8 +2738,8 @@ class SetupPage(QWidget):
         매칭 전용 값(임계치·엔진·허용 오차)은 넘기지 않는다(기본값).  prefs 에는
         폴더·호기만 남긴다 — 매칭의 '마지막 입력' 을 추출이 덮어쓰지 않게 따로 두지는
         않는다: 같은 입력란이라 다음에 열 때 그대로 보이는 것이 맞다."""
-        rows = [(t.strip(), r["sel"]) for r in self._lot_rows
-                for t in [r["edit"].text()] if t.strip()]
+        filled = [r for r in self._lot_rows if r["edit"].text().strip()]
+        rows = [(r["edit"].text().strip(), r["sel"]) for r in filled]
         roots = [Path(t) for t, _sel in rows]
         for r in roots:
             if not r.is_dir():
@@ -2650,6 +2763,9 @@ class SetupPage(QWidget):
             extract=True, extract_roots=roots, extract_wafer_map=wafer_map,
             extract_slots=[set(sel) if sel is not None else None
                            for _t, sel in rows],
+            # LOT 별 호기 — 비운 줄은 첫 줄 호기를 따른다.  첫 줄의 칸은 ``ref_machine_edit``.
+            extract_machines=[(r["machine"].text().strip() if "machine" in r else "") or machine
+                              for r in filled],
         )
 
     # ------------------------------------------------------------------

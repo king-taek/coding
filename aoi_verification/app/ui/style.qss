@@ -732,6 +732,11 @@ QPushButton[role="warn"]:disabled {
     border: 1px solid $disabled_fill;
     background-color: $disabled_fill;
 }
+/* 줄 목록의 [+ 추가] 가 꽉 차면 — 면 없이 흐린 글자(켜진 버튼보다 무거워 보이지 않게). */
+QPushButton[role="ghost"][edge="soft"]:disabled {
+    border-color: $disabled_fill;
+    background-color: transparent;
+}
 
 QPushButton:checked {
     background-color: $accent_tint;

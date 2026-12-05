@@ -468,3 +468,22 @@ def test_combined_review_marks_refs_scored_without_coords(tmp_path, styled_qapp)
     MW.MainWindow._show_multi_review(win)
     # 장비 번호(구간 0)까지 넣어 넘긴다 — 다른 장비 줄에 표식이 번지지 않게.
     assert set(got["coord_classical_refs"]) == {(0, "S1", Path("/r/a.jpg"))}
+
+
+def test_rows_keep_one_pitch_and_columns(styled_qapp, isolated_cache):
+    """첫 줄과 추가 줄의 간격·칸이 같다(2026-12-05 검토)."""
+    from PyQt6.QtCore import QPoint
+    from aoi_verification.app.ui.pages.setup_page import SetupPage
+    page = SetupPage()
+    page.resize(1440, 900)
+    page._add_val_row()
+    page._add_val_row()
+    page.show()
+    for _ in range(5):
+        styled_qapp.processEvents()
+    edits = [page.ref_path_edit, page.val_path_edit] + [r["edit"] for r in page._val_rows]
+    ys = [e.mapTo(page, QPoint(0, 0)).y() for e in edits]
+    assert len({b - a for a, b in zip(ys, ys[1:])}) == 1, f"줄 간격이 제각각: {ys}"
+    assert len({e.width() for e in edits}) == 1
+    page.close()
+    page.deleteLater()

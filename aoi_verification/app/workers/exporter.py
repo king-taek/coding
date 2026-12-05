@@ -1151,7 +1151,13 @@ class ExcelExporter(QThread):
             taken.add(t)
             return t
 
+        full = wb[self._full_name]
+        machine, head = self._result.ref_machine, full[f"{COL_REF}{HEADER_AOI_ROW}"].value
         for lot, rows in lots:
+            # LOT 마다 그 줄에 적은 호기를 머리칸에 — 시트들은 양식 시트의 머리를 복사한다.
+            self._result.ref_machine = self._result.lot_machines.get(lot) or machine
+            full[f"{COL_REF}{HEADER_AOI_ROW}"] = (
+                _machine_label(self._result.ref_machine) or None)
             base = lot or self._summary_sheet_name()
             if self._recipe_layout == RECIPE_LAYOUT_SINGLE:
                 self._build_ad_sheet(wb, title_of(base), index, rows)
@@ -1170,6 +1176,8 @@ class ExcelExporter(QThread):
                 self._write_recipe_columns_sheet(wb, groups, title=title_of(base),
                                                  index=index)
                 index += 1
+        self._result.ref_machine = machine
+        full[f"{COL_REF}{HEADER_AOI_ROW}"] = head
 
     def _write_recipe_columns_sheet(self, wb, groups: list, *, title: str,
                                     index: int = 0) -> None:

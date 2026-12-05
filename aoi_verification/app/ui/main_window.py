@@ -550,7 +550,9 @@ class MainWindow(MultiValFlow, QMainWindow):
                 self._update_none.emit(i18n.KO.UPDATE_LATEST)
             else:
                 reason = (info or {}).get("error", "")
-                msg = i18n.KO.UPDATE_CONNECT_FAILED
+                from ..utils import updater
+                msg = (i18n.KO.UPDATE_GIT_CHECK_FAILED if updater.is_git_checkout()
+                       else i18n.KO.UPDATE_CONNECT_FAILED)
                 if reason:
                     _LOG.warning("업데이트 확인 실패: %s", reason)   # 기술 사유는 로그로
                 self._update_none.emit(msg)
@@ -625,7 +627,8 @@ class MainWindow(MultiValFlow, QMainWindow):
             self._run_startup_popups()       # 거절 → 나머지 시작 팝업 진행
             return
         from ..utils import updater
-        self._start_update_download(info, dev=updater.dev_target() is not None)
+        self._start_update_download(
+            info, dev=updater.dev_target() is not None and not updater.is_git_checkout())
 
     def _start_update_download(self, info: dict, dev: bool = False) -> None:
         """``info`` 의 repo/branch/sha 를 받아 적용한다(백그라운드 + 로딩바).
@@ -639,7 +642,9 @@ class MainWindow(MultiValFlow, QMainWindow):
         except Exception:
             pass
         if git and dev:
-            self._run_startup_popups()       # 다른 저장소·브랜치 설치는 작업트리에 하지 않는다
+            # 다른 저장소·브랜치 설치는 작업트리에 하지 않는다 — 말없이 넘어가지 않는다.
+            sheets.info(self, i18n.KO.UPDATE_CHECK_TITLE, i18n.KO.UPDATE_GIT_NO_INSTALL)
+            self._run_startup_popups()
             return
         self._update_step = 1
         self._loading.show_overlay(i18n.KO.UPDATE_DOWNLOADING, step=(1, 2),
@@ -749,8 +754,11 @@ class MainWindow(MultiValFlow, QMainWindow):
                 if updater.deps_blocked():
                     # 실패가 아니라 '의도적 보류' 다 — 무엇을 받아야 하는지 정확히 알린다.
                     msg = i18n.KO.UPDATE_NEEDS_NEW_BUNDLE
-                elif updater.last_error():
-                    _LOG.warning("업데이트 적용 실패: %s", updater.last_error())
+                else:
+                    if updater.is_git_checkout():
+                        msg = i18n.KO.UPDATE_GIT_FAILED
+                    if updater.last_error():
+                        _LOG.warning("업데이트 적용 실패: %s", updater.last_error())
             except Exception:
                 pass
             sheets.warn(self, i18n.KO.UPDATE_FAILED_TITLE, msg)
@@ -765,7 +773,8 @@ class MainWindow(MultiValFlow, QMainWindow):
             elif updater.deps_changed():     # 필요한 패키지 목록이 바뀐 경우 갱신 안내 추가
                 # 개발 트리용 명령(pip install -r requirements.txt / run_this_before.py)은 화면에 두지 않는다.
                 _LOG.warning("requirements.txt 가 바뀌었다 — 의존성 갱신 필요(개발 트리: scripts/run_this_before.py)")
-                msg = msg + i18n.KO.UPDATE_DEPS_CHANGED
+                msg = msg + (i18n.KO.UPDATE_GIT_DEPS if updater.is_git_checkout()
+                             else i18n.KO.UPDATE_DEPS_CHANGED)
         except Exception:
             pass
         sheets.info(
@@ -2787,11 +2796,15 @@ class MainWindow(MultiValFlow, QMainWindow):
     def _finish_extract(self, picked: dict[str, list[ImageItem]]) -> None:
         """간단한 요약 → 이름 확인 → 저장(사용자 결정: 결과 화면 없이 바로 저장)."""
         assert self._input is not None
+        from ..models.slot import lot_names
         result = extract_result(
             self._input.ref_machine,
             {slot: [it.path for it in items] for slot, items in picked.items()},
             kla_folders=getattr(self, "_kla_folders", {}),
-            slot_numbers=self._slot_numbers())
+            slot_numbers=self._slot_numbers(),
+            lot_machines=dict(zip(
+                lot_names(getattr(self._input, "extract_roots", None) or []),
+                getattr(self._input, "extract_machines", None) or [])))
         from ..workers import exporter as ex
 
         from_select = self._stack.currentWidget() is self._select_page

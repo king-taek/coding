@@ -33,9 +33,9 @@ ICON_SIZE = QSize(192, 160)
 #: 배경 그림 위 덮개(테마 배경색)의 불투명도 · 버튼 둘레 후광의 세기 — 현택님이 시안 B 로 고른 값.
 VEIL_ALPHA = 0.60
 HALO_MAX = 0.90
-#: 후광 반지름 = 버튼+안내 덩어리 크기 × 배율 + 여유(px).
+#: 후광 반지름 = 그림+버튼+안내 덩어리 크기 × 배율 + 여유(px).
 HALO_RX = (1.1, 60)
-HALO_RY = (1.6, 60)
+HALO_RY = (0.8, 40)      # 덩어리에 그림이 들어가 키가 커졌다 — 배경이 너무 지워지지 않게
 
 
 class EmptyOpen(QWidget):
@@ -53,6 +53,7 @@ class EmptyOpen(QWidget):
         super().__init__(host)
         self._host = host
         self._preview = self._load_preview(preview)
+        self._centered = preview == "map"      # 웨이퍼 맵은 가운데를 보여야 알아본다
         self._scaled: Optional[QPixmap] = None     # 위젯 크기별 캐시 — 크기가 바뀔 때만 다시 만든다
         self.setObjectName("emptyOpen")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -83,7 +84,6 @@ class EmptyOpen(QWidget):
         self.note.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.note.setMinimumHeight(self.note.fontMetrics().height() + 4)   # 자리 예약 — 뜰 때 버튼이 밀리지 않게
         lay.addWidget(self.note, 0, Qt.AlignmentFlag.AlignHCenter)
-        lay.addSpacing(ICON_SIZE.height())          # 그림만큼 아래도 비워 버튼은 가운데에 남긴다
         lay.addStretch(1)
         host.installEventFilter(self)
         self.setGeometry(host.rect())
@@ -101,16 +101,21 @@ class EmptyOpen(QWidget):
         return pm
 
     def _cover_pixmap(self) -> QPixmap:
-        """실제 화면 크기(1:1)로 깐다 — 왼쪽 위 기준, 넘치는 오른쪽·아래는 잘림.
+        """실제 화면 크기(1:1)로 깐다 — 늘리면 확대돼 보인다(사용자 지적).
 
-        늘리면 확대돼 보인다(사용자 지적).  위젯이 그림보다 클 때만 덮도록 키운다."""
+        그림이 위젯보다 크면 왼쪽 위(맵은 가운데) 기준으로 자르고, 작으면 남는 곳은 배경색이다."""
         size = self.size()
         if self._scaled is None or self._scaled.size() != size:
+            from .. import theme
             pm = self._preview
-            if pm.width() < size.width() or pm.height() < size.height():
-                pm = pm.scaled(size, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                               Qt.TransformationMode.SmoothTransformation)
-            self._scaled = pm.copy(QRect(0, 0, size.width(), size.height()))
+            out = QPixmap(size)
+            out.fill(QColor(theme.BG))
+            x = (size.width() - pm.width()) // 2 if self._centered else 0
+            y = (size.height() - pm.height()) // 2 if self._centered else 0
+            p = QPainter(out)
+            p.drawPixmap(x, y, pm)
+            p.end()
+            self._scaled = out
         return self._scaled
 
     def paintEvent(self, event):  # noqa: N802

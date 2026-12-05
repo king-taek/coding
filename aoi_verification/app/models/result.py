@@ -62,10 +62,12 @@ class FinalResult:
     # Wafer map 용 — {slot명 → (기준 사진 경로들, 검증 사진 경로들)}.  스캔 결과에서
     # 옮겨 담는다(결과 화면·엑셀 시트가 같은 목록을 본다).  매치 여부는 ``matches`` 로.
     slot_images: dict[str, tuple[list[Path], list[Path]]] = field(default_factory=dict)
+    # Defect 추출(여러 LOT) — {LOT 이름 → 호기}.  LOT 시트의 머리칸에 쓴다.
+    lot_machines: dict[str, str] = field(default_factory=dict)
 
 
 def extract_result(machine: str, picked: dict, *, kla_folders=None,
-                   slot_numbers=None) -> FinalResult:
+                   slot_numbers=None, lot_machines=None) -> FinalResult:
     """Defect 추출의 엑셀 입력 — ``picked`` : {slot명 → 고른 사진 경로들}.
 
     고른 사진은 ``unmatched_refs`` 로 싣는다.  exporter 가 미매칭 행과 **같은 모양**
@@ -83,5 +85,6 @@ def extract_result(machine: str, picked: dict, *, kla_folders=None,
                        unmatched_refs=rows,
                        kla_folders=dict(kla_folders or {}),
                        slot_numbers=dict(slot_numbers or {}),
-                       slot_images=images)
+                       slot_images=images,
+                       lot_machines=dict(lot_machines or {}))
 

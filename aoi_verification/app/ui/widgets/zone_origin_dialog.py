@@ -489,6 +489,7 @@ class ZoneOriginDialog(QDialog):
         body.setSpacing(0)
         # 왼쪽 — 고르기 칸
         side = QFrame(self)
+        self._side = side
         side.setProperty("role", "ovSide")
         side.setFixedWidth(SIDE_W)
         sl = QVBoxLayout(side)
@@ -894,6 +895,9 @@ class ZoneOriginDialog(QDialog):
 
     def _render_head(self) -> None:
         self._empty_open.set_empty(not self._roots)
+        # 빈 화면 뒤의 두 칸이 창 최소 폭을 정해 1024px 에서 가로 스크롤이 생겼다 — 비어 있으면 뺀다.
+        for panel in (self._side, self.detail):
+            panel.setVisible(bool(self._roots))
         wafers = [self._data[d] for r in self._roots for d in self._expand.get(r, ()) if d in self._data]
         n = sum(1 for w in wafers for it in w.items if not it.good)
         self.loaded_label.setText(_KO.ZO_LOADED_FMT.format(f=len(self._roots), w=len(wafers), n=f"{n:,}"))

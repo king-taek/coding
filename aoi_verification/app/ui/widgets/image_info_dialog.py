@@ -705,7 +705,7 @@ class ImageInfoDialog(QDialog):
 
     def _focus_pick(self) -> None:
         if self._path is None:
-            self._empty_open.btn.setFocus()
+            return      # 빈 화면 버튼엔 미리 포커스를 주지 않는다 — 혼자 검은 테두리가 됐다(다른 도구 화면과 같게)
         elif not self.group_btn.isHidden():
             self.group_btn.setFocus()
         else:

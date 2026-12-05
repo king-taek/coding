@@ -462,6 +462,13 @@ UPDATE_NEEDS_NEW_BUNDLE = (
     "app 폴더만 바꾸면 앱이 실행되지 않습니다."
 )
 UPDATE_FAILED = "업데이트에 실패했습니다. 잠시 후 다시 시도해 주세요."
+# git 작업 폴더(개발)에서의 업데이트 — 덮어쓰지 않고 git pull 만 한다.
+UPDATE_GIT_FAILED = ("받지 못했습니다. 올리지 않은 커밋이나 수정한 파일이 있는지 "
+                     "터미널에서 git status 로 확인해 주세요.")
+UPDATE_GIT_CHECK_FAILED = ("받을 커밋을 확인하지 못했습니다. 인터넷 연결과 지금 브랜치의 "
+                           "원격 연결을 확인해 주세요.")
+UPDATE_GIT_NO_INSTALL = "git 작업 폴더에는 다른 브랜치를 설치하지 않습니다."
+UPDATE_GIT_DEPS = "\n\n필요한 패키지 목록이 바뀌었습니다. requirements.txt 를 다시 설치해 주세요."
 UPDATE_CHECKING = "업데이트 확인 중"
 UPDATE_LATEST = "최신 버전입니다."
 UPDATE_CONNECT_FAILED = "업데이트 서버에 연결하지 못했습니다. 인터넷·프록시를 확인하세요."
@@ -1396,14 +1403,14 @@ EXTRACT_BUTTON = "Defect 추출"
 #   페이지를 창보다 넓게 민다(실측: "← 매칭 검증으로" 일 때 864px > 840px).
 EXTRACT_TITLE = "Defect 추출"
 EXTRACT_GROUP = "LOT"
-# 여러 LOT — 대상 장비 카드에 줄을 늘린다(최대 10개).  줄마다 슬롯을 따로 고른다.
+# 여러 LOT — LOT 카드에 줄을 늘린다(최대 10개).  줄마다 슬롯을 따로 고른다.
 EXTRACT_FOLDER_PLACEHOLDER = "LOT 또는 wafer 폴더 (끌어다 놓기 가능)"
 # 끌어다 놓은 폴더가 LOT 줄 최대 개수를 넘을 때.
 EXTRACT_DROP_TOO_MANY_FMT = "LOT 은 최대 {max}개까지 넣을 수 있어 {n}개는 넣지 않았습니다."
 EXTRACT_LOT_ADD_FMT = "+ LOT 추가 ({n}/{max})"
 EXTRACT_LOT_REMOVE = "이 LOT 빼기"
 EXTRACT_SLOT_BTN_ALL = "슬롯: 전체"
-EXTRACT_SLOT_BTN_FMT = "슬롯 {n}/{total}"
+EXTRACT_SLOT_BTN_FMT = "슬롯: {n}/{total}"
 EXTRACT_SLOT_NEED_FOLDER = "먼저 이 줄의 폴더를 선택하세요."
 # 교차검증(양방향) 스위치 — 매칭 모드의 실행 옵션.  앱을 켤 때마다 꺼진 채 시작한다.
 CROSS_SWITCH = "교차검증 (양방향)"

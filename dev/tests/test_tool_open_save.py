@@ -41,7 +41,10 @@ def _check_empty(dlg, text: str) -> None:
     assert eo.isVisibleTo(dlg) and eo.geometry() == dlg.rect()
     assert eo.btn.text() == text and eo.btn.property("role") == "primary"
     c = eo.btn.mapTo(dlg, eo.btn.rect().center())
-    assert abs(c.x() - dlg.width() / 2) <= 2 and abs(c.y() - dlg.height() / 2) <= 40
+    assert abs(c.x() - dlg.width() / 2) <= 2
+    # 그림 + 버튼 + 안내 한 묶음이 세로 가운데에 선다.
+    block = eo.icon.geometry().united(eo.hint.geometry())
+    assert abs(eo.mapTo(dlg, block.center()).y() - dlg.height() / 2) <= 40
     assert eo.btn.width() >= 240 and eo.btn.height() >= 56
     assert eo.hint.text() == i18n.KO.EMPTY_DROP_HINT
     if not _no_top_pick(dlg):

@@ -699,15 +699,51 @@ def is_git_checkout() -> bool:
     return (_app_root() / ".git").exists()
 
 
+def _git(*args: str):
+    """작업트리에서 git 을 돌린다.  ``(성공, 표준출력)`` — 실패 사유는 ``last_error`` 에."""
+    import subprocess
+    global _last_error
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(_app_root()), *args], capture_output=True, timeout=180,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},   # 인증을 묻느라 멈추지 않게
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception as exc:
+        _last_error = str(exc)
+        return False, ""
+    if done.returncode != 0:
+        _last_error = done.stderr.decode("utf-8", "replace").strip()
+    return done.returncode == 0, done.stdout.decode("utf-8", "replace").strip()
+
+
+def git_check() -> tuple:
+    """git 작업트리의 '업데이트 확인' — 지금 브랜치의 원격(upstream)에 **받을 커밋이 있을 때만** 'update'.
+
+    SHA 가 다른 것만 보면, 안 올린 커밋이 있을 때 받을 것이 없는데도 계속 '업데이트 있음' 이 된다."""
+    global _last_error
+    _last_error = ""
+    ok, _ = _git("fetch", "--quiet")
+    if ok:
+        ok, behind = _git("rev-list", "--count", "HEAD..@{u}")
+    if not ok:
+        return ("unknown", {"error": _last_error})
+    if behind == "0":
+        return ("latest", {})
+    return ("update", {"repo": DEFAULT_REPO, "branch": _git("rev-parse", "--abbrev-ref", "HEAD")[1],
+                       "sha": _git("rev-parse", "@{u}")[1], "message": ""})
+
+
 def git_pull() -> Optional[bool]:
     """git 작업트리의 업데이트 — ``git pull --ff-only``.  앞뒤로 갈렸으면 아무것도 안 바꾸고 False.
 
     성공했어도 HEAD 가 그대로면 ``None`` 이다(받을 것이 없었다 — 원격보다 앞선 브랜치 · 원격에 없는
-    기능 브랜치).  확인은 기본 브랜치와 견주고 pull 은 지금 브랜치의 upstream 을 당겨 둘이 다를 수 있다 —
-    그때 '업데이트 완료' 로 앱을 끄면 켤 때마다 되풀이됐다."""
+    기능 브랜치).  (확인은 ``git_check`` 가 upstream 과 견주지만, 그 사이에 바뀔 수 있다.)  예전에 이때 '업데이트 완료' 로 앱을 끄면 켤 때마다 되풀이됐다."""
     import subprocess
-    global _last_error
+    global _last_error, _deps_changed
     _last_error = ""
+    _deps_changed = False
+    req = _app_root() / "requirements.txt"
+    old_req = _file_text(req)
     before = (_git_head() or {}).get("sha")
     try:
         done = subprocess.run(
@@ -724,6 +760,7 @@ def git_pull() -> Optional[bool]:
     if before and (_git_head() or {}).get("sha") == before:
         _LOG.info("git pull: 받을 커밋이 없다(HEAD 그대로 %s)", before[:7])
         return None
+    _deps_changed = _file_text(req) != old_req   # 받은 뒤 패키지 목록이 달라졌는지
     return True
 
 
@@ -787,6 +824,8 @@ def manual_check() -> tuple:
     (한 번 받으면 VERSION 이 기록돼 이후엔 정상 비교)"""
     global _last_error
     _last_error = ""
+    if is_git_checkout():
+        return git_check()      # 작업트리는 지금 브랜치의 원격과 비교한다(개발자 모드 대상과 무관)
     pinned = dev_target()
     repo, branch, cur_sha = _identity(pinned)
     latest, branch = _latest_self_healing(repo, branch, heal=pinned is None)

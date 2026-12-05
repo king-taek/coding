@@ -1216,7 +1216,8 @@ def test_empty_overkill_shows_one_big_pick_button_and_disables_modes(styled_qapp
         assert eo.isVisibleTo(dlg) and eo.geometry() == dlg.rect()
         assert eo.btn.text() == i18n.KO.OVERKILL_ADD_FOLDER and eo.btn.property("role") == "primary"
         c = eo.btn.mapTo(dlg, eo.btn.rect().center())
-        assert abs(c.x() - dlg.width() // 2) <= 2 and abs(c.y() - dlg.height() // 2) <= 40
+        block = eo.icon.geometry().united(eo.hint.geometry())      # 그림+버튼+안내 묶음이 가운데
+        assert abs(c.x() - dlg.width() // 2) <= 2 and abs(eo.mapTo(dlg, block.center()).y() - dlg.height() // 2) <= 40
         assert not any(b.isEnabled() for b in dlg.mode_btns.values())
         assert not dlg._zone_head.isVisibleTo(dlg) and not dlg.summary.isVisibleTo(dlg)
     finally:

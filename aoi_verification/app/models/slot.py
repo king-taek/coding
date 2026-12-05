@@ -388,6 +388,18 @@ def slot_label(slot_name: str) -> str:
     return slot_name.split(LOT_SEP, 1)[1] if LOT_SEP in slot_name else slot_name
 
 
+def lot_names(roots) -> list[str]:
+    """여러 LOT 의 이름(폴더명) — 같은 이름의 폴더가 둘이면 ``이름 (2)``.  ``roots`` 와 같은 순서."""
+    names: list[str] = []
+    for root in map(Path, roots):
+        lot, n = root.name or str(root), 2
+        while lot in names:
+            lot = f"{root.name} ({n})"
+            n += 1
+        names.append(lot)
+    return names
+
+
 def scan_lots(roots, progress=None, only=None) -> ScanResult:
     """Defect 추출 — 폴더 **여러 개**(LOT·wafer 섞여도 된다)를 한 번에 훑는다.
 
@@ -404,13 +416,7 @@ def scan_lots(roots, progress=None, only=None) -> ScanResult:
     if len(roots) == 1:
         return scan_one_side(roots[0], progress=progress, only=only[0])
     dirs: dict[str, Path] = {}
-    used: set = set()
-    for k, root in enumerate(roots):
-        lot, n = root.name or str(root), 2
-        while lot in used:
-            lot = f"{root.name} ({n})"
-            n += 1
-        used.add(lot)
+    for k, (root, lot) in enumerate(zip(roots, lot_names(roots))):
         for name, d in _one_side_dirs(root, only[k]).items():
             dirs[f"{lot}{LOT_SEP}{name}"] = d
     return _scan_dirs(dirs, progress)
