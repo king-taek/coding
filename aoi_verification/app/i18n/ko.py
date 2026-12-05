@@ -318,6 +318,8 @@ SCORE_DIST_FMT = "{dist:.0f} µm"
 # ★ 낱말은 '허용 초과' 다 — 통계 타일(STAT_OVER_TOLERANCE)·판정 칩(CHIP_OVER)·
 #   탤리(TALLY_OVER_FMT)가 전부 그렇게 부른다.  여기만 '허용범위 초과' 였다.
 SCORE_DIST_OVER_FMT = "{dist:.0f} µm (허용 초과)"
+# 차순위 타일처럼 칩이 없는 좁은 자리 — 색 대신 낱말로 초과를 알린다(Q7, 사용자 결정 2026-12-05).
+SCORE_DIST_OVER_SHORT_FMT = "{dist:.0f} µm 초과"
 # 구형(유사도) 엔진의 점수 표기 — 좌표 모드의 µm 거리에 대응.  같은 포맷이 네 곳
 # (매치 검토 행·차순위 타일·매칭 목록·실패 검토)에 흩어져 갈라져 있었다.
 SCORE_SIMILARITY_FMT = "{pct:.1f}%"
@@ -643,13 +645,13 @@ VIEWER_COPIED_CROP = "구역 복사됨 ({w}×{h}px)"
 VIEWER_BOX_OFF = "박스 끄기"
 VIEWER_BOX_ON = "박스 켜기"
 VIEWER_BOX_TIP = "Scan 범위 박스를 숨기거나 다시 보여줍니다 (B)"
-# Defect 의 Scan 사진 — Overkill 튜닝의 크게보기에서만
+# Defect 의 Scan 사진 — 모든 크게 보기(Scan 이 있을 때).  '확인 중 · 있음 · 없음' 표시는 Overkill · Zone 에서만
 VIEWER_SCAN_CHECKING = "Scan 확인 중"
 VIEWER_SCAN_YES = "Scan 있음"
 VIEWER_SCAN_NONE = "Scan 없음"
 VIEWER_SCAN_VIEW = "Scan image 보기"
 VIEWER_SCAN_BACK = "Color 사진 보기"
-VIEWER_SCAN_TIP = "이 Defect 자리의 Scan 사진(300 µm Crop)을 보여 줍니다"
+VIEWER_SCAN_TIP = "이 Defect 가 찍힌 Scan 사진 전체를 보여 줍니다 — 이 Defect 는 빨강, 다른 Defect 는 노랑 선"
 # ※ 검토 화면의 키보드 상호작용(↑↓ 줄 이동 · R 매치 없음 · Enter 검토 완료)과 키캡 힌트
 #   줄, '확인 필요만' 필터는 제거했다.  '매치 없음'은 행마다 있는 ✕ 토글, '검토 완료'는
 #   상단 버튼이 한다.  Enter 가 검토 전체를 끝내던 것은 특히 위험했다.
@@ -793,6 +795,10 @@ REF_REUSE_BODY_FMT = "이 기준 폴더에서 전에 고른 기준 사진 {n}장
 # KLA slot 해석 단계 — 로딩창에 현재 진행 단계(정보파일/OCR)를 실시간 표시.
 LOAD_KLA_INFO = "KLA 정보파일 읽는 중"
 LOAD_KLA_OCR = "KLA 웨이퍼 번호 읽는 중"
+# 묻기 전에 정보파일(WaferID 헤더)로 KLA 쪽을 먼저 확인한다(B9 · R6, 사용자 결정 2026-12-05).
+LOAD_KLA_DETECT = "KLA 장비인지 정보파일로 확인하는 중"
+KLA_FOUND_SIDE = {"ref": "기준", "val": "검증", "both": "기준 · 검증"}
+KLA_FOUND_FMT = "{side} 폴더를 KLA 장비로 확인했어요 (정보파일) — WaferID 읽는 중"
 
 # slot 매칭 실패 시 'KLA 가 어느 쪽?' 확인 — 호기가 K-n 이면 자동, 아니면 묻는다.
 # 그림 카드 넷 + [취소](BTN_CANCEL) — 설명문 없음(현택님 2026-11-24, K1 A안).
@@ -939,11 +945,18 @@ DEFECT_NUMBER_WARN_NO_TABLE = "장비 번호표·die 목록이 없고 계산이 
 DEFECT_NUMBER_WARN_KLA_GUESS = "KLA 파일에 웨이퍼 중심이 없어 추정한 col / row — 장비 화면으로 확인"
 DEFECT_NUMBER_WARN_FMT = "⚠ {text}"
 # 매칭·검토 화면 위 큰 경고 — col / row 를 장비 번호표 없이 계산한 웨이퍼(`coords.number_risk`).
-# 좌표 매칭 중 좌표를 못 읽어 사진 모양(유사도)으로 짝을 찾은 기준 사진 — 검토 화면.
-REVIEW_NO_COORD_BANNER_FMT = ("⚠ 좌표를 못 읽은 기준 사진 {n}장은 좌표 대신 사진 모양(유사도)으로 짝을 찾았습니다. "
+# 좌표 매칭 중 좌표를 못 읽어 사진 모양(유사도)으로 짝을 찾은 사진 — 검토 화면.  {side} 는 왼쪽 열
+# (교차검증 2차는 검증 사진이다).
+REVIEW_NO_COORD_BANNER_FMT = ("⚠ 좌표를 못 읽은 {side} 사진 {n}장은 좌표 대신 사진 모양(유사도)으로 짝을 찾았습니다. "
                               "‘좌표 없음’ 표시가 붙은 줄을 직접 확인해 주세요.")
 REVIEW_NO_COORD_TAG = "좌표 없음"
-REVIEW_NO_COORD_TIP = "이 기준 사진은 좌표를 못 읽어 사진 모양(유사도)으로 후보를 찾았습니다. 점수는 거리(µm)가 아니라 유사도입니다."
+REVIEW_NO_COORD_TIP = "이 사진은 좌표를 못 읽어 사진 모양(유사도)으로 후보를 찾았습니다. 점수는 거리(µm)가 아니라 유사도입니다."
+# 고효율 매칭 중 GPU 채점(임베딩)을 못 해 기본 모드 방식으로 채점한 사진 — 검토 화면(A1).  {side} 는 위와 같다.
+REVIEW_FALLBACK_BANNER_FMT = ("⚠ {side} 사진 {n}장은 고효율(GPU) 채점을 못 해 기본 방식으로 채점했습니다. "
+                              "이 점수는 다른 줄과 척도가 다르니 ‘기본 방식 점수’ 표시가 붙은 줄을 직접 확인해 주세요.")
+REVIEW_FALLBACK_ALL = "고효율(GPU) 채점을 못 해 이번 매칭은 모두 기본 방식으로 채점했습니다 — 점수는 기본 모드와 같은 척도입니다."
+REVIEW_FALLBACK_TAG = "기본 방식 점수"
+REVIEW_FALLBACK_TIP = "고효율(GPU) 채점을 못 해 기본 방식으로 채점한 사진입니다. 점수 척도가 다른 줄과 다릅니다."
 NUMBER_RISK_HEAD = "⚠ 틀릴 확률이 매우 높습니다!!  col / row 번호를 확실히 정하지 못한 웨이퍼가 있습니다"
 NUMBER_RISK_BODY = ("장비 번호표·die 목록이 없어 번호를 계산했습니다. 번호가 한 칸 어긋나면 좌표 매칭도 엇나갈 수 있으니 "
                     "아래 슬롯은 반드시 장비 화면으로 확인하세요")
@@ -1521,6 +1534,8 @@ GL_SAVE_PNG_SHORT = "그림으로 저장"
 GL_SAVE_XLSX_TITLE = "GL 분석 엑셀 저장"
 GL_SAVE_PNG_TITLE = "색 칠한 PNG 저장"
 GL_SAVE_FAILED_FMT = "저장 실패 · {why}"
+# 저장할 파일이 엑셀에 열려 있을 때 — OS 원문 대신 할 일을 먼저 말한다(결과 화면과 같은 안내).
+GL_SAVE_LOCKED = "저장 실패 · 그 파일이 엑셀에서 열려 있으면 닫은 뒤 다시 저장해 주세요."
 GL_NO_IMAGE = "먼저 사진을 열어 주세요."
 GL_OPEN_FAILED_FMT = "사진을 열지 못했어요: {why}"
 GL_COMPARE = "두 사진 비교"

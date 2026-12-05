@@ -5,7 +5,8 @@
 빈 두 상자에 빗금이다.
 
 - 카드를 누르면 바로 확정된다(고르고 [확인] 을 또 누르게 하지 않는다).
-- 왼쪽 아래 [취소] 와 Esc 는 **검증 시작을 멈춘다** — 'KLA 아님'(그냥 진행)과 다르다.
+- 오른쪽 아래 [취소] 와 Esc 는 **검증 시작을 멈춘다** — 'KLA 아님'(그냥 진행)과 다르다.
+  [취소] 자리는 다른 팝업과 같은 `popup_layout.dialog_row` 다(Q4, 사용자 결정 2026-12-05).
   결과 :attr:`answer` 는 ``"ref"``·``"val"``·``"both"``·``None``(KLA 아님)·:data:`CANCEL`.
 - 넷은 대등한 선택지라 어느 하나도 강조·기본값이 없고, Enter 는 아무것도 누르지 않는다.
 """
@@ -18,6 +19,7 @@ from PyQt6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPushButton,
 
 from ... import i18n
 from .. import theme
+from . import popup_layout
 from .neon_button import NeonButton
 
 __all__ = ["CANCEL", "KlaSideDialog"]
@@ -116,15 +118,10 @@ class KlaSideDialog(QDialog):
             self.cards[key] = card
         v.addLayout(row)
 
-        foot = QHBoxLayout()
-        foot.setContentsMargins(0, 0, 0, 0)
         self.cancel_btn = NeonButton(K.BTN_CANCEL, role="ghost", parent=self)
         self.cancel_btn.setAutoDefault(False)
-        self.cancel_btn.setFixedHeight(theme.PROFILE.control_h_lg)
         self.cancel_btn.clicked.connect(self.reject)
-        foot.addWidget(self.cancel_btn)
-        foot.addStretch(1)
-        v.addLayout(foot)
+        v.addLayout(popup_layout.dialog_row(QHBoxLayout(), cancels=[self.cancel_btn]))
         self.setMinimumWidth(620)
 
     def _pick(self, key) -> None:

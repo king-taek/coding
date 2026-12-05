@@ -152,9 +152,7 @@ class _ThumbTile(QFrame):
         ★ `setProperty` 만으로는 화면이 안 바뀐다 — `setStyleSheet` 과 달리 동적
         프로퍼티는 재계산을 트리거하지 않으므로 unpolish/polish 를 반드시 함께 부른다."""
         self._inline_selected = bool(selected)
-        self.setProperty("inlineSelected", "true" if self._inline_selected else "false")
-        self.style().unpolish(self)
-        self.style().polish(self)
+        theme.set_picked(self, self._inline_selected)    # 고른 모양은 QSS 한 규칙(E1a · C8)
 
     def is_inline_selected(self) -> bool:
         return self._inline_selected

@@ -41,20 +41,16 @@ _NEED = ("zone", "recipe", *_FEATURE_COL.values())
 def _dtype(md: Path):
     """사이드카 → numpy 레코드 형식.  필요한 열이 하나라도 없으면 None."""
     try:
-        text = md.read_bytes().decode("utf-8", errors="replace")
+        side = _flt.sidecar_table(md.read_bytes())
     except OSError:
         return None
-    m = _flt._RE_SIZE.search(text)
-    if not m:
+    if side is None:
         return None
-    size = int(m.group(1))
+    size, table = side
     cols = {}
-    for fm in _flt._RE_FIELD.finditer(text):
-        a = dict(_flt._RE_ATTR.findall(fm.group(1)))
-        name = a.get("Name", "")
-        fmt = _flt._VARTYPE_FMT.get(int(a["Vartype"])) if a.get("Vartype", "").isdigit() else None
-        if name in _NEED and fmt and a.get("Offset", "").isdigit():
-            cols[name] = (int(a["Offset"]), np.dtype("<" + fmt))
+    for name, off, fmt in table:
+        if name in _NEED and fmt and off is not None:
+            cols[name] = (off, np.dtype("<" + fmt))
     if set(_NEED) - set(cols) or any(off + dt.itemsize > size for off, dt in cols.values()):
         return None
     names = list(cols)

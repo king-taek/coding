@@ -187,3 +187,9 @@ def test_wheel_zoom_keeps_the_point_under_the_cursor(qapp, tmp_path,
     after = under_cursor()
     assert after == pytest.approx(before, abs=1e-6)
     v.deleteLater()
+
+
+def test_both_viewers_share_one_fit_scale():
+    """B3(2026-12-05) — 전체화면 뷰어와 나란히 보기가 같은 맞춤 배율 함수를 쓴다(예전엔 같은 계산 두 벌)."""
+    from aoi_verification.app.ui.widgets import side_by_side_viewer, zoom_window
+    assert zoom_window.fit_scale is side_by_side_viewer.fit_scale

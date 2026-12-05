@@ -1039,10 +1039,8 @@ class SelectPage(ProgressRowMixin, QWidget):
             self._open_center_large()
 
     def _open_center_large(self) -> None:
-        from ..widgets.zoom_window import FullscreenViewer
-        viewer = FullscreenViewer(self._current.path, self)
-        sheets.run(viewer, full_bleed=True)
-        viewer.deleteLater()
+        from ..widgets import photo_menu
+        photo_menu.open_large(self, self._current.path)
 
     def _decide_input(self, action: str) -> None:
         """사용자 입력(→/←·검증/제외 버튼)에서 오는 결정 — 사진이 보인 뒤에만 받는다."""

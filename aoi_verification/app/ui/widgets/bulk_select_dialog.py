@@ -32,7 +32,6 @@ from . import popup_layout
 from .no_wheel_slider import NoWheelSlider
 from .option_group import columns_for_width
 from . import photo_menu
-from . import sheet_host as sheets
 
 
 _TILE_PX = config.Sizing.BULK_TILE_PX   # 다중 선택 그리드 기본 타일 (= 180)
@@ -172,17 +171,10 @@ class _SelectTile(QFrame):
         self._selected = bool(selected)
         self._refresh_visual()
 
-    @staticmethod
-    def _sel_style() -> str:
-        """★ 모듈/클래스 상수로 굽지 않는다 — 호출 시점에 팔레트를 읽는다.  배경도 강조색 틴트를 쓴다(예전엔 현 팔레트에 없는 네온 초록이라
-        파란 강조 체계에서 이 화면만 연둣빛으로 어긋났다)."""
-        return (f"#selTile {{ border: 2px solid {theme.ACCENT}; border-radius: 8px;"
-                f" background: {theme.ACCENT_TINT_SOFT}; }}")
-
     def _refresh_visual(self, *, animate: bool = False) -> None:
         """``animate`` 는 사용자가 **그 타일을** 눌렀을 때만 — 전체 선택·끌어 고르기는
         여러 장이 한꺼번에 바뀌므로 배지도 즉시 바꾼다(타일마다 애니메이션을 쌓지 않는다)."""
-        self.setStyleSheet(self._sel_style() if self._selected else "")
+        theme.set_picked(self, self._selected)      # 고른 모양은 QSS 한 규칙(E1a · C8)
         if animate:
             self._badge.set_on(self._selected)
         else:
@@ -466,10 +458,9 @@ class BulkSelectDialog(QDialog):
         self._relayout_grids()
 
     def _open_zoom(self, item: ImageItem) -> None:
-        """우클릭 → 풀스크린 확대 뷰 (휠 줌 + 드래그 팬)."""
-        from .zoom_window import FullscreenViewer
-        viewer = FullscreenViewer(item.path, self)
-        sheets.run(viewer, full_bleed=True)
+        """우클릭 → 풀스크린 확대 뷰 (휠 줌 + 드래그 팬) — 모든 화면과 같은 :func:`photo_menu.open_large`."""
+        from . import photo_menu
+        photo_menu.open_large(self, item.path)
 
     # ------------------------------------------------------------------
     def _relayout_grids(self) -> None:

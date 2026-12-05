@@ -35,11 +35,12 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFrame, Q
 
 from ... import i18n
 from ...config import CONFIG
+from ...coords import scan_image as SI
 from ...threshold import browse as B
 from ...utils import image_io, paths
 from .. import motion, theme
-from ..drop_overlay import drop_clear, drop_feedback
-from ..drop_paths import guess_kinds, install_paste, local_paths, split_paths
+from ..drop_overlay import add_folder_judge, drag_paths, drop_clear, dropped_paths
+from ..drop_paths import folders_of, install_paste
 from ..folder_picker import FolderPicker
 from . import photo_menu
 from . import sheet_host as sheets
@@ -47,10 +48,11 @@ from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
 from .tool_open_save import EmptyOpen, SavedLine
 from ..deferred import call_later
+from ..detached import start_detached
 from ..teardown import tolerate_teardown
 from ..undo_keys import bind_undo
 from .threshold_preview_dialog import (_CountBar, _OnMark, _ThumbBus, _Tile, _mid_key, _tile_key, expand_root,
-                                       no_flt_dirs, scan_crops)
+                                       next_sort, no_flt_dirs, notice_tint, scan_crops)
 
 _LOG = logging.getLogger("aoi.zone_origin")
 _KO = i18n.KO
@@ -399,7 +401,8 @@ class ZoneOriginDialog(QDialog):
         self._batch: Optional[dict] = None          # 목록 사진 한 묶음의 걸린 시간 — 다 뜨면 app.log 에 한 줄
         self._detail_t0: Optional[tuple] = None     # (사진 경로, 요청 시각) — 큰 사진이 뜨면 app.log 에 한 줄
         self._scan_threads: dict = {}       # 찾는 중인 Scan — 같은 Defect 를 두 번 찾지 않는다
-        self._scan_viewer = None            # (키, 크게보기 뷰어) — 찾는 중에 연 뷰어에 결과를 넘긴다
+        self._full_scan = None              # Scan 칸 크게보기 — 원본을 읽는 중인 photo_menu.ScanLoad(두 번 열지 않게)
+        self._full_scan_crop: Optional[QImage] = None
         # 화살표를 누르고 있으면 지나가는 Defect 마다 Scan 을 찾으러 갔다(NAS 읽기 수백 개) — 멈춘 Defect 만 찾는다.
         self._scan_timer = QTimer(self)
         self._scan_timer.setSingleShot(True)
@@ -452,7 +455,7 @@ class ZoneOriginDialog(QDialog):
         self.notice = QFrame(self)
         self.notice.setObjectName("notice")
         # 알림·경고 줄은 Overkill 튜닝과 같은 '둥근 안쪽 줄'(E2a) — 창 가장자리에 붙지 않게 좌우 12 를 띄운다.
-        self.notice.setStyleSheet(f"QFrame#notice {{ background: {theme.ACCENT_TINT}; {_INNER_BAR} }}")
+        self.notice.setStyleSheet(f"QFrame#notice {{ background: {notice_tint('info')}; {_INNER_BAR} }}")
         nl = QHBoxLayout(self.notice)
         nl.setContentsMargins(16, 4, 8, 4)
         self.notice_label = QLabel("", self.notice)
@@ -711,7 +714,9 @@ class ZoneOriginDialog(QDialog):
                     out.append(d)
         return out
 
-    def _show_notice(self, text: str, undo: bool = False) -> None:
+    def _show_notice(self, text: str, undo: bool = False, kind: str = "info") -> None:
+        """알림 줄 — 경고(``warn``)는 노랑, 그 밖은 파랑(Overkill 과 같은 `notice_tint`)."""
+        self.notice.setStyleSheet(f"QFrame#notice {{ background: {notice_tint(kind)}; {_INNER_BAR} }}")
         self.notice_label.setText(text)
         self.undo_btn.setVisible(undo)
         motion.banner_in(self.notice)
@@ -728,6 +733,7 @@ class ZoneOriginDialog(QDialog):
         self._loading.show_overlay(_KO.ZO_LOADING, cancelable=True)
         self._loading.set_progress(0, 0, _KO.ZO_LOADING)
         self._overlay_on = True
+        _clear_folder_caches()               # 장비가 다시 쓴 파일 · NAS 오류로 캐시된 빈 값을 버린다
         th = _Load(self._token, self._roots, self._expand, self._ids)
         th.signals.progress.connect(self._on_progress)
         th.signals.expanded.connect(self._on_expanded)
@@ -777,7 +783,7 @@ class ZoneOriginDialog(QDialog):
             return
         self._hide_overlay()
         if not ok:
-            self._show_notice(_KO.ZO_READ_FAIL.format(err="—"))
+            self._show_notice(_KO.ZO_READ_FAIL.format(err="—"), kind="warn")
         self._after_roots()
 
     def set_wafers(self, roots: list, wafers: dict) -> None:
@@ -1381,8 +1387,6 @@ class ZoneOriginDialog(QDialog):
     def _on_scan(self, k: tuple, crop) -> None:
         self._scan_threads.pop(k, None)
         self._scans[k] = crop
-        if self._scan_viewer is not None and self._scan_viewer[0] == k:
-            self._scan_viewer[1].set_scan_crop(crop)
         if k == self._open:
             it = self.current()
             if it is not None:
@@ -1461,10 +1465,9 @@ class ZoneOriginDialog(QDialog):
                 return
             # 목록 썸네일은 칸(118px)만 채우면 된다 — Wafer map 툴팁용 저화질(120px · Q60) 캐시를 쓴다(현택님 2026-11-24).
             tp = image_io.get_mid_path(path) if kind == "mid" else image_io.get_map_thumb_path(path)
-            img = QImage(str(tp))
-            if img.isNull():
+            img = image_io.read_qimage_fit(tp, size)
+            if img is None:
                 return
-            img = img.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             self._thumb_bus.ready.emit(path, size, kind, img)
             sent = True
         except Exception:       # noqa: BLE001 — 한 장 실패는 자리표시로 남는다
@@ -1543,13 +1546,8 @@ class ZoneOriginDialog(QDialog):
         self._render()
 
     def set_sort(self, key: str) -> None:
-        """한 번 = 큰 순, 두 번 = 작은 순, 세 번 = 끄기(분류 이름별 묶음으로)."""
-        if self._sort is None or self._sort[0] != key:
-            self._sort = (key, True)
-        elif self._sort[1]:
-            self._sort = (key, False)
-        else:
-            self._sort = None
+        """한 번 = 큰 순, 두 번 = 작은 순, 세 번 = 끄기(분류 이름별 묶음으로) — Overkill 과 같은 `next_sort`."""
+        self._sort = next_sort(self._sort, key)
         self._render()
 
     def set_view(self, view: str) -> None:
@@ -1656,35 +1654,38 @@ class ZoneOriginDialog(QDialog):
 
     # ------------------------------------------------------------------ 크게 · 사진 정보 · 엑셀
     def enlarge_open(self) -> None:
+        """Color 사진 크게보기 — 모든 화면과 같은 :func:`photo_menu.open_large`.  Scan 이 있는 웨이퍼면 이 Defect 의
+        Surface.flt 좌표로 Scan 을 찾아 [Scan image 보기] 를 단다(Height 는 Scan 을 찾지 않는다 — 지금처럼)."""
         it = self.current()
         if it is None or it.photo is None:
             return
-        from .zoom_window import FullscreenViewer
         w = self._data.get(self._folder_of.get(it.wafer))
-        scan = w is not None and w.has_scan and it.kind != B.KIND_HEIGHT
-        viewer = FullscreenViewer(it.photo, self, scan_slot=scan)
-        if scan:
-            k = item_key(it)
-            if k in self._scans:
-                viewer.set_scan_crop(self._scans[k])
-            else:
-                self._scan_viewer = (k, viewer)     # 결과는 _on_scan 이 넘긴다(이미 끝난 스레드의 신호를 놓치지 않게)
-                self._scan_thread(k, w.folder, (it.x, it.y))
-        try:
-            sheets.run(viewer, full_bleed=True)
-        finally:
-            self._scan_viewer = None
-        viewer.deleteLater()            # 닫힌 뷰어가 이 창 아래 쌓이지 않게(sheets.run 은 닫힐 때까지 기다린다)
+        if w is not None and w.has_scan and it.kind != B.KIND_HEIGHT:
+            photo_menu.open_large(self, it.photo, scan_at=(w.folder, (it.x, it.y)))
+        else:
+            photo_menu.open_large(self, it.photo, find_scan=False)
 
     def _enlarge_scan(self) -> None:
+        """Scan 칸을 누르면 — 전체 Scan 위에 이 Defect(빨강) · 같은 Scan 의 다른 Defect(노랑)를 그려(뒤에서 읽어) 연다.
+        Overkill 튜닝의 Scan Crop 크게보기와 같은 길(예전엔 잘라낸 Crop 만 보였다, 사용자 결정 R1)."""
         it = self.current()
         crop = self._scans.get(item_key(it)) if it is not None else None
-        if crop is None:
+        if crop is None or self._full_scan is not None:     # 읽는 중 — 빠른 두 번 클릭이 뷰어를 두 장 띄우지 않게
             return
-        from .zoom_window import FullscreenViewer
-        viewer = FullscreenViewer(Path(crop.text("src") or _KO.ZO_DETAIL_SCAN), self, image=crop)
-        sheets.run(viewer, full_bleed=True)
-        viewer.deleteLater()
+        w = self._data.get(self._folder_of.get(it.wafer))
+        if w is None:
+            photo_menu.open_scan(self, None, crop, _KO.ZO_DETAIL_SCAN)
+            return
+        folder, xy = w.folder, (it.x, it.y)
+        th = photo_menu.ScanLoad(lambda: SI.resolve_xy(folder, xy), prefer=crop.text("src"))
+        th.signals.done.connect(self._on_full_scan)
+        self._full_scan, self._full_scan_crop = th, crop
+        th.start()
+
+    def _on_full_scan(self, shown) -> None:
+        """Scan 원본을 읽었다 — 전체 Scan + 상자, 못 읽었으면(``None``) Crop 그 자체를 크게 본다."""
+        crop, self._full_scan, self._full_scan_crop = self._full_scan_crop, None, None
+        photo_menu.open_scan(self, shown, crop, _KO.ZO_DETAIL_SCAN)
 
     def _current_photo(self):
         it = self.current()
@@ -1694,8 +1695,8 @@ class ZoneOriginDialog(QDialog):
         it = self.current()
         if it is None or it.photo is None:
             return
-        from .image_info_dialog import ImageInfoDialog
-        sheets.run(ImageInfoDialog(self, image_path=str(it.photo)))
+        # 우클릭 [Defect 정보] 와 같은 창(전체 크기) — 같은 화면에서 크기가 둘이었다.
+        photo_menu.open_info(self, it.photo)
 
     def excel_picks(self) -> tuple:
         """지금 고른 Defect 중 사진 있는 것 → ``({slot명: [사진]}, {slot명: 카세트 슬롯})`` — Defect 추출과 같은 입력."""
@@ -1725,7 +1726,7 @@ class ZoneOriginDialog(QDialog):
         picked, numbers = self.excel_picks()
         n = sum(len(v) for v in picked.values())
         if not n:
-            self._show_notice(_KO.ZO_EXCEL_NONE)
+            self._show_notice(_KO.ZO_EXCEL_NONE, kind="warn")
             return
         layouts = [(ex.RECIPE_LAYOUT_SINGLE, _KO.EXTRACT_SAVE_SINGLE), (ex.RECIPE_LAYOUT_SHEETS, _KO.EXTRACT_SAVE_SHEETS),
                    (ex.RECIPE_LAYOUT_COLUMNS, _KO.EXTRACT_SAVE_COLUMNS)]
@@ -1747,13 +1748,11 @@ class ZoneOriginDialog(QDialog):
         exporter = ex.ExcelExporter(result, dst, template_path=template if template.exists() else None,
                                     map_renderer=render_map_png, recipe_layout=choice)
         self._exporter = exporter
-        _LIVE.add(exporter)             # 창이 먼저 지워져도 저장 스레드가 끝날 때까지 산다
-        exporter.finished.connect(lambda: _LIVE.discard(exporter))
         self._loading.show_overlay(_KO.LOAD_EXPORT)
         exporter.signals.progress.connect(self._on_excel_progress)
         exporter.signals.done.connect(self._on_excel_done)
         exporter.signals.failed.connect(self._on_excel_failed)
-        exporter.start()
+        start_detached(exporter, _LIVE)     # 창이 먼저 지워져도 저장 스레드가 끝날 때까지 산다
 
     def done(self, r: int) -> None:     # type: ignore[override]
         """창을 닫으면 도는 엑셀 저장도 멈춘다 — 반쯤 쓴 파일이 남거나 닫힌 창이 저장 끝 안내를 띄우지 않게."""
@@ -1811,13 +1810,7 @@ class ZoneOriginDialog(QDialog):
         self._render(keep_scroll=True)
 
     def dragEnterEvent(self, e):    # noqa: N802
-        p = local_paths(e.mimeData())
-        if not p:
-            drop_clear(self)
-            e.ignore()
-            return
-        ok = bool(guess_kinds(p) & {"folder", "image"})
-        drop_feedback(self, e, None, _KO.DROP_PILL_ADD_FOLDER if ok else _KO.DROP_PILL_ONLY_FOLDER_PHOTO, ok)
+        drag_paths(self, e, add_folder_judge)
 
     def dragMoveEvent(self, e):     # noqa: N802
         self.dragEnterEvent(e)
@@ -1827,26 +1820,21 @@ class ZoneOriginDialog(QDialog):
         e.accept()
 
     def dropEvent(self, e):         # noqa: N802
-        drop_clear(self)
-        p = local_paths(e.mimeData())
+        p = dropped_paths(self, e)
         if p:
-            e.acceptProposedAction()
             self._add_dropped(p)
 
     def _add_dropped(self, paths_) -> None:
-        folders, images, _ = split_paths(paths_, is_dir=lambda p: Path(p).is_dir(),
-                                         is_image=lambda p: CONFIG.is_image(Path(p).name))
-        dirs = [Path(f) for f in folders]
-        for im in images:
-            if Path(im).parent not in dirs:
-                dirs.append(Path(im).parent)
+        """끌어놓기·붙여넣기 경로 — 폴더는 그대로, 사진은 들어 있는 폴더를 더한다(`drop_paths.folders_of`)."""
+        dirs = [Path(f) for f in folders_of(paths_, is_dir=lambda p: Path(p).is_dir(),
+                                             is_image=lambda p: CONFIG.is_image(Path(p).name))]
         if dirs:
             self.add_folders(dirs)
         else:
-            self._show_notice(_KO.DROP_WRONG_KIND_FOLDER)
+            self._show_notice(_KO.DROP_WRONG_KIND_FOLDER, kind="warn")
 
     def _on_paste_no_path(self, has_image: bool) -> None:
-        self._show_notice(_KO.DROP_NO_PATH_IMAGE if has_image else _KO.DROP_NOTHING_TO_PASTE)
+        self._show_notice(_KO.DROP_NO_PATH_IMAGE if has_image else _KO.DROP_NOTHING_TO_PASTE, kind="warn")
 
 
 
@@ -1897,3 +1885,9 @@ def _clear(lay) -> None:
             w.deleteLater()
         elif item.layout() is not None:
             _clear(item.layout())
+
+
+def _clear_folder_caches() -> None:
+    """폴더를 (다시) 읽기 직전에 폴더 단위 캐시를 비운다 — 매칭의 '새 검증 시작' 과 같은 규칙."""
+    from ...coords import clear_caches
+    clear_caches()

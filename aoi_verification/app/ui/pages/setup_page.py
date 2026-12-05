@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QDoubleSpinBox
                               QStackedWidget, QVBoxLayout, QWidget)
 
 from ..drop_overlay import drop_clear, drop_feedback
-from ..drop_paths import (clean_path_text, guess_kinds, install_paste, local_paths,
+from ..drop_paths import (clean_path_text, folders_of, guess_kinds, install_paste, local_paths,
                           split_paths)
 from ..folder_picker import FolderPicker, last_dir
 from ..teardown import tolerate_teardown
@@ -29,6 +29,7 @@ from ...utils import prefs as _prefs
 from ... import config
 from ...utils.prefs import AutomationLevel, EngineMode
 from ..rail_icons import rail_icon
+from ..detached import start_detached
 from ..widgets.app_logo import build_logo_label
 from ..widgets.neon_button import NeonButton
 from ..widgets.neon_card import NeonCard
@@ -84,6 +85,8 @@ _SIDE_BY_SIDE_MIN_W = 900
 # 왼쪽 메뉴를 이름까지 펼쳐 둘 최소 폭 — 이보다 좁으면 아이콘만 남긴다
 # (800×600 에서 메뉴 200px 가 카드 폭을 갉아 가로 스크롤이 생기는 것을 막는다).
 _RAIL_SIDE_MIN_W = 1000
+# 끌어놓기 안내 토스트 — GL 뷰어의 보통 알림과 같은 길이(짧은 경고라 읽을 시간을 준다).
+_DROP_TOAST_MS = 4000
 
 
 # 살아 있는 die 기하 스캔을 여기에 붙잡아 둔다 — **페이지의 자식으로 두지 않는다.**
@@ -167,29 +170,8 @@ class _DirProbe(QThread):
                                self._val_text, val_state)
 
 
-def extract_drop_folders(local_paths, *, is_dir, is_image) -> list[str]:
-    """끌어다 놓은 경로들 → Defect 추출 입력란에 넣을 폴더(순서 유지, 중복 없음).
-
-    폴더는 그 폴더 그대로(LOT 든 wafer 든 — 입력란이 둘 다 받는다), 사진은 **그 사진이
-    든 폴더**(wafer 폴더).  그 밖의 파일은 버린다.  순수 — 헤드리스 테스트한다."""
-    import os
-    out: list[str] = []
-    seen: set[str] = set()
-    for raw in local_paths:
-        if not raw:
-            continue
-        p = Path(raw)
-        if is_dir(p):
-            d = p
-        elif is_image(str(p)):
-            d = p.parent
-        else:
-            continue
-        key = os.path.normcase(os.path.normpath(str(d)))
-        if key not in seen:
-            seen.add(key)
-            out.append(str(d))
-    return out
+# 끌어놓은 경로 → 폴더 — 하나뿐인 계산(`ui.drop_paths.folders_of`).  테스트가 이 이름을 쓴다.
+extract_drop_folders = folders_of
 
 
 class SetupPage(QWidget):
@@ -941,7 +923,11 @@ class SetupPage(QWidget):
         return None
 
     def _drop_notice(self, text: str) -> None:
-        sheets.info(self, i18n.KO.APP_TITLE, text)
+        """끌어놓기 · 붙여넣기 안내 — 아래 바의 토스트(사진 정보 · GL 과 같은 `motion.flash_text`).
+
+        예전엔 [확인] 을 눌러야 닫히는 모달이었다(B5 · R5①, 사용자 결정 2026-12-05 '통합')."""
+        from .. import motion
+        motion.flash_text(self._toast, text, hold_ms=_DROP_TOAST_MS)
 
     def _apply_match_paths(self, paths: list[str], target: Optional[QLineEdit]) -> None:
         """놓거나 붙여 넣은 경로를 입력란에 넣는다.  ``target`` 이 없으면 빈 기준 → 빈 검증 순."""
@@ -1036,9 +1022,8 @@ class SetupPage(QWidget):
             todo.remove(f)
             added += 1
         if todo:
-            sheets.info(self, i18n.KO.APP_TITLE,
-                        i18n.KO.EXTRACT_DROP_TOO_MANY_FMT.format(
-                            max=self.MAX_LOTS, n=len(todo)))
+            self._drop_notice(i18n.KO.EXTRACT_DROP_TOO_MANY_FMT.format(
+                max=self.MAX_LOTS, n=len(todo)))
         return added
 
     def _reset_lot_slots(self, idx: int) -> None:
@@ -1872,6 +1857,14 @@ class SetupPage(QWidget):
         bar.addWidget(self._build_mode_badge())   # 판정 기준 — 바 왼쪽 끝(사용자 결정 2026-10-28)
         self._refresh_mode_badge()
         bar.addStretch(1)
+        # 끌어놓기 안내 토스트(`_drop_notice`) — stretch 뒤라 주 액션 자리를 밀지 않는다.
+        # 두 줄까지 접혀 판정 기준 배지를 밀어내지 않는다.
+        self._toast = QLabel("", host)
+        self._toast.setProperty("role", "muted")
+        self._toast.setWordWrap(True)
+        self._toast.setMaximumWidth(380)
+        bar.addWidget(self._toast)
+        bar.addSpacing(20)        # 옆 시작 힌트와 한 문장으로 읽히지 않게(직접 실행 점검 2026-12-05)
         # 왜 시작할 수 없는지 — 툴팁이 아니라 버튼 옆에 보이게.
         self._start_hint = QLabel("", host)
         self._start_hint.setProperty("role", "muted")
@@ -2150,9 +2143,7 @@ class SetupPage(QWidget):
         probe = _DirProbe(self._probe_token, ref_text, val_text,
                           multi=self._extract_mode)
         probe.signals.done.connect(self._on_dir_probe_done)
-        _LIVE_DIR_PROBES.add(probe)
-        probe.finished.connect(lambda p=probe: _LIVE_DIR_PROBES.discard(p))
-        probe.start()
+        start_detached(probe, _LIVE_DIR_PROBES)
 
     def _on_dir_probe_done(self, token: int, ref_text: str, ref_state: str,
                            val_text: str, val_state: str) -> None:
@@ -2265,10 +2256,8 @@ class SetupPage(QWidget):
         self._set_die_hint_text(i18n.KO.DIE_SIZE_CHECKING, "muted")
         scan = _DieGeometryScan(self._die_token, ref_text)
         scan.signals.done.connect(self._on_die_scan_done)
-        _LIVE_DIE_SCANS.add(scan)
-        scan.finished.connect(lambda s=scan: _LIVE_DIE_SCANS.discard(s))
         self._die_scan = scan
-        scan.start()
+        start_detached(scan, _LIVE_DIE_SCANS)
 
     def _on_die_scan_done(self, token: int, pitch, src: str, broken: bool) -> None:
         """워커가 끝났다 — **최신 세대의 결과만** 반영한다.

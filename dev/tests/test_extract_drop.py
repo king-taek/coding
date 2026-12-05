@@ -90,7 +90,7 @@ def test_matching_mode_drop_fills_ref(qapp, tmp_path):
 
 def test_too_many_folders_are_reported(qapp, tmp_path, monkeypatch):
     shown = []
-    monkeypatch.setattr(sp.sheets, "info", lambda _p, _t, msg: shown.append(msg))
+    monkeypatch.setattr(sp.SetupPage, "_drop_notice", lambda _self, msg: shown.append(msg))
     dirs = []
     for k in range(sp.SetupPage.MAX_LOTS + 2):
         d = tmp_path / f"W{k:02d}"

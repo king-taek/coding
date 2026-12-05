@@ -546,16 +546,15 @@ class SlotPrecomputeWorker(QThread):
 
         # 점수 시그니처(`_score_signature`)가 키로 삼는 재채점 항·중앙가중을 **실제 채점에도
         # 똑같이** 넘긴다 — 키에는 있는데 채점엔 안 쓰면, 다른 설정으로 만든 점수가 이
-        # 설정의 이름으로 디스크에 저장된다.  값은 ``score_ref_classical`` 과 동일하게 해석.
+        # 설정의 이름으로 디스크에 저장된다.  중앙가중 해석은 ``score_ref_classical`` 과 같은
+        # ``pipeline.score_pair`` 하나다.
         _comps = getattr(self._cfg, "rerank_components", None)
         comps = set(_comps) if _comps else None
-        center_strength = float(getattr(self._cfg, "orb_center_weight", 0.0) or 0.0)
 
         def _score(args):
             rp, vp, rf, vf = args
             try:
-                return rp, vp, float(_pipeline.score(
-                    rf, vf, components=comps, center_strength=center_strength))
+                return rp, vp, float(_pipeline.score_pair(rf, vf, self._cfg, components=comps))
             except Exception:
                 _LOG.warning("점수 계산 실패 — 이 쌍은 건너뜁니다: %s ↔ %s",
                              rp, vp, exc_info=True)

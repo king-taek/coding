@@ -185,6 +185,14 @@ QLabel[role="mutedSmall"] {
 
 /* 타일 밑 점수 — 후보 유사도는 '합격 판정' 이 아니므로 성공색을 쓰지 않는다
    (성공색은 판정 칩 전용).  매치 검토 화면과 같은 중립 잉크. */
+/* 매치 검토 사진 밑 거리 · 점수(검증 사진 · 차순위 타일) — 초과여도 중립색이다.
+   초과는 칩 · 행 테두리 · '초과' 낱말이 알린다(Q7, 사용자 결정 2026-12-05; 예전 C21 '위험색' 을 바꿈). */
+QLabel[role="scoreSmall"] {
+    color: $ink2;
+    font-size: 12px;
+    font-family: $font_mono;
+}
+
 QLabel[role="tileScore"] {
     color: $ink2;
     font-weight: 700;
@@ -402,14 +410,18 @@ QFrame[role="section"] {
     border-radius: $radius;
 }
 
-/* Stage 1 좌측 패널의 인라인 선택(체크박스 없이 타일 클릭으로 고르는 상태).
+/* 고른 사진 타일 — 한 모양(E1a, 현택님 2026-11-24): 강조색 2px 테두리 + 옅은 면 · 모서리 8.
+   다섯 곳이 이 규칙 하나를 쓴다(C8, 사용자 결정 2026-12-05): 1단계 인라인 선택 · 크게 보기 창
+   사진 목록 · 다중 선택 · 실패 검토 후보 · 좌표 보정.  예전엔 뒤의 셋이 같은 글자를 각자
+   인스턴스 스타일로 걸어(전체 선택 때 수백 장마다 다시 걸었다) 모서리 1px · 면 투명도가 갈라졌다.
    ★ role 을 갈아끼우지 말고 **속성 두 개를 겹쳐** 쓴다 — 타일은 이미 card-soft 라
      role 을 바꾸면 카드 면·라운드를 통째로 잃는다.  선택자가 둘이라 위 규칙을 이긴다.
    ★ 예전엔 이걸 위젯의 인스턴스 스타일시트로 걸었는데, 색이 import 시점에 굳었고
      스코프가 없어 자식 라벨까지 테두리가 번졌다. */
-QFrame[role="card-soft"][inlineSelected="true"] {
+QFrame[role="card-soft"][picked="true"] {
     background-color: $card_selected_bg;
     border: 2px solid $accent;
+    border-radius: 8px;
 }
 
 /* 매치 검토 행 — 변형별 card / hairline 지원. */

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import re
 from typing import Callable, Optional
 from urllib.parse import unquote
@@ -64,6 +65,30 @@ def split_paths(paths, *, is_dir: Callable[[str], bool], is_image: Callable[[str
         else:
             others.append(p)
     return folders, images, others
+
+
+def folders_of(local_paths, *, is_dir, is_image) -> list[str]:
+    """끌어다 놓은 경로들 → 폴더(순서 유지, 중복 없음) — 설정 화면 · Overkill · Zone 이 같이 쓴다.
+
+    폴더는 그 폴더 그대로(LOT 든 wafer 든), 사진은 **그 사진이
+    든 폴더**(wafer 폴더).  그 밖의 파일은 버린다.  순수 — 헤드리스 테스트한다."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in local_paths:
+        if not raw:
+            continue
+        p = Path(raw)
+        if is_dir(p):
+            d = p
+        elif is_image(str(p)):
+            d = p.parent
+        else:
+            continue
+        key = os.path.normcase(os.path.normpath(str(d)))
+        if key not in seen:
+            seen.add(key)
+            out.append(str(d))
+    return out
 
 
 _FILE_SUFFIXES = frozenset({

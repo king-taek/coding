@@ -62,7 +62,7 @@ from .deferred import call_later
 
 __all__ = ["FolderPicker", "FilePicker", "SavePicker", "last_dir"]
 
-_LOG = logging.getLogger(__name__)
+_LOG = logging.getLogger("aoi.ui")
 
 # 열려 있는 동안의 정지 감시 상한 — 사용자가 폴더를 찾는 시간은 길 수 있다(실측 최대
 # 99초).  닫히면 6초짜리로 다시 건다.

@@ -24,12 +24,14 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .. import i18n
+from ..config import CONFIG, TIFF_EXTENSIONS
 from ..coords.excel_ref import SIDECAR_NAME, photo_key
 
 __all__ = ["ExcelRef", "load_excel_ref", "parse_coord_lines", "ExcelRefError",
            "ExcelRefNeedsSheets"]
 
-_IMG_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
+# 엑셀 칸 이름에 확장자가 이미 붙었는가 — 앱 사진 목록 + TIFF(다른 도구가 TIFF 이름을 적는다).
+_IMG_SUFFIXES = {*CONFIG.image_extensions, *TIFF_EXTENSIONS}
 _SKIP_SHEETS = (i18n.KO.WAFER_MAP_SHEET, i18n.KO.SLOT_MISMATCH_SHEET,
                 i18n.KO.MULTI_VAL_SUMMARY_SHEET)
 _FIRST_DATA_ROW = 3

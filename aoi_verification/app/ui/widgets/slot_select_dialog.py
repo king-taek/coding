@@ -45,6 +45,7 @@ from PyQt6.QtWidgets import (QApplication, QDialog, QGridLayout, QHBoxLayout,
 
 from ... import i18n
 from .. import theme
+from ..detached import start_detached
 from .neon_button import NeonButton
 from . import popup_layout
 from .option_group import reflow_into_grid
@@ -279,10 +280,8 @@ class SlotSelectDialog(QDialog):
         scan = _SlotCountScan(self._count_token, ref_dirs, val_root)
         scan.signals.counted.connect(self._on_counted)
         scan.signals.labeled.connect(self._on_labeled)
-        _LIVE_COUNT_SCANS.add(scan)
-        scan.finished.connect(lambda s=scan: _LIVE_COUNT_SCANS.discard(s))
         self._count_scan = scan
-        scan.start()
+        start_detached(scan, _LIVE_COUNT_SCANS)
 
     def _on_counted(self, token: int, slot: str, ref_n: int, val_n: int) -> None:
         """한 슬롯을 다 셌다 — **최신 세대만** 반영한다."""

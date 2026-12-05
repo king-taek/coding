@@ -264,6 +264,32 @@ def preprocessed_roi_gray(src: Path,
 # Qt 가용 환경에서만 의미 있음. QPixmap 은 import 시점에서만 만들 수 있어 함수
 # 내부에서 lazy import.
 # ---------------------------------------------------------------------------
+def pil_to_qimage(im):
+    """PIL 이미지 → 독립 ``QImage``(버퍼를 복사한다) — 앱 전체가 이것 하나를 쓴다.  워커 스레드에서 불러도 된다.
+
+    흑백(L)은 Grayscale8 로 둔다(RGB 로 늘리면 메모리 3배).  알파는 버린다 — 검사 사진은 JPEG 다."""
+    from PyQt6.QtGui import QImage
+    if im.mode != "L":
+        im = im.convert("RGB")
+    fmt = (QImage.Format.Format_Grayscale8 if im.mode == "L"
+           else QImage.Format.Format_RGB888)
+    data = im.tobytes()
+    return QImage(data, im.width, im.height, len(im.mode) * im.width, fmt).copy()
+
+
+def read_qimage_fit(path, size: int):
+    """사진 파일 → ``size`` × ``size`` 안에 비율을 지켜 줄인 ``QImage``(못 읽으면 None).  워커 스레드에서 불러도 된다.
+
+    Overkill 튜닝 · 어느 Zone 의 목록 썸네일 일꾼이 같이 쓴다(C6, 2026-12-05) — 어느 캐시(중간 · 썸네일 · 저화질)를
+    읽을지는 화면이 정한다."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QImage
+    img = QImage(str(path))
+    if img.isNull():
+        return None
+    return img.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+
+
 def load_thumb_qpixmap(path: "Path", size: int, *,
                        kind: str = "thumb"):
     """캐시된 썸네일/중간 이미지를 ``size`` x ``size`` 박스에 맞춰 스케일된

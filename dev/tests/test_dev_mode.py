@@ -225,7 +225,7 @@ _FULL_REPO = {
     "requirements.txt": b"numpy==1\n",
     "dev/양식.xlsx": b"TEMPLATE",
     "dev/tests/test_x.py": b"def test(): pass\n",
-    "docs/사용설명서.pdf": b"manual",
+    "docs/체험하기.html": b"demo",
     "scripts/run_aoi.bat": b"@echo\n",
 }
 # 개발자 모드에서도 받지 않는 것 — dev/ 밖의 개발 파일(일반 업데이트와 같은 거르기).
@@ -309,7 +309,7 @@ def test_dev_wanted_is_release_set_plus_dev():
     w = updater._dev_wanted
     assert w("dev/tests/test_x.py") and w("dev/양식.xlsx")
     assert w("main.py") and w("aoi_verification/app/ui/main_window.py")
-    assert w("docs/사용설명서.pdf") and w("scripts/run_aoi.bat")
+    assert w("docs/체험하기.html") and w("scripts/run_aoi.bat")
     assert not w(".claude/skills/x/run.sh")
     assert not w("docs/개발기록.md") and not w("scripts/internal/build.bat")
     assert not w("CLAUDE.md") and not w("pytest.ini")

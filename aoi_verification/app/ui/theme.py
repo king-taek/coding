@@ -111,11 +111,11 @@ COLORS: dict[str, str] = dict(_LIGHT)
 # 사진 판독 뷰어의 잉크 — 바탕(`viewer_bg`)이 순검정이라 화면 색의 mute 를 쓰면 안 된다
 # (벨럼의 mute #5A574E 는 검정 위에서 거의 안 보인다).  검정 위 대비를 위한 고정 밝은 회색.
 _VIEWER_INK = "#AEA798"
-# 같은 검정 바탕 위의 강조선(Scan 위치 상자 등) — 화면의 ACCENT(#2C5A86)는 검정 위에서
-# 묻힌다.  옛 다크 팔레트의 강조색을 고정값으로 남긴다.
-VIEWER_ACCENT = "#8FBEEA"
 # 흑백 Scan 사진 위 범위 박스 — 회색조 위에서 가장 잘 갈리는 밝은 노랑(검정 테두리와 함께 쓴다).
+# 같은 Scan 의 **다른** Defect 는 이 색의 가는 선이다(사용자 결정 R1, 2026-12-05).
 VIEWER_BOX = "#FFD60A"
+# 고른 Defect 의 범위 — 빨강 굵은 선(검정 테두리와 함께, 사용자 결정 Q1 · R1 2026-12-05).
+VIEWER_PICK = "#FF453A"
 
 # LoadingOverlay·시트 스크림 — 뒤 화면이 보이도록 옅게(실측 뒤 텍스트 대비 7.07).
 SCRIM_RGBA = (27, 26, 23, 84)
@@ -251,7 +251,8 @@ def _derive_tokens() -> dict:
         #   불투명($panel)이라, 더 구체적인 선택자가 반투명 배경으로 덮으면 면이
         #   통째로 사라져 뒤의 바탕이 비쳐 보인다(실측: 선택 타일만 배경이 뚫렸다).
         #   `slotTile` 처럼 처음부터 transparent 인 컨트롤만 틴트를 쓸 수 있다.
-        "card_selected_bg": _mix(c["panel"], c["accent"], 0.10),
+        #   E1a 의 옅은 강조 틴트(ACCENT_TINT_SOFT, 알파 20)를 면 위에 얹은 색과 같게 섞는다(C8).
+        "card_selected_bg": _mix(c["panel"], c["accent"], 20 / 255),
         # 행 — 면 없이 하이라인 눈금만(제도 시트).
         "row_bg": "transparent", "row_border": "transparent",
         "row_divider": c["line"],
@@ -313,6 +314,17 @@ def _init_colors() -> None:
 
     TOKENS.clear()
     TOKENS.update(_derive_tokens())
+
+
+def set_picked(widget, on: bool) -> None:
+    """고른 사진 타일 표시 — ``style.qss`` 의 ``QFrame[role="card-soft"][picked="true"]`` 한 규칙(E1a · C8).
+
+    인스턴스 스타일시트를 걸지 않는다(전체 선택 때 수백 장마다 스타일을 다시 계산했다).
+    ★ `setProperty` 만으로는 화면이 안 바뀐다 — 동적 프로퍼티는 재계산을 트리거하지 않으므로
+    unpolish/polish 를 반드시 함께 부른다."""
+    widget.setProperty("picked", "true" if on else "false")
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
 
 
 def render_qss(template_text: str) -> str:

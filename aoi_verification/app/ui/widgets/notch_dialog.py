@@ -13,11 +13,15 @@ from ... import i18n
 from ...coords import notch
 from .. import theme
 from ..deferred import call_later
+from ..detached import start_detached
 from .neon_button import NeonButton
 from . import popup_layout
 from .option_group import OptionGroup
 
 __all__ = ["NotchDialog"]
+
+#: 창이 닫힌 뒤에도 끝날 때까지 자동 감지 스레드를 붙든다(창의 자식이면 닫을 때 같이 파괴돼 앱이 꺼진다).
+_LIVE_AUTO: set = set()
 
 
 class NotchDialog(QDialog):
@@ -83,9 +87,9 @@ class NotchDialog(QDialog):
         groups, ref_root, val_root, tol = self._auto_args
         self.auto_btn.setEnabled(False)
         self.status.setText(i18n.KO.NOTCH_AUTO_BUSY)
-        self._worker = NotchAutoWorker(groups, ref_root, val_root, self.dirs[0], tol, self)
+        self._worker = NotchAutoWorker(groups, ref_root, val_root, self.dirs[0], tol, None)
         self._worker.done.connect(self._on_auto_done)
-        self._worker.start()
+        start_detached(self._worker, _LIVE_AUTO)
 
     def _on_auto_done(self, res) -> None:
         w, self._worker = self._worker, None
@@ -100,10 +104,15 @@ class NotchDialog(QDialog):
             dir=i18n.KO.NOTCH_DIRS[res.direction], hit=res.support))
 
     def done(self, code: int) -> None:           # type: ignore[override]
-        # 감지가 도는 중에 창을 닫아도 스레드가 먼저 끝나게 한다(실행 중 QThread 파괴 = 종료).
-        if self._worker is not None:
-            self._worker.wait()
-            self._worker = None
+        # 감지가 도는 중에 닫으면 멈추라고 알리고 결과는 버린다 — 예전엔 끝날 때까지 기다려 창이 멈췄다(C10③).
+        # 스레드는 `_LIVE_AUTO` 가 끝까지 붙든다(실행 중 QThread 파괴 = 앱 종료).
+        w, self._worker = self._worker, None
+        if w is not None:
+            try:
+                w.done.disconnect(self._on_auto_done)
+            except (TypeError, RuntimeError):
+                pass
+            w.requestInterruption()
         super().done(code)
 
     def _row(self, root, side: str, machine: str, opts, current: str) -> OptionGroup:

@@ -98,8 +98,10 @@ class ReviewContext:
     # 실패 검토 창이 계산한 점수의 **세션 수명 보관처**(`MatchPage._review_scores`).
     # 창은 열 때마다 새로 만들어지므로 여기에 매달아야 재계산도, 차순위 소실도 없다.
     review_scores: object = None
-    # 좌표 세션에서 **고전 유사도로 폴백 채점된** ref 집합 {(slot, ref_path)}.
-    # `fast_results` 안의 점수가 거리인지 유사도인지 가르는 유일한 근거다.
+    # 세션의 주 방식이 아닌 고전 채점으로 점수를 낸 ref 집합 {(slot, ref_path)}.
+    # 좌표 세션: 좌표가 없어 고전 유사도로 채점 — `fast_results` 안의 점수가 거리인지 유사도인지
+    # 가르는 유일한 근거다.  고효율 세션: 임베딩 없이 기본 모드 방식으로 채점(A1) — 융합 점수와
+    # 척도가 달라 검토 화면이 표식을 단다.  이름은 좌표 모드 때 생긴 그대로 둔다.
     coord_classical_refs: frozenset = frozenset()
     # col/row 를 확실히 정하지 못한 슬롯 ((슬롯, 사진 수), ...) — 검토 화면 큰 경고용.
     number_risk: tuple = ()
@@ -179,9 +181,11 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._precompute_total: int = 0
         # 좌표 매칭 실패 목록 — 검토 화면으로 전달용
         self._coord_failed_set: set = set()
-        # 좌표 매칭이 **고전 유사도로 폴백 채점한** ref 들 (slot, ref_path).
-        # `_fast_results` 에는 거리 인코딩과 유사도가 섞여 들어오는데 값만으로는
-        # 구분이 안 된다 — 실패 검토 창이 점수를 %로 찍을지 정하는 데 쓴다.
+        # 세션의 주 방식이 아닌 고전 채점으로 점수를 낸 ref 들 (slot, ref_path).
+        #   좌표 모드: 좌표가 없어 고전 유사도로 채점 — `_fast_results` 에 거리 인코딩과 유사도가
+        #     섞여 들어오는데 값만으로는 구분이 안 된다(실패 검토 창이 %로 찍을지 정한다).
+        #   고효율 모드: 임베딩 없이 기본 모드 방식으로 채점 — 융합 점수와 척도가 다르다(A1).
+        #   검토 화면은 두 경우 모두 그 줄에 표식을 단다.
         self._coord_classical_refs: set = set()
         # col/row 를 확실히 정하지 못한 슬롯 — 좌표 매칭 워커가 알려 준다(`coords.number_risk`).
         self._number_risk: tuple = ()
@@ -500,6 +504,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._aborted = False              # 새 세션 — 중지 표식 해제
         self._engine_cfg = engine_cfg or config.DEFAULT_SIM_CONFIG
         self._fast_results.clear()
+        self._coord_classical_refs = set()
         self._match_history.clear()        # 되돌리기 히스토리 초기화 (#C1)
         self._update_undo_button()
         self.title.setText(_stage2_title(self._engine_cfg)
@@ -787,6 +792,7 @@ class MatchPage(ProgressRowMixin, QWidget):
             return
         if self.bg_status_label is not None:
             self.bg_status_label.setText(msg or "")
+        self._take_classical_refs()             # 실패 전까지 기본 방식으로 채점한 ref 도 표식
         if self._current is not None or (self._state and self._state.queue):
             # 실패해도 **자동 사슬은 계속 돈다** — 그러면 덮개도 계속 있어야 한다.
             # (위 `hide_overlay` 는 좌표 없음 안내 시트를 가리지 않기 위한 것이다.)
@@ -808,12 +814,9 @@ class MatchPage(ProgressRowMixin, QWidget):
         if self._coord_mode and self._precompute_worker is not None:
             fs = getattr(self._precompute_worker, "failed_set", set())
             self._coord_failed_set = set(fs)
-            # 좌표가 없어 고전 유사도로 폴백 채점된 ref — 그 점수는 거리가 아니다.
-            cr = getattr(self._precompute_worker, "classical_refs", set())
-            self._coord_classical_refs = set(cr)
         else:
             self._coord_failed_set = set()
-            self._coord_classical_refs = set()
+        self._take_classical_refs()
         was_streaming = self._streaming_precompute
         self.bg_status_label.setText(i18n.KO.PRECOMPUTE_BG_DONE)
         self._streaming_precompute = False
@@ -861,9 +864,10 @@ class MatchPage(ProgressRowMixin, QWidget):
             coord_failed_count=len(self._coord_failed_set) if coord_mode else 0,
             elapsed_s=float(self._precompute_elapsed),
             review_scores=self._review_scores,
-            # 실패 집합과 같은 이유로 좌표 모드에서만 의미가 있다.
+            # 좌표 · 고효율 모드에서만 의미가 있다(기본 모드는 늘 기본 방식이다).
             coord_classical_refs=(frozenset(self._coord_classical_refs)
-                                  if coord_mode else frozenset()),
+                                  if coord_mode or EngineMode.is_efficiency(getattr(cfg, "engine", ""))
+                                  else frozenset()),
             number_risk=self._number_risk if coord_mode else (),
         )
 
@@ -1053,6 +1057,12 @@ class MatchPage(ProgressRowMixin, QWidget):
         self.bg_status_label.setText("")
 
     # ------------------------------------------------------------------
+    def _take_classical_refs(self) -> None:
+        """사전 계산 워커가 주 방식이 아닌 고전 채점으로 점수를 낸 ref 를 모은다(좌표 · 고효율)."""
+        w = self._precompute_worker
+        if (self._coord_mode or self._efficiency_mode) and w is not None:
+            self._coord_classical_refs |= set(getattr(w, "classical_refs", ()) or ())
+
     def _advance(self) -> None:
         if self._state is None or self._aborted:
             return                           # 중지된 세션 — 사슬을 잇지 않는다
@@ -1167,11 +1177,18 @@ class MatchPage(ProgressRowMixin, QWidget):
         )
         self._current_loading_fmt = loading_fmt
 
+        cfg = self._engine_cfg
+        if self._efficiency_mode:
+            # 고효율인데 선계산 결과가 없다(사전 계산 실패 · 중단) — 임베딩 없이 기본 모드와 같게
+            # 채점하고 그 줄에 '기본 방식 점수' 표식을 단다(A1).  고효율 cfg 를 그대로 넘기면
+            # '전체 항 + 중앙가중 0.5' 라는 어느 모드에도 없는 점수가 나왔다.
+            cfg = config.basic_scoring(cfg)
+            self._coord_classical_refs.add((ref.slot, ref.path))
         self._worker = MatcherWorker(
             ref, val_items, threshold=self._threshold,
             val_features=val_features,
             slot_cache=self._slot_cache,
-            cfg=self._engine_cfg,
+            cfg=cfg,
         )
         self._worker.signals.progress.connect(self._on_matcher_progress)
         self._worker.signals.done.connect(self._on_matcher_done)

@@ -462,33 +462,17 @@ class ExcelExporter(QThread):
         # ★ 결과 파일에 곧장 쓰지 않는다 — openpyxl 은 대상을 먼저 비우고 쓰므로, 저장 도중
         #   실패·취소·앱 종료가 나면 **이전 결과가 사라진다**.  같은 폴더의 임시 파일에 완성한 뒤
         #   `os.replace` 로 바꾼다(실패하면 이전 파일이 그대로 남는다).
-        tmp = self._dst.with_name(self._dst.name + ".part")
-        try:
-            # 마지막 실제 파일 쓰기 — 숫자는 그대로(단조 증가 계약)·문구만 바꿔 알린다.
-            self.signals.progress.emit(self._prog_done, self._prog_total,
-                                       i18n.KO.EXPORT_WRITING)
-            t0 = time.perf_counter()
-            wb.save(str(tmp))
-            _LOG.info("저장 소요 [파일 쓰기] %.2f초 · 전체 %.2f초",
-                      time.perf_counter() - t0, time.perf_counter() - t_start)
-            # SharePoint / MIP 메타데이터 제거 — 회사 Excel 에서 ‘읽기 전용’ /
-            # ‘보호 보기’ 로 열리는 것을 방지.
-            try:
-                _strip_corporate_metadata(tmp)
-            except Exception:
-                # 메타데이터 정리 실패는 치명적이지 않다 — 결과 파일은 이미 저장됨.
-                _LOG.warning("메타데이터 정리 실패 — 정리하지 않은 파일로 저장한다",
-                             exc_info=True)
+        # 마지막 실제 파일 쓰기 — 숫자는 그대로(단조 증가 계약)·문구만 바꿔 알린다.
+        self.signals.progress.emit(self._prog_done, self._prog_total,
+                                   i18n.KO.EXPORT_WRITING)
+        t0 = time.perf_counter()
+
+        def _check_cancel() -> None:
             if self._stop.is_set():          # 아직 이전 결과를 건드리지 않았다
                 raise _Cancelled
-            _replace_result(tmp, self._dst)
-        finally:
-            try:
-                tmp.unlink()
-            except FileNotFoundError:
-                pass
-            except OSError:
-                _LOG.warning("임시 저장 파일을 지우지 못했다: %s", tmp, exc_info=True)
+        save_xlsx_atomic(wb, self._dst, before_replace=_check_cancel)
+        _LOG.info("저장 소요 [파일 쓰기] %.2f초 · 전체 %.2f초",
+                  time.perf_counter() - t0, time.perf_counter() - t_start)
 
     # ------------------------------------------------------------------
     def _summary_sheet_name(self) -> str:
@@ -1659,6 +1643,35 @@ def pair_rows(lists, position, tol: float = PAIR_TOL_UM) -> list[list]:
             if (c, k) not in where:
                 out.append([p if cc == c else None for cc in range(len(lists))])
     return out
+
+
+def save_xlsx_atomic(wb, dst: Path, *, before_replace=None) -> None:
+    """엑셀 저장의 하나뿐인 길 — 결과 · 추출 · Zone · GL 이 모두 쓴다.
+
+    결과 파일에 곧장 쓰지 않는다: openpyxl 은 대상을 먼저 비우고 쓰므로 저장 도중 실패 · 취소 · 앱
+    종료가 나면 **이전 결과가 사라진다**.  같은 폴더의 임시 파일(``.part``)에 완성하고, 회사 메타데이터를
+    걷은 뒤(실패는 경고만), ``before_replace()``(취소 확인 등)를 거쳐 `_replace_result` 로 바꾼다 —
+    엑셀에 열려 있으면 'Permission denied' 문구라 화면이 '파일이 열려 있음' 안내를 고른다."""
+    dst = Path(dst)
+    tmp = dst.with_name(dst.name + ".part")
+    try:
+        wb.save(str(tmp))
+        # SharePoint / MIP 메타데이터 제거 — 회사 Excel 에서 ‘읽기 전용’ / ‘보호 보기’ 로 열리는 것을 방지.
+        try:
+            _strip_corporate_metadata(tmp)
+        except Exception:
+            # 메타데이터 정리 실패는 치명적이지 않다 — 결과 파일은 이미 저장됨.
+            _LOG.warning("메타데이터 정리 실패 — 정리하지 않은 파일로 저장한다", exc_info=True)
+        if before_replace is not None:
+            before_replace()
+        _replace_result(tmp, dst)
+    finally:
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            _LOG.warning("임시 저장 파일을 지우지 못했다: %s", tmp, exc_info=True)
 
 
 def _replace_result(tmp: Path, dst: Path) -> None:

@@ -177,3 +177,22 @@ def test_paste_targets_focused_edit(page, tmp_path):
         pytest.skip("offscreen 포커스 없음")
     page._on_paste_paths([str(a)])
     assert page.val_path_edit.text() == str(a) and page.ref_path_edit.text() == ""
+
+
+def test_drop_notice_is_a_toast_not_a_modal(styled_qapp, monkeypatch):
+    """B5 · R5①(사용자 결정 2026-12-05): 설정 화면 안내는 아래 바 토스트 — [확인] 모달이 아니다."""
+    modal = []
+    monkeypatch.setattr(sp.sheets, "info", lambda *a, **k: modal.append(a))
+    p = sp.SetupPage()
+    try:
+        p.resize(1400, 900)
+        p.show()
+        QApplication.processEvents()
+        p._drop_notice(i18n.KO.DROP_NOT_FOUND)
+        assert modal == []
+        assert p._toast.text() == i18n.KO.DROP_NOT_FOUND and p._toast.isVisibleTo(p)
+        bar = p._action_bar
+        assert bar.indexOf(p._toast) > 1                     # stretch 뒤 — 주 액션 자리 계약
+        assert p._toast.wordWrap() and p._toast.maximumWidth() <= 380
+    finally:
+        p.deleteLater()

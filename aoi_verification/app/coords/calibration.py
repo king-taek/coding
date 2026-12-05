@@ -27,7 +27,7 @@ from dataclasses import replace
 from statistics import median
 from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
-from .models import DefectCoord
+from .models import DefectCoord, in_gate
 
 __all__ = ["Offset", "ZERO", "SEARCH_RADIUS_UM", "is_zero", "pair_offset",
            "estimate_offset", "residuals", "guess_offset", "AutoOffset", "auto_offset",
@@ -81,10 +81,10 @@ def _neighbors(src: DefectCoord,
                radius: float) -> List[Tuple[object, DefectCoord, float]]:
     """``src`` 와 (col,row) ±1 이내이고 보정 전 거리가 ``radius`` 이내인 것들.
 
-    die 게이트는 매칭(`coord_matcher._match_neighbors`)과 같은 ±1 이다."""
+    die 게이트는 매칭(`coord_matcher._match_neighbors`)과 같은 규칙 하나(:func:`~.models.in_gate`)다."""
     out = []
     for key, c in others:
-        if abs(c.col - src.col) > 1 or abs(c.row - src.row) > 1:
+        if not in_gate(c, src):
             continue
         d = math.hypot(c.x - src.x, c.y - src.y)
         if d <= radius:

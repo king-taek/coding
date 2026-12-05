@@ -36,7 +36,6 @@ from ..widgets.neon_button import NeonButton
 from ..widgets.app_logo import build_logo_label
 from ..widgets.loading_overlay import LoadingOverlay
 from ..widgets.no_wheel_slider import NoWheelSlider
-from ..widgets.zoom_window import FullscreenViewer
 from ..widgets import photo_menu
 from ..widgets import sheet_host as sheets
 from ... import config as _config
@@ -111,12 +110,9 @@ _ROW_BORDER_W = 1
 
 
 def _open_fullscreen(path: Path, parent=None) -> None:
-    """기존 풀스크린 뷰어로 원본 이미지를 크게 보여준다 (#13)."""
-    try:
-        viewer = FullscreenViewer(Path(path), parent)
-        sheets.run(viewer, full_bleed=True)
-    except Exception:
-        pass
+    """기존 풀스크린 뷰어로 원본 이미지를 크게 보여준다 (#13) — 모든 화면과 같은 :func:`photo_menu.open_large`
+    (못 열면 거기서 남긴다 — 예전엔 여기서 조용히 삼켰다)."""
+    photo_menu.open_large(parent, path)
 
 
 def classify_row(score: float, coord_mode: bool, unmatched: bool) -> str:
@@ -354,15 +350,14 @@ class _RunnerUpTile(QFrame):
                                enable_context_menu=False, parent=self)
         lay.addWidget(self._img, alignment=Qt.AlignmentFlag.AlignCenter)
 
-        # 타일 아래 점수는 간결하게 — '허용범위 초과' 같은 긴 접미어는 빼고
-        # 거리만, 초과 여부는 색으로 신호한다(허용 내=밝게, 초과=주의색).
+        # 타일 아래 점수는 간결하게 — 거리에 짧은 '초과' 낱말만 붙인다.  숫자는 늘
+        # 중립색이다(Q7, 사용자 결정 2026-12-05: 예전 C21 '초과는 위험색' 을 바꿈 —
+        # 실패 검토 창처럼 색이 아니라 글자로 알린다).
         over = coord_mode and score < 0
         self._score_label = QLabel(
-            fmt_score(score, coord_mode, tolerance, verbose=False), self)
-        # µm 신호 통일(C21): '허용 초과'는 어디서나 위험색(빨강), 정상은 중립 보조색.
-        color = theme.DANGER if over else theme.INK2
-        self._score_label.setStyleSheet(
-            f"color: {color}; font-size: 12px; font-family: {theme.FONT_MONO};")
+            fmt_score(score, coord_mode, tolerance, verbose=False,
+                      mark_over=True), self)
+        self._score_label.setProperty("role", "scoreSmall")
         self._score_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         if over:
             self._score_label.setToolTip(
@@ -415,8 +410,12 @@ class _MatchRow(QFrame):
                  no_coord: bool = False) -> None:
         super().__init__(parent)
         self.match = match
-        # 좌표가 없어 유사도로 후보를 찾은 기준 사진 — 점수는 거리가 아니라 유사도다.
+        # 세션의 주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진 — 좌표 세션이면 좌표가 없어
+        # 유사도로 찾았고(점수는 거리가 아니라 유사도), 고효율 세션이면 임베딩 없이 기본 방식으로
+        # 채점했다(융합 점수와 척도가 다르다, A1).  표식 글자만 세션에 따라 다르다.
         self.no_coord = bool(no_coord)
+        self._no_coord_text = ((i18n.KO.REVIEW_NO_COORD_TAG, i18n.KO.REVIEW_NO_COORD_TIP) if coord_mode
+                               else (i18n.KO.REVIEW_FALLBACK_TAG, i18n.KO.REVIEW_FALLBACK_TIP))
         if self.no_coord:
             coord_mode = False
         # 비교 뷰어 왼쪽 사진의 이름표 — 교차검증 역방향에서는 왼쪽이 검증 사진이다.
@@ -468,10 +467,10 @@ class _MatchRow(QFrame):
         self._elide_slot()
         slot_lay.addWidget(self._slot_label)
         if self.no_coord:
-            tag = QLabel(i18n.KO.REVIEW_NO_COORD_TAG, slot_host)
+            tag = QLabel(self._no_coord_text[0], slot_host)
             tag.setProperty("role", "warn")
             tag.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            tag.setToolTip(i18n.KO.REVIEW_NO_COORD_TIP)
+            tag.setToolTip(self._no_coord_text[1])
             slot_lay.addWidget(tag)
         # 기준 1 ↔ 검증 여러 장비 — 이 줄이 어느 검증 장비의 후보인지(`multi_val`).
         if lane_label:
@@ -652,14 +651,13 @@ class _MatchRow(QFrame):
             self._first_line_host.setVisible(False)
 
     def _style_val_score(self, score: float) -> None:
-        """사진 밑 점수의 색 — 차순위 타일과 같은 규칙(초과=위험색, 정상=보조색).
+        """사진 밑 점수 — 차순위 타일과 같은 중립 보조색, 초과면 툴팁.
 
-        µm 신호 통일(C21): '허용 초과'는 어디서나 위험색으로 읽힌다.
+        Q7(사용자 결정 2026-12-05): 거리 숫자는 초과여도 중립색이다.  초과는 이 행의
+        '허용 초과' 칩과 빨간 행 테두리가 알린다(예전 C21 '위험색' 을 바꿈).
         """
         over = self._coord_mode and score < 0
-        color = theme.DANGER if over else theme.INK2
-        self._val_score_label.setStyleSheet(
-            f"color: {color}; font-size: 12px; font-family: {theme.FONT_MONO};")
+        self._val_score_label.setProperty("role", "scoreSmall")
         self._val_score_label.setToolTip(
             self._format_score(score, verbose=True) if over else "")
 
@@ -981,8 +979,8 @@ class _MatchRow(QFrame):
                                else i18n.KO.CHIP_NO_MATCH)
             self._chip.setProperty("chip", "over" if st == "over" else "none")
         self.setProperty("rowState", st if st != "ok" else "")
-        metric_color = (theme.DANGER if st == "over"
-                        else theme.MUTE if st == "unmatched" else theme.INK)
+        # 거리 숫자는 초과여도 중립색 — 초과는 칩 · 행 테두리가 알린다(Q7, 2026-12-05).
+        metric_color = theme.MUTE if st == "unmatched" else theme.INK
         # 매치 없음 — 거리에 취소선(짝을 지웠으니 이 거리는 더 이상 결과가 아니다).
         strike = " text-decoration: line-through;" if st == "unmatched" else ""
         self._metric_label.setStyleSheet(
@@ -1344,14 +1342,24 @@ class MatchReviewPage(QWidget):
         risk_text = _number_risk.banner_text(number_risk) if self._coord_mode else ""
         self.risk_banner.setText(risk_text)
         self.risk_banner.setVisible(bool(risk_text))
-        # 좌표 없이 채점된 기준 사진 — 매치 목록에 실린 것만 센다(행 표시와 같은 기준).
-        self._no_coord_refs = (frozenset((s, Path(p)) for s, p in coord_classical_refs)
-                               if self._coord_mode else frozenset())
-        n_no_coord = len({(m.slot, Path(m.ref_path)) for m in self._matches
-                          if self._is_no_coord(m)})
-        self.no_coord_banner.setText(
-            i18n.KO.REVIEW_NO_COORD_BANNER_FMT.format(n=n_no_coord) if n_no_coord else "")
-        self.no_coord_banner.setVisible(bool(n_no_coord))
+        # 주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진 — 매치 목록에 실린 것만 센다(행 표시와
+        # 같은 기준).  좌표 세션: 좌표 없이 유사도로 찾음.  고효율 세션: 임베딩 없이 기본 방식(A1).
+        given = frozenset((s, Path(p)) for s, p in coord_classical_refs)
+        listed = {(m.slot, Path(m.ref_path)) for m in self._matches}
+        n_no_coord = len(listed & given)
+        side = i18n.KO.COL_VAL if self._reverse else i18n.KO.COL_REF     # 왼쪽 열(교차 2차는 검증)
+        if self._coord_mode:
+            banner = (i18n.KO.REVIEW_NO_COORD_BANNER_FMT.format(side=side, n=n_no_coord)
+                      if n_no_coord else "")
+        elif n_no_coord and n_no_coord == len(listed):
+            # 고효율인데 전부 기본 방식(GPU 없음 등) — 척도가 섞이지 않았으니 줄 표식 없이 한 줄 안내.
+            given, banner = frozenset(), i18n.KO.REVIEW_FALLBACK_ALL
+        else:
+            banner = (i18n.KO.REVIEW_FALLBACK_BANNER_FMT.format(side=side, n=n_no_coord)
+                      if n_no_coord else "")
+        self._no_coord_refs = given
+        self.no_coord_banner.setText(banner)
+        self.no_coord_banner.setVisible(bool(banner))
         # 차순위 swap / 재계산용으로 score_cache + val_pool 참조 보관.
         self._score_cache = score_cache
         self._review_scores = review_scores
@@ -1692,7 +1700,7 @@ class MatchReviewPage(QWidget):
         return row
 
     def _is_no_coord(self, match) -> bool:
-        """좌표가 없어 사진 모양(유사도)으로 후보를 찾은 기준 사진의 줄인가."""
+        """주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진의 줄인가(좌표: 좌표 없음 · 고효율: 기본 방식)."""
         return (match.slot, Path(match.ref_path)) in self._no_coord_refs
 
     def _on_swap(self,

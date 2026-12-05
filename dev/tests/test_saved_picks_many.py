@@ -64,3 +64,35 @@ def test_folder_key_resolves_once_and_not_on_error(tmp_path, monkeypatch):
     assert k == os.path.normcase(str(orig(f)))
     n = len(calls)
     assert SP.folder_key(f) == k and len(calls) == n          # 두 번째부터는 다시 묻지 않는다
+
+
+def test_transient_read_error_does_not_wipe_saved_picks(tmp_path, monkeypatch):
+    """읽기가 잠깐 실패하면(파일은 멀쩡) 저장을 건너뛴다 — 빈 값으로 보고 덮어써 다른 폴더 기록을 잃었다.
+
+    기준 사진 기록(`utils/ref_history`)이 이미 막아 둔 방식과 같다."""
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    SP.save(a, 10, {("Zones", 1): ({1}, {2})})
+    before = SP._path().read_text(encoding="utf-8")
+    real = Path.read_text
+
+    def flaky(self, *args, **kw):
+        if self == SP._path():
+            raise PermissionError("잠깐 잠김")
+        return real(self, *args, **kw)
+    monkeypatch.setattr(Path, "read_text", flaky)
+    SP.save(b, 5, {("Zones", 2): ({3}, set())})
+    monkeypatch.setattr(Path, "read_text", real)
+    assert SP._path().read_text(encoding="utf-8") == before        # a 의 기록이 살아 있다
+
+
+def test_corrupt_file_is_moved_aside_then_overwritten(tmp_path):
+    """깨진 파일은 옆으로 옮겨 두고(원본 보존) 새로 쓴다."""
+    a = tmp_path / "a"
+    a.mkdir()
+    SP._path().parent.mkdir(parents=True, exist_ok=True)
+    SP._path().write_text("{깨짐", encoding="utf-8")
+    SP.save(a, 3, {("Zones", 1): ({0}, set())})
+    assert SP.load(a, 3) == {("Zones", 1): ({0}, set())}
+    assert any(p.name.startswith(SP._path().name) and p != SP._path() for p in SP._path().parent.iterdir())

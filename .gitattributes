@@ -26,8 +26,6 @@ dev/양식.xlsx   -export-ignore
 
 # docs·scripts 는 남길 것만 (= _UPDATE_KEEP_ONLY)
 docs/**                 export-ignore
-docs/사용설명서.pdf     -export-ignore
-docs/상세설명서.pdf     -export-ignore
 docs/체험하기.html      -export-ignore
 scripts/**              export-ignore
 scripts/run_aoi.bat     -export-ignore

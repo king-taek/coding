@@ -52,6 +52,7 @@ from ..coords import number_risk as _number_risk
 from ..coords import calibration as _calib
 from ..coords import notch as _notch
 from ..coords import scan_start as _scan_start
+from ..coords.models import gate_cells
 from .. import i18n
 from ..models.slot import ImageItem
 from .matcher import score_ref_classical
@@ -108,16 +109,16 @@ def _match_neighbors(
 
     정답 도구(AOI Data Viewer VBA ``Module_Compare.AOIMapCompare``)가 die 인덱스를
     ``Abs(col차)<=1 And Abs(row차)<=1`` 로 ±1 허용하므로 그대로 따른다(정확 일치만 하면
-    KLA↔Camtek 처럼 한쪽 인덱스가 1 어긋날 때 매칭이 전멸한다).  거리 tol·후보 선택은
+    KLA↔Camtek 처럼 한쪽 인덱스가 1 어긋날 때 매칭이 전멸한다).  게이트 자체는
+    :func:`~..coords.models.gate_cells` 한 곳이 정한다(보정 · Notch 자동과 공유).  거리 tol·후보 선택은
     기존 :func:`_select_coord_candidates` 를 재사용한다."""
     tol3 = tol * 3.0 if tol > 0 else 0.0
     within3: List[Tuple[Path, float]] = []
-    for dc in (-1, 0, 1):
-        for dr in (-1, 0, 1):
-            for vpath, vx, vy in val_coord_map.get((ref_col + dc, ref_row + dr), ()):
-                dist = math.hypot(ref_x - vx, ref_y - vy)
-                if dist <= tol3:
-                    within3.append((vpath, dist))
+    for cell in gate_cells(ref_col, ref_row):
+        for vpath, vx, vy in val_coord_map.get(cell, ()):
+            dist = math.hypot(ref_x - vx, ref_y - vy)
+            if dist <= tol3:
+                within3.append((vpath, dist))
     return _select_coord_candidates(within3, tol)
 
 

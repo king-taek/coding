@@ -44,7 +44,19 @@ def _scan(paths) -> dict:
 
 
 _ZONE_SUBDIRS = ("Zones", "Recipe2-Zones")
-_RECIPE_ZONES = re.compile(r"^Recipe(\d+)-Zones$", re.IGNORECASE)
+# Zone 폴더 이름 ↔ 레시피 번호 — 앱 전체가 이 두 함수만 쓴다(Overkill · Zone 화면 · threshold 리더 포함).
+ZONE_DIR_RE = re.compile(r"^Recipe(\d+)-Zones$", re.IGNORECASE)
+
+
+def zone_dir(recipe) -> str:
+    """레시피 번호 → Zone 폴더 이름.  1 · 0 · None(레시피 칸이 없는 옛 기록)은 ``Zones``, N ≥ 2 는 ``RecipeN-Zones``."""
+    return f"Recipe{recipe}-Zones" if isinstance(recipe, int) and recipe >= 2 else "Zones"
+
+
+def recipe_of(folder_name: str) -> int:
+    """Zone 폴더 이름 → 레시피 번호(``Zones`` = 1, ``RecipeN-Zones`` = N)."""
+    m = ZONE_DIR_RE.match(folder_name)
+    return int(m.group(1)) if m else 1
 
 
 def _zone_dirs(folder: Path) -> list[str]:
@@ -52,9 +64,9 @@ def _zone_dirs(folder: Path) -> list[str]:
     extra = []
     try:
         extra = sorted((d.name for d in folder.iterdir()
-                        if d.is_dir() and _RECIPE_ZONES.match(d.name)
+                        if d.is_dir() and ZONE_DIR_RE.match(d.name)
                         and d.name.lower() not in {x.lower() for x in _ZONE_SUBDIRS}),
-                       key=lambda n: int(_RECIPE_ZONES.match(n).group(1)))
+                       key=lambda n: int(ZONE_DIR_RE.match(n).group(1)))
     except OSError:
         pass
     return [*_ZONE_SUBDIRS, *extra]
@@ -66,7 +78,7 @@ def _recipe_dir(recipe: int) -> str:
     가정(미구분): 수집한 멀티 레시피 웨이퍼(AOI-16 T254 4 레시피)는 폴더마다 같은 ZoneID 에 같은
     이름이라, 이 짝짓기와 '폴더를 합쳐 앞 것 우선' 을 표본이 가르지 못한다.  이름이 다른 실물이
     오면 장비 Export 의 Type(``<검사>-<Zone>``)으로 확인한다."""
-    return "Zones" if recipe <= 1 else f"Recipe{recipe}-Zones"
+    return zone_dir(recipe)
 
 
 @lru_cache(maxsize=256)

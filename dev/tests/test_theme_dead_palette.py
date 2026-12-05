@@ -97,7 +97,7 @@ def test_new_qss_roles_exist():
     """QSS 로 옮긴 두 등급이 실제로 렌더된다(인라인 스타일로 되돌아가지 않게)."""
     theme = pytest.importorskip("aoi_verification.app.ui.theme")
     out = theme.render_qss((_UI / "style.qss").read_text(encoding="utf-8"))
-    assert 'QFrame[role="card-soft"][inlineSelected="true"]' in out
+    assert 'QFrame[role="card-soft"][picked="true"]' in out
     assert 'QToolButton[role="tileExpand"]' in out
     # 상호작용 컨트롤의 평상시 경계에 장식 전용 토큰(line2)을 쓰지 않는다.
     m = re.search(r'QToolButton\[role="tileExpand"\]\s*\{[^}]*\}', out)

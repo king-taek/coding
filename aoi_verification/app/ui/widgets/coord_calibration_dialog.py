@@ -137,9 +137,7 @@ class _PhotoTile(QFrame):
         if on == self._selected:
             return
         self._selected = bool(on)
-        self.setStyleSheet(
-            f"#calTile {{ border: 2px solid {theme.ACCENT}; border-radius: 8px;"
-            f" background: {theme.ACCENT_TINT_SOFT}; }}" if on else "")
+        theme.set_picked(self, self._selected)      # 고른 모양은 QSS 한 규칙(E1a · C8)
 
     def mousePressEvent(self, event):  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:

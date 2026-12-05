@@ -42,7 +42,7 @@ from .ini_text import decode_ini_bytes
 __all__ = ["SCAN_LIST_NAME", "CROP_SIDE_UM", "Candidate", "ScanMatch", "ScanHit", "ScanDefects",
            "is_scan_name", "defects_in", "load_image",
            "parse_manifest", "scan_uv", "crop_box", "rank_candidates", "resolve", "resolve_xy", "resolve_xy_many",
-           "cut", "load_crop", "crops_from", "load_full", "clear_caches"]
+           "cut", "load_crop", "crops_from", "load_full", "ScanView", "view_of", "clear_caches"]
 
 _LOG = logging.getLogger("aoi.scan")
 
@@ -621,6 +621,34 @@ def load_full(cand: Candidate):
         return _decode(cand.path)
     except Exception:
         return None
+
+
+@dataclass(frozen=True)
+class ScanView:
+    """Scan 크게 보기 한 벌 — 전체 Scan 원본(raw) + 고른 Defect 의 Crop 범위 + 같은 Scan 의 다른 Defect 범위들.
+    범위는 원본 픽셀 (left, top, w, h) 이고, 화면은 :func:`mark_box` 로 줄여 그린다."""
+    path: Path
+    image: object
+    box: tuple[int, int, int, int]
+    others: tuple[tuple[int, int, int, int], ...] = ()
+
+
+def view_of(match: ScanMatch, prefer=None) -> Optional[ScanView]:
+    """``match`` 의 Scan 을 통째로 읽는다 — 후보 중 ``prefer`` 경로(그 Crop 을 자른 Scan)가 있으면 그것, 아니면 첫 후보.
+
+    사진 정보 · Overkill · Zone · 모든 화면의 크게 보기가 이 하나를 쓴다(B2 · R1, 2026-12-05 — 예전엔
+    화면마다 따로 읽어 어떤 곳은 Crop 만, 어떤 곳은 전체 + 상자를 보였다).  다른 Defect 는
+    :func:`defects_in` 이고 실패하면 고른 것 하나만 그린다.  Scan 이 없거나 못 읽으면 None.
+    파일 I/O 라 UI 스레드에서 부르지 않는다.  예외를 밖으로 내지 않는다."""
+    if not match.ok:
+        return None
+    cand = next((c for c in match.candidates if prefer and str(c.path) == str(prefer)), match.best)
+    im = load_full(cand)
+    if im is None:
+        return None
+    d = defects_in(cand.path)
+    others = tuple(tuple(h.box) for h in d.hits) if d.ok else ()
+    return ScanView(cand.path, im, tuple(cand.box), others)
 
 
 def clear_caches() -> None:

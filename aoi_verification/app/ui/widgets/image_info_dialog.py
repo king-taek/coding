@@ -63,9 +63,10 @@ from ...gl import loader as gl_loader
 from ...models import lot_info
 from ...utils import image_io as _io
 from .. import motion, theme
-from ..drop_overlay import drop_clear, drop_feedback
-from ..drop_paths import guess_kinds, install_paste, local_paths
+from ..drop_overlay import drag_paths, drop_clear, dropped_paths
+from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker
+from ..detached import start_detached
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
@@ -93,14 +94,7 @@ _SCAN_MIN_SIDE = 120
 _SCAN_DOTS_MS = 350
 
 
-def pil_to_qimage(im) -> QImage:
-    """PIL 이미지 → 독립 QImage(버퍼를 복사한다).  워커 스레드에서 불러도 된다."""
-    if im.mode != "L":
-        im = im.convert("RGB")
-    fmt = (QImage.Format.Format_Grayscale8 if im.mode == "L"
-           else QImage.Format.Format_RGB888)
-    data = im.tobytes()
-    return QImage(data, im.width, im.height, len(im.mode) * im.width, fmt).copy()
+pil_to_qimage = _io.pil_to_qimage           # 하나뿐인 변환(`utils.image_io`) — 이 이름을 쓰는 곳이 있어 남긴다
 
 
 # 살아 있는 로더를 붙잡아 둔다 — 다이얼로그의 자식으로 두면 창을 닫는 순간 실행 중인
@@ -290,7 +284,11 @@ def _list_groups(paths) -> list[_PhotoGroup]:
                 got = fresh(names)
                 if got:
                     groups.append(_PhotoGroup(p, got))
-                continue
+                # KLA LOT 폴더 바로 안의 안내 사진(REPORT.JPG 등) 때문에 하위 슬롯을 통째로 놓쳤다 —
+                # 매칭과 같은 LOT 판정(`models.slot._looks_like_lot`)으로 하위 폴더도 함께 보인다.
+                from ...models.slot import _enum_slot_dirs, _looks_like_lot
+                if not _looks_like_lot(_enum_slot_dirs(p)):
+                    continue
             try:                            # 사진이 없으면 한 단계 아래(LOT) — 더 깊이는 보지 않는다
                 subs = sorted((e.path for e in os.scandir(p) if e.is_dir()),
                               key=lambda x: os.path.basename(x).lower())
@@ -867,10 +865,12 @@ class ImageInfoDialog(QDialog):
 
     def dragEnterEvent(self, event):        # noqa: N802
         # 이름만 본다(끄는 동안 디스크를 읽지 않는다) — 사진 파일이나 폴더면 받는다.
-        kinds = guess_kinds(self._dropped_paths(event))
-        ok = bool(kinds & {"image", "folder"})
-        drop_feedback(self, event, None, i18n.KO.DROP_PILL_OPEN_IMAGE if ok
-                      else i18n.KO.DROP_PILL_ONLY_FOLDER_PHOTO, ok)
+        drag_paths(self, event, self._drop_judge)
+
+    @staticmethod
+    def _drop_judge(paths):
+        ok = bool(guess_kinds(paths) & {"image", "folder"})
+        return (i18n.KO.DROP_PILL_OPEN_IMAGE if ok else i18n.KO.DROP_PILL_ONLY_FOLDER_PHOTO), ok
 
     def dragMoveEvent(self, event):         # noqa: N802
         self.dragEnterEvent(event)
@@ -880,12 +880,10 @@ class ImageInfoDialog(QDialog):
         event.accept()
 
     def dropEvent(self, event):             # noqa: N802
-        drop_clear(self)
-        paths = self._dropped_paths(event)
+        paths = dropped_paths(self, event)
         if not guess_kinds(paths) & {"image", "folder"}:
             event.ignore()
             return
-        event.acceptProposedAction()
         self.open_many(paths)
 
     def _on_paste_paths(self, paths: list[str]) -> None:
@@ -916,12 +914,6 @@ class ImageInfoDialog(QDialog):
             f"border: 1px {style} {theme.THUMB_FRAME};"
             f" border-radius: {theme.PROFILE.radius_sm}px; color: {theme.MUTE};")
 
-    @staticmethod
-    def _dropped_paths(event) -> list[str]:
-        """드롭된 로컬 경로들(디스크를 보지 않는다)."""
-        data = event.mimeData()
-        return local_paths(data) if data is not None and data.hasUrls() else []
-
     # ------------------------------------------------------------------
     def _on_open_gl(self) -> None:
         if self._path is None:
@@ -945,9 +937,7 @@ class ImageInfoDialog(QDialog):
         self._loading.set_progress(0, 0, i18n.KO.IMAGE_INFO_LISTING)   # 양을 모른다 — busy
         ld = _ListLoader(paths, self._list_gen)
         ld.signals.done.connect(self._on_listed)
-        _LIVE_SCAN_LOADS.add(ld)
-        ld.finished.connect(lambda: _LIVE_SCAN_LOADS.discard(ld))
-        ld.start()
+        start_detached(ld, _LIVE_SCAN_LOADS)
 
     def _on_listed(self, gen: int, groups) -> None:
         if gen != self._list_gen:
@@ -1082,10 +1072,8 @@ class ImageInfoDialog(QDialog):
             self._thumb_job.requestInterruption()
         job = _ThumbLoader(paths)
         job.signals.ready.connect(self._on_thumb_ready)
-        _LIVE_SCAN_LOADS.add(job)
-        job.finished.connect(lambda: _LIVE_SCAN_LOADS.discard(job))
         self._thumb_job = job
-        job.start()
+        start_detached(job, _LIVE_SCAN_LOADS)
 
     def _on_thumb_ready(self, path: str, stack_n: int = 0) -> None:
         self._thumb_ok.add(path)
@@ -1132,9 +1120,7 @@ class ImageInfoDialog(QDialog):
         self._loading.set_progress(0, 0, i18n.KO.IMAGE_INFO_LOADING)   # busy — 0 에 멈추지 않는다
         ld = _InfoLoader(self._path, self._info_gen, fn)
         ld.signals.done.connect(self._on_info_done)
-        _LIVE_SCAN_LOADS.add(ld)
-        ld.finished.connect(lambda: _LIVE_SCAN_LOADS.discard(ld))
-        ld.start()
+        start_detached(ld, _LIVE_SCAN_LOADS)
 
     def _on_info_done(self, gen: int, groups) -> None:
         if gen != self._info_gen:
@@ -1196,9 +1182,7 @@ class ImageInfoDialog(QDialog):
                              [h.box for h in sheet.hits])
         ld.signals.full.connect(self._on_scan_full)
         ld.signals.color.connect(self._on_hit_color)
-        _LIVE_SCAN_LOADS.add(ld)
-        ld.finished.connect(lambda: _LIVE_SCAN_LOADS.discard(ld))
-        ld.start()
+        start_detached(ld, _LIVE_SCAN_LOADS)
 
     def _on_scan_full(self, gen: int, img, crops=None) -> None:
         if gen != self._scan_gen or self._sheet is None:
@@ -1261,9 +1245,7 @@ class ImageInfoDialog(QDialog):
         ld.signals.gl.connect(self._on_gl_known)
         ld.signals.others.connect(self._on_scan_others)
         ld.signals.done.connect(self._on_scan_done)
-        _LIVE_SCAN_LOADS.add(ld)
-        ld.finished.connect(lambda: _LIVE_SCAN_LOADS.discard(ld))
-        ld.start()
+        start_detached(ld, _LIVE_SCAN_LOADS)
 
     def _on_scan_others(self, gen: int, boxes) -> None:
         if gen == self._scan_gen:
@@ -1403,8 +1385,7 @@ class ImageInfoDialog(QDialog):
             self._open_full_scan()
             return
         if sheet.hits and sheet.color_ok.get(self._hit_i):
-            from .zoom_window import FullscreenViewer
-            sheets.run(FullscreenViewer(sheet.hits[self._hit_i].path, self), full_bleed=True)
+            photo_menu.open_large(self, sheet.hits[self._hit_i].path)
 
     def _open_full_color(self) -> None:
         """사진(Color) 미리보기를 누르면 기존 전체화면 뷰어로 크게 본다(Scan 칸과 같은 뷰어)."""
@@ -1413,18 +1394,20 @@ class ImageInfoDialog(QDialog):
         if self._sheet is not None and self._scan_full is not None:
             self._open_full_scan()           # 흑백 Scan 사진 — 고른 Defect 범위를 덧그려 연다
             return
-        from .zoom_window import FullscreenViewer
-        sheets.run(FullscreenViewer(self._path, self), full_bleed=True)
+        # 이미 읽어 둔 Scan 이 있으면 넘긴다(다시 읽지 않는다) — 없으면 photo_menu 가 뒤에서 찾는다.
+        shown = None
+        if self._sheet is None and self._scan_full is not None and self._scan_box is not None:
+            from .zoom_window import ScanShown
+            shown = ScanShown(self._scan_full, tuple(self._scan_box),
+                              tuple(tuple(b) for b in self._scan_others), self._scan_name)
+        photo_menu.open_large(self, self._path, scan=shown)
 
     def _open_full_scan(self) -> None:
-        """전체 Scan 원본에 잘라낸 범위를 덧그려 기존 전체화면 뷰어로 연다."""
+        """전체 Scan 원본에 고른 Defect(빨강) · 같은 Scan 의 다른 Defect(노랑)를 덧그려 크게 본다."""
         if self._scan_full is None or self._scan_box is None:
             return
-        from .zoom_window import FullscreenViewer
-        viewer = FullscreenViewer(Path(self._scan_name), self,
-                                  image=self._scan_full, overlay=self._scan_box,
-                                  others=self._scan_others)
-        sheets.run(viewer, full_bleed=True)
+        photo_menu.open_image(self, self._scan_name, self._scan_full,
+                              overlay=self._scan_box, others=self._scan_others)
 
     def resizeEvent(self, event):           # noqa: N802
         super().resizeEvent(event)

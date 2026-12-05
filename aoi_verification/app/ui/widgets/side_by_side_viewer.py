@@ -49,10 +49,14 @@ def _decode_fast(path: Path) -> QPixmap:
 
 
 def fit_scale(pix_w: int, pix_h: int, box_w: int, box_h: int) -> float:
-    """이미지를 박스에 꽉 채우는 배율(비율 유지).  순수 함수 — 헤드리스 테스트용.
+    """이미지를 박스에 **꽉 채우는** 배율(비율 유지).  순수 함수 — 헤드리스 테스트용.
 
-    ``zoom_window.fit_scale`` 과 같은 계산이지만 그 모듈을 import 하지 않는다 —
-    거긴 image_io(numpy·PIL) 를 끌고 온다."""
+    전체화면 뷰어(``zoom_window``)도 이것을 가져다 쓴다(B3, 2026-12-05 — 예전엔 두 벌).  여기 두는 이유는
+    이 모듈이 가볍기 때문이다 — ``zoom_window`` 는 image_io(numpy·PIL)를 끌고 와 거꾸로 가져오면 무거워진다.
+
+    ★ 1.0 을 상한으로 두지 않는다.  '크게 보기'가 요구받는 것은 원본 픽셀 크기가
+    아니라 **화면을 채우는 것**이다.  mid 캐시(긴 변 ≤800px)를 창 전체(≈1400px)
+    한가운데 1:1 로 그리던 것이 정확히 '크게 보기인데 작다'는 버그였다."""
     if pix_w <= 0 or pix_h <= 0 or box_w <= 0 or box_h <= 0:
         return 1.0
     return min(box_w / float(pix_w), box_h / float(pix_h))

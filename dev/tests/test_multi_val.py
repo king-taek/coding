@@ -445,3 +445,25 @@ def test_slot_mismatch_sheet_has_header_style(isolated_cache, tmp_path):
     assert ws["B3"].border.bottom.style == "thin"
     assert ws.freeze_panes == "A2"
     assert ws.column_dimensions["A"].width == ws.column_dimensions["B"].width == 15
+
+
+def test_combined_review_marks_refs_scored_without_coords(tmp_path, styled_qapp):
+    """A6 — 구간 하나라도 '좌표 없이 유사도로 채점' 한 기준 사진은 합친 검토에서도 '좌표 없음' 으로 표시한다.
+
+    예전엔 다중 검증 경로만 이 인자를 빠뜨려 그 사진의 유사도(예: 0.72)가 거리(56 µm)로 읽혔다."""
+    MW, win, pages = _window(tmp_path, styled_qapp)
+    import dataclasses
+    win._matches_a.append(_m("S1", "/r/a.jpg", "/v4/1.jpg"))
+    win._match_page.review_context = lambda: dataclasses.replace(
+        _ctx(), coord_classical_refs=frozenset({("S1", Path("/r/a.jpg"))}))
+    win._multi_after_match()
+    win._match_page.review_context = lambda: _ctx()
+    win._matches_a.append(_m("S1", "/r/b.jpg", "/v5/1.jpg"))
+    win._multi_after_match()
+    got = {}
+    win._match_review_page = SimpleNamespace(set_reverse=lambda *a, **k: None,
+                                             load_state=lambda *a, **k: got.update(k))
+    win._notify_ready_for_review = lambda: None
+    win._show_page = lambda p: None
+    MW.MainWindow._show_multi_review(win)
+    assert set(got["coord_classical_refs"]) == {("S1", Path("/r/a.jpg"))}

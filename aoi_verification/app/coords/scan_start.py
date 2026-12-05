@@ -33,7 +33,7 @@ from .wafer_geometry import camtek_geometry
 
 __all__ = ["scan_start", "start_shift", "apply_start_shift"]
 
-_LOG = logging.getLogger(__name__)
+_LOG = logging.getLogger("aoi.coords")
 _RECIPE = "WaferMapRecipe.ini"
 _SECTION = "Input_Update"
 _MUST = {"Enable": 1, "PointsSet": 1, "Mirror": 0, "ImportFlippedMap": 0}
