@@ -228,3 +228,25 @@ def test_full_build_still_installs_and_marks(tmp_path, monkeypatch):
 
     assert "-r " in "\n".join(cmds), "전체 빌드가 requirements 를 설치하지 않았다"
     assert p._import_bootstrap().deps_marker(out).exists()
+
+
+def test_committed_ir_is_fp32_and_complete():
+    """저장소에 커밋한 IR(`runtime/ir`) — 상수가 전부 FP32 이고 ``.bin`` 이 XML 이 가리키는 바이트를
+    정확히 담는다.  openvino 없이 XML 만 읽어 확인한다.
+
+    FP16 반올림은 임베딩 값을 바꾸고(``compress_to_fp16`` 기본값이 True), 잘린 ``.bin`` 은 조용히
+    틀린 임베딩을 낸다.  실제로 torch 2.15 + OpenVINO 2024.0 조합으로 구웠더니 절반 크기의 IR 이 나와
+    OpenVINO 가 읽지도 못했다(2026-12-05) — 다시 구울 때 이 테스트가 먼저 잡는다."""
+    import re
+    ir = REPO_ROOT / "runtime" / "ir"
+    p = _portable()
+    for kind in p.IR_MODELS:
+        xml = (ir / f"{kind}.xml").read_text(encoding="utf-8")
+        consts = re.findall(r'<layer [^>]*type="Const"[^>]*>\s*<data ([^/]*)/>', xml)
+        assert consts, kind
+        end = 0
+        for attrs in consts:
+            a = dict(re.findall(r'(\w+)="([^"]*)"', attrs))
+            assert a["element_type"] in ("f32", "i32", "i64"), (kind, a)
+            end = max(end, int(a["offset"]) + int(a["size"]))
+        assert (ir / f"{kind}.bin").stat().st_size == end, kind

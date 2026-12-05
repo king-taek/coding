@@ -541,6 +541,16 @@ def test_compare_toggle_closes_and_new_a_with_other_size_closes_compare(dlg):
     assert "닫았어요" in dlg.toast.text()
 
 
+def test_new_a_with_other_bits_closes_compare(dlg):
+    """B(16-bit)를 연 채 같은 크기 8-bit A 를 열면 B 를 닫는다 — 두면 B 를 A 의 비트로 세어
+    히스토그램 · 통계 · 엑셀이 틀렸다(최적화 검토 1, 2026-12-05).  B 를 열 때와 같은 규칙."""
+    dlg.show_compare(_b_view(dlg._gl.data.copy()))
+    assert dlg._gl_b is not None
+    dlg.show_view(loader.ViewLoad(loader.GlImage(np.zeros((H, W), np.uint8), 8, False, "a8", [])))
+    assert dlg._gl_b is None and not dlg.pane_b.isVisible()
+    assert "닫았어요" in dlg.toast.text() and "8 bit" in dlg.toast.text()
+
+
 def test_compare_saves_both_in_xlsx_and_png(dlg, tmp_path):
     openpyxl = pytest.importorskip("openpyxl")
     _add_rect(dlg, x=10, y=10, w=20, h=10)
@@ -1016,3 +1026,57 @@ def test_default_save_name_follows_tool_rule(dlg, tmp_path, monkeypatch):
         p = Path(dlg._default_name(suffix))
         assert p.parent == tmp_path
         assert re.fullmatch(r"GL_x_\d{8}_\d{4}" + re.escape(suffix), p.name), p.name
+
+
+def test_picked_saves_run_off_the_ui_thread_with_the_same_bytes(dlg, tmp_path, styled_qapp, monkeypatch):
+    """최적화 검토 A2 — 파일을 고른 뒤 만들기 · 쓰기는 일꾼 스레드에서(로딩바 busy), 결과 파일은
+    직접 부른 `save_png` 과 바이트가 같다.  실패는 예전처럼 안내한다."""
+    import threading
+    import time
+
+    _add_rect(dlg, x=10, y=10, w=20, h=10)
+    dlg.save_png(tmp_path / "sync.png", with_rois=True)
+    threads = []
+    real = dlg._write_png
+    monkeypatch.setattr(dlg, "_write_png",
+                        lambda p, im: threads.append(threading.get_ident()) or real(p, im))
+    progress = []
+    monkeypatch.setattr(dlg._loading, "set_progress", lambda d, t, m: progress.append((d, t, m)))
+    dlg.png_rois.setChecked(True)
+    dlg._on_png_picked(str(tmp_path / "bg.png"))
+    end = time.monotonic() + 5
+    while not (tmp_path / "bg.png").exists() and time.monotonic() < end:
+        styled_qapp.processEvents()
+        time.sleep(0.01)
+    for _ in range(20):
+        styled_qapp.processEvents()
+    assert threads and threads[0] != threading.get_ident()
+    assert progress and progress[0][:2] == (0, 0)                 # busy — 0 에 멈추지 않는다
+    assert (tmp_path / "bg.png").read_bytes() == (tmp_path / "sync.png").read_bytes()
+    assert dlg._saving == {}
+
+    toasts = []
+    monkeypatch.setattr(dlg, "_toast", lambda msg, error=False: toasts.append((msg, error)))
+    dlg._on_xlsx_picked(str(tmp_path / "no_such_dir" / "x.xlsx"))
+    end = time.monotonic() + 5
+    while not toasts and time.monotonic() < end:
+        styled_qapp.processEvents()
+        time.sleep(0.01)
+    assert toasts and toasts[0][1] is True
+
+
+def test_app_close_waits_for_a_running_gl_save(dlg, tmp_path, styled_qapp):
+    """저장이 일꾼으로 옮겨져 저장 중에도 창을 닫을 수 있다 — 앱 종료는 저장이 끝나길 기다린다."""
+    import threading
+    import time
+    from aoi_verification.app.ui.widgets import gl_viewer_dialog as G
+
+    gate, done = threading.Event(), []
+    dlg._save_in_background(lambda: (gate.wait(5), done.append(1)), str(tmp_path / "x.png"))
+    assert G._LIVE_SAVES
+    threading.Timer(0.2, gate.set).start()
+    t = time.monotonic()
+    G.wait_for_saves(5000)
+    assert done == [1] and time.monotonic() - t >= 0.15
+    for _ in range(20):
+        styled_qapp.processEvents()

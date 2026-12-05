@@ -37,7 +37,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from .ini_text import read_ini_text
+from .ini_text import decode_ini_bytes, read_ini_text
 from .models import (CAMTEK_COL_OFFSET, CAMTEK_PITCH_X, CAMTEK_PITCH_Y,
                      DEFAULT_WAFER_DIAMETER, KLA_ZERO_X, KLA_ZERO_Y)
 
@@ -162,7 +162,7 @@ _RECT_LINE = re.compile(r"(?m)^\s*(\d+)_(\d+)\s*=\s*-?\d+\s*,\s*([\d.]+)\s*,\s*(
 
 def block_layout(folder: Path) -> Optional[BlockLayout]:
     """자기 폴더 ``ProductInfo.ini`` 의 칸 안 배치표 — 블록형이 아니거나 표가 빠지면 ``None``."""
-    txt = read_ini_text(Path(folder) / _EXPORT_FILE)
+    txt = _ini_text(Path(folder) / _EXPORT_FILE)
     if not txt:
         return None
     try:
@@ -355,9 +355,10 @@ FALLBACK_KLA = KlaGeometry(
 
 
 def _read_key(path: Path, key: str, lo: float = _MIN_PITCH,
-              hi: float = _MAX_PITCH) -> Optional[float]:
-    """INI 에서 ``key=값`` 을 읽어 float 로. 없거나 [lo, hi] 밖이면 None."""
-    txt = read_ini_text(path)
+              hi: float = _MAX_PITCH, *, fresh: bool = False) -> Optional[float]:
+    """INI 에서 ``key=값`` 을 읽어 float 로. 없거나 [lo, hi] 밖이면 None.
+    ``fresh`` 면 실행 캐시를 거치지 않는다(설정 화면 안내 — 검증 시작 전이라 캐시가 옛것일 수 있다)."""
+    txt = read_ini_text(path) if fresh else _ini_text(path)
     if txt is None:
         return None
     # 값 뒤에 다른 문자가 붙으면(예: 소수점이 ',' 인 로캘) **잘라 읽지 않고 거부**한다.
@@ -370,6 +371,22 @@ def _read_key(path: Path, key: str, lo: float = _MIN_PITCH,
     except ValueError:
         return None
     return v if lo <= v <= hi else None
+
+
+def _ini_text(path: Path) -> Optional[str]:
+    """:func:`read_ini_text` 와 같은 글자 — 읽은 파일은 실행 동안 기억한다(검증 시작 때 비운다).
+
+    한 폴더의 기하를 정하면서 같은 INI 를 키마다 다시 열었다(Params 5번 · ProductInfo 17번,
+    Notch 방향마다 또).  없거나 못 읽은 파일은 기억하지 않는다 — NAS 순단이 그 실행 내내 굳지 않게."""
+    try:
+        return _ini_text_cached(path)
+    except OSError:
+        return None
+
+
+@lru_cache(maxsize=1024)
+def _ini_text_cached(path: Path) -> str:
+    return decode_ini_bytes(path.read_bytes())      # OSError 는 캐시되지 않고 위로
 
 
 def _search_dirs(folder: Path) -> list[Path]:
@@ -425,7 +442,7 @@ def _read_wafer2table(folder: Path) -> Optional[tuple[float, float]]:
     ``row_total=10``)을 그대로 낸다(``docs/디바이스_하드코딩_조사.md`` §6-L).
     """
     for base in _search_dirs(folder):
-        txt = read_ini_text(base / _W2T_FILE)
+        txt = _ini_text(base / _W2T_FILE)
         if txt is None:
             continue
         rows: dict[str, tuple[float, float, float]] = {}
@@ -466,7 +483,7 @@ def _wafer_center(folder: Path) -> tuple[Optional[float], Optional[float]]:
     return (cx if cx is not None else w2t[0], cy if cy is not None else w2t[1])
 
 
-def _pitch_candidates(folder: Path):
+def _pitch_candidates(folder: Path, *, fresh: bool = False):
     """(pitch_x, pitch_y, 출처) 후보를 우선순위대로 내놓는다.
 
     마지막 후보는 :mod:`.models` 의 상수다 — **다른 후보와 똑같이 검산을 받는다**.
@@ -474,8 +491,8 @@ def _pitch_candidates(folder: Path):
     검산이 거부하므로 옛 상수가 조용히 쓰이는 경로가 없다."""
     for base in _search_dirs(folder):
         for rel, kx, ky in _CAMTEK_SOURCES:
-            px = _read_key(base / rel, kx)
-            py = _read_key(base / rel, ky)
+            px = _read_key(base / rel, kx, fresh=fresh)
+            py = _read_key(base / rel, ky, fresh=fresh)
             if px is not None and py is not None:
                 yield (px, py, f"{rel}:{kx}/{ky}")
     yield (CAMTEK_PITCH_X, CAMTEK_PITCH_Y, _CONST_SOURCE)
@@ -496,7 +513,7 @@ def peek_die_pitch(folder: Path) -> Optional[tuple[float, float, str]]:
     그대로다.  상수 후보는 내지 않는다 — 파일에 없는 값을 '감지됨' 이라 말하지 않는다.
     전 구간 fail-safe."""
     try:
-        for px, py, src in _pitch_candidates(folder):
+        for px, py, src in _pitch_candidates(folder, fresh=True):
             if src == _CONST_SOURCE:
                 break
             return (px, py, src)
@@ -833,7 +850,7 @@ def _dielut_origins(folder: Path, px: float, py: float, dia: float,
 
 def _export_range(folder: Path) -> Optional[tuple[int, int, int, int]]:
     """자기 폴더 ``ProductInfo.ini [ExportData]`` 의 ``(cMin, cMax, rMin, rMax)`` — 없거나 이상하면 None."""
-    txt = read_ini_text(folder / _EXPORT_FILE)
+    txt = _ini_text(folder / _EXPORT_FILE)
     if not txt:
         return None
     sec = _EXPORT_SECTION.search(txt)
@@ -1055,7 +1072,20 @@ def lot_die_map_cells(folder: Path, px: float, py: float
       ·PGEE48·XYA2, 관측)의 칸은 전부 원 안에 온전히 들었다.  원 밖 칸 하나가 LOT 전체의
       기준을 끌어내리지 못하게 한다(±1 클램프는 유도값과 비교하므로 그걸 못 막는다).
 
-    전 구간 fail-safe."""
+    전 구간 fail-safe.
+
+    슬롯마다 형제를 전부 훑으므로(N²) 폴더 단위로 캐시한다(:func:`_lot_cells`) — 기준을 정한
+    camtek_geometry 와 Wafer map 이 같은 집합을 다시 세지 않는다.  형제 목록을 못 읽은 결과
+    (NAS 일시 오류)는 기억하지 않는다."""
+    try:
+        return _lot_cells(folder, px, py)
+    except OSError:
+        return die_map_cells(folder, px, py)
+
+
+@lru_cache(maxsize=256)
+def _lot_cells(folder: Path, px: float, py: float
+               ) -> Optional[frozenset[tuple[int, int]]]:
     own = die_map_cells(folder, px, py)
     if own is None:
         return None
@@ -1064,19 +1094,18 @@ def lot_die_map_cells(folder: Path, px: float, py: float
         return own
     dia, (cx, cy), _ = key
     r = dia / 2.0
-    cells = set(own)
-    try:
-        siblings = sorted(p for p in folder.parent.iterdir()
-                          if p != folder and (p / _DIE_MAP_FILE).is_file())
-    except OSError:
-        return own
+    siblings = sorted(p for p in folder.parent.iterdir()     # OSError 는 캐시하지 않고 위로
+                      if p != folder and (p / _DIE_MAP_FILE).is_file())
+    union: set[tuple[int, int]] = set()
     for sib in siblings:
-        if _grid_key(sib, px, py) is None or _grid_key(sib, px, py)[::2] != key[::2]:
+        sib_key = _grid_key(sib, px, py)
+        if sib_key is None or sib_key[::2] != key[::2]:
             continue                      # 다른 자재·다른 격자(웨이퍼 위치)는 섞지 않는다
-        cells |= {(i, j) for i, j in die_map_cells(sib, px, py) or ()
+        union |= die_map_cells(sib, px, py) or frozenset()
+    # 원 안 판정은 이 폴더 값(중심·지름)만 쓰므로 형제 칸을 모아 한 번만 거른다.
+    return own | {(i, j) for i, j in union - own
                   if all(math.hypot(x - cx, y - cy) <= r
                          for x in (i * px, (i + 1) * px) for y in (j * py, (j + 1) * py))}
-    return frozenset(cells)
 
 
 @lru_cache(maxsize=1024)

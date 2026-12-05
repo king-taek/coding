@@ -1252,11 +1252,15 @@ class SelectPage(ProgressRowMixin, QWidget):
         if self._state is None or not self._state.history:
             return
         action, item = self._state.history.pop()
-        pool = self._state.targets if action == "verify" else self._state.excluded
-        try:
-            pool[item.slot].remove(item)
-        except ValueError:
-            pass
+        # 되돌리기 = 그 사진을 큐 맨 앞으로.  사진은 큐 · 검증 · 제외 중 **한 곳에만** 있어야 한다 —
+        # 결정 뒤 오른쪽 · 아래 칸에서 옮겼으면([가운데로] · [제외로]) 기록과 다른 곳에 있으므로
+        # 두 풀 모두에서 빼고, 이미 큐에 있으면 맨 앞으로만 옮긴다(예전엔 큐에 한 번 더 넣었다).
+        for pool in (self._state.targets, self._state.excluded):
+            lst = pool.get(item.slot)            # get — 빈 슬롯 칸을 새로 만들지 않는다
+            if lst and item in lst:
+                lst.remove(item)
+        if item in self._state.queue:
+            self._state.queue.remove(item)
         self._state.queue.insert(0, item)
         self.state_changed.emit()
         self._advance_to_next()
@@ -1268,19 +1272,26 @@ class SelectPage(ProgressRowMixin, QWidget):
                           items: list[ImageItem]) -> None:
         if self._state is None:
             return
+        # 고른 사진을 원래 목록에서 **한 번에** 뺀다 — 한 장씩 `in` · `remove` 하면 전체 선택 뒤
+        # 장수² 만큼 비교했다(5,000장 2.4 초).  사진은 목록마다 한 번만 있으므로 결과는 같다.
+        drop = set(items)
+
+        def _drop_from(lists) -> None:
+            for slot in {it.slot for it in items}:
+                if slot in lists:
+                    lists[slot][:] = [x for x in lists[slot] if x not in drop]
+
         if panel == self.PANEL_RIGHT:
+            _drop_from(self._state.targets)
             for it in items:
-                if it in self._state.targets[it.slot]:
-                    self._state.targets[it.slot].remove(it)
                 if action_id == "to_exclude":
                     self._state.excluded[it.slot].append(it)
                 elif action_id == "recenter":
                     self._state.queue.insert(0, it)
                 # remove → nothing additional
         elif panel == self.PANEL_BOTTOM:
+            _drop_from(self._state.excluded)
             for it in items:
-                if it in self._state.excluded[it.slot]:
-                    self._state.excluded[it.slot].remove(it)
                 if action_id == "to_target":
                     self._state.targets[it.slot].append(it)
                 elif action_id == "recenter":
@@ -1293,9 +1304,8 @@ class SelectPage(ProgressRowMixin, QWidget):
             #   손대지 않은 다른 사진이 조용히 큐로 되돌아온다(실측 확인).
             #   기록 단위는 `_end_selection_now` 와 같은 **장당 1건**이다 — `Z` 는
             #   "직전 한 장" 이라는 화면·설명서의 약속을 그대로 지킨다.
+            self._state.queue[:] = [x for x in self._state.queue if x not in drop]
             for it in items:
-                if it in self._state.queue:
-                    self._state.queue.remove(it)
                 if action_id == "batch_verify":
                     self._state.targets[it.slot].append(it)
                     self._state.history.append(("verify", it))

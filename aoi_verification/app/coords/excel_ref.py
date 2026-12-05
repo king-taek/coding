@@ -32,6 +32,14 @@ def _load_all(root: str) -> dict:
         return {}
 
 
+@lru_cache(maxsize=256)
+def _has_sidecar(root: str) -> bool:
+    """루트에 사이드카가 있나 — 모든 사진이 이 파서를 먼저 거치므로 사진마다 stat 하지 않게
+    루트 단위로 기억한다(검증 시작 때 비운다).  사이드카는 엑셀을 풀 때 임시 폴더에 쓰고
+    폴더째 이름을 바꿔 생기므로, 그 루트의 사진 경로가 알려진 뒤에 새로 생기는 일은 없다."""
+    return (Path(root) / SIDECAR_NAME).is_file()
+
+
 def _load(root: str) -> dict:
     return _load_all(root).get("photos", {})
 
@@ -55,7 +63,7 @@ def resolve(image_path: Path) -> Optional[DefectCoord]:
     """``<루트>/<슬롯>/<사진>`` 이고 루트에 사이드카가 있으면 그 좌표, 아니면 None."""
     p = Path(image_path)
     root = p.parent.parent
-    if not (root / SIDECAR_NAME).is_file():
+    if not _has_sidecar(str(root)):
         return None
     rec = _load(str(root)).get(photo_key(p.parent.name, p.stem))
     if not rec:

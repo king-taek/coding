@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import weakref
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import wait
 from pathlib import Path
 
 from PyQt6.QtCore import (QEvent, QObject, QPoint, QRect, QRectF, Qt, QTimer,
@@ -29,6 +29,7 @@ from .. import motion
 from .. import theme
 from ..deferred import call_later
 from ..score_fmt import fmt_score
+from ..thread_pools import alive, thread_pool
 from ...models.result import MatchResult, MissEntry
 from ...models.slot import ImageItem
 from ...utils import image_io
@@ -115,6 +116,12 @@ def _open_fullscreen(path: Path, parent=None) -> None:
     photo_menu.open_large(parent, path)
 
 
+def _classical_hit(refs, match) -> bool:
+    """이 줄의 기준 사진이 ``refs`` 에 드는가 — ``(슬롯, 기준)`` 또는 그 장비의 ``(장비 번호, 슬롯, 기준)``."""
+    ref = (match.slot, Path(match.ref_path))
+    return ref in refs or (match.equip, *ref) in refs
+
+
 def classify_row(score: float, coord_mode: bool, unmatched: bool) -> str:
     """행 상태 분류 — **기존 데이터만** 사용, 새 판정 로직 없음 (A2 표시용).
 
@@ -157,8 +164,7 @@ class _ThumbLoader(QObject):
 
     def __init__(self) -> None:
         super().__init__()
-        self._pool = ThreadPoolExecutor(max_workers=2,
-                                        thread_name_prefix="review-thumb")
+        self._pool = thread_pool(2, "review-thumb")      # 앱을 닫으면 줄 선 작업은 버린다
         self._waiting: dict[str, list] = {}
         # 일꾼 스레드에서 emit → 받는 쪽(이 객체)은 UI 스레드 소속이라 큐 연결이 된다.
         self.ready.connect(self._deliver)
@@ -201,7 +207,7 @@ _thumb_loader: _ThumbLoader | None = None
 
 def _get_thumb_loader() -> _ThumbLoader:
     global _thumb_loader
-    if _thumb_loader is None:
+    if _thumb_loader is None or not alive(_thumb_loader._pool):
         _thumb_loader = _ThumbLoader()
     return _thumb_loader
 
@@ -1344,14 +1350,17 @@ class MatchReviewPage(QWidget):
         self.risk_banner.setVisible(bool(risk_text))
         # 주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진 — 매치 목록에 실린 것만 센다(행 표시와
         # 같은 기준).  좌표 세션: 좌표 없이 유사도로 찾음.  고효율 세션: 임베딩 없이 기본 방식(A1).
-        given = frozenset((s, Path(p)) for s, p in coord_classical_refs)
+        # (슬롯, 기준) — 다중 검증 장비의 합친 검토는 (장비 번호, 슬롯, 기준)(`multi_val_flow`).
+        given = frozenset((t[0], t[1], Path(t[2])) if len(t) == 3 else (t[0], Path(t[1]))
+                          for t in coord_classical_refs)
         listed = {(m.slot, Path(m.ref_path)) for m in self._matches}
-        n_no_coord = len(listed & given)
+        n_no_coord = len({(m.slot, Path(m.ref_path)) for m in self._matches
+                          if _classical_hit(given, m)})
         side = i18n.KO.COL_VAL if self._reverse else i18n.KO.COL_REF     # 왼쪽 열(교차 2차는 검증)
         if self._coord_mode:
             banner = (i18n.KO.REVIEW_NO_COORD_BANNER_FMT.format(side=side, n=n_no_coord)
                       if n_no_coord else "")
-        elif n_no_coord and n_no_coord == len(listed):
+        elif n_no_coord and all(_classical_hit(given, m) for m in self._matches):
             # 고효율인데 전부 기본 방식(GPU 없음 등) — 척도가 섞이지 않았으니 줄 표식 없이 한 줄 안내.
             given, banner = frozenset(), i18n.KO.REVIEW_FALLBACK_ALL
         else:
@@ -1701,7 +1710,7 @@ class MatchReviewPage(QWidget):
 
     def _is_no_coord(self, match) -> bool:
         """주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진의 줄인가(좌표: 좌표 없음 · 고효율: 기본 방식)."""
-        return (match.slot, Path(match.ref_path)) in self._no_coord_refs
+        return _classical_hit(self._no_coord_refs, match)
 
     def _on_swap(self,
                  old_match: MatchResult,

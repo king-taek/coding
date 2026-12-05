@@ -338,3 +338,37 @@ def test_zone_ratios_follow_the_same_rule_as_the_overlay_and_stats():
 
 def test_zone_ratios_empty_histogram_is_all_zero():
     assert analysis.zone_ratios(np.zeros(256, np.int64), 70, 200) == (0.0, 0.0, 0.0)
+
+
+def _old_overlay(img, rng, lo, hi, scope, rois):
+    """LUT 이전 구현(최적화 검토 A3 전) — 바이트 비교 기준."""
+    g = analysis.to_display(img, rng)
+    rgb = np.repeat(g[:, :, None], 3, axis=2)
+    if scope == analysis.SCOPE_OFF:
+        return rgb
+    low = img <= lo
+    high = img >= hi
+    if scope == analysis.SCOPE_ROI:
+        inside = np.zeros(img.shape, dtype=bool)
+        for r in rois:
+            inside |= analysis.roi_mask(r, img.shape)
+        low &= inside
+        high &= inside
+    rgb[low] = analysis.LOW_RGB
+    rgb[high] = analysis.HIGH_RGB
+    return rgb
+
+
+@pytest.mark.parametrize("bits", [8, 16])
+def test_overlay_lut_is_byte_identical(bits):
+    rng_ = np.random.default_rng(bits)
+    top = 255 if bits == 8 else 65535
+    img = rng_.integers(0, top + 1, (64, 80), dtype=np.uint8 if bits == 8 else np.uint16)
+    rois = [Roi(1, roi.RECT, "", "", x=5, y=5, w=30, h=20)]
+    for rng in ((0, top), (10, top // 3), analysis.display_range(bits)):
+        for lo, hi in ((0, top), (top // 4, top // 2), (top // 2, top // 2 + 1)):
+            for scope in (analysis.SCOPE_ALL, analysis.SCOPE_ROI, analysis.SCOPE_OFF):
+                new = analysis.overlay_rgb(img, rng, lo, hi, scope, rois)
+                old = _old_overlay(img, rng, lo, hi, scope, rois)
+                assert new.dtype == old.dtype and new.shape == old.shape
+                assert np.array_equal(new, old), (rng, lo, hi, scope)

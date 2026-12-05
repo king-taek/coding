@@ -190,6 +190,22 @@ def test_wait_restarts_after_a_successful_download(main_mod, monkeypatch):
     assert splash.calls[-1] == (0, 0, i18n.KO.SPLASH_UPDATE_RESTARTING)   # busy — 0 에 멈추지 않는다
 
 
+def test_wait_clears_boot_pending_only_when_the_launcher_restarts(main_mod, monkeypatch, tmp_path):
+    """방금 교체된 버전이 창 전에 새 버전을 받아 재시작하면 ``.boot_pending`` 을 지운다 — 두면 bat 이 이 멀쩡한
+    버전을 되돌리고 받은 새 버전까지 지운다.  재시작을 못 하면 표식은 그대로(창이 뜬 뒤 `confirm_boot` 가 지운다)."""
+    fake_main = tmp_path / "main.py"
+    fake_main.write_text("", encoding="utf-8")
+    monkeypatch.setattr(main_mod, "__file__", str(fake_main))
+    marker = tmp_path / ".boot_pending"
+    for restarted in (False, True):
+        marker.write_text("123", encoding="ascii")
+        _patch_restart(monkeypatch, restarted, [])
+        checks = _checks(staged=True)
+        checks.download_done.set()
+        assert main_mod._wait_update_download(_App(), _Splash(), checks) is restarted
+        assert marker.exists() is (not restarted)
+
+
 def test_wait_opens_the_window_when_the_launcher_cannot_start(main_mod, monkeypatch):
     calls = []
     _patch_restart(monkeypatch, False, calls)
@@ -321,6 +337,19 @@ def test_auto_path_skips_the_update_popup_but_runs_startup_popups_once(window, s
     assert window._popups.count("resume") == 1
 
 
+def test_git_pull_with_nothing_new_neither_warns_nor_quits(window, monkeypatch):
+    """git 작업 폴더에 받을 커밋이 없었다(``git_same``) — '업데이트 실패' 도 '완료 후 종료' 도 아니고 시작 팝업을 잇는다."""
+    from aoi_verification.app.ui import main_window as mw
+    from PyQt6.QtWidgets import QApplication
+    shown = []
+    monkeypatch.setattr(mw.sheets, "warn", lambda *a, **k: shown.append("warn"))
+    monkeypatch.setattr(mw.sheets, "info", lambda *a, **k: shown.append("info"))
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: shown.append("quit")))
+    window._on_update_applied(False, {"sha": "x", "git_same": True})
+    assert shown == []
+    assert window._popups.count("whats_new") == 1
+
+
 def test_not_auto_still_asks_as_before(window):
     from PyQt6.QtWidgets import QApplication
     done = threading.Event()
@@ -378,3 +407,28 @@ def test_stamp_boot_pending_writes_the_pid_only_when_the_marker_exists(tmp_path,
     (tmp_path / ".boot_pending").write_text("", encoding="ascii")
     main._stamp_boot_pending()
     assert (tmp_path / ".boot_pending").read_text(encoding="ascii") == str(os.getpid())
+
+
+def test_update_check_overlaps_the_bat_settle_wait(main_mod, fake_env, monkeypatch):
+    """A7 — 업데이트 확인은 bat 정리 대기(_BAT_SETTLE)를 기다리지 않고 함께 돈다.  자동 재시작
+    판단은 설치 루트 bat 의 표시 줄을 보므로 bat 을 바꾼 **뒤에** 한다."""
+    import time as _time
+
+    from aoi_verification.app.utils import shortcut
+
+    updater, info = fake_env
+    order = []
+    monkeypatch.setattr(main_mod._StartupChecks, "_BAT_SETTLE", 0.5)
+    monkeypatch.setattr(updater, "check_for_update",
+                        lambda: order.append(("check", _time.monotonic())) or info)
+    monkeypatch.setattr(shortcut, "refresh_bats",
+                        lambda *a, **k: order.append(("bats", _time.monotonic())) or [])
+    monkeypatch.setattr(updater, "auto_restart_ok",
+                        lambda i: order.append(("decide", _time.monotonic())) or (False, "test"))
+    started = _time.monotonic()
+    checks = main_mod._StartupChecks(started=started)
+    assert checks.done.wait(5)
+    names = [n for n, _t in order]
+    assert names == ["check", "bats", "decide"]
+    assert order[0][1] - started < 0.4, "확인이 bat 대기를 기다렸다"
+    assert checks.info == info

@@ -42,6 +42,7 @@ from .. import motion, theme
 from ..drop_overlay import add_folder_judge, drag_paths, drop_clear, dropped_paths
 from ..drop_paths import folders_of, install_paste
 from ..folder_picker import FolderPicker
+from ..thread_pools import thread_pool
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
@@ -51,8 +52,8 @@ from ..deferred import call_later
 from ..detached import start_detached
 from ..teardown import tolerate_teardown
 from ..undo_keys import bind_undo
-from .threshold_preview_dialog import (_CountBar, _OnMark, _ThumbBus, _Tile, _mid_key, _tile_key, expand_root,
-                                       next_sort, no_flt_dirs, notice_tint, scan_crops)
+from .threshold_preview_dialog import (_CountBar, _OnMark, _ThumbBus, _Tile, _clear_folder_caches, _mid_key,
+                                       _tile_key, expand_root, next_sort, no_flt_dirs, notice_tint, scan_crops)
 
 _LOG = logging.getLogger("aoi.zone_origin")
 _KO = i18n.KO
@@ -386,9 +387,9 @@ class ZoneOriginDialog(QDialog):
         self._exporter = None
         self._thumb_bus = _ThumbBus(self)
         self._thumb_bus.ready.connect(self._on_thumb)
-        self._thumb_pool = ThreadPoolExecutor(max_workers=THUMB_WORKERS, thread_name_prefix="zone-origin-thumb")
+        self._thumb_pool = thread_pool(THUMB_WORKERS, "zone-origin-thumb")    # 앱을 닫으면 줄 선 작업은 버린다
         # 오른쪽 큰 사진은 따로 1명이 받는다 — 목록 60칸 뒤에 줄 서서 5.7초 걸렸다(현택님 PC 실측 2026-11-25, 따로면 0.7초).
-        self._detail_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="zone-origin-detail")
+        self._detail_pool = thread_pool(1, "zone-origin-detail")
         self._wanted: set = set()
         # 목록 사진 줄 — 일꾼이 꺼낼 때 화면에 보이는 칸(_hot)의 사진을 먼저 고른다(스크롤 · [더 보기] 뒤에도 보이는 것부터).
         self._q_lock = threading.Lock()
@@ -1885,9 +1886,3 @@ def _clear(lay) -> None:
             w.deleteLater()
         elif item.layout() is not None:
             _clear(item.layout())
-
-
-def _clear_folder_caches() -> None:
-    """폴더를 (다시) 읽기 직전에 폴더 단위 캐시를 비운다 — 매칭의 '새 검증 시작' 과 같은 규칙."""
-    from ...coords import clear_caches
-    clear_caches()

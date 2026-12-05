@@ -30,6 +30,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
 from ..models.slot import ImageItem
+from ..utils import cache as _cache
 from . import pipeline as _pipeline
 from .pipeline import Feature
 
@@ -75,12 +76,14 @@ def _score_signature(cfg) -> str:
 
 
 def _stat_mtime(path: Path, cache: Dict[Path, int]) -> int:
+    """저장 점수 키의 mtime — **특징을 만든 것과 같은 값**(`utils.cache.memo_mtime`, 실행 동안 기억).
+
+    예전엔 여기서 새로 stat 했다.  실행 중 사진이 다시 쓰이면 옛 사진 특징으로 낸 점수가 새 mtime
+    이름으로 저장돼 다음 실행부터 계속 옛 값이 맞았다(최적화 검토 5).  바뀌지 않은 사진은 같은
+    정수라(둘 다 ``int(st_mtime)``) 이미 저장된 점수가 그대로 맞는다.  실패는 예전처럼 0."""
     m = cache.get(path)
     if m is None:
-        try:
-            m = int(Path(path).stat().st_mtime)
-        except OSError:
-            m = 0
+        m = int(_cache.memo_mtime(path))
         cache[path] = m
     return m
 

@@ -73,13 +73,15 @@ def test_no_horizontal_scroll_with_max_val_devices(qapp, width):
 
 def test_wide_window_puts_cards_side_by_side(qapp, monkeypatch):
     monkeypatch.setattr(sp.SetupPage, "_TWO_COLUMN", True)  # 두 열 코드는 남아 있다(기본은 한 열)
-    page = _page(qapp, 1512)
+    # 장비·LOT 줄 통일(라벨 열 · ✕ 열) 뒤 카드 최소 폭이 608px 이라 1512 에선 두 열이 안 들어간다 —
+    # 두 열을 쓰는 폭에서 본다(`test_orientation_follows_resize` 와 같은 1600).
+    page = _page(qapp, 1600)
     try:
         assert page._cards_side_by_side is True
         run, eng = page._setting_cards
         # 두 카드가 폭을 나눠 갖는다 — 각각 창의 절반 근처.
         assert abs(run.width() - eng.width()) <= 2
-        assert run.width() < 1512 * 0.6
+        assert run.width() < 1600 * 0.6
     finally:
         page.close()
 

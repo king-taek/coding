@@ -202,7 +202,9 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
 - **테스트는 절대 진짜 `pip` 을 돌리지 않는다.** `dev/tests/test_updater.py` 의
   `_no_real_subprocess` 오토유즈 픽스처가 `subprocess.call` 을 막는다. pip 을 검증하는
   테스트만 `_fake_pip` 로 덮어쓴다.
-- 자동 적용은 **배포본에서만**(개발/git 작업트리는 `is_git_checkout` 으로 차단).
+- 자동 적용은 **배포본에서만**(개발/git 작업트리는 `is_git_checkout` 으로 가른다). git 작업트리는 덮어쓰지 않고, 사용자가
+  [업데이트] 를 고를 때만 `updater.git_pull`(`git pull --ff-only`)을 한다(dev 5741fa0, 2026-12-05 — 개발자 모드 대상이면 하지 않음).
+  HEAD 가 그대로면(받을 커밋 없음) '완료' 로 앱을 끄지 않고 이어 간다 — 확인은 기본 브랜치와, pull 은 지금 브랜치의 upstream 과 견준다.
   앱은 스테이징만 하고, **다음 실행 때 `run_aoi.bat` 이 교체**한다(실행 중인 앱은 자기가
   돌아가는 폴더를 안전하게 바꿀 수 없다). 런처의 모든 실패 경로는 '구버전 그대로 실행' 이다.
   - **켤 때 받고 스스로 다시 켠다 — 조건이 전부 맞을 때만**(`updater.auto_restart_ok`: 런처 배포본 · pythonw · git 아님 ·

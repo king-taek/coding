@@ -32,6 +32,7 @@ from ...gl import roi as R
 from ...gl.export import build_workbook, save_workbook
 from .. import motion, theme
 from ..deferred import call_later
+from ..detached import start_detached
 from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker, SavePicker
@@ -53,6 +54,18 @@ _WARN_TEXT = {loader.W_COLOR: _KO.GL_WARN_COLOR, loader.W_JPEG: _KO.GL_WARN_JPEG
 
 # 열려 있는 읽기 스레드 — 창이 먼저 닫혀도 QThread 가 도는 채로 지워지지 않게 붙들어 둔다.
 _LIVE_WORKERS: set = set()
+# 그중 저장 일꾼 — 앱을 닫을 때 끝나길 기다린다(`wait_for_saves`).  예전엔 저장 동안 창이 멈춰 닫을 수 없었다.
+_LIVE_SAVES: set = set()
+
+
+def wait_for_saves(ms: int = 10000) -> None:
+    """도는 GL 엑셀 · PNG 저장이 끝나길 기다린다(앱 종료).  쓰기는 임시 파일 → 교체라 반쯤 쓴 파일은 없다."""
+    for w in list(_LIVE_SAVES):
+        try:
+            if w.isRunning():
+                w.wait(ms)
+        except RuntimeError:
+            pass
 
 # 두 사진 비교 — A(기준)는 청사진 파랑, B(검증)는 주황.  명도 차가 커서 색만으로도 갈린다.
 _CMP_A, _CMP_B = "#2C5A86", "#C2410C"
@@ -219,6 +232,7 @@ class GlViewerDialog(QDialog):
         self._full_hist_b: Optional[np.ndarray] = None
         self._syncing_view = False
         self._gen = 0
+        self._saving: dict = {}              # 저장 일꾼 번호 → 저장할 경로(`_save_in_background`)
         self._gen_b = 0
         self._hover: Optional[tuple[int, int, int]] = None      # 마우스 아래 (x, y, GL)
         self._loading = LoadingOverlay(self)
@@ -671,9 +685,13 @@ class GlViewerDialog(QDialog):
 
     def show_view(self, v: loader.ViewLoad) -> None:
         """읽은 사진을 화면에 올린다(ROI·되돌리기는 비운다)."""
-        if self._gl_b is not None and v.image.shape != self._gl_b.shape:
-            self._close_compare()                 # 크기가 달라지면 B 와 ROI 를 겹칠 수 없다
-            self._toast(_KO.GL_CMP_CLOSED_FMT.format(a=_shape_txt(v.image)), error=True)
+        if self._gl_b is not None and (v.image.shape != self._gl_b.shape
+                                       or v.image.bits != self._gl_b.bits):
+            # 크기나 비트가 달라지면 B 를 닫는다(B 를 열 때 `show_compare` 와 같은 규칙) — 두면 B 를
+            # A 의 비트로 세어 히스토그램 · 통계 · 엑셀이 틀린다.
+            self._close_compare()
+            self._toast(_KO.GL_CMP_CLOSED_FMT.format(
+                a=f"{_shape_txt(v.image)} · {v.image.bits} bit"), error=True)
         self._view = v
         self._gl = v.image
         self.canvas.rois.reset()
@@ -1049,15 +1067,45 @@ class GlViewerDialog(QDialog):
         if not path or self._gl is None:
             return
         try:
-            self.save_xlsx(Path(path))
+            job = self._xlsx_job(Path(path))
         except Exception as exc:
             _LOG.exception("GL 엑셀 저장 실패")
+            self._toast(_save_fail_text(exc), error=True)
+            return
+        self._save_in_background(job, path)
+
+    def _save_in_background(self, job: Callable[[], None], path: str) -> None:
+        """파일 만들기 · 쓰기는 일꾼 스레드에서 — 16-bit 4000² 엑셀 약 2.7 s, PNG 6.6 s 동안 창이 로딩
+        표시 없이 멈췄다(최적화 검토 A2).  화면 상태에 닿는 준비(통계 · 그림)는 부른 쪽이 이미 끝냈다."""
+        def _run():
+            try:
+                job()
+            except Exception as exc:
+                _LOG.exception("GL 저장 실패")
+                return exc
+            return None
+        key = max(self._saving, default=0) + 1
+        self._saving[key] = path
+        w = _Worker(key, _run)
+        w.signals.done.connect(self._on_saved)        # 바운드 메서드 — 창이 먼저 닫히면 Qt 가 끊는다
+        self._loading.show_overlay(_KO.GL_SAVING)
+        self._loading.set_progress(0, 0, _KO.GL_SAVING)            # busy — 0 에 멈추지 않는다
+        start_detached(w, _LIVE_SAVES)                # 앱을 닫을 때 끝나길 기다린다(`wait_for_saves`)
+
+    def _on_saved(self, key: int, exc, _err: str) -> None:
+        path = self._saving.pop(key, "")
+        self._loading.hide_overlay()
+        if exc is not None:
             self._toast(_save_fail_text(exc), error=True)
             return
         self.saved_line.show_saved(path)
 
     def save_xlsx(self, path: Path) -> None:
         """통계·히스토그램을 엑셀 한 장으로 저장한다(헤드리스 호출 가능)."""
+        self._xlsx_job(path)()
+
+    def _xlsx_job(self, path: Path) -> Callable[[], None]:
+        """화면 상태(ROI · 문턱 · 히스토그램)는 지금 읽고, 통합 문서 만들기 · 저장은 돌려준 함수가 한다."""
         data = self._gl.data
         rois = self.canvas.rois.rois
         info = [(_KO.GL_INFO_PHOTO, self._view.source_path if self._view else self._gl.path),
@@ -1085,8 +1133,11 @@ class GlViewerDialog(QDialog):
                                  _KO.GL_COL_STD, _KO.GL_COL_MIN, _KO.GL_COL_MAX,
                                  _KO.GL_COL_BELOW, _KO.GL_COL_BELOW_PCT, _KO.GL_COL_ABOVE,
                                  _KO.GL_COL_ABOVE_PCT]}
-        wb = build_workbook(info, self._stat_rows(), hist_cols, titles)
-        save_workbook(wb, path)
+        stats = self._stat_rows()
+
+        def _write() -> None:
+            save_workbook(build_workbook(info, stats, hist_cols, titles), path)
+        return _write
 
     def _on_save_png(self) -> None:
         if self._gl is None:
@@ -1099,12 +1150,12 @@ class GlViewerDialog(QDialog):
         if not path or self._gl is None:
             return
         try:
-            self.save_png(Path(path), with_rois=self.png_rois.isChecked())
+            job = self._png_job(Path(path), with_rois=self.png_rois.isChecked())
         except Exception as exc:
             _LOG.exception("GL PNG 저장 실패")
             self._toast(_save_fail_text(exc), error=True)
             return
-        self.saved_line.show_saved(path)
+        self._save_in_background(job, path)
 
     def render_overlay(self, with_rois: bool, gl: Optional[loader.GlImage] = None) -> QImage:
         """색 칠한 사진을 **원본 해상도**로 그린다(선·이름은 선택)."""
@@ -1130,10 +1181,19 @@ class GlViewerDialog(QDialog):
 
     def save_png(self, path: Path, *, with_rois: bool = True) -> None:
         """색 칠한 PNG.  비교 중이면 B 도 같은 이름 뒤에 ``_B`` 를 붙여 함께 저장한다."""
-        self._write_png(path, self.render_overlay(with_rois))
+        self._png_job(path, with_rois=with_rois)()
+
+    def _png_job(self, path: Path, *, with_rois: bool) -> Callable[[], None]:
+        """그림은 지금 그리고(화면 상태 · QPainter), PNG 압축 · 쓰기는 돌려준 함수가 한다."""
+        files = [(path, self.render_overlay(with_rois))]
         if self._gl_b is not None:
-            self._write_png(path.with_name(f"{path.stem}_B{path.suffix}"),
-                            self.render_overlay(with_rois, self._gl_b))
+            files.append((path.with_name(f"{path.stem}_B{path.suffix}"),
+                          self.render_overlay(with_rois, self._gl_b)))
+
+        def _write() -> None:
+            for dst, image in files:
+                self._write_png(dst, image)
+        return _write
 
     @staticmethod
     def _write_png(path: Path, image: QImage) -> None:

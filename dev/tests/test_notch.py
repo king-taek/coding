@@ -380,6 +380,7 @@ def test_main_window_runs_notch_auto_before_matching(styled_qapp, monkeypatch, t
 
     class Host(QtCore.QObject):
         _start_notch_auto = mw.MainWindow._start_notch_auto
+        _on_notch_guess = mw.MainWindow._on_notch_guess        # 폴더 Notch 표기는 일꾼에서 읽고 여기로
         _on_notch_progress = mw.MainWindow._on_notch_progress
         _on_notch_auto_done = mw.MainWindow._on_notch_auto_done
         _ask_notch = mw.MainWindow._ask_notch

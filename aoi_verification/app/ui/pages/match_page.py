@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Optional
 
 from PyQt6.QtCore import QByteArray, Qt, pyqtSignal
@@ -119,6 +120,17 @@ def stop_live_matchers(wait_ms: int = 500) -> None:
             w.wait(wait_ms)
         except RuntimeError:
             pass
+
+
+def merge_scores(val_items, cached_scores: dict, computed) -> list:
+    """사전 계산 점수(``cached_scores`` = 경로 → 점수, 임계값 통과분)와 빠진 쌍을 새로 채점한
+    후보(``computed``)를 합친다.  전부 다시 채점한 결과와 같은 순서 — ``val_items`` 순서로 늘어놓고
+    점수 내림차순 **안정** 정렬(동점 · 자동 선택까지 같다)."""
+    got = dict(cached_scores)
+    got.update((c.item.path, float(c.score)) for c in computed)
+    out = [Candidate(item=v, score=got[v.path]) for v in val_items if v.path in got]
+    out.sort(key=lambda c: c.score, reverse=True)
+    return out
 
 
 class MatchPage(ProgressRowMixin, QWidget):
@@ -620,7 +632,10 @@ class MatchPage(ProgressRowMixin, QWidget):
             self._precompute_worker = SlotPrecomputeWorker(
                 tasks, slot_cache=self._slot_cache,
                 score_cache=self._score_cache,
-                release_after_slot=streaming,
+                # 점수만 남기고 슬롯 특징은 바로 놓는다 — 자동/수동 모두(최적화 검토 14).  예전엔
+                # streaming(늘 False)을 따라 모든 슬롯 특징이 실행 내내 RAM 에 남았다(수백 장 × 슬롯 → GB).
+                # 점수가 빠진 쌍만 다시 채점할 때(`_launch_matcher`)는 그 몇 장만 다시 읽는다.
+                release_after_slot=True,
                 cfg=self._engine_cfg,
                 parent=self,
             )
@@ -880,12 +895,15 @@ class MatchPage(ProgressRowMixin, QWidget):
         out: dict = {}
         if self._state is None:
             return out
+        maps: dict = {}             # 슬롯 → {경로: 사진} — 매칭마다 다시 만들면 화면 스레드가 멈췄다(검토 A4)
         for m in matches:
             key = (m.slot, m.ref_path.name)
             if key in out:
                 continue
             vitems = self._state.val_pool.get(m.slot, []) or []
-            by_path = {v.path: v for v in vitems}
+            by_path = maps.get(m.slot)
+            if by_path is None:
+                by_path = maps[m.slot] = {v.path: v for v in vitems}
             scored: list = []
             fres = self._fast_results.get((m.slot, m.ref_path))
             if fres:
@@ -1023,6 +1041,19 @@ class MatchPage(ProgressRowMixin, QWidget):
             _LIVE_MATCHERS.add(w)
             w.finished.connect(lambda x=w: _LIVE_MATCHERS.discard(x))
 
+    def clear_session_caches(self) -> None:
+        """새 검증을 시작할 때 — 지난 실행의 점수 · 특징을 버린다(최적화 검토 2).
+
+        캐시 키는 (기준, 검증) 경로뿐이라, 장비가 같은 경로로 사진을 다시 쓰면 다음 실행이 옛 점수를
+        썼다(실패 검토 점수 · 기본 모드 자동 매칭).  **새 객체로 바꾼다** — 끝나지 않은 옛 워커가 늦게
+        쓰더라도 옛 객체에 쓰고 새 실행에는 닿지 않는다.  교차검증 2차 · 다중 장비 구간은
+        ``_on_start`` 를 거치지 않으므로 한 실행 안에서는 지금처럼 함께 쓴다(그래서 ``load_state`` 에서
+        비우지 않는다)."""
+        self._stop_precompute_worker()
+        self._slot_cache = SlotFeatureCache(keep_lookahead=False)
+        self._score_cache = SlotScoreCache()
+        self._review_scores = SlotScoreCache()
+
     def _stop_precompute_worker(self) -> None:
         """현재 precompute 워커의 시그널을 모두 끊고 중단 + 대기.
 
@@ -1159,13 +1190,28 @@ class MatchPage(ProgressRowMixin, QWidget):
             return
 
         # 사전 계산이 안 됐거나 누락된 경우 — 기존 워커 fallback.
+        # 일부 쌍만 빠졌으면(사전 계산에서 검증 사진 하나가 깨지는 등) **빠진 쌍만** 채점해 합친다 —
+        # 예전엔 그 슬롯의 기준 사진마다 검증 사진 전부를 한 스레드로 다시 채점했다(최적화 검토 10).
+        # 기본 모드만 — 점수 캐시를 채우는 사전 계산과 이 워커가 같은 설정으로 채점하는 건 그때뿐이다.
+        todo = val_items
+        cached_scores: dict = {}
+        if not self._efficiency_mode:
+            todo = []
+            for v in val_items:
+                s = self._score_cache.get_pair(ref.slot, ref.path, v.path)
+                if s is None:
+                    todo.append(v)
+                elif s >= self._threshold:
+                    cached_scores[v.path] = float(s)
+            if len(todo) == len(val_items):
+                todo = val_items
         self._slot_cache.set_active(ref.slot)
         val_features = self._slot_cache.get_features(ref.slot) or {}
         # 모든 val 이 이미 캐시에 들어 있으면 ‘유사도 계산’ 모드.
         # 누락이 있으면 ‘특징 추출’ 모드로 표시.
         self._slot_features_ready = (
-            len(val_features) >= len(val_items)
-            and all(it.path in val_features for it in val_items)
+            len(val_features) >= len(todo)
+            and all(it.path in val_features for it in todo)
         )
         loading_fmt = (
             i18n.KO.LOAD_SCORING if self._slot_features_ready
@@ -1184,16 +1230,23 @@ class MatchPage(ProgressRowMixin, QWidget):
             # '전체 항 + 중앙가중 0.5' 라는 어느 모드에도 없는 점수가 나왔다.
             cfg = config.basic_scoring(cfg)
             self._coord_classical_refs.add((ref.slot, ref.path))
+        part = todo is not val_items
         self._worker = MatcherWorker(
-            ref, val_items, threshold=self._threshold,
+            ref, todo, threshold=self._threshold,
             val_features=val_features,
-            slot_cache=self._slot_cache,
+            # 일부만 채점할 때는 슬롯 특징 캐시를 그 일부로 채우지 않는다(다음 기준이 덜 찬 캐시를 본다).
+            slot_cache=None if part else self._slot_cache,
             cfg=cfg,
         )
         self._worker.signals.progress.connect(self._on_matcher_progress)
-        self._worker.signals.done.connect(self._on_matcher_done)
+        self._worker.signals.done.connect(
+            partial(self._on_partial_matcher_done, val_items, cached_scores) if part
+            else self._on_matcher_done)
         self._worker.signals.failed.connect(self._on_matcher_failed)
         self._worker.start()
+
+    def _on_partial_matcher_done(self, val_items, cached_scores, computed) -> None:
+        self._on_matcher_done(merge_scores(val_items, cached_scores, computed))
 
     def _on_matcher_failed(self, msg: str) -> None:
         """매칭 워커 실패 — **오버레이를 풀고 다음 ref 로 넘어간다.**
@@ -1342,8 +1395,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._match_history.append(("match", ref, match))
         self._state.matches.append(match)
         self._state.queue.pop(0)
-        self.match_confirmed.emit(match)
-        self.skipped_changed.emit()
+        self.match_confirmed.emit(match)     # 상위가 이걸로 자동 저장한다 — skipped_changed 를 또 보내면 두 번 저장
         self._update_undo_button()
         self._advance()
 
@@ -1507,7 +1559,8 @@ class MatchPage(ProgressRowMixin, QWidget):
         # 기준 사진을 큐 맨 앞으로 되돌리고 현재 항목 재설정 → _advance 가 다시 표시.
         self._state.queue.insert(0, ref)
         self._current = None
-        self.skipped_changed.emit()
+        if action != "match":               # 매칭 되돌리기는 match_undone 이 이미 자동 저장시켰다
+            self.skipped_changed.emit()
         self._update_undo_button()
         self._advance()
 

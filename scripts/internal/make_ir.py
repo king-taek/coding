@@ -15,6 +15,11 @@
 가중치는 ``download.pytorch.org`` 에서 받는다.  그 호스트가 막힌 환경에서는 만들 수
 없으니, 접속되는 PC(예: 빌드 PC)에서 돌려 결과를 커밋하면 된다.
 
+**지금 커밋된 IR**(2026-12-05): Python 3.11 · torch 2.2.2 · torchvision 0.17.2 · openvino 2024.0.0
+(배포 하한 — 그보다 새 OpenVINO 는 옛 IR 을 읽는다, 2026.5 에서도 확인).  OpenVINO 를 낮게 고정하면
+torch 도 **그 시기 것**을 써야 한다 — torch 2.15 와 짝지었더니 절반 크기의 깨진 IR 이 나와 OpenVINO
+가 읽지도 못했다.  구운 뒤 `dev/tests/test_ir_bundle.py` 가 FP32 · 크기를 확인한다.
+
 ★ 두 가지를 절대 바꾸지 마라 — 둘 다 임베딩 값을 바꾼다("정확도는 절대 깨지 않는다"):
   · ``compress_to_fp16=False`` — ``ov.save_model`` 의 기본값은 **True** 다.  그냥 저장하면
     FP32 가중치가 FP16 으로 반올림된다.

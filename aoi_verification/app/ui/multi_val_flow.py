@@ -262,13 +262,16 @@ class MultiValFlow:
             if leg["state"] and leg["state"].get("_leg_ctx")))
 
     def _multi_coord_classical_refs(self) -> frozenset:
-        """장비 구간마다 '좌표 없이 유사도로 채점한' 기준 사진을 합친다 — 합친 검토 화면의 '좌표 없음' 표시용.
+        """장비 구간마다 '주 방식이 아닌 채점' 기준 사진을 ``(장비 번호, 슬롯, 기준)`` 으로 합친다 — 합친 검토
+        화면의 표식용.  장비 번호를 넣는 까닭: 한 구간에서만 그렇게 채점된 기준 사진이 다른 장비 줄에까지
+        표식이 붙었다(장비 번호 = `multi_val.tag` 의 구간 번호).
 
         빠뜨리면 그 사진의 유사도가 거리로 읽히고 안내 배너도 뜨지 않았다(단일 실행은 넘긴다)."""
         out: set = set()
-        for leg in self._legs:
+        for k, leg in enumerate(self._legs):
             if leg["state"] and leg["state"].get("_leg_ctx"):
-                out |= set(getattr(leg["state"]["_leg_ctx"].ctx, "coord_classical_refs", ()) or ())
+                refs = getattr(leg["state"]["_leg_ctx"].ctx, "coord_classical_refs", ()) or ()
+                out |= {(k, s, p) for s, p in refs}
         return frozenset(out)
 
     def _show_multi_review(self) -> None:

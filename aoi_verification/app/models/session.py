@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -50,7 +50,9 @@ class SessionState:
     # serialisation
     # ------------------------------------------------------------------
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        # 얕게 — json.dumps 만 쓰므로 깊은 복사(asdict)가 필요 없다.  필드가 전부 JSON 기본형이라
+        # 파일 바이트는 같고, 결정 수천 건마다 통째로 복사하던 시간이 빠진다(최적화 검토 A1).
+        return {f.name: getattr(self, f.name) for f in fields(self)}
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "SessionState":

@@ -220,7 +220,7 @@ _index_lock = threading.Lock()
 
 
 def _index(folder: str, list_mtime: int, dir_mtime: int):
-    """(상태, [(실제 경로, 중심XY, (W, H))]) — 폴더당 한 번만 만든다.
+    """(상태, [(실제 경로, 중심XY, (W, H), 레시피 픽셀XY)]) — 폴더당 한 번만 만든다.
 
     목록 + 폴더 열거 한 번(대소문자 매핑) + Scan 머리 읽기를 **폴더 단위로** 캐시한다.
     예전에는 사진을 열 때마다 목록의 Scan 전부를 하나씩 stat 해(NAS 왕복 × 수백) 캐시가
@@ -255,12 +255,9 @@ def _index_cached(folder: str, list_mtime: int, dir_mtime: int):
         return OK, ()
     with ThreadPoolExecutor(max_workers=min(_SIZE_WORKERS, len(found))) as pool:
         sizes = list(pool.map(lambda r: _image_size(str(r[0])), found))
-    return OK, tuple((p, c, wh) for (p, c), wh in zip(found, sizes) if wh is not None)
-
-
-@lru_cache(maxsize=64)
-def _abs_map(folder: str, ini_mtime: int) -> dict:
-    return camtek_ini.load_abs_folder(Path(folder)) if ini_mtime >= 0 else {}
+    # 레시피별 픽셀 크기도 여기서 붙인다 — 사진마다 행 전부를 다시 훑지 않게(폴더당 1회).
+    return OK, _with_recipe_px(Path(folder), tuple(
+        (p, c, wh) for (p, c), wh in zip(found, sizes) if wh is not None))
 
 
 def _image_size(path: str) -> Optional[tuple[int, int]]:
@@ -275,9 +272,8 @@ def _image_size(path: str) -> Optional[tuple[int, int]]:
 
 
 def _defect_xy(color: Path) -> Optional[tuple[float, float]]:
-    folder = color.parent
-    ini = camtek_ini._find_ini(folder)
-    xy = _abs_map(str(folder), _mtime(ini) if ini else -1).get(color.stem.lower())
+    # 폴더 단위 캐시(검증 시작 때 비운다) — 사진마다 INI 를 찾고 stat 하지 않는다.
+    xy = camtek_ini.load_abs_folder(color.parent).get(color.stem.lower())
     return xy if xy is not None else abs_coord.dotted_xy(color.name)
 
 
@@ -454,7 +450,6 @@ def _prepare(folder: Path, color: Path):
                               _mtime(folder))
         if status != OK:
             return status, rows, None, None
-        rows = _with_recipe_px(folder, rows)
         base = pixel_size.scan_pixel_size_xy(folder)
         return status, rows, (base or next((r[3] for r in rows if r[3]), None)), None
     except Exception as e:
@@ -653,6 +648,5 @@ def view_of(match: ScanMatch, prefer=None) -> Optional[ScanView]:
 
 def clear_caches() -> None:
     _index_cached.cache_clear()
-    _abs_map.cache_clear()
     with _decoded_lock:
         _decoded.clear()

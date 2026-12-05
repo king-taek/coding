@@ -67,6 +67,7 @@ from ...coords import scan_image as SI
 from ...coords import surface_flt as _flt
 from ...coords.pixel_size import scan_pixel_size_xy
 from ...coords.zone_name import recipe_of
+from ..thread_pools import thread_pool
 from ...models.lot_info import read_active_slot, read_wafer_ids
 from ...models.slot import _list_images, list_slot_dirs
 from ...threshold import classify as CL
@@ -1819,8 +1820,8 @@ class ThresholdPreviewDialog(QDialog):
         self._scan_token = 0
         self._thumb_bus = _ThumbBus(self)      # 사진 썸네일 · 상세 중간 이미지는 백그라운드에서 만들고 GUI 가 받아 올린다
         self._thumb_bus.ready.connect(self._on_thumb)
-        self._thumb_pool = ThreadPoolExecutor(max_workers=THUMB_WORKERS, thread_name_prefix="overkill-thumb")
-        self._mid_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="overkill-mid")
+        self._thumb_pool = thread_pool(THUMB_WORKERS, "overkill-thumb")    # 앱을 닫으면 줄 선 작업은 버린다
+        self._mid_pool = thread_pool(1, "overkill-mid")
         self._wanted: set = set()              # 지금 화면에 필요한 (경로, 크기, 종류) — 여기서 빠진 대기 작업은 건너뛴다(취소)
         self._pending: set = set()             # 이미 맡긴 작업
         self._detail_pic: Optional[tuple] = None
@@ -4707,6 +4708,7 @@ class ThresholdPreviewDialog(QDialog):
 
 
 def _clear_folder_caches() -> None:
-    """폴더를 (다시) 읽기 직전에 폴더 단위 캐시를 비운다 — 매칭의 '새 검증 시작' 과 같은 규칙."""
+    """폴더를 (다시) 읽기 직전에 폴더 단위 캐시를 비운다 — 매칭의 '새 검증 시작' 과 같은 규칙.
+    어느 Zone 화면(`zone_origin_dialog`)도 이것을 쓴다."""
     from ...coords import clear_caches
     clear_caches()

@@ -290,3 +290,31 @@ def test_auto_all_b_also_finishes_thumbs_before_matching(styled_qapp):
     MW.MainWindow._show_cross_b_select(win)
     assert [it.path.name for it in started[0]] == ["1.jpg", "3.jpg", "9.jpg"]
     assert win._select_loaded == [] and win._hidden == [True]
+
+
+def test_candidate_items_survives_a_writer_thread():
+    """좌표 매칭 중 작업 스레드가 같은 결과 dict 에 다음 슬롯을 더해도 예외 없이 돈다(최적화 검토 4).
+
+    예전엔 'dictionary changed size during iteration' 으로 그 슬롯의 후보 썸네일 미리 받기가 빠졌다."""
+    import threading
+    from pathlib import Path
+    from aoi_verification.app.models.slot import ImageItem
+    from aoi_verification.app.workers.thumb_plan import candidate_items
+    results = {("S1", Path(f"/r/{i}.jpg")): [(Path(f"/v/{i % 50}.jpg"), 1.0)] for i in range(3000)}
+    pool = [ImageItem(slot="S1", path=Path(f"/v/{i}.jpg"), side="val") for i in range(50)]
+    stop = threading.Event()
+
+    def _writer():
+        k = 0
+        while not stop.is_set():
+            results[("S2", Path(f"/r2/{k}.jpg"))] = []
+            k += 1
+
+    t = threading.Thread(target=_writer, daemon=True)
+    t.start()
+    try:
+        for _ in range(30):
+            assert len(candidate_items(results, "S1", pool)) == 50
+    finally:
+        stop.set()
+        t.join(5)
