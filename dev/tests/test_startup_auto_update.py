@@ -407,3 +407,28 @@ def test_stamp_boot_pending_writes_the_pid_only_when_the_marker_exists(tmp_path,
     (tmp_path / ".boot_pending").write_text("", encoding="ascii")
     main._stamp_boot_pending()
     assert (tmp_path / ".boot_pending").read_text(encoding="ascii") == str(os.getpid())
+
+
+def test_update_check_overlaps_the_bat_settle_wait(main_mod, fake_env, monkeypatch):
+    """A7 — 업데이트 확인은 bat 정리 대기(_BAT_SETTLE)를 기다리지 않고 함께 돈다.  자동 재시작
+    판단은 설치 루트 bat 의 표시 줄을 보므로 bat 을 바꾼 **뒤에** 한다."""
+    import time as _time
+
+    from aoi_verification.app.utils import shortcut
+
+    updater, info = fake_env
+    order = []
+    monkeypatch.setattr(main_mod._StartupChecks, "_BAT_SETTLE", 0.5)
+    monkeypatch.setattr(updater, "check_for_update",
+                        lambda: order.append(("check", _time.monotonic())) or info)
+    monkeypatch.setattr(shortcut, "refresh_bats",
+                        lambda *a, **k: order.append(("bats", _time.monotonic())) or [])
+    monkeypatch.setattr(updater, "auto_restart_ok",
+                        lambda i: order.append(("decide", _time.monotonic())) or (False, "test"))
+    started = _time.monotonic()
+    checks = main_mod._StartupChecks(started=started)
+    assert checks.done.wait(5)
+    names = [n for n, _t in order]
+    assert names == ["check", "bats", "decide"]
+    assert order[0][1] - started < 0.4, "확인이 bat 대기를 기다렸다"
+    assert checks.info == info

@@ -46,6 +46,7 @@ from ...coords.wafer_map import (MapData, MapPoint, cell_bounds, cell_of,
 from ...utils import image_io
 from .. import motion
 from .. import theme
+from ..thread_pools import thread_pool
 
 DOT_R = 3.0            # 점 반지름(px) 기본값 — 확대해도 그대로
 DOT_R_MIN = 1          # 점 크기 슬라이더 범위(px, 반지름)
@@ -279,6 +280,7 @@ class WaferMapView(QWidget):
     """휠 확대 · 드래그 이동 · 호버 툴팁 · 클릭 신호를 가진 맵 위젯."""
 
     point_activated = pyqtSignal(object)    # Path — 점 더블클릭
+    _tip_ready = pyqtSignal(object, object)  # (사진, 툴팁 썸네일 | None) — 일꾼 스레드 → 화면 스레드
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -291,6 +293,12 @@ class WaferMapView(QWidget):
         self._pan = QPointF(0, 0)
         self._drag_from: Optional[QPoint] = None
         self._hover: Optional[MapPoint] = None
+        # 툴팁 사진 — 점마다 화면 스레드에서 원본(NAS)을 읽고 썸네일을 만들던 것을 일꾼 하나로(최적화 검토 7).
+        self._tips: dict = {}                    # 사진 → 툴팁 썸네일 경로(못 만들면 None)
+        self._tip_pos = QPoint()
+        self._tip_pool = None
+        self._tip_job = None
+        self._tip_ready.connect(self._on_tip_ready)
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.setMinimumSize(240, 240)
@@ -549,8 +557,8 @@ class WaferMapView(QWidget):
             if hit is None:
                 QToolTip.hideText()
             else:
-                QToolTip.showText(event.globalPosition().toPoint(),
-                                  self.tooltip_html(hit), self)
+                self._tip_pos = event.globalPosition().toPoint()
+                self._show_tip(hit)
 
     def mouseReleaseEvent(self, event):     # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -567,8 +575,47 @@ class WaferMapView(QWidget):
             self.point_activated.emit(hit.path)
 
     # ------------------------------------------------------------------
+    def _show_tip(self, p: MapPoint) -> None:
+        """글자 툴팁은 바로, 사진은 일꾼이 만든 뒤 아직 같은 점이면 다시 띄운다.  500장 넘는 맵은
+        미리 만들어 두지 않아(사용자 결정) 점마다 화면이 멈칫했다."""
+        if p.path in self._tips:
+            QToolTip.showText(self._tip_pos, self._tip_html(p, self._tips[p.path]), self)
+            return
+        QToolTip.showText(self._tip_pos, self._tip_html(p, None), self)
+        if self._tip_job is not None:
+            self._tip_job.cancel()               # 지나친 점은 만들지 않는다(이미 도는 것은 끝난다)
+        if self._tip_pool is None:
+            self._tip_pool = thread_pool(1, "map-tip")
+        self._tip_job = self._tip_pool.submit(self._make_tip, p.path)
+
+    def _make_tip(self, path: Path) -> None:
+        """일꾼 스레드 — 같은 저화질 캐시(:func:`image_io.get_map_thumb_path`)를 만든다."""
+        try:
+            thumb = image_io.get_map_thumb_path(path)
+        except Exception:
+            thumb = None
+        try:
+            self._tip_ready.emit(path, thumb)
+        except RuntimeError:                     # 창이 먼저 닫혔다
+            pass
+
+    def _on_tip_ready(self, path, thumb) -> None:
+        self._tips[path] = thumb
+        h = self._hover
+        if h is not None and h.path == path and self.underMouse():
+            QToolTip.showText(self._tip_pos, self._tip_html(h, thumb), self)
+
     @staticmethod
     def tooltip_html(p: MapPoint) -> str:
+        """썸네일까지 그 자리에서 만든 툴팁(동기)."""
+        try:
+            thumb = image_io.get_map_thumb_path(p.path)     # 저화질 — 즉시성 우선
+        except Exception:
+            thumb = None
+        return WaferMapView._tip_html(p, thumb)
+
+    @staticmethod
+    def _tip_html(p: MapPoint, thumb: Optional[Path]) -> str:
         if p.col is not None and p.die_x is not None:
             pos = i18n.KO.WAFER_MAP_TIP_DIE_FMT.format(col=p.col, row=p.row,
                                                        x=p.die_x, y=p.die_y)
@@ -578,10 +625,10 @@ class WaferMapView(QWidget):
             pos = i18n.KO.WAFER_MAP_TIP_NO_DIE
         xy = i18n.KO.WAFER_MAP_TIP_XY_FMT.format(x=p.x, y=p.y)
         img = ""
-        try:
-            tp = image_io.get_map_thumb_path(p.path)     # 저화질 — 즉시성 우선
-            img = (f"<br><img src='{Path(tp).as_uri()}' "
-                   f"width='{_TOOLTIP_THUMB}'>")
-        except Exception:
-            pass
+        if thumb is not None:
+            try:
+                img = (f"<br><img src='{Path(thumb).as_uri()}' "
+                       f"width='{_TOOLTIP_THUMB}'>")
+            except Exception:
+                pass
         return (f"<b>{p.path.name}</b><br>{pos}<br>{xy}{img}")

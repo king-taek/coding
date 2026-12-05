@@ -1630,3 +1630,49 @@ def test_dialog_scan_photo_lands_where_its_color_photo_does(qt, tmp_path):
         assert dlg.left.view.data().points == wm.build_map(resolve_batch([a, b])).points
     finally:
         dlg.deleteLater()
+
+
+def test_hover_tooltip_builds_the_picture_off_the_ui_thread(qapp, tmp_path, monkeypatch):
+    """최적화 검토 7 — 점에 마우스를 올리면 글자 툴팁은 바로, 사진은 일꾼이 만든 뒤 같은 점이면
+    다시 띄운다(예전엔 화면 스레드에서 NAS 원본을 읽고 썸네일을 만들어 점마다 멈칫했다)."""
+    import threading
+    import time
+
+    cv2 = pytest.importorskip("cv2")
+    import numpy as np
+    from PyQt6.QtWidgets import QToolTip
+    from aoi_verification.app.ui.widgets.wafer_map_view import WaferMapView
+    from aoi_verification.app.utils import image_io
+
+    folder = _camtek_folder(tmp_path, [("a", 3 * PX + 80.4, 4 * PY + 496.9)])
+    cv2.imwrite(str(folder / "a.jpeg"), np.full((64, 64, 3), 128, np.uint8))
+    (p,) = wm.build_map(resolve_batch([folder / "a.jpeg"])).points
+    gate = threading.Event()
+    real = image_io.get_map_thumb_path
+    ui = threading.get_ident()
+    seen = {}
+
+    def _slow(path):
+        seen["thread"] = threading.get_ident()
+        gate.wait(5)
+        return real(path)
+    monkeypatch.setattr(image_io, "get_map_thumb_path", _slow)
+    view = WaferMapView()
+    try:
+        monkeypatch.setattr(view, "underMouse", lambda: True)
+        view._hover = p
+        view._show_tip(p)
+        assert "<img" not in QToolTip.text() and p.path.name in QToolTip.text()   # 글자 먼저
+        gate.set()
+        end = time.monotonic() + 5
+        while p.path not in view._tips and time.monotonic() < end:
+            qapp.processEvents()
+            time.sleep(0.01)
+        assert seen["thread"] != ui                      # 썸네일은 일꾼 스레드에서
+        assert view._tips[p.path] is not None
+        assert "<img" in QToolTip.text()                 # 같은 점이면 사진까지 다시 띄운다
+        view._show_tip(p)                                # 다음부터는 바로 사진까지
+        assert "<img" in QToolTip.text()
+    finally:
+        QToolTip.hideText()
+        view.deleteLater()

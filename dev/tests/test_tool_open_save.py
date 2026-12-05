@@ -203,9 +203,14 @@ def test_gl_save_shows_the_saved_line(styled_qapp, tmp_path, monkeypatch):
         rng = np.random.default_rng(1)
         dlg.show_view(loader.ViewLoad(loader.GlImage(rng.integers(0, 255, (40, 60)).astype(np.uint8),
                                                      8, False, "y.png", [])))
-        monkeypatch.setattr(dlg, "save_xlsx", lambda p: None)
+        monkeypatch.setattr(dlg, "_xlsx_job", lambda p: (lambda: None))   # 쓰기는 일꾼에서(A2)
         assert dlg.saved_line.isHidden()
         dlg._on_xlsx_picked(str(tmp_path / "g.xlsx"))
+        import time
+        end = time.monotonic() + 5
+        while dlg.saved_line.isHidden() and time.monotonic() < end:
+            styled_qapp.processEvents()
+            time.sleep(0.01)
         assert not dlg.saved_line.isHidden() and dlg.saved_line.saved_path() == tmp_path / "g.xlsx"
         assert dlg.saved_line.label.text().startswith("저장 완료 ")
     finally:

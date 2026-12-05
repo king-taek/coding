@@ -1026,3 +1026,40 @@ def test_default_save_name_follows_tool_rule(dlg, tmp_path, monkeypatch):
         p = Path(dlg._default_name(suffix))
         assert p.parent == tmp_path
         assert re.fullmatch(r"GL_x_\d{8}_\d{4}" + re.escape(suffix), p.name), p.name
+
+
+def test_picked_saves_run_off_the_ui_thread_with_the_same_bytes(dlg, tmp_path, styled_qapp, monkeypatch):
+    """최적화 검토 A2 — 파일을 고른 뒤 만들기 · 쓰기는 일꾼 스레드에서(로딩바 busy), 결과 파일은
+    직접 부른 `save_png` 과 바이트가 같다.  실패는 예전처럼 안내한다."""
+    import threading
+    import time
+
+    _add_rect(dlg, x=10, y=10, w=20, h=10)
+    dlg.save_png(tmp_path / "sync.png", with_rois=True)
+    threads = []
+    real = dlg._write_png
+    monkeypatch.setattr(dlg, "_write_png",
+                        lambda p, im: threads.append(threading.get_ident()) or real(p, im))
+    progress = []
+    monkeypatch.setattr(dlg._loading, "set_progress", lambda d, t, m: progress.append((d, t, m)))
+    dlg.png_rois.setChecked(True)
+    dlg._on_png_picked(str(tmp_path / "bg.png"))
+    end = time.monotonic() + 5
+    while not (tmp_path / "bg.png").exists() and time.monotonic() < end:
+        styled_qapp.processEvents()
+        time.sleep(0.01)
+    for _ in range(20):
+        styled_qapp.processEvents()
+    assert threads and threads[0] != threading.get_ident()
+    assert progress and progress[0][:2] == (0, 0)                 # busy — 0 에 멈추지 않는다
+    assert (tmp_path / "bg.png").read_bytes() == (tmp_path / "sync.png").read_bytes()
+    assert dlg._saving == {}
+
+    toasts = []
+    monkeypatch.setattr(dlg, "_toast", lambda msg, error=False: toasts.append((msg, error)))
+    dlg._on_xlsx_picked(str(tmp_path / "no_such_dir" / "x.xlsx"))
+    end = time.monotonic() + 5
+    while not toasts and time.monotonic() < end:
+        styled_qapp.processEvents()
+        time.sleep(0.01)
+    assert toasts and toasts[0][1] is True

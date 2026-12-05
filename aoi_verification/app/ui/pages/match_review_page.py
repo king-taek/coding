@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import weakref
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import wait
 from pathlib import Path
 
 from PyQt6.QtCore import (QEvent, QObject, QPoint, QRect, QRectF, Qt, QTimer,
@@ -29,6 +29,7 @@ from .. import motion
 from .. import theme
 from ..deferred import call_later
 from ..score_fmt import fmt_score
+from ..thread_pools import alive, thread_pool
 from ...models.result import MatchResult, MissEntry
 from ...models.slot import ImageItem
 from ...utils import image_io
@@ -163,8 +164,7 @@ class _ThumbLoader(QObject):
 
     def __init__(self) -> None:
         super().__init__()
-        self._pool = ThreadPoolExecutor(max_workers=2,
-                                        thread_name_prefix="review-thumb")
+        self._pool = thread_pool(2, "review-thumb")      # 앱을 닫으면 줄 선 작업은 버린다
         self._waiting: dict[str, list] = {}
         # 일꾼 스레드에서 emit → 받는 쪽(이 객체)은 UI 스레드 소속이라 큐 연결이 된다.
         self.ready.connect(self._deliver)
@@ -207,7 +207,7 @@ _thumb_loader: _ThumbLoader | None = None
 
 def _get_thumb_loader() -> _ThumbLoader:
     global _thumb_loader
-    if _thumb_loader is None:
+    if _thumb_loader is None or not alive(_thumb_loader._pool):
         _thumb_loader = _ThumbLoader()
     return _thumb_loader
 

@@ -354,7 +354,7 @@ class _StartupChecks:
       1) 설치 루트의 실행 bat 을 최신으로 바꾸고 아이콘 달린 바로가기를 둔다.  bat 은 자동
          업데이트가 안 닿는 설치 루트에 있어서, 앱이 ``app\\scripts\\`` 사본을 직접 옮겨
          놓는다(재빌드 없이 새 런처 bat 을 전하는 유일한 길).
-      2) 새 버전이 있는지 확인한다(네트워크).  결과는 메인 창이 받아 안내만 한다.
+      2) 새 버전이 있는지 확인한다(네트워크 — 1 의 대기와 겹쳐 돈다).  결과는 메인 창이 받아 안내만 한다.
 
     ★ bat 교체는 ``pythonw`` 일 때만, 시작 후 ``_BAT_SETTLE`` 초가 지난 뒤 한다 — 그때는
       bat 이 ``start`` 를 끝으로 이미 빠져나갔다.  ``python.exe``(디버그 bat·lite 첫 실행)는
@@ -386,8 +386,7 @@ class _StartupChecks:
         """[건너뛰기] — 바운드 메서드라 시그널에 바로 이을 수 있다(람다 금지)."""
         self.skipped = True
 
-    def _run(self) -> None:
-        import logging
+    def _refresh_bats(self) -> None:
         import time
 
         try:
@@ -400,10 +399,25 @@ class _StartupChecks:
                 shortcut.ensure_shortcut(paths.install_root(), app_root)
         except Exception:
             pass
+
+    def _run(self) -> None:
+        import logging
+        import threading
+
+        # 업데이트 확인(네트워크)을 bat 정리 대기(``_BAT_SETTLE``)와 **겹쳐** 돌린다 — 예전엔 대기가
+        # 끝난 뒤에야 확인을 시작해 메인 창이 그만큼 늦게 떴다(최적화 검토 A7).  자동 재시작 판단
+        # (``auto_restart_ok``)은 설치 루트 bat 의 표시 줄을 보므로 지금처럼 bat 을 바꾼 **뒤에** 한다.
+        bats = threading.Thread(target=self._refresh_bats, name="startup-bats", daemon=True)
+        bats.start()
         try:
             from aoi_verification.app.utils import updater
 
-            self.info = updater.check_for_update()
+            info = updater.check_for_update()
+        except Exception:
+            info = None
+        bats.join()
+        try:
+            self.info = info
             if self.info:
                 ok, why = updater.auto_restart_ok(self.info)
                 if ok:

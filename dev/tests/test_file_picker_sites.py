@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import time
+
 from pathlib import Path
 
 import numpy as np
@@ -70,8 +72,9 @@ def test_gl_viewer_open_compare_save_are_async(styled_qapp, tmp_path, monkeypatc
     opened, saved = [], []
     monkeypatch.setattr(d, "open_path", lambda p, **k: opened.append(p))
     monkeypatch.setattr(d, "open_path_b", opened.append)
-    monkeypatch.setattr(d, "save_xlsx", saved.append)
-    monkeypatch.setattr(d, "save_png", lambda p, **k: saved.append(p))
+    # 저장은 일꾼 스레드에서 한다(최적화 검토 A2) — 파일을 만드는 함수를 바꿔 끼운다.
+    monkeypatch.setattr(d, "_xlsx_job", lambda p: (lambda: saved.append(p)))
+    monkeypatch.setattr(d, "_png_job", lambda p, **k: (lambda: saved.append(p)))
 
     d._on_pick()
     _cancel(d._open_picker)
@@ -96,7 +99,10 @@ def test_gl_viewer_open_compare_save_are_async(styled_qapp, tmp_path, monkeypatc
     _choose(d._xlsx_picker, str(tmp_path / "out.xlsx"))
     d._on_save_png()
     _choose(d._png_picker, str(tmp_path / "out.png"))
-    assert saved == [tmp_path / "out.xlsx", tmp_path / "out.png"]
+    end = time.monotonic() + 5
+    while len(saved) < 2 and time.monotonic() < end:
+        _pump()
+    assert sorted(saved) == [tmp_path / "out.png", tmp_path / "out.xlsx"]
     d.deleteLater()
 
 
