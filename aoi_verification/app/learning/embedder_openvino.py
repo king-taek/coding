@@ -546,7 +546,9 @@ def _l2(vec: np.ndarray) -> np.ndarray:  # pragma: no cover - 환경 의존
 # 적중해 **같은 슬롯 안에서 옛 벡터와 새 벡터를 코사인 비교**하게 된다.  느려지는 게
 # 아니라 **매칭 결과가 틀리는** 사고라, 파일을 지우라고 안내하는 대신 키로 분리한다.
 #   ir1 — 백본 IR 을 빌드 때 만들어 동봉(FP32).  이전: 런타임 ov.convert_model.
-_EMB_VERSION = "ir1"
+#   ir2 — 저장소에 커밋한 IR(`runtime/ir`, torch 2.2 · OpenVINO 2024.0 으로 구움, FP32 · torch 와
+#         최대 5e-6 차이).  배포 PC 마다 빌드가 구운 ir1 IR 과 마지막 자리까지 같다는 보장이 없어 올린다.
+_EMB_VERSION = "ir2"
 
 
 def _emb_signature(model_kind: str, cfg, side) -> str:
