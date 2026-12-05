@@ -32,7 +32,7 @@ from ..rail_icons import rail_icon
 from ..widgets.app_logo import build_logo_label
 from ..widgets.neon_button import NeonButton
 from ..widgets.neon_card import NeonCard
-from ..widgets.no_wheel_slider import NoWheelDoubleSpinBox, NoWheelSlider
+from ..widgets.no_wheel_slider import InputOnlyDoubleSpinBox, NoWheelSlider
 from ..widgets.option_group import OptionGroup
 from ..widgets import sheet_host as sheets
 
@@ -1199,9 +1199,11 @@ class SetupPage(QWidget):
         _tol_layout.setSpacing(6)
         _tol_label = QLabel(i18n.KO.COORD_TOLERANCE_LABEL, self._tol_row)
         _tol_label.setToolTip(i18n.KO.COORD_TOLERANCE_TOOLTIP)
-        self.coord_tol_spin = NoWheelDoubleSpinBox(self._tol_row)
+        # ★ 값은 **입력으로만** 바꾼다 — −/+ 버튼 · ↑↓ 키 · 휠 증감을 모두 끈다(사용자 결정
+        #   2026-12-02, 개선안 S1 '−/+ 없애자' · '화살표 키 기능 삭제').  허용 오차는 판정
+        #   기준이라, 지나가며 누른 키 하나가 값을 바꾸지 않게 한다.
+        self.coord_tol_spin = InputOnlyDoubleSpinBox(self._tol_row)
         self.coord_tol_spin.setRange(10.0, 5000.0)
-        self.coord_tol_spin.setSingleStep(50.0)
         # 배지와 표기를 일치시킨다 — 같은 값을 200 / 200.0 두 가지로 쓰지 않는다.
         self.coord_tol_spin.setDecimals(0)
         self.coord_tol_spin.setSuffix(" µm")
@@ -1215,21 +1217,13 @@ class SetupPage(QWidget):
         self.coord_tol_spin.setProperty("role", "mono")
         self.coord_tol_spin.setAlignment(Qt.AlignmentFlag.AlignRight
                                         | Qt.AlignmentFlag.AlignVCenter)
-        # ★ Qt 기본 up/down 버튼을 쓰지 않는다.  스타일시트로는 삼각형 화살표를 그릴 수
-        #   없어(이미지 리소스 필요) 납작한 막대로 잘려 렌더되고, 폭도 ~10px 이라
-        #   WCAG 2.5.8(24px)에 한참 못 미쳤다(4가지 방식 실측 비교 후 결론).
-        #   대신 진짜 QPushButton −/+ 를 옆에 둔다 — 경계·포커스 링·타깃 규칙을 전부
-        #   공유하고 새 리소스가 필요 없다.
+        # Qt 기본 up/down 버튼도 없다(입력 전용).
         self.coord_tol_spin.setButtonSymbols(
             QDoubleSpinBox.ButtonSymbols.NoButtons)
         self.coord_tol_spin.setProperty("stepper", "outside")   # style.qss — 입력란 폭 지킴
         self.coord_tol_spin.setMinimumWidth(120)
-        self.tol_minus_btn = self._stepper_button("−", -1)
-        self.tol_plus_btn = self._stepper_button("+", +1)
         _tol_layout.addWidget(_tol_label)
         _tol_layout.addWidget(self.coord_tol_spin)
-        _tol_layout.addWidget(self.tol_minus_btn)
-        _tol_layout.addWidget(self.tol_plus_btn)
         _tol_layout.addStretch()
         engine_card.body().addWidget(self._tol_row)
 
@@ -1299,17 +1293,6 @@ class SetupPage(QWidget):
         self._sync_engine_controls()
         return engine_card
 
-    def _stepper_button(self, glyph: str, step: int) -> NeonButton:
-        """허용 오차 ±  — 정사각 버튼.  Qt 스핀 버튼 대신 쓴다(위 주석 참조)."""
-        btn = NeonButton(glyph, role="stepper")
-        side = theme.PROFILE.input_h
-        btn.setFixedWidth(side)     # 높이는 QSS 가 input_h 로 고정한다(중심 정렬)
-        btn.setAccessibleName(i18n.KO.TOL_STEP_UP if step > 0
-                              else i18n.KO.TOL_STEP_DOWN)
-        btn.setToolTip(btn.accessibleName())
-        btn.clicked.connect(lambda: self.coord_tol_spin.stepBy(step))
-        return btn
-
     # ------------------------------------------------------------------
     @staticmethod
     def _resolved_legacy_state(p) -> tuple[bool, str]:
@@ -1348,7 +1331,7 @@ class SetupPage(QWidget):
           변한다" 고 신고한 그 현상이다.  그래서 **자리는 지키고 비활성**으로만 보인다.
 
         비활성 회색은 이미 있는 QSS 가 칠한다(`QDoubleSpinBox:disabled` ·
-        `QLabel:disabled` · `QPushButton[role="stepper"]:disabled`) — 새 스타일 불필요.
+        `QLabel:disabled`) — 새 스타일 불필요.
         `setEnabled(False)` 는 자식에 전파되므로 행 전체가 한 번에 회색이 된다.
 
         지금 어느 엔진이 도는지는 `_engine_inert_hint` 한 줄과 상단 모드 배지가 말한다."""

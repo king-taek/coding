@@ -75,31 +75,38 @@ def test_focus_ring_meets_contrast():
         assert r >= 3.0, f"focus on {surface} = {r:.2f}"
 
 
-def test_filled_button_focus_ring_contrasts_with_its_own_fill():
-    """★ 채운 버튼의 링은 **자기 채움**과 대비해야 한다 — 페이지 배경이 아니다.
+def test_primary_focus_ring_stands_out_from_its_resting_outline():
+    """★ 주요 버튼은 **청사진 외곽선**이다(개선안 B2, 2026-12-02) — 평상시에 이미 2px
+    청사진 테두리가 있으니, 링은 ① 버튼 면에서 3:1 이상으로 보이고 ② 평상시 테두리와
+    **다른 색**이어야 '포커스가 왔다' 가 읽힌다.
 
-    이 검사가 없어서 실제로 구멍이 났다: `$focus` 는 `$accent` 와 1.23:1 이라
-    [검증 시작]에 링을 그려도 자기 색에 묻혀 보이지 않았다(캡처 실측).  픽셀 검사만으로는
-    잡히지 않는다 — 링 색 픽셀이 '존재'하기는 했으니까.  그래서 색 관계로 못 박는다."""
-    c = theme.COLORS
-    ring = _ring_color_for_primary()
-    r = _ratio(ring, c["accent"])
-    assert r >= 3.0, f"primary 링({ring}) vs 채움({c['accent']}) = {r:.2f}"
+    예전(채운 버튼) 함정과 같은 계열이다: `$focus` 는 `$accent` 와 1.23:1 이라 링을 그려도
+    자기 색에 묻혔다(캡처 실측).  픽셀 검사만으로는 잡히지 않으니 색 관계로 못 박는다."""
+    face = _primary_decl("", "background-color")
+    rest = _primary_decl("", "border").split()[-1]
+    ring = _primary_decl(":focus", "border").split()[-1]
+    assert _ratio(ring, face) >= 3.0, \
+        f"primary 링({ring}) vs 면({face}) = {_ratio(ring, face):.2f}"
+    assert ring.lower() != rest.lower(), \
+        f"포커스 링({ring})이 평상시 테두리({rest})와 같은 색이라 포커스가 안 보인다"
+    assert _ratio(ring, rest) >= 2.0, \
+        f"포커스 링({ring})이 평상시 테두리({rest})와 거의 같은 밝기 ({_ratio(ring, rest):.2f})"
 
 
-def _ring_color_for_primary() -> str:
-    """style.qss 의 `QPushButton[role="primary"]:focus` 가 실제로 쓰는 토큰 값을 읽는다.
+def _primary_decl(state: str, prop: str) -> str:
+    """렌더된 QSS 의 `QPushButton[role="primary"]{state} {` 블록에서 ``prop`` 값을 읽는다.
 
     상수를 테스트에 복제하면 QSS 를 바꿔도 테스트가 계속 통과한다 — 렌더된 QSS 에서
     직접 뽑아 그 함정을 막는다."""
     rendered = theme.render_qss(_QSS)
-    marker = 'QPushButton[role="primary"]:focus {'
+    marker = f'QPushButton[role="primary"]{state} {{'
     block = rendered[rendered.index(marker) + len(marker):]
     block = block[:block.index("}")]
     for line in block.splitlines():
-        if "border:" in line:
-            return line.strip().rstrip(";").split()[-1]
-    raise AssertionError("primary:focus 에 border 선언이 없다")
+        key, _, val = line.strip().partition(":")
+        if key == prop:
+            return val.strip().rstrip(";")
+    raise AssertionError(f"primary{state} 에 {prop} 선언이 없다")
 
 
 def test_weak_token_is_not_used_for_interactive_borders():
@@ -127,7 +134,10 @@ def test_weak_token_is_not_used_for_interactive_borders():
                            "QComboBox", "QCheckBox", "QRadioButton", "QToolButton"))
         resting = not any(s in selector for s in
                           (":disabled", ":hover", ":pressed", ":checked", ":focus"))
-        if interactive and resting and ("border" in line):
+        # 칸 **안쪽** 구분선(드롭다운 화살표 칸 · 펼친 목록의 줄 사이)은 컨트롤의 경계가
+        # 아니다 — 바깥 테두리는 그대로 $line_strong 이라 '칸이 보이는가' 는 지켜진다.
+        inner_divider = "::drop-down" in selector or "::item" in selector
+        if interactive and resting and ("border" in line) and not inner_divider:
             offenders.append(f"{selector} → {line}")
     assert not offenders, "상호작용 평상시 경계에 약한 토큰: " + "; ".join(offenders)
 
@@ -194,8 +204,8 @@ def _focus_pixels(qapp, make, pick=None, ring: str = "focus") -> bool:
     않는다(그래서 링이 없는 것처럼 보인다).  반드시 최상위 창 안에 넣고 활성화한 뒤,
     포커스를 옮길 상대 위젯까지 둬서 진짜 탭 포커스 상태를 만든다.
 
-    ``ring`` — 기대 링 색 토큰.  채운 primary 는 자기 채움과 대비해야 하므로
-    ``on_accent`` 를 쓴다(위 test_filled_button_focus_ring_contrasts_with_its_own_fill).
+    ``ring`` — 기대 링 색 토큰.  primary 는 평상시 청사진 테두리와 갈리도록 ``ink`` 를
+    쓴다(위 test_primary_focus_ring_stands_out_from_its_resting_outline).
     """
     qapp.setStyleSheet(theme.render_qss(_QSS))
     host = QWidget()
@@ -232,9 +242,11 @@ from PyQt6.QtWidgets import QVBoxLayout as _QVBox        # noqa: E402
 @pytest.mark.parametrize("make,label,ring", [
     (lambda p: QLineEdit(p), "입력란", "focus"),
     (lambda p: NeonButton("버튼", role="ghost", parent=p), "ghost 버튼", "focus"),
-    # 채운 primary 는 링을 자기 채움과 대비되는 색으로 그린다.
+    # primary 는 평상시 청사진 테두리와 갈리는 잉크 링을 그린다.
+    # ★ 예전 기대값 on_accent(#F5F3ED)는 외곽선 버튼의 면(#FBFAF7)과 ±12 안이라
+    #   링이 없어도 통과했다 — 면과 확실히 다른 색을 본다.
     (lambda p: NeonButton("시작", role="primary", parent=p), "primary 버튼",
-     "on_accent"),
+     "ink"),
     (lambda p: NeonButton("삭제", role="danger", parent=p), "danger 버튼", "focus"),
     (lambda p: QDoubleSpinBox(p), "스핀박스", "focus"),
     (lambda p: QCheckBox("모션 줄이기", p), "체크박스", "focus"),

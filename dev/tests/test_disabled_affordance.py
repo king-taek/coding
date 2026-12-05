@@ -26,7 +26,6 @@ _QSS = (Path(__file__).resolve().parents[2] / "aoi_verification" / "app" / "ui"
 # 버튼 계열 — 활성/비활성 구분이 필요한 클릭 대상 전부.
 _BUTTON_DISABLED_SELECTORS = (
     "QPushButton:disabled",
-    'QPushButton[role="stepper"]:disabled',
     'QPushButton[role="primary"]:disabled',
     'QPushButton[role="ghost"]:disabled',
     'QPushButton[role="option"]:disabled',
