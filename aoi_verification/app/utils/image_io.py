@@ -277,6 +277,19 @@ def pil_to_qimage(im):
     return QImage(data, im.width, im.height, len(im.mode) * im.width, fmt).copy()
 
 
+def read_qimage_fit(path, size: int):
+    """사진 파일 → ``size`` × ``size`` 안에 비율을 지켜 줄인 ``QImage``(못 읽으면 None).  워커 스레드에서 불러도 된다.
+
+    Overkill 튜닝 · 어느 Zone 의 목록 썸네일 일꾼이 같이 쓴다(C6, 2026-12-05) — 어느 캐시(중간 · 썸네일 · 저화질)를
+    읽을지는 화면이 정한다."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QImage
+    img = QImage(str(path))
+    if img.isNull():
+        return None
+    return img.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+
+
 def load_thumb_qpixmap(path: "Path", size: int, *,
                        kind: str = "thumb"):
     """캐시된 썸네일/중간 이미지를 ``size`` x ``size`` 박스에 맞춰 스케일된

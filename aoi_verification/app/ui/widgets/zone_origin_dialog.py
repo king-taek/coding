@@ -1464,10 +1464,9 @@ class ZoneOriginDialog(QDialog):
                 return
             # 목록 썸네일은 칸(118px)만 채우면 된다 — Wafer map 툴팁용 저화질(120px · Q60) 캐시를 쓴다(현택님 2026-11-24).
             tp = image_io.get_mid_path(path) if kind == "mid" else image_io.get_map_thumb_path(path)
-            img = QImage(str(tp))
-            if img.isNull():
+            img = image_io.read_qimage_fit(tp, size)
+            if img is None:
                 return
-            img = img.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             self._thumb_bus.ready.emit(path, size, kind, img)
             sent = True
         except Exception:       # noqa: BLE001 — 한 장 실패는 자리표시로 남는다

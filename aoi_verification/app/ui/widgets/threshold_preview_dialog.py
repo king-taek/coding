@@ -3353,15 +3353,15 @@ class ThresholdPreviewDialog(QDialog):
     def _thumb_job(self, path: Path, size: int, kind: str) -> None:
         """워커 스레드 — 화면에서 빠진 것은 건너뛰고, QImage 까지만 만든다(QPixmap 금지)."""
         key = (str(path), size, kind)
-        sent = False
+        sent = skipped = False
         try:
             if key not in self._wanted:
+                skipped = True
                 return
             tp = image_io.get_mid_path(path) if kind == "mid" else image_io.get_thumb_path(path)
-            img = QImage(str(tp))
-            if img.isNull():
+            img = image_io.read_qimage_fit(tp, size)
+            if img is None:
                 return
-            img = img.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             self._thumb_bus.ready.emit(path, size, kind, img)
             sent = True
         except Exception:                       # 한 장 실패가 나머지를 막지 않는다 — 자리표시로 남는다
@@ -3369,6 +3369,10 @@ class ThresholdPreviewDialog(QDialog):
         finally:
             if not sent:
                 self._pending.discard(key)
+                # 건너뛴 사이 새 그리기가 다시 원했으면(그때는 '이미 맡긴 중' 이라 안 맡겼다) 여기서 다시 맡긴다 —
+                # 안 그러면 그 칸이 회색 자리표시로 남는다(Zone 과 같은 수정, C6).  못 읽은 사진은 다시 맡기지 않는다.
+                if skipped and key in self._wanted:
+                    self._want(path, size, kind)
 
     def _on_thumb(self, path, size: int, kind: str, img) -> None:
         """GUI 스레드 — 받은 그림을 캐시에 넣고 기다리던 타일·상세에 올린다."""

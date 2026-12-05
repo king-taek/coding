@@ -25,6 +25,7 @@ from ...models.slot import ImageItem
 from ...utils import image_io
 from .neon_button import NeonButton
 from .option_group import columns_for_width
+from .side_by_side_viewer import fit_scale      # 두 뷰어가 한 벌을 쓴다(B3) — 확대 · 이동 감각은 뷰어마다 그대로
 from . import photo_menu
 
 _BOX_PX = 3     # Scan 범위 박스 선 두께(화면 픽셀) — 고른 Defect.  다른 Defect 는 1 가늘다
@@ -146,17 +147,6 @@ class _MidTile(QFrame):
 
 
 # ---------------------------------------------------------------------------
-def fit_scale(pix_w: int, pix_h: int, view_w: int, view_h: int) -> float:
-    """이미지를 뷰에 **꽉 채우는** 배율(비율 유지).  순수 함수 — 헤드리스 테스트용.
-
-    ★ 1.0 을 상한으로 두지 않는다.  '크게 보기'가 요구받는 것은 원본 픽셀 크기가
-    아니라 **화면을 채우는 것**이다.  mid 캐시(긴 변 ≤800px)를 창 전체(≈1400px)
-    한가운데 1:1 로 그리던 것이 정확히 '크게 보기인데 작다'는 버그였다."""
-    if pix_w <= 0 or pix_h <= 0 or view_w <= 0 or view_h <= 0:
-        return 1.0
-    return min(view_w / float(pix_w), view_h / float(pix_h))
-
-
 # 살아 있는 로더를 여기에 붙잡아 둔다 — **뷰어의 자식으로 두지 않는다.**
 #
 # ★ 이유: 실행 중인 QThread 가 파괴되면 Qt 는 "QThread: Destroyed while thread is
