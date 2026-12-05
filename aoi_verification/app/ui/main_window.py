@@ -1307,8 +1307,8 @@ class MainWindow(MultiValFlow, QMainWindow):
             rerank_components = frozenset({"orb"})
             orb_center_weight = 0.5
         else:
-            rerank_components = None       # 전체 항(전수 고전)
-            orb_center_weight = 0.0
+            rerank_components = config.BASIC_RERANK_COMPONENTS   # 전체 항(전수 고전)
+            orb_center_weight = config.BASIC_ORB_CENTER_WEIGHT
         return config.SimilarityConfig(
             engine=engine,
             center_crop=False,

@@ -414,8 +414,12 @@ class _MatchRow(QFrame):
                  no_coord: bool = False) -> None:
         super().__init__(parent)
         self.match = match
-        # 좌표가 없어 유사도로 후보를 찾은 기준 사진 — 점수는 거리가 아니라 유사도다.
+        # 세션의 주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진 — 좌표 세션이면 좌표가 없어
+        # 유사도로 찾았고(점수는 거리가 아니라 유사도), 고효율 세션이면 임베딩 없이 기본 방식으로
+        # 채점했다(융합 점수와 척도가 다르다, A1).  표식 글자만 세션에 따라 다르다.
         self.no_coord = bool(no_coord)
+        self._no_coord_text = ((i18n.KO.REVIEW_NO_COORD_TAG, i18n.KO.REVIEW_NO_COORD_TIP) if coord_mode
+                               else (i18n.KO.REVIEW_FALLBACK_TAG, i18n.KO.REVIEW_FALLBACK_TIP))
         if self.no_coord:
             coord_mode = False
         # 비교 뷰어 왼쪽 사진의 이름표 — 교차검증 역방향에서는 왼쪽이 검증 사진이다.
@@ -467,10 +471,10 @@ class _MatchRow(QFrame):
         self._elide_slot()
         slot_lay.addWidget(self._slot_label)
         if self.no_coord:
-            tag = QLabel(i18n.KO.REVIEW_NO_COORD_TAG, slot_host)
+            tag = QLabel(self._no_coord_text[0], slot_host)
             tag.setProperty("role", "warn")
             tag.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            tag.setToolTip(i18n.KO.REVIEW_NO_COORD_TIP)
+            tag.setToolTip(self._no_coord_text[1])
             slot_lay.addWidget(tag)
         # 기준 1 ↔ 검증 여러 장비 — 이 줄이 어느 검증 장비의 후보인지(`multi_val`).
         if lane_label:
@@ -1342,14 +1346,24 @@ class MatchReviewPage(QWidget):
         risk_text = _number_risk.banner_text(number_risk) if self._coord_mode else ""
         self.risk_banner.setText(risk_text)
         self.risk_banner.setVisible(bool(risk_text))
-        # 좌표 없이 채점된 기준 사진 — 매치 목록에 실린 것만 센다(행 표시와 같은 기준).
-        self._no_coord_refs = (frozenset((s, Path(p)) for s, p in coord_classical_refs)
-                               if self._coord_mode else frozenset())
-        n_no_coord = len({(m.slot, Path(m.ref_path)) for m in self._matches
-                          if self._is_no_coord(m)})
-        self.no_coord_banner.setText(
-            i18n.KO.REVIEW_NO_COORD_BANNER_FMT.format(n=n_no_coord) if n_no_coord else "")
-        self.no_coord_banner.setVisible(bool(n_no_coord))
+        # 주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진 — 매치 목록에 실린 것만 센다(행 표시와
+        # 같은 기준).  좌표 세션: 좌표 없이 유사도로 찾음.  고효율 세션: 임베딩 없이 기본 방식(A1).
+        given = frozenset((s, Path(p)) for s, p in coord_classical_refs)
+        listed = {(m.slot, Path(m.ref_path)) for m in self._matches}
+        n_no_coord = len(listed & given)
+        side = i18n.KO.COL_VAL if self._reverse else i18n.KO.COL_REF     # 왼쪽 열(교차 2차는 검증)
+        if self._coord_mode:
+            banner = (i18n.KO.REVIEW_NO_COORD_BANNER_FMT.format(side=side, n=n_no_coord)
+                      if n_no_coord else "")
+        elif n_no_coord and n_no_coord == len(listed):
+            # 고효율인데 전부 기본 방식(GPU 없음 등) — 척도가 섞이지 않았으니 줄 표식 없이 한 줄 안내.
+            given, banner = frozenset(), i18n.KO.REVIEW_FALLBACK_ALL
+        else:
+            banner = (i18n.KO.REVIEW_FALLBACK_BANNER_FMT.format(side=side, n=n_no_coord)
+                      if n_no_coord else "")
+        self._no_coord_refs = given
+        self.no_coord_banner.setText(banner)
+        self.no_coord_banner.setVisible(bool(banner))
         # 차순위 swap / 재계산용으로 score_cache + val_pool 참조 보관.
         self._score_cache = score_cache
         self._review_scores = review_scores
@@ -1690,7 +1704,7 @@ class MatchReviewPage(QWidget):
         return row
 
     def _is_no_coord(self, match) -> bool:
-        """좌표가 없어 사진 모양(유사도)으로 후보를 찾은 기준 사진의 줄인가."""
+        """주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진의 줄인가(좌표: 좌표 없음 · 고효율: 기본 방식)."""
         return (match.slot, Path(match.ref_path)) in self._no_coord_refs
 
     def _on_swap(self,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 
@@ -208,6 +208,24 @@ class SimilarityConfig:
 
 # 기본 cfg 싱글턴 — engine=basic, 전처리 전부 OFF (현행 동작).
 DEFAULT_SIM_CONFIG = SimilarityConfig()
+
+# 기본 모드의 채점 — 전체 항(pHash+ORB+SSIM) · 중앙가중 끔.  설정 화면의 기본 모드
+# (``main_window._make_sim_cfg``)와 고효율 모드가 임베딩 없이 채점할 때(:func:`basic_scoring`)가
+# 이 한 곳을 쓴다.
+BASIC_RERANK_COMPONENTS: Optional[frozenset] = None
+BASIC_ORB_CENTER_WEIGHT: float = 0.0
+
+
+def basic_scoring(cfg: SimilarityConfig) -> SimilarityConfig:
+    """``cfg`` 의 채점 노브 둘만 기본 모드 값으로 바꾼 사본.
+
+    고효율 모드가 임베딩 없이 채점하는 기준 사진(GPU · 임베딩 실패, 사전 계산 실패 뒤)용이다
+    (사용자 결정 2026-12-05 'A1': 기본 모드와 같게 + 표식).  예전엔 고효율 cfg 를 그대로 넘겨
+    '전체 항 + 중앙가중 0.5' 라는 어느 모드에도 없는 점수가 섞였다.  ORB 단독(고효율 재채점 항)
+    으로 바꾸면 안 된다 — 그 원점수(≈0.04)는 융합 점수(0.80~0.98)와 달리 임계값을 거의 못 넘는다.
+    특징 추출 설정(``cache_extra``)은 그대로라 이미 뽑은 특징을 그대로 쓴다."""
+    return replace(cfg, rerank_components=BASIC_RERANK_COMPONENTS,
+                   orb_center_weight=BASIC_ORB_CENTER_WEIGHT)
 
 
 # ---------------------------------------------------------------------------

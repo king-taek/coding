@@ -46,7 +46,7 @@ def test_banner_counts_the_photos_matched_without_coordinates(qapp):
     page = _page(qapp)
     try:
         assert page.no_coord_banner.isVisibleTo(page)
-        assert page.no_coord_banner.text() == i18n.KO.REVIEW_NO_COORD_BANNER_FMT.format(n=1)
+        assert page.no_coord_banner.text() == i18n.KO.REVIEW_NO_COORD_BANNER_FMT.format(side=i18n.KO.COL_REF, n=1)
     finally:
         page.close()
 
@@ -63,11 +63,13 @@ def test_only_that_row_is_tagged_and_shows_similarity(qapp):
         page.close()
 
 
-@pytest.mark.parametrize("coord_mode, classical", [(True, ()), (False, (("A", Path("/tmp/r2.png")),))])
-def test_no_banner_without_fallback_or_outside_coordinate_mode(qapp, coord_mode, classical):
-    page = _page(qapp, coord_mode=coord_mode, classical=classical)
+def test_no_banner_without_fallback(qapp):
+    page = _page(qapp, coord_mode=True, classical=())
     try:
         assert not page.no_coord_banner.isVisibleTo(page)
         assert not any(r.no_coord for r in page._rows)
     finally:
         page.close()
+
+
+# 좌표 모드 밖(고효율)에서 같은 통로로 온 표식은 '기본 방식 점수' 다 — test_efficiency_fallback.py (A1, 2026-12-05).
