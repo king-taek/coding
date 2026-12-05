@@ -93,14 +93,7 @@ _SCAN_MIN_SIDE = 120
 _SCAN_DOTS_MS = 350
 
 
-def pil_to_qimage(im) -> QImage:
-    """PIL 이미지 → 독립 QImage(버퍼를 복사한다).  워커 스레드에서 불러도 된다."""
-    if im.mode != "L":
-        im = im.convert("RGB")
-    fmt = (QImage.Format.Format_Grayscale8 if im.mode == "L"
-           else QImage.Format.Format_RGB888)
-    data = im.tobytes()
-    return QImage(data, im.width, im.height, len(im.mode) * im.width, fmt).copy()
+pil_to_qimage = _io.pil_to_qimage           # 하나뿐인 변환(`utils.image_io`) — 이 이름을 쓰는 곳이 있어 남긴다
 
 
 # 살아 있는 로더를 붙잡아 둔다 — 다이얼로그의 자식으로 두면 창을 닫는 순간 실행 중인
@@ -290,7 +283,11 @@ def _list_groups(paths) -> list[_PhotoGroup]:
                 got = fresh(names)
                 if got:
                     groups.append(_PhotoGroup(p, got))
-                continue
+                # KLA LOT 폴더 바로 안의 안내 사진(REPORT.JPG 등) 때문에 하위 슬롯을 통째로 놓쳤다 —
+                # 매칭과 같은 LOT 판정(`models.slot._looks_like_lot`)으로 하위 폴더도 함께 보인다.
+                from ...models.slot import _enum_slot_dirs, _looks_like_lot
+                if not _looks_like_lot(_enum_slot_dirs(p)):
+                    continue
             try:                            # 사진이 없으면 한 단계 아래(LOT) — 더 깊이는 보지 않는다
                 subs = sorted((e.path for e in os.scandir(p) if e.is_dir()),
                               key=lambda x: os.path.basename(x).lower())

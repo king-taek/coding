@@ -33,6 +33,7 @@ from .. import i18n
 from ..coords import abs_coord, camtek_ini, class_names
 from ..coords import wafer_geometry as WG
 from ..coords.ini_text import read_ini_text
+from ..coords.zone_name import recipe_of
 from ..coords import height_flt as H
 from ..coords.geometry import GEOMETRY_MATCH_TOL
 from ..coords.pixel_size import scan_pixel_size_xy
@@ -150,10 +151,6 @@ def _name(classes: dict, no: int) -> str:
         _KO.ZO_CLASS_UNKNOWN.format(no=abs(int(no)))
 
 
-def _recipe_no(zone_dir: str) -> int:
-    return int(zone_dir[len("Recipe"):-len("-Zones")]) if zone_dir.startswith("Recipe") else 1
-
-
 def _type_label(folder: Path, photo_type: int, bits, surface_types: dict) -> str:
     """결과 비트 → 이름.  사전에 딱 맞는 이름이 있으면 그것, 비트가 여럿이면 켜진 이름들, 그래도 없으면 'Type N'."""
     if bits is None:
@@ -225,7 +222,7 @@ def load_folder(folder: Path, wafer: int = 0, report: Callable = lambda msg, don
 
         def zone_of(zone_dir: str, zid: int) -> tuple:
             z = zones.get((zone_dir, zid))
-            n = _recipe_no(zone_dir)
+            n = recipe_of(zone_dir)
             return (names.get(n) or _KO.ZO_RECIPE_FMT.format(n=n),
                     (z.name if z is not None and z.name else _KO.ZO_ZONE_FMT.format(n=zid)))
 

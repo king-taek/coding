@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 
 from ..utils import paths
+from ..utils.prefs import move_aside_corrupt
 
 __all__ = ["folder_key", "load", "load_many", "save", "save_many"]
 
@@ -48,11 +49,33 @@ def folder_key(folder) -> str:
 
 
 def _read_all() -> dict:
+    return _read_for_write()[0]
+
+
+def _read_for_write() -> tuple:
+    """``(기록, 덮어써도 되는가)`` — `utils/ref_history` 와 같은 규칙.
+
+    파일 없음 = 빈 기록(쓰기 가능).  깨진 파일 = 옆으로 치우고 빈 기록(쓰기 가능 — 원본 보존).
+    잠깐 못 읽음 = 빈 기록이지만 **쓰기 불가** — 있는 파일을 모르는 채 덮어써 다른 폴더 기록을 잃었다."""
+    p = _path()
     try:
-        data = json.loads(_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        text = p.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}, True
+    except UnicodeDecodeError:
+        text = None
+    except OSError:
+        _LOG.warning("자동 추천 선택을 읽지 못했다(일시적일 수 있음): %s", p, exc_info=True)
+        return {}, False
+    try:
+        data = json.loads(text) if text is not None else None
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        return data, True
+    moved = move_aside_corrupt(p)
+    _LOG.warning("자동 추천 선택 파일이 깨져 있다 — 비어 있는 것으로 시작한다(원본: %s)", moved or p)
+    return {}, True
 
 
 def load(folder, n_defects: int) -> dict:
@@ -87,7 +110,9 @@ def save(folder, n_defects: int, zones: dict) -> None:
 
 def save_many(items) -> None:
     """``[(폴더, Defect 수, zones)]`` — 폴더마다 :func:`save` 와 같게 바꾸되 파일은 한 번 읽고 (바뀐 게 있을 때만) 한 번 쓴다."""
-    allv = _read_all()
+    allv, writable = _read_for_write()
+    if not writable:
+        return                                  # 덮어쓰면 기록을 잃는다 — 다음 저장 때 다시 시도
     changed = False
     for folder, n_defects, zones in items:
         zones = {k: (sorted(p), sorted(o)) for k, (p, o) in zones.items() if p or o}

@@ -85,3 +85,22 @@ def test_the_prompt_is_gone():
     src = (_ROOT / "aoi_verification/app/ui/main_window.py").read_text(
         encoding="utf-8")
     assert "_ask_about_t_photos" not in src, "스캔 흐름이 아직 묻는다"
+
+
+# ---------------------------------------------------------------------------
+# 대문자 ``.T.`` 도 같은 Scan 사진이다 — Scan 찾기(`scan_image.is_scan_name`)와 엇갈리지 않게
+# ---------------------------------------------------------------------------
+def test_upper_case_t_token_is_excluded_too():
+    """``X.Y.T.1.jpeg`` 는 Scan 찾기가 Scan 사진으로 보는데 매칭 목록에는 들어갔다(엇갈림)."""
+    assert has_t_token("123456.78901.T.1.jpeg") is True
+    assert is_ignored_name("123456.78901.T.jpeg") is True
+
+
+def test_every_scan_photo_is_excluded_from_matching():
+    """가드 — Scan 찾기가 Scan 사진으로 보는 이름은 늘 매칭 목록에서 빠진다(넓은 쪽 유지)."""
+    from aoi_verification.app.coords.scan_image import is_scan_name
+    names = ["-86955.68631.t.1.jpg", "123456.78901.t.jpeg", "123456.78901.T.1.jpeg",
+             "1.2.T.jpeg", "272646.165679.c.1000203959.2.jpeg", "foo.t.jpg", "test.jpg"]
+    for n in names:
+        if is_scan_name(n):
+            assert is_ignored_name(n), n

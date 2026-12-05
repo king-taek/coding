@@ -195,3 +195,19 @@ def test_wafer_map_accept_and_reject(styled_qapp):
     ev, _m = _send(d, "move", ["/nope/a.txt"])
     assert not _ov(d).ok and not ev.isAccepted()
     d.close()
+
+
+@pytest.mark.parametrize("name", ["a.tif", "a.TIFF", "a.raw", "a.bin", "a.img"])
+def test_gl_accepts_what_its_open_dialog_opens(styled_qapp, name):
+    """GL 은 파일 열기 창으로 TIFF · RAW 를 여는데 끌어놓기는 '사진만 받아요' 로 거절했다(C4①)."""
+    from aoi_verification.app.ui.widgets.gl_viewer_dialog import GlViewerDialog
+    d = GlViewerDialog()
+    d.resize(900, 600)
+    d.show()
+    QApplication.processEvents()
+    ev, _m = _send(d, "move", [f"/nope/{name}"])
+    ov = _ov(d)
+    assert ov.ok and ov.text == K.DROP_PILL_OPEN_IMAGE and ev.isAccepted()
+    _send(d, "leave", [])
+    d.close()
+

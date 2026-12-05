@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Optional, Sequence
 
@@ -72,20 +71,9 @@ def build_workbook(info: Sequence[tuple[str, object]], stats_rows: Sequence[dict
 
 
 def save_workbook(wb, dst) -> None:
-    """임시 파일에 쓰고 메타데이터를 걷은 뒤 교체한다 — 실패해도 기존 파일은 그대로다."""
-    dst = Path(dst)
-    tmp = dst.with_name(dst.name + ".part")
-    try:
-        wb.save(str(tmp))
-        try:
-            from ..workers.exporter import _strip_corporate_metadata
-            _strip_corporate_metadata(tmp)
-        except Exception:
-            pass          # 메타데이터 정리는 가능할 때만(Qt 없는 환경 · 정리 실패는 치명적이지 않다)
-        os.replace(tmp, dst)
-    finally:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+    """엑셀 저장 — 앱의 하나뿐인 저장(`workers.exporter.save_xlsx_atomic`)을 쓴다.
+
+    임시 파일에 쓰고 메타데이터를 걷은 뒤 교체한다(실패해도 기존 파일은 그대로).  엑셀에 열려 있으면
+    'Permission denied' 로 실패해 화면이 '파일이 열려 있음' 안내를 고른다."""
+    from ..workers.exporter import save_xlsx_atomic
+    save_xlsx_atomic(wb, Path(dst))

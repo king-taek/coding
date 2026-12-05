@@ -98,7 +98,10 @@ def has_t_token(name: str) -> bool:
 
     :func:`is_ignored_name` 이 열거에서 쓴다 — 걸린 사진은 어느 단계에도 오지 않는다."""
     stem = name.rsplit(".", 1)[0]        # 확장자 한 단계 제거
-    return "t" in stem.split(".")
+    # 대문자 ``T`` 도 같은 Scan 사진이다 — Scan 찾기(`coords.scan_image.is_scan_name`)는 대소문자를
+    # 가리지 않는데 여기만 가려 ``X.Y.T.1.jpeg`` 가 매칭 목록에 들어갔다.  넓은 판정은 유지한다
+    # ('.t. 사진은 늘 뺀다' 결정 — 좁히면 빠지던 사진이 매칭에 들어온다).
+    return "t" in stem.lower().split(".")
 
 
 def _list_images(folder: Path) -> list[Path]:

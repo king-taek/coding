@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import (QComboBox, QDialog,
                              QWidget)
 
 from ... import i18n
-from ...config import CONFIG
+from ...config import CONFIG, TIFF_EXTENSIONS
 from ...gl import analysis, loader
 from ...gl import roi as R
 from ...gl.export import build_workbook, save_workbook
@@ -94,8 +94,25 @@ def _tool_icon(kind: str) -> QIcon:
 
 
 def _view_exts() -> set:
-    """열 수 있는 사진 확장자(파일 열기 창과 끌어놓기가 같이 쓴다)."""
-    return set(CONFIG.image_extensions) | {".tif", ".tiff", ".png", ".bmp", ".raw", ".bin", ".img"}
+    """열 수 있는 사진 확장자 — 앱 사진 목록(config) + TIFF + RAW(gl.loader).  파일 열기 · 끌어놓기 · 붙여넣기가 같이 쓴다."""
+    return set(CONFIG.image_extensions) | set(TIFF_EXTENSIONS) | set(loader.RAW_EXTS)
+
+
+def _cmp_exts() -> set:
+    """비교(B) 사진 — RAW 는 뺀다.  B 를 여는 길(`open_path_b`)에는 RAW 크기를 묻는 단계가 없다."""
+    return _view_exts() - set(loader.RAW_EXTS)
+
+
+def _save_fail_text(exc: Exception) -> str:
+    """저장 실패 토스트 — 엑셀에 열려 있어 막힌 경우는 원문 대신 할 일을 말한다(결과 화면 `_on_export_failed` 와 같은 판정)."""
+    msg = str(exc)
+    if isinstance(exc, PermissionError) or "permission" in msg.lower() or "errno 13" in msg.lower():
+        return _KO.GL_SAVE_LOCKED
+    return _KO.GL_SAVE_FAILED_FMT.format(why=exc)
+
+
+def _is_view_image(path: str) -> bool:
+    return os.path.splitext(path)[1].lower() in _view_exts()
 
 
 def _shape_txt(img: loader.GlImage) -> str:
@@ -705,8 +722,7 @@ class GlViewerDialog(QDialog):
             self._toast(_KO.GL_NO_IMAGE, error=True)
             return
         start = str(Path(self._gl.path).parent) if self._gl.path else ""
-        patterns = " ".join(f"*{e}" for e in sorted(set(CONFIG.image_extensions)
-                                                    | {".tif", ".tiff", ".png", ".bmp"}))
+        patterns = " ".join(f"*{e}" for e in sorted(_cmp_exts()))
         self._cmp_picker.open(_KO.GL_CMP_PICK, start,
                               _KO.GL_OPEN_FILTER_FMT.format(patterns=patterns))
 
@@ -801,7 +817,8 @@ class GlViewerDialog(QDialog):
             drop_clear(self)
             e.ignore()
             return
-        ok = "image" in guess_kinds(paths)
+        # 파일 열기 창이 여는 형식(TIFF · RAW 포함)은 끌어놓기도 받는다 — 예전엔 앱 기본 사진만 보고 거절했다.
+        ok = "image" in guess_kinds(paths, is_image=_is_view_image)
         drop_feedback(self, e, None, _KO.DROP_PILL_OPEN_IMAGE if ok else _KO.DROP_PILL_ONLY_IMAGE, ok)
 
     def dragMoveEvent(self, e):  # noqa: N802
@@ -1038,7 +1055,7 @@ class GlViewerDialog(QDialog):
             self.save_xlsx(Path(path))
         except Exception as exc:
             _LOG.exception("GL 엑셀 저장 실패")
-            self._toast(_KO.GL_SAVE_FAILED_FMT.format(why=exc), error=True)
+            self._toast(_save_fail_text(exc), error=True)
             return
         self.saved_line.show_saved(path)
 
@@ -1088,7 +1105,7 @@ class GlViewerDialog(QDialog):
             self.save_png(Path(path), with_rois=self.png_rois.isChecked())
         except Exception as exc:
             _LOG.exception("GL PNG 저장 실패")
-            self._toast(_KO.GL_SAVE_FAILED_FMT.format(why=exc), error=True)
+            self._toast(_save_fail_text(exc), error=True)
             return
         self.saved_line.show_saved(path)
 

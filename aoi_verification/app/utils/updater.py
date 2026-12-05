@@ -52,7 +52,7 @@ from . import paths
 #   `scripts/internal/online.spec` 의 hiddenimports 에도 i18n 을 명시해 두었다.
 from .. import i18n
 
-_LOG = logging.getLogger(__name__)
+_LOG = logging.getLogger("aoi.updater")
 
 DEFAULT_REPO = "king-taek/coding"
 # 자동 업데이트의 단일 기준은 **저장소의 GitHub 기본(default) 브랜치**다(과거엔 main 이었으나

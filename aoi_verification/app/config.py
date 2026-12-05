@@ -252,4 +252,7 @@ class AppConfig:
         return filename.lower().endswith(self.image_extensions)
 
 
+# 앱의 사진 목록(``image_extensions``) 밖이지만 일부 도구가 더 받는 형식 — 엑셀 참조 이름 · GL 히스토그램.
+TIFF_EXTENSIONS: tuple[str, ...] = (".tif", ".tiff")
+
 CONFIG = AppConfig()

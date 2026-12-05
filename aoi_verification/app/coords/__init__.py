@@ -21,15 +21,21 @@ _LOG = logging.getLogger("aoi.coords")
 
 
 def clear_caches() -> None:
-    """좌표 파서들의 폴더 단위 캐시를 전부 비운다 — **검증을 새로 시작할 때마다** 부른다.
+    """폴더 단위 캐시를 전부 비운다 — **검증을 새로 시작할 때**와 Overkill · Zone 이 **폴더를 읽을 때** 부른다.
 
     캐시 키가 폴더 경로뿐이라, 앱을 켠 채 장비가 INI·``.001``·die 맵을 다시 쓰거나
     첫 읽기가 NAS 오류로 실패하면(빈 결과가 캐시된다) 앱을 다시 켤 때까지 옛 값·빈 값을
     썼다.  한 실행 안에서는 캐시가 그대로 효과를 낸다(폴더당 1회 파싱)."""
     import importlib
     import pkgutil
-    for info in pkgutil.iter_modules(__path__):
-        mod = importlib.import_module(f"{__name__}.{info.name}")
+    import sys
+    mods = [importlib.import_module(f"{__name__}.{info.name}") for info in pkgutil.iter_modules(__path__)]
+    # 좌표 밖의 폴더 캐시 — 이미 불러온 것만(안 불렀으면 비울 캐시도 없다).  Overkill · Zone 리더와
+    # KLA 빈 정보파일 짝짓기(`read_active_slot`)가 예전엔 앱을 다시 켤 때까지 옛 값을 썼다.
+    app = __name__.rsplit(".", 1)[0]
+    mods += [m for name, m in list(sys.modules.items())
+             if m is not None and (name.startswith(f"{app}.threshold.") or name == f"{app}.models.lot_info")]
+    for mod in mods:
         for obj in vars(mod).values():
             if callable(getattr(obj, "cache_clear", None)) and \
                     getattr(obj, "__module__", None) == mod.__name__:

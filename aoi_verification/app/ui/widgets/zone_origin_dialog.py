@@ -39,7 +39,7 @@ from ...threshold import browse as B
 from ...utils import image_io, paths
 from .. import motion, theme
 from ..drop_overlay import drop_clear, drop_feedback
-from ..drop_paths import guess_kinds, install_paste, local_paths, split_paths
+from ..drop_paths import folders_of, guess_kinds, install_paste, local_paths
 from ..folder_picker import FolderPicker
 from . import photo_menu
 from . import sheet_host as sheets
@@ -728,6 +728,7 @@ class ZoneOriginDialog(QDialog):
         self._loading.show_overlay(_KO.ZO_LOADING, cancelable=True)
         self._loading.set_progress(0, 0, _KO.ZO_LOADING)
         self._overlay_on = True
+        _clear_folder_caches()               # 장비가 다시 쓴 파일 · NAS 오류로 캐시된 빈 값을 버린다
         th = _Load(self._token, self._roots, self._expand, self._ids)
         th.signals.progress.connect(self._on_progress)
         th.signals.expanded.connect(self._on_expanded)
@@ -1694,8 +1695,8 @@ class ZoneOriginDialog(QDialog):
         it = self.current()
         if it is None or it.photo is None:
             return
-        from .image_info_dialog import ImageInfoDialog
-        sheets.run(ImageInfoDialog(self, image_path=str(it.photo)))
+        # 우클릭 [Defect 정보] 와 같은 창(전체 크기) — 같은 화면에서 크기가 둘이었다.
+        photo_menu.open_info(self, it.photo)
 
     def excel_picks(self) -> tuple:
         """지금 고른 Defect 중 사진 있는 것 → ``({slot명: [사진]}, {slot명: 카세트 슬롯})`` — Defect 추출과 같은 입력."""
@@ -1834,12 +1835,9 @@ class ZoneOriginDialog(QDialog):
             self._add_dropped(p)
 
     def _add_dropped(self, paths_) -> None:
-        folders, images, _ = split_paths(paths_, is_dir=lambda p: Path(p).is_dir(),
-                                         is_image=lambda p: CONFIG.is_image(Path(p).name))
-        dirs = [Path(f) for f in folders]
-        for im in images:
-            if Path(im).parent not in dirs:
-                dirs.append(Path(im).parent)
+        """끌어놓기·붙여넣기 경로 — 폴더는 그대로, 사진은 들어 있는 폴더를 더한다(`drop_paths.folders_of`)."""
+        dirs = [Path(f) for f in folders_of(paths_, is_dir=lambda p: Path(p).is_dir(),
+                                             is_image=lambda p: CONFIG.is_image(Path(p).name))]
         if dirs:
             self.add_folders(dirs)
         else:
@@ -1897,3 +1895,9 @@ def _clear(lay) -> None:
             w.deleteLater()
         elif item.layout() is not None:
             _clear(item.layout())
+
+
+def _clear_folder_caches() -> None:
+    """폴더를 (다시) 읽기 직전에 폴더 단위 캐시를 비운다 — 매칭의 '새 검증 시작' 과 같은 규칙."""
+    from ...coords import clear_caches
+    clear_caches()

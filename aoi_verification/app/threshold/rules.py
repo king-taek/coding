@@ -25,6 +25,7 @@ from pathlib import Path
 import logging
 
 from ..coords.ini_text import read_ini_text
+from ..coords.zone_name import ZONE_DIR_RE as _RECIPE_DIR, zone_dir as _zone_dir
 from ..coords.pixel_size import recipe_pixel_pair, scan_pixel_size_xy, scan_pixel_size_xy_recipe
 
 _LOG = logging.getLogger("aoi.threshold")
@@ -47,7 +48,6 @@ _SECTION = re.compile(r"(?m)^\s*\[([^\]]+)\]\s*$")
 _KEY = re.compile(r"(?im)^\s*(Enable|Classify|FeatureType|FilterType|LowValue|HighValue)\s*=\s*([-+\d.eE]+)")
 _ZONE_ID = re.compile(r"(?im)^\s*ZoneID\s*=\s*(\d+)")
 _ZONE_NAME = re.compile(r"(?im)^\s*ZoneName\s*=\s*(\S.*?)\s*$")
-_RECIPE_DIR = re.compile(r"(?i)^Recipe(\d+)-Zones$")
 
 
 @dataclass(frozen=True)
@@ -100,7 +100,7 @@ def zone_dir_for(recipe) -> str:
 
     레시피 하나인 스캔은 recipe 0 · ``Zones\``(FS UBM), 여러 개면 1 · ``Zones\`` 와 N · ``RecipeN-Zones\``
     (TB500 No Image 1 · 2)였다 — 관측 2가지뿐이라 **가정**이다.  recipe 칸이 없는 옛 기록(None)은 ``Zones``."""
-    return f"Recipe{recipe}-Zones" if isinstance(recipe, int) and recipe >= 2 else "Zones"
+    return _zone_dir(recipe)
 
 
 # [Surface] 키 → (극성, 종류).  Area 는 flt ``area`` · Diameter 는 flt ``BlobBreadth``(폭)와 비교한다 —
@@ -186,7 +186,8 @@ def read_zones(folder: Path) -> dict:
     except OSError:
         return out
     for d in dirs:
-        key = "Zones" if d.name.lower() == "zones" else f"Recipe{_RECIPE_DIR.match(d.name).group(1)}-Zones"
+        # 폴더 이름의 대소문자만 맞춘다(Recipe1-Zones 같은 이름도 그대로 둔다 — zone_dir 로 바꾸면 Zones 가 된다).
+        key = "Zones" if d.name.lower() == "zones" else f"Recipe{_RECIPE_DIR.match(d.name).group(1)}-Zones"  # zone-dir-ok
         try:
             files = sorted(d.glob("*.ini"))
         except OSError:
@@ -208,7 +209,9 @@ def read_classes(folder: Path) -> dict:
         return {}
     text = text[heads[gen].end(): heads[gen + 1].start() if gen + 1 < len(heads) else len(text)]
     out: dict = {}
-    for m in re.finditer(r"(?m)^\s*(-?\d+)\s*=\s*([^,\r\n]*),([^,\r\n]*)", text):
+    # 줄을 넘지 않는다([ \t]) — 값이 빈 줄(``5=``)이 다음 줄을 삼켜 5 번을 '6=Scratch' 로 읽고 6 번을
+    # 잃었다.  사진 정보 · 엑셀이 쓰는 `coords.class_names` 와 같은 줄 규칙이다.
+    for m in re.finditer(r"(?m)^[ \t]*(-?\d+)[ \t]*=[ \t]*([^,\r\n]*),([^,\r\n]*)", text):
         out[int(m.group(1))] = ClassInfo(m.group(2).strip(), m.group(3).strip().lower() == "good")
     return out
 

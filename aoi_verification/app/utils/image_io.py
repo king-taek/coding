@@ -264,6 +264,19 @@ def preprocessed_roi_gray(src: Path,
 # Qt 가용 환경에서만 의미 있음. QPixmap 은 import 시점에서만 만들 수 있어 함수
 # 내부에서 lazy import.
 # ---------------------------------------------------------------------------
+def pil_to_qimage(im):
+    """PIL 이미지 → 독립 ``QImage``(버퍼를 복사한다) — 앱 전체가 이것 하나를 쓴다.  워커 스레드에서 불러도 된다.
+
+    흑백(L)은 Grayscale8 로 둔다(RGB 로 늘리면 메모리 3배).  알파는 버린다 — 검사 사진은 JPEG 다."""
+    from PyQt6.QtGui import QImage
+    if im.mode != "L":
+        im = im.convert("RGB")
+    fmt = (QImage.Format.Format_Grayscale8 if im.mode == "L"
+           else QImage.Format.Format_RGB888)
+    data = im.tobytes()
+    return QImage(data, im.width, im.height, len(im.mode) * im.width, fmt).copy()
+
+
 def load_thumb_qpixmap(path: "Path", size: int, *,
                        kind: str = "thumb"):
     """캐시된 썸네일/중간 이미지를 ``size`` x ``size`` 박스에 맞춰 스케일된

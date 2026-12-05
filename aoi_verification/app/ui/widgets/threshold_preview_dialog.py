@@ -66,6 +66,7 @@ from ...coords import scan_crop_cache as SCC
 from ...coords import scan_image as SI
 from ...coords import surface_flt as _flt
 from ...coords.pixel_size import scan_pixel_size_xy
+from ...coords.zone_name import recipe_of
 from ...models.lot_info import read_active_slot, read_wafer_ids
 from ...models.slot import _list_images, list_slot_dirs
 from ...threshold import classify as CL
@@ -80,7 +81,7 @@ from .. import theme
 from .. import motion
 from ..deferred import call_later
 from ..drop_overlay import drop_clear, drop_feedback
-from ..drop_paths import guess_kinds, install_paste, local_paths, split_paths
+from ..drop_paths import folders_of, guess_kinds, install_paste, local_paths
 from ..folder_picker import FilePicker, FolderPicker, SavePicker
 from ..undo_keys import bind_undo
 from . import photo_menu
@@ -652,13 +653,12 @@ def zone_label(zone_dir: str, zone: R.Zone | None, zone_id: int, names: dict | N
     name = zone.name if zone is not None and zone.name else f"Zone {zone_id}"
     if zone_dir == "Zones" and not multi:
         return name, ""
-    n = 1 if zone_dir == "Zones" else int(zone_dir.removeprefix("Recipe").removesuffix("-Zones"))
+    n = recipe_no(zone_dir)
     return name, (names or {}).get(n) or _KO.THRESH_PREVIEW_RECIPE.format(n=n)
 
 
-def recipe_no(zone_dir: str) -> int:
-    """Zone 폴더 이름 → 레시피 번호(``Zones`` = 1, ``RecipeN-Zones`` = N) — Zone 목록을 레시피 순으로 놓는 데 쓴다."""
-    return 1 if zone_dir == "Zones" else int(zone_dir.removeprefix("Recipe").removesuffix("-Zones"))
+# Zone 폴더 이름 → 레시피 번호 — 하나뿐인 변환(`coords.zone_name.recipe_of`).  Zone 목록을 레시피 순으로 놓는 데 쓴다.
+recipe_no = recipe_of
 
 
 def recipe_head(zone_dir: str, rec: str) -> str:
@@ -1018,9 +1018,7 @@ def group_by_source(found) -> dict:
     return groups
 
 
-def _to_qimage(im) -> QImage:
-    im = im.convert("RGB")
-    return QImage(im.tobytes(), im.width, im.height, 3 * im.width, QImage.Format.Format_RGB888).copy()
+_to_qimage = image_io.pil_to_qimage              # 하나뿐인 변환(`utils.image_io`) — 흑백은 흑백 그대로(메모리 1/3)
 
 
 def scan_crops(items, report=lambda done, total: None, stop=lambda: False, on_batch=None) -> dict:
@@ -2332,6 +2330,7 @@ class ThresholdPreviewDialog(QDialog):
             self._overlay_on = True
             self._loading.repaint()
             QApplication.processEvents()
+        _clear_folder_caches()               # 장비가 다시 쓴 파일 · NAS 오류로 캐시된 빈 값을 버린다
         th = _Load(self._token, self._roots, self._expand, set(self._cache))
         th.signals.progress.connect(self._on_progress)
         th.signals.expanded.connect(self._on_expanded)
@@ -2694,15 +2693,9 @@ class ThresholdPreviewDialog(QDialog):
             self._add_dropped(paths)
 
     def _add_dropped(self, paths) -> None:
-        """끌어놓기·붙여넣기 경로 — 폴더는 그대로, 사진은 들어 있는 폴더를 더한다."""
-        folders, images, _ = split_paths(
-            paths, is_dir=lambda p: Path(p).is_dir(),
-            is_image=lambda p: CONFIG.is_image(Path(p).name))
-        dirs = [Path(f) for f in folders]
-        for im in images:
-            d = Path(im).parent
-            if d not in dirs:
-                dirs.append(d)
+        """끌어놓기·붙여넣기 경로 — 폴더는 그대로, 사진은 들어 있는 폴더를 더한다(`drop_paths.folders_of`)."""
+        dirs = [Path(f) for f in folders_of(paths, is_dir=lambda p: Path(p).is_dir(),
+                                             is_image=lambda p: CONFIG.is_image(Path(p).name))]
         if dirs:
             self.add_folders(dirs)
         else:
@@ -4774,3 +4767,9 @@ class ThresholdPreviewDialog(QDialog):
         if self._rich_thread is not None and self._rich_thread.isRunning():
             self._rich_thread.requestInterruption()
         super().closeEvent(e)
+
+
+def _clear_folder_caches() -> None:
+    """폴더를 (다시) 읽기 직전에 폴더 단위 캐시를 비운다 — 매칭의 '새 검증 시작' 과 같은 규칙."""
+    from ...coords import clear_caches
+    clear_caches()

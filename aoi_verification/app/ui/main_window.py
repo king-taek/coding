@@ -1064,8 +1064,12 @@ class MainWindow(MultiValFlow, QMainWindow):
             return
         from ..workers.kla_info_read import KlaInfoReadWorker
         self._loading.set_progress(0, 0, i18n.KO.LOAD_KLA_INFO)    # busy → 0 에서 안 멈춤
-        worker = KlaInfoReadWorker(jobs, parent=self)
-        self._kla_info_worker = worker         # GC 방지 참조 보관
+        # 부모 없이 `_LIVE_SCANS` 가 수명을 잡는다 — 창의 자식이면 읽는 중에 창을 닫을 때 실행 중인
+        # QThread 가 같이 파괴돼 Qt 가 앱을 강제 종료했다(Notch 자동 판정 · 폴더 스캔과 같은 방식).
+        worker = KlaInfoReadWorker(jobs, parent=None)
+        _LIVE_SCANS.add(worker)
+        worker.finished.connect(lambda w=worker: _LIVE_SCANS.discard(w))
+        self._kla_info_worker = worker
         worker.signals.progress.connect(
             lambda d, t: self._loading.set_progress(d, t, i18n.KO.LOAD_KLA_INFO))
 
@@ -2168,9 +2172,13 @@ class MainWindow(MultiValFlow, QMainWindow):
                 groups.append((refs, pool[slot_name]))
         self._loading.show_overlay(i18n.KO.COORD_CAL_LOADING)
         self._loading.set_progress(0, 0, i18n.KO.COORD_CAL_LOADING)
-        worker = _CalibPrepWorker(groups, side, self, self._notch_dirs)
+        # 부모 없이 `_LIVE_SCANS` 가 수명을 잡는다 — 창의 자식이면 준비(최대 20초 + 좌표 읽기) 중에
+        # 창을 닫을 때 실행 중인 QThread 가 같이 파괴돼 Qt 가 앱을 강제 종료했다.
+        worker = _CalibPrepWorker(groups, side, None, self._notch_dirs)
         worker.progress.connect(self._on_calib_progress)
         worker.ready.connect(self._on_calib_ready)
+        _LIVE_SCANS.add(worker)
+        worker.finished.connect(lambda w=worker: _LIVE_SCANS.discard(w))
         self._calib_worker = worker
         worker.start()
 

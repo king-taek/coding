@@ -23,7 +23,7 @@ from ...utils import paths
 from ..teardown import tolerate_teardown
 from .neon_button import NeonButton
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("aoi.ui")
 
 #: 빈 화면 가운데 버튼의 최소 폭 — 화면에 하나뿐인 할 일이라 크게(높이 56 은 QSS ``grade="hero"``).
 EMPTY_BTN_W = 240

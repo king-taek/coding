@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QDoubleSpinBox
                               QStackedWidget, QVBoxLayout, QWidget)
 
 from ..drop_overlay import drop_clear, drop_feedback
-from ..drop_paths import (clean_path_text, guess_kinds, install_paste, local_paths,
+from ..drop_paths import (clean_path_text, folders_of, guess_kinds, install_paste, local_paths,
                           split_paths)
 from ..folder_picker import FolderPicker, last_dir
 from ..teardown import tolerate_teardown
@@ -167,29 +167,8 @@ class _DirProbe(QThread):
                                self._val_text, val_state)
 
 
-def extract_drop_folders(local_paths, *, is_dir, is_image) -> list[str]:
-    """끌어다 놓은 경로들 → Defect 추출 입력란에 넣을 폴더(순서 유지, 중복 없음).
-
-    폴더는 그 폴더 그대로(LOT 든 wafer 든 — 입력란이 둘 다 받는다), 사진은 **그 사진이
-    든 폴더**(wafer 폴더).  그 밖의 파일은 버린다.  순수 — 헤드리스 테스트한다."""
-    import os
-    out: list[str] = []
-    seen: set[str] = set()
-    for raw in local_paths:
-        if not raw:
-            continue
-        p = Path(raw)
-        if is_dir(p):
-            d = p
-        elif is_image(str(p)):
-            d = p.parent
-        else:
-            continue
-        key = os.path.normcase(os.path.normpath(str(d)))
-        if key not in seen:
-            seen.add(key)
-            out.append(str(d))
-    return out
+# 끌어놓은 경로 → 폴더 — 하나뿐인 계산(`ui.drop_paths.folders_of`).  테스트가 이 이름을 쓴다.
+extract_drop_folders = folders_of
 
 
 class SetupPage(QWidget):
