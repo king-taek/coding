@@ -1382,7 +1382,7 @@ EXTRACT_BUTTON = "Defect 추출"
 # ★ 짧게 둔다 — [Defect 추출] 과 같은 자리를 바꿔 쓰므로, 길면 800px 창에서 액션바가
 #   페이지를 창보다 넓게 민다(실측: "← 매칭 검증으로" 일 때 864px > 840px).
 EXTRACT_TITLE = "Defect 추출"
-EXTRACT_GROUP = "대상 장비"
+EXTRACT_GROUP = "LOT"
 # 여러 LOT — 대상 장비 카드에 줄을 늘린다(최대 10개).  줄마다 슬롯을 따로 고른다.
 EXTRACT_FOLDER_PLACEHOLDER = "LOT 또는 wafer 폴더 (끌어다 놓기 가능)"
 # 끌어다 놓은 폴더가 LOT 줄 최대 개수를 넘을 때.

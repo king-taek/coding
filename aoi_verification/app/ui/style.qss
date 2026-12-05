@@ -639,6 +639,20 @@ QPushButton[role="ghost"]:hover {
     border-color: $accent;
     background-color: $elev;
 }
+/* 장비·LOT 줄 — 버튼 테두리는 연하게, ✕ 는 테두리 없이(사용자 결정 2026-12-05).
+   ★ :focus·:disabled 규칙보다 **앞에** 둔다 — 뒤에 두면 포커스 링을 덮는다. */
+QPushButton[edge="soft"] {
+    border-color: $edge_soft;
+}
+QPushButton[edge="none"] {
+    border-color: transparent;
+    background-color: transparent;
+}
+QPushButton[edge="none"]:hover {
+    color: $danger;
+    border-color: transparent;
+    background-color: $elev;
+}
 /* 도구 레일 버튼 — 이름이 왼쪽에서 시작해 한 줄로 훑힌다(가운데 정렬은 세로 목록에서 읽기 느리다). */
 QPushButton[grade="rail"] {
     text-align: left;

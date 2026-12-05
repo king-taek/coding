@@ -609,14 +609,16 @@ class MainWindow(MultiValFlow, QMainWindow):
         """``info`` 의 repo/branch/sha 를 받아 적용한다(백그라운드 + 로딩바).
 
         ``dev`` 는 개발자 모드에서 고른 대상이라는 표식(VERSION 에 남는다)."""
-        # 개발(git) 작업트리에서는 자동 덮어쓰기로 로컬 변경을 날릴 수 있어 막는다.
+        # 개발(git) 작업트리는 덮어쓰지 않고 `git pull --ff-only` 한다(로컬 변경 보존).
+        git = False
         try:
             from ..utils import updater
-            if updater.is_git_checkout():
-                self._run_startup_popups()       # 안내창 없이 넘어간다(사용자 요청)
-                return
+            git = updater.is_git_checkout()
         except Exception:
             pass
+        if git and dev:
+            self._run_startup_popups()       # 다른 저장소·브랜치 설치는 작업트리에 하지 않는다
+            return
         self._update_step = 1
         self._loading.show_overlay(i18n.KO.UPDATE_DOWNLOADING, step=(1, 2),
                                    steps=i18n.KO.UPDATE_JOURNEY_STEPS)
@@ -632,9 +634,12 @@ class MainWindow(MultiValFlow, QMainWindow):
             ok = False
             try:
                 from ..utils import updater
-                ok = updater.download_and_apply(
-                    info["repo"], info["branch"], info["sha"], progress=_report,
-                    dev=dev)
+                if git:
+                    ok = updater.git_pull()
+                else:
+                    ok = updater.download_and_apply(
+                        info["repo"], info["branch"], info["sha"], progress=_report,
+                        dev=dev)
             except Exception:
                 _LOG.exception("업데이트 다운로드·적용 실패")
                 ok = False

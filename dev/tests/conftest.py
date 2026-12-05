@@ -130,7 +130,10 @@ def _qt_app():
     """
     pytest.importorskip("PyQt6.QtWidgets")
     from PyQt6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication([])
+    # 앱 참조를 모듈에 남긴다 — 마지막 참조가 pytest 도중 풀리면 위젯이 살아 있는 채 Qt 가 지워져
+    # 모든 테스트가 통과한 뒤 접근 위반으로 죽는다(test_defect_extract 에서 재현).
+    global _APP
+    app = _APP = QApplication.instance() or QApplication([])
     # 실패를 삼키는 함수라 폰트가 없는 환경에서도 안전하다(폴백 서체로 돌아간다).
     from aoi_verification.app.ui import theme
     theme.load_app_fonts()

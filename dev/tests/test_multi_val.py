@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -350,11 +351,14 @@ def test_setup_val_rows_are_numbered_from_one(styled_qapp, isolated_cache):
     assert head.text() == i18n.KO.SETUP_VAL_GROUP
     page._add_val_row()
     page._add_val_row()
-    assert [head.text()] + [r["label"].text() for r in page._val_rows] == \
-        ["검증 1", "검증 2", "검증 3"]
+
+    def plain():          # 숫자는 연한 색 서식 — 글자만 본다
+        return [re.sub(r"<[^>]+>", "", t)
+                for t in [head.text()] + [r["label"].text() for r in page._val_rows]]
+
+    assert plain() == ["검증 1", "검증 2", "검증 3"]
     page._remove_val_row(page._val_rows[0])
-    assert [head.text()] + [r["label"].text() for r in page._val_rows] == \
-        ["검증 1", "검증 2"]
+    assert plain() == ["검증 1", "검증 2"]
     page._remove_val_row(page._val_rows[0])
     assert head.text() == i18n.KO.SETUP_VAL_GROUP
     page.deleteLater()
@@ -382,7 +386,7 @@ def test_setup_val_row_labels_and_remove_buttons_line_up(styled_qapp, isolated_c
     edits = [x_of(r["edit"]) for r in page._val_rows]
     assert set(labels) == {x_of(head)}, f"라벨 시작이 어긋났다: {x_of(head)} vs {labels}"
     assert len(set(removes)) == 1, f"✕ 가 한 열이 아니다: {removes}"
-    assert removes[0] > labels[0], "✕ 는 라벨 오른쪽"
+    assert removes[0] > edits[0], "✕ 는 줄 맨 끝(입력란 오른쪽)"
     assert set(edits) == {x_of(page.val_path_edit)}, "입력란이 첫 장비와 같은 자리에서 시작해야 한다"
     assert {r["label"].property("role") for r in page._val_rows} == {head.property("role")}
     assert all(r["label"].width() >= r["label"].sizeHint().width() for r in page._val_rows), \

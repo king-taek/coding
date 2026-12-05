@@ -698,6 +698,25 @@ def is_git_checkout() -> bool:
     return (_app_root() / ".git").exists()
 
 
+def git_pull() -> bool:
+    """git 작업트리의 업데이트 — ``git pull --ff-only``.  앞뒤로 갈렸으면 아무것도 안 바꾸고 False."""
+    import subprocess
+    global _last_error
+    _last_error = ""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(_app_root()), "pull", "--ff-only"],
+            capture_output=True, timeout=180,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},   # 인증을 묻느라 멈추지 않게
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception as exc:
+        _last_error = str(exc)
+        return False
+    if done.returncode != 0:
+        _last_error = done.stderr.decode("utf-8", "replace").strip()
+    return done.returncode == 0
+
+
 def _git_head() -> Optional[dict]:
     """VERSION 이 없을 때, git 작업트리의 현재 커밋/브랜치를 읽는다(개발/클론 실행).
 
