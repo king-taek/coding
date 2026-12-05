@@ -130,3 +130,46 @@ def test_right_panel_moves_stay_out_of_history(styled_qapp, tmp_path):
     assert len(page._state.history) == before, (
         "정정 이동까지 기록하면 `Z` 가 같은 사진을 큐에 두 번 넣는다")
     page.deleteLater()
+
+
+def test_undo_after_recenter_does_not_queue_the_photo_twice(styled_qapp, tmp_path):
+    """[검증] → 오른쪽 칸 [가운데로] → Z: 사진이 큐에 두 번 들어가 같은 사진을 또 판정했다
+    (최적화 검토 3, 2026-12-05).  되돌리기는 그 사진을 큐 맨 앞에 **한 번만** 둔다."""
+    page, items = _page(styled_qapp, tmp_path, n=3)
+    a = items[0]
+    page._on_batch_action(page.PANEL_LEFT, "batch_verify", [a])
+    page._on_batch_action(page.PANEL_RIGHT, "recenter", [a])
+    page._undo()
+    styled_qapp.processEvents()
+    st = page._state
+    assert st.queue.count(a) == 1 and st.queue[0] == a
+    assert a not in st.targets.get(a.slot, []) and a not in st.excluded.get(a.slot, [])
+
+
+def test_undo_after_moving_to_exclude_leaves_one_copy(styled_qapp, tmp_path):
+    """[검증] → 오른쪽 칸 [제외로] → Z: 예전엔 큐와 제외 목록 둘 다에 남았다."""
+    page, items = _page(styled_qapp, tmp_path, n=3)
+    a = items[0]
+    page._on_batch_action(page.PANEL_LEFT, "batch_verify", [a])
+    page._on_batch_action(page.PANEL_RIGHT, "to_exclude", [a])
+    page._undo()
+    st = page._state
+    assert st.queue.count(a) == 1 and a not in st.excluded.get(a.slot, [])
+
+
+def test_bulk_action_keeps_order_after_removing_at_once(styled_qapp, tmp_path):
+    """전체 선택 뒤 일괄 동작 — 목록에서 한 번에 빼도(최적화 검토 A6) 남는 순서 · 옮겨 간 목록의 순서 ·
+    기록이 한 장씩 빼던 때와 같다.  오른쪽 · 아래 칸도 같은 방식이다."""
+    page, items = _page(styled_qapp, tmp_path, n=40)
+    picked = items[::2]
+    page._on_batch_action(page.PANEL_LEFT, "batch_verify", picked)
+    st = page._state
+    assert st.queue == [x for x in items if x not in set(picked)]
+    assert st.targets["S1"] == picked
+    assert st.history[-len(picked):] == [("verify", x) for x in picked]
+    back = picked[1::2]
+    page._on_batch_action(page.PANEL_RIGHT, "to_exclude", back)
+    assert st.targets["S1"] == [x for x in picked if x not in set(back)]
+    assert st.excluded["S1"] == back
+    page._on_batch_action(page.PANEL_BOTTOM, "recenter", back[:2])
+    assert st.excluded["S1"] == back[2:] and st.queue[:2] == [back[1], back[0]]

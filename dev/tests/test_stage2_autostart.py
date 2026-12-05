@@ -229,3 +229,28 @@ def test_coord_scheduler_reports_failure_instead_of_hanging(qapp,
     sch.signals.failed.connect(lambda m: seen.append(("failed", m)))
     sch.run()
     assert len(seen) == 1 and seen[0][0] == "failed"
+
+
+def test_new_run_gets_fresh_score_caches(qapp, monkeypatch):
+    """새 검증 시작(`MainWindow._on_start`) 때 지난 실행의 점수 · 특징을 버린다(최적화 검토 2).
+
+    키가 경로뿐이라 장비가 같은 경로로 사진을 다시 쓰면 다음 실행이 옛 점수를 썼다.  새 객체로
+    바꾸므로 끝나지 않은 옛 워커가 늦게 써도 새 실행에는 닿지 않는다."""
+    mp, refs, vals, _launched = _page(monkeypatch)
+    old = mp._score_cache
+    mp._score_cache.put("S1", refs[0].path, vals[0].path, 0.9)
+    mp._review_scores.put("S1", refs[0].path, vals[0].path, 0.5)
+    mp.clear_session_caches()
+    assert mp._score_cache is not old
+    assert mp._score_cache.size() == 0 and mp._review_scores.size() == 0 and mp._slot_cache.size() == 0
+    old.put("S1", refs[0].path, vals[1].path, 0.1)          # 옛 워커의 늦은 쓰기
+    assert not mp._score_cache.has_pair("S1", refs[0].path, vals[1].path)
+    mp.deleteLater()
+
+
+def test_on_start_clears_the_match_page_caches():
+    """`_on_start` 가 좌표 캐시와 함께 매칭 캐시도 비운다 — 호출이 빠지면 위 테스트가 무의미해진다."""
+    import inspect
+    from aoi_verification.app.ui import main_window as mw
+    src = inspect.getsource(mw.MainWindow._on_start)
+    assert "clear_session_caches()" in src and "clear_caches()" in src

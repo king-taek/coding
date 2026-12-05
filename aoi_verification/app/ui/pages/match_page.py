@@ -880,12 +880,15 @@ class MatchPage(ProgressRowMixin, QWidget):
         out: dict = {}
         if self._state is None:
             return out
+        maps: dict = {}             # 슬롯 → {경로: 사진} — 매칭마다 다시 만들면 화면 스레드가 멈췄다(검토 A4)
         for m in matches:
             key = (m.slot, m.ref_path.name)
             if key in out:
                 continue
             vitems = self._state.val_pool.get(m.slot, []) or []
-            by_path = {v.path: v for v in vitems}
+            by_path = maps.get(m.slot)
+            if by_path is None:
+                by_path = maps[m.slot] = {v.path: v for v in vitems}
             scored: list = []
             fres = self._fast_results.get((m.slot, m.ref_path))
             if fres:
@@ -1022,6 +1025,19 @@ class MatchPage(ProgressRowMixin, QWidget):
             # 아직 도는 QThread 는 참조를 버리면 파괴돼 앱이 꺼진다 — 끝날 때까지 붙든다.
             _LIVE_MATCHERS.add(w)
             w.finished.connect(lambda x=w: _LIVE_MATCHERS.discard(x))
+
+    def clear_session_caches(self) -> None:
+        """새 검증을 시작할 때 — 지난 실행의 점수 · 특징을 버린다(최적화 검토 2).
+
+        캐시 키는 (기준, 검증) 경로뿐이라, 장비가 같은 경로로 사진을 다시 쓰면 다음 실행이 옛 점수를
+        썼다(실패 검토 점수 · 기본 모드 자동 매칭).  **새 객체로 바꾼다** — 끝나지 않은 옛 워커가 늦게
+        쓰더라도 옛 객체에 쓰고 새 실행에는 닿지 않는다.  교차검증 2차 · 다중 장비 구간은
+        ``_on_start`` 를 거치지 않으므로 한 실행 안에서는 지금처럼 함께 쓴다(그래서 ``load_state`` 에서
+        비우지 않는다)."""
+        self._stop_precompute_worker()
+        self._slot_cache = SlotFeatureCache(keep_lookahead=False)
+        self._score_cache = SlotScoreCache()
+        self._review_scores = SlotScoreCache()
 
     def _stop_precompute_worker(self) -> None:
         """현재 precompute 워커의 시그널을 모두 끊고 중단 + 대기.

@@ -541,6 +541,16 @@ def test_compare_toggle_closes_and_new_a_with_other_size_closes_compare(dlg):
     assert "닫았어요" in dlg.toast.text()
 
 
+def test_new_a_with_other_bits_closes_compare(dlg):
+    """B(16-bit)를 연 채 같은 크기 8-bit A 를 열면 B 를 닫는다 — 두면 B 를 A 의 비트로 세어
+    히스토그램 · 통계 · 엑셀이 틀렸다(최적화 검토 1, 2026-12-05).  B 를 열 때와 같은 규칙."""
+    dlg.show_compare(_b_view(dlg._gl.data.copy()))
+    assert dlg._gl_b is not None
+    dlg.show_view(loader.ViewLoad(loader.GlImage(np.zeros((H, W), np.uint8), 8, False, "a8", [])))
+    assert dlg._gl_b is None and not dlg.pane_b.isVisible()
+    assert "닫았어요" in dlg.toast.text() and "8 bit" in dlg.toast.text()
+
+
 def test_compare_saves_both_in_xlsx_and_png(dlg, tmp_path):
     openpyxl = pytest.importorskip("openpyxl")
     _add_rect(dlg, x=10, y=10, w=20, h=10)

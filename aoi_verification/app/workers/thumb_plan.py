@@ -39,7 +39,10 @@ def candidate_items(results: dict, slot: str,
     """매칭 결과(``results[(slot, ref_path)] = [(cand_path, score), ...]``)에서 그
     슬롯의 후보로 나온 사진 — 후보 풀 순서대로, 중복 없이."""
     paths: set[Path] = set()
-    for (s, _ref), cands in results.items():
+    # ★ 한 번에 떠서 돈다 — 좌표 매칭 중에는 작업 스레드가 같은 dict 에 다음 슬롯 결과를 더하므로,
+    #   그대로 돌면 'dictionary changed size during iteration' 으로 그 슬롯의 후보 썸네일 미리
+    #   받기가 빠졌다(최적화 검토 4).  `list(...)` 는 GIL 을 쥔 채 한 번에 복사한다.
+    for (s, _ref), cands in list(results.items()):
         if s != slot:
             continue
         for cand in cands or ():

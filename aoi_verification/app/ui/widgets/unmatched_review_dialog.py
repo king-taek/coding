@@ -655,10 +655,15 @@ class UnmatchedReviewDialog(QDialog):
         않고(인덱싱 보존) 표시 순서만 만든다.  매치 확정된 항목은 목록에서
         제외한다(확정 시 사라지게).
         """
-        normal = [i for i, e in enumerate(self._unmatched)
-                  if not self._is_cancelled(e) and not self._entry_resolved(i)]
-        cancelled = [i for i, e in enumerate(self._unmatched)
-                     if self._is_cancelled(e) and not self._entry_resolved(i)]
+        # 확정한 기준 사진을 한 번 집합으로 — 항목마다 확정 목록 전체를 다시 훑으면 [확정] 할수록
+        # 느려졌다(최적화 검토 A5).  Path 의 같음 · 해시는 같은 규칙(Windows 대소문자)이라 결과가 같다.
+        # `_entry_resolved` 는 그대로 둔다 — `_finalize_pending` 은 도는 중에 목록이 늘어난다.
+        done = {(r.slot, Path(r.path)) for r in self.resolved_refs}
+        normal, cancelled = [], []
+        for i, e in enumerate(self._unmatched):
+            if (e.slot, Path(e.path)) in done:
+                continue
+            (cancelled if self._is_cancelled(e) else normal).append(i)
         return normal, cancelled
 
     def _entry_resolved(self, idx: int) -> bool:

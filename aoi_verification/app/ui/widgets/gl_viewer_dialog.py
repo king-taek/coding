@@ -671,9 +671,13 @@ class GlViewerDialog(QDialog):
 
     def show_view(self, v: loader.ViewLoad) -> None:
         """읽은 사진을 화면에 올린다(ROI·되돌리기는 비운다)."""
-        if self._gl_b is not None and v.image.shape != self._gl_b.shape:
-            self._close_compare()                 # 크기가 달라지면 B 와 ROI 를 겹칠 수 없다
-            self._toast(_KO.GL_CMP_CLOSED_FMT.format(a=_shape_txt(v.image)), error=True)
+        if self._gl_b is not None and (v.image.shape != self._gl_b.shape
+                                       or v.image.bits != self._gl_b.bits):
+            # 크기나 비트가 달라지면 B 를 닫는다(B 를 열 때 `show_compare` 와 같은 규칙) — 두면 B 를
+            # A 의 비트로 세어 히스토그램 · 통계 · 엑셀이 틀린다.
+            self._close_compare()
+            self._toast(_KO.GL_CMP_CLOSED_FMT.format(
+                a=f"{_shape_txt(v.image)} · {v.image.bits} bit"), error=True)
         self._view = v
         self._gl = v.image
         self.canvas.rois.reset()

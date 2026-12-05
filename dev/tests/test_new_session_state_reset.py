@@ -30,6 +30,9 @@ class _NoState:
     def get_state(self):
         return None
 
+    def clear_session_caches(self):          # `_on_start` 가 실행마다 매칭 캐시를 비운다
+        pass
+
 
 def _old_input(tmp_path: Path) -> SetupInput:
     return SetupInput(

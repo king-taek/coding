@@ -1543,7 +1543,7 @@ GL_COMPARE_CLOSE = "사진 하나로 돌아가기"
 GL_CMP_PICK = "비교할 B 사진 고르기"
 GL_CMP_MISMATCH_FMT = ("두 사진은 크기와 비트가 같아야 ROI 를 겹칠 수 있어요. "
                        "A {a} · B {b}")
-GL_CMP_CLOSED_FMT = "새 A 사진({a})이 B 와 크기가 달라 비교를 닫았어요."
+GL_CMP_CLOSED_FMT = "새 A 사진({a})이 B 와 크기나 비트가 달라 비교를 닫았어요."
 
 GL_TOOL_MOVE = "이동"
 GL_TOOL_RECT = "사각형"
