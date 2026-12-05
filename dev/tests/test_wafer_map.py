@@ -41,8 +41,8 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from aoi_verification.app.coords import wafer_map as wm          # noqa: E402
-from aoi_verification.app.coords import (camtek_ini, kla_info,   # noqa: E402
-                                         resolve_batch, wafer_geometry)
+from aoi_verification.app.coords import (camtek_ini, clear_caches,  # noqa: E402
+                                         kla_info, resolve_batch, wafer_geometry)
 
 PX, PY = 37247.7, 44905.4
 DIA = 300000.0
@@ -210,8 +210,7 @@ class TestCamtekPlane:
         assert data.frame.die_cells is None
         assert i18n.KO.WAFER_MAP_GRID_COMPUTED in _MapPanel.legend_text(data)
 
-        wm._camtek.cache_clear()
-        wafer_geometry.camtek_geometry.cache_clear()
+        clear_caches()                     # 맵을 바꿨다 — 앱은 검증을 시작할 때 비운다
         r2 = (DIA / 2) ** 2                                     # 온전한 맵 → 표기 없음
         full = {(i, j) for i in range(10) for j in range(10)
                 if all((x - CX) ** 2 + (y - CY) ** 2 <= r2

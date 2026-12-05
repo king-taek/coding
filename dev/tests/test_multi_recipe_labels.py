@@ -83,6 +83,7 @@ def _set_key(path: Path, key: str, value) -> None:
                      lambda m: m.group(1) + str(value), txt, count=1)
     assert n == 1, f"{key} 가 {path.name} 에 없다"
     path.write_bytes(new.encode(enc))
+    clear_caches()          # 파일을 바꿨다 — 앱은 검증을 시작할 때 좌표 캐시를 비우고 다시 읽는다
 
 
 def _align(path: Path) -> tuple[int, int]:
