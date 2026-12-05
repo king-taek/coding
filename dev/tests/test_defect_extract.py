@@ -1092,3 +1092,28 @@ def test_lot_rows_carry_their_own_machine(qapp, tmp_path):
         assert lot_names([tmp_path / "A", tmp_path / "x" / "A"]) == ["A", "A (2)"]
     finally:
         page.deleteLater()
+
+
+def test_single_picked_lot_uses_its_machine():
+    from aoi_verification.app.models.result import extract_result
+    res = extract_result("AOI-1", {"B/S1": [Path("p.jpg")]},
+                         lot_machines={"A": "AOI-1", "B": "AOI-7"})
+    assert res.ref_machine == "AOI-7"
+
+
+def test_row_probe_does_not_hide_main_probe_result(qapp, tmp_path):
+    """줄별 확인이 먼저 끝나도 [추출 시작] 은 본 확인 결과로 켜진다."""
+    from aoi_verification.app.ui.pages.setup_page import SetupPage
+    page = SetupPage()
+    try:
+        page.set_extract_mode(True)
+        page._sync_probe = False
+        page._start_dir_probe = lambda *a: None
+        page._backend_ready = True
+        text = str(tmp_path)
+        page.ref_path_edit.setText(text)
+        page._on_extra_probe_done(0, text, "", "", "")
+        page._on_dir_probe_done(page._probe_token, text, "", text, "")
+        assert page.start_btn.isEnabled()
+    finally:
+        page.deleteLater()

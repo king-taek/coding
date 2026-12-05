@@ -211,7 +211,9 @@ class SetupPage(QWidget):
         # 지금 워커가 확인 중인 (기준, 검증) 경로 쌍 — 같은 쌍으로 `_validate` 가 다시
         # 와도 스레드를 새로 띄우지 않는다(die 스캔의 `_die_scanning_for` 와 같은 뜻).
         self._probing_for: Optional[tuple[str, str]] = None
-        self._extra_probing: set[str] = set()     # 추가 검증 줄의 확인 중 경로
+        self._extra_probing: set[str] = set()     # 줄별 확인 중 경로
+        # 줄별 확인 결과 — ``_probed`` 와 섞지 않는다(먼저 써 두면 본 확인이 '바뀐 것 없음' 이 된다).
+        self._row_probed: dict[str, str] = {}
         # [폴더 선택…] 의 OS 브라우저 — 비동기(`ui/folder_picker.py`).  어느 입력란이
         # 눌렀는지는 `_browse_target` 에 기억해 두고 `picked` 에서 채운다.
         # 정지 로그는 이 페이지가 쓴다 — 페이지가 돌리는 워커(폴더 확인 · die 스캔)를 덧붙인다.
@@ -2255,7 +2257,7 @@ class SetupPage(QWidget):
             elif self._sync_probe:
                 state = self._dir_input_state(text)
             else:
-                state = self._probed.get(text)
+                state = self._row_probed.get(text)
                 if probe and text not in self._extra_probing:
                     self._extra_probing.add(text)
                     worker = _DirProbe(0, text, "", multi=False)
@@ -2267,7 +2269,7 @@ class SetupPage(QWidget):
 
     def _on_extra_probe_done(self, _token: int, text: str, state: str, _v: str, _s: str) -> None:
         self._extra_probing.discard(text.strip())
-        self._probed[text.strip()] = state
+        self._row_probed[text.strip()] = state
         self._validate_extra_rows(probe=False)
 
     def _validate(self) -> bool:
@@ -2755,17 +2757,18 @@ class SetupPage(QWidget):
         automation = self.auto_group.current_key() or AutomationLevel.USER_SELECT
         _prefs.patch(last_ref_root=str(root), last_ref_machine=machine,
                      automation_level=automation, extract_wafer_map=wafer_map)
+        # LOT 별 호기 — 비운 줄은 첫 줄 호기를 따른다.  첫 줄의 칸은 ``ref_machine_edit``.
+        machines = [(r["machine"].text().strip() if "machine" in r else "") or machine
+                    for r in filled]
         return SetupInput(
             mode="single", ref_root=root, val_root=root,
-            ref_machine=machine, val_machine="",
+            ref_machine=machines[0], val_machine="",
             threshold=self.slider.value() / 100.0,
             automation_level=automation,
             extract=True, extract_roots=roots, extract_wafer_map=wafer_map,
             extract_slots=[set(sel) if sel is not None else None
                            for _t, sel in rows],
-            # LOT 별 호기 — 비운 줄은 첫 줄 호기를 따른다.  첫 줄의 칸은 ``ref_machine_edit``.
-            extract_machines=[(r["machine"].text().strip() if "machine" in r else "") or machine
-                              for r in filled],
+            extract_machines=machines,
         )
 
     # ------------------------------------------------------------------

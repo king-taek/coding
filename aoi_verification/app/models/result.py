@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .slot import lot_of
+
 # `FinalResult.mode` 값 — Defect 추출(매칭 없이 한쪽 폴더에서 고른 사진만 엑셀로).
 # 이때 ``unmatched_refs`` 가 고른 사진 목록이고 ``matches`` 는 비어 있다.
 EXTRACT_MODE = "extract"
@@ -81,6 +83,10 @@ def extract_result(machine: str, picked: dict, *, kla_folders=None,
             continue
         rows += [MissEntry(slot=slot, side="ref", path=p) for p in paths]
         images[slot] = (paths, [])
+    # 고른 사진이 LOT 하나에만 있으면 그 LOT 의 호기가 결과 전체의 호기다(LOT 시트가 안 갈린다).
+    picked_lots = {lot_of(slot) for slot in images}
+    if len(picked_lots) == 1:
+        machine = (lot_machines or {}).get(picked_lots.pop()) or machine
     return FinalResult(mode=EXTRACT_MODE, ref_machine=machine, val_machine="",
                        unmatched_refs=rows,
                        kla_folders=dict(kla_folders or {}),

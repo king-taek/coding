@@ -1153,31 +1153,33 @@ class ExcelExporter(QThread):
 
         full = wb[self._full_name]
         machine, head = self._result.ref_machine, full[f"{COL_REF}{HEADER_AOI_ROW}"].value
-        for lot, rows in lots:
-            # LOT 마다 그 줄에 적은 호기를 머리칸에 — 시트들은 양식 시트의 머리를 복사한다.
-            self._result.ref_machine = self._result.lot_machines.get(lot) or machine
-            full[f"{COL_REF}{HEADER_AOI_ROW}"] = (
-                _machine_label(self._result.ref_machine) or None)
-            base = lot or self._summary_sheet_name()
-            if self._recipe_layout == RECIPE_LAYOUT_SINGLE:
-                self._build_ad_sheet(wb, title_of(base), index, rows)
-                index += 1
-                continue
-            t0 = time.perf_counter()
-            groups = self._recipe_row_groups(rows)
-            _LOG.info("저장 소요 [Recipe 분류 %s] %.2f초 %d장 → %d그룹", lot or "-",
-                      time.perf_counter() - t0, len(rows), len(groups))
-            if self._recipe_layout == RECIPE_LAYOUT_SHEETS:
-                for label, grows in groups:
-                    name = f"{lot} {label}" if lot else label
-                    self._build_ad_sheet(wb, title_of(name), index, grows)
+        try:
+            for lot, rows in lots:
+                # LOT 마다 그 줄에 적은 호기를 머리칸에 — 시트들은 양식 시트의 머리를 복사한다.
+                self._result.ref_machine = self._result.lot_machines.get(lot) or machine
+                full[f"{COL_REF}{HEADER_AOI_ROW}"] = (
+                    _machine_label(self._result.ref_machine) or None)
+                base = lot or self._summary_sheet_name()
+                if self._recipe_layout == RECIPE_LAYOUT_SINGLE:
+                    self._build_ad_sheet(wb, title_of(base), index, rows)
                     index += 1
-            else:
-                self._write_recipe_columns_sheet(wb, groups, title=title_of(base),
-                                                 index=index)
-                index += 1
-        self._result.ref_machine = machine
-        full[f"{COL_REF}{HEADER_AOI_ROW}"] = head
+                    continue
+                t0 = time.perf_counter()
+                groups = self._recipe_row_groups(rows)
+                _LOG.info("저장 소요 [Recipe 분류 %s] %.2f초 %d장 → %d그룹", lot or "-",
+                          time.perf_counter() - t0, len(rows), len(groups))
+                if self._recipe_layout == RECIPE_LAYOUT_SHEETS:
+                    for label, grows in groups:
+                        name = f"{lot} {label}" if lot else label
+                        self._build_ad_sheet(wb, title_of(name), index, grows)
+                        index += 1
+                else:
+                    self._write_recipe_columns_sheet(wb, groups, title=title_of(base),
+                                                     index=index)
+                    index += 1
+        finally:       # 저장이 중간에 실패해도 [다시 저장] 이 같은 결과를 쓴다
+            self._result.ref_machine = machine
+            full[f"{COL_REF}{HEADER_AOI_ROW}"] = head
 
     def _write_recipe_columns_sheet(self, wb, groups: list, *, title: str,
                                     index: int = 0) -> None:
@@ -1425,6 +1427,14 @@ class ExcelExporter(QThread):
         return i18n.KO.WAFER_MAP_SHEET_COL_MACHINE_FMT.format(role=role,
                                                               machine=label)
 
+    def _map_machine(self) -> str:
+        """Wafer Map 머리칸의 호기 — 추출에서 LOT 마다 다르면 모두 나열한다(한 시트에 다 담긴다)."""
+        if self._extract and self._result.lot_machines:
+            names = [self._result.lot_machines.get(lot_of(slot)) or self._result.ref_machine
+                     for slot in sorted(self._result.slot_images)]
+            return ", ".join(dict.fromkeys(names)) or self._result.ref_machine
+        return self._result.ref_machine
+
     def _write_wafer_map_sheet(self, wb, rows: list[str]) -> None:
         """A=슬롯(+카세트 번호), B=기준 맵, C=검증 맵.  그림은 화면과 같은
         렌더러(주입된 ``map_renderer``)."""
@@ -1442,7 +1452,7 @@ class ExcelExporter(QThread):
         ws["B1"] = self._map_col_header(
             i18n.KO.EXTRACT_MAP_SHEET_COL if self._extract
             else i18n.KO.WAFER_MAP_SHEET_COL_REF,
-            self._result.ref_machine)
+            self._map_machine())
         if not self._extract:          # 추출은 장비가 하나 — 검증 맵 칸이 없다
             ws["C1"] = self._map_col_header(i18n.KO.WAFER_MAP_SHEET_COL_VAL,
                                            self._result.val_machine)
