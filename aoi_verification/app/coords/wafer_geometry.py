@@ -1351,3 +1351,53 @@ def kla_geometry(folder: Path) -> KlaGeometry:
     except Exception:
         _LOG.warning("KLA die 격자 판독 실패 — 기본값 사용: %s", folder, exc_info=True)
         return FALLBACK_KLA
+
+
+# `SampleTestPlan <개수>` + (XINDEX YINDEX) 쌍 — 개수까지 잡아 잘린 목록을 가려낸다.
+_TESTPLAN_BLOCK_PAT = re.compile(r'SampleTestPlan\s+(\d+)(.*?);', re.IGNORECASE | re.DOTALL)
+
+
+def parse_kla_test_plan(text: str) -> Optional[frozenset]:
+    """KLA ``.001`` 본문 → **검사한 die** ``{(XINDEX, YINDEX)}``.  못 믿으면 None.
+
+    Wafer map 의 KLA 칸은 이 목록이다 — 예전엔 원 안에 온전히 드는 die 를 전부 계산으로 그려
+    검사하지 않은 die 도 나왔다(T254 00MEU018XYG1: 계산 131 · 목록 127, 관측 2026-12-05).
+    근거(관측, 수집 KLA 49 파일): 결함 975개의 (XINDEX, YINDEX) 가 전부 목록 안이고, 끝의
+    ``SummaryList`` NDIE 가 목록 개수와 같다(요약이 있는 47/47).  ``RemovedDieList`` 는 목록과
+    겹치지 않는 원 밖 가장자리 die 라(5 파일, 겹침 0) 그리지 않는다.
+
+    블록이 여럿이면(검사 Test 가 여럿) 합친다.  적힌 개수와 읽은 쌍 수가 다르거나 중복이
+    있으면(파일이 중간에 끊김 등) None — 일부만 그리느니 호출부가 계산 격자로 돌아간다.
+    순수 함수 — 파일 없이 헤드리스 테스트한다."""
+    cells: set = set()
+    blocks = _TESTPLAN_BLOCK_PAT.findall(text or "")
+    for declared, body in blocks:
+        pairs = [(int(a), int(b)) for a, b in _INDEX_PAIR_PAT.findall(body)]
+        if int(declared) <= 0 or len(pairs) != int(declared) or len(set(pairs)) != len(pairs):
+            return None
+        cells.update(pairs)
+    return frozenset(cells) if cells else None
+
+
+@lru_cache(maxsize=256)
+def kla_test_plan(folder: Path) -> Optional[frozenset]:
+    """폴더 KLA 정보파일의 검사 die 목록(:func:`parse_kla_test_plan`).  없거나 못 믿으면 None.
+
+    헤더 앞부분만 읽는 :func:`kla_geometry` 와 달리 **파일 전체**에서 읽는다 — 작은 die 제품은
+    목록이 64 KB 를 넘을 수 있다.  fail-safe."""
+    from . import kla_info        # 순환 import 회피
+
+    try:
+        info = kla_info._find_info_file(folder)
+        if info is None:
+            return None
+        text = read_ini_text(info) or ""
+        cells = parse_kla_test_plan(text)
+        if cells is None and _TESTPLAN_BLOCK_PAT.search(text):
+            _LOG.warning("KLA %s 의 검사 die 목록(SampleTestPlan)이 적힌 개수와 맞지 않아 "
+                         "Wafer map 칸을 계산으로 그립니다.", info.name)
+        return cells
+    except Exception:
+        _LOG.warning("KLA 검사 die 목록 판독 실패 — 칸을 계산으로 그립니다: %s", folder,
+                     exc_info=True)
+        return None

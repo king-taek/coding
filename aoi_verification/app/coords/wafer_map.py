@@ -137,6 +137,7 @@ class _Kla:
     cx: float                   # KLA 인덱스 프레임 중심(Y 위로 증가)
     cy: float
     source: str
+    cells: Optional[frozenset] = None   # 검사한 die (XINDEX, YINDEX) — SampleTestPlan
 
 
 # LOT 범위를 넓힐 때 훑는 형제 폴더 상한 — 엉뚱한 상위 폴더를 골랐을 때 멈추지 않게.
@@ -401,12 +402,16 @@ def _kla(folder: Path) -> Optional[_Kla]:
                 cx, cy = float(cm.group(1)), float(cm.group(2))
     except Exception:
         pass
+    # 칸은 검사한 die 목록 — 평면 칸 (kx, ky) 가 곧 (XINDEX, YINDEX) 다(:func:`to_plane` 의
+    # x = XINDEX·px + XREL − cx 와 격자 위상 −cx 가 같은 틀).  없으면 None → 계산 격자.
+    cells = wg.kla_test_plan(folder)
     if cx is not None and cy is not None:
-        return _Kla(geom=geom, diameter=dia, cx=cx, cy=cy, source=SOURCE_OBSERVED)
+        return _Kla(geom=geom, diameter=dia, cx=cx, cy=cy, source=SOURCE_OBSERVED,
+                    cells=cells)
     return _Kla(geom=geom, diameter=dia,
                 cx=_assumed_edge(-geom.zero_x, geom.pitch_x) + dia / 2.0,
                 cy=_assumed_edge(-geom.zero_y, geom.pitch_y) + dia / 2.0,
-                source=SOURCE_ASSUMED)
+                source=SOURCE_ASSUMED, cells=cells)
 
 
 def frame_for_folder(folder: Path, kind: str) -> Optional[WaferFrame]:
@@ -418,7 +423,7 @@ def frame_for_folder(folder: Path, kind: str) -> Optional[WaferFrame]:
             return None
         return WaferFrame(diameter=k.diameter, pitch_x=k.geom.pitch_x,
                           pitch_y=k.geom.pitch_y, grid_x0=-k.cx, grid_y0=-k.cy,
-                          center_source=k.source, kind="kla")
+                          center_source=k.source, kind="kla", die_cells=k.cells)
     c = _camtek(folder)
     if c.cx is None or c.cy is None:
         return None
