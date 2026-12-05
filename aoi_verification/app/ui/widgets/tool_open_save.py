@@ -93,11 +93,15 @@ class EmptyOpen(QWidget):
         return pm
 
     def _cover_pixmap(self) -> QPixmap:
-        """그림을 위젯을 덮도록(비율 유지, 왼쪽 위 기준, 오른쪽·아래 잘림) 키워 캐시한다."""
+        """실제 화면 크기(1:1)로 깐다 — 왼쪽 위 기준, 넘치는 오른쪽·아래는 잘림.
+
+        늘리면 확대돼 보인다(사용자 지적).  위젯이 그림보다 클 때만 덮도록 키운다."""
         size = self.size()
         if self._scaled is None or self._scaled.size() != size:
-            pm = self._preview.scaled(size, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                                      Qt.TransformationMode.SmoothTransformation)
+            pm = self._preview
+            if pm.width() < size.width() or pm.height() < size.height():
+                pm = pm.scaled(size, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                               Qt.TransformationMode.SmoothTransformation)
             self._scaled = pm.copy(QRect(0, 0, size.width(), size.height()))
         return self._scaled
 
