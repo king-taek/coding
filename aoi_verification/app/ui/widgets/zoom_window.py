@@ -23,6 +23,7 @@ from .. import theme
 from ...coords import scan_image
 from ...models.slot import ImageItem
 from ...utils import image_io
+from ..detached import start_detached
 from .neon_button import NeonButton
 from .option_group import columns_for_width
 from .side_by_side_viewer import fit_scale      # 두 뷰어가 한 벌을 쓴다(B3) — 확대 · 이동 감각은 뷰어마다 그대로
@@ -187,9 +188,7 @@ class _OriginalLoader(QThread):
 
 def _spawn_original_loader(path: Path) -> "_OriginalLoader":
     ld = _OriginalLoader(path)
-    _LIVE_LOADERS.add(ld)
-    ld.finished.connect(lambda: _LIVE_LOADERS.discard(ld))
-    ld.start()
+    start_detached(ld, _LIVE_LOADERS)
     return ld
 
 

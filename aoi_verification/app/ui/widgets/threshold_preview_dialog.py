@@ -80,8 +80,8 @@ from ...utils import image_io
 from .. import theme
 from .. import motion
 from ..deferred import call_later
-from ..drop_overlay import drop_clear, drop_feedback
-from ..drop_paths import folders_of, guess_kinds, install_paste, local_paths
+from ..drop_overlay import add_folder_judge, drag_paths, drop_clear, dropped_paths
+from ..drop_paths import folders_of, install_paste
 from ..folder_picker import FilePicker, FolderPicker, SavePicker
 from ..undo_keys import bind_undo
 from . import photo_menu
@@ -2630,14 +2630,7 @@ class ThresholdPreviewDialog(QDialog):
         super().hideEvent(event)
 
     def dragEnterEvent(self, e):    # noqa: N802
-        paths = local_paths(e.mimeData())       # 디스크는 drop 에서만 본다
-        if not paths:
-            drop_clear(self)
-            e.ignore()
-            return
-        ok = bool(guess_kinds(paths) & {"folder", "image"})
-        drop_feedback(self, e, None, i18n.KO.DROP_PILL_ADD_FOLDER if ok
-                      else i18n.KO.DROP_PILL_ONLY_FOLDER_PHOTO, ok)
+        drag_paths(self, e, add_folder_judge)
 
     def dragMoveEvent(self, e):     # noqa: N802
         self.dragEnterEvent(e)
@@ -2647,10 +2640,8 @@ class ThresholdPreviewDialog(QDialog):
         e.accept()
 
     def dropEvent(self, e):         # noqa: N802
-        drop_clear(self)
-        paths = local_paths(e.mimeData())
+        paths = dropped_paths(self, e)
         if paths:
-            e.acceptProposedAction()
             self._add_dropped(paths)
 
     def _add_dropped(self, paths) -> None:

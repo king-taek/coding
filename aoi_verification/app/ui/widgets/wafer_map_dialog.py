@@ -66,9 +66,9 @@ from ...models.result import FinalResult
 from ...models.slot import _enum_slot_dirs, _list_images, _looks_like_lot, list_slot_dirs
 from ...utils import image_io
 from .. import theme
-from ..drop_overlay import drop_clear, drop_feedback
+from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..deferred import call_later
-from ..drop_paths import guess_kinds, install_paste, local_paths, split_paths
+from ..drop_paths import guess_kinds, install_paste, split_paths
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
@@ -727,12 +727,10 @@ class WaferMapDialog(QDialog):
 
     def dragEnterEvent(self, event):    # noqa: N802
         # 디스크를 만지지 않는다(NAS) — 로컬 경로가 있으면 받고, 분류는 놓을 때.
-        md = event.mimeData()
-        paths = local_paths(md) if md is not None else []
-        if not paths:
-            drop_clear(self)
-            event.ignore()
-            return
+        drag_paths(self, event, self._drop_judge)
+
+    @staticmethod
+    def _drop_judge(paths):
         kinds = guess_kinds(paths)
         K = i18n.KO
         if "image" in kinds:
@@ -741,7 +739,7 @@ class WaferMapDialog(QDialog):
             text, ok = K.DROP_PILL_FOLDER_MAP, True
         else:
             text, ok = K.DROP_PILL_ONLY_FOLDER_PHOTO, False
-        drop_feedback(self, event, None, text, ok)
+        return text, ok
 
     def dragMoveEvent(self, event):     # noqa: N802
         self.dragEnterEvent(event)
@@ -752,14 +750,9 @@ class WaferMapDialog(QDialog):
 
     def dropEvent(self, event):         # noqa: N802
         """사진(여러 장 가능) → 그 결함들만.  폴더 1개 → 폴더 맵."""
-        drop_clear(self)
-        md = event.mimeData()
-        paths = local_paths(md) if md is not None else []
-        if not paths:
-            event.ignore()
-            return
-        event.acceptProposedAction()
-        self._on_paths(paths)
+        paths = dropped_paths(self, event)
+        if paths:
+            self._on_paths(paths)
 
     def _on_paths(self, paths: list[str]) -> None:
         folders, images, _others = split_paths(

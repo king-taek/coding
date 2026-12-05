@@ -32,8 +32,8 @@ from ...gl import roi as R
 from ...gl.export import build_workbook, save_workbook
 from .. import motion, theme
 from ..deferred import call_later
-from ..drop_overlay import drop_clear, drop_feedback
-from ..drop_paths import guess_kinds, install_paste, local_paths
+from ..drop_overlay import drag_paths, drop_clear, dropped_paths
+from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker, SavePicker
 from . import sheet_host as sheets
 from .gl_canvas import TOOLS, GlCanvas
@@ -812,14 +812,13 @@ class GlViewerDialog(QDialog):
         super().hideEvent(event)
 
     def dragEnterEvent(self, e):  # noqa: N802
-        paths = local_paths(e.mimeData()) if e.mimeData().hasUrls() else []   # 디스크는 drop 에서만 본다
-        if not paths:
-            drop_clear(self)
-            e.ignore()
-            return
+        drag_paths(self, e, self._drop_judge)
+
+    @staticmethod
+    def _drop_judge(paths):
         # 파일 열기 창이 여는 형식(TIFF · RAW 포함)은 끌어놓기도 받는다 — 예전엔 앱 기본 사진만 보고 거절했다.
         ok = "image" in guess_kinds(paths, is_image=_is_view_image)
-        drop_feedback(self, e, None, _KO.DROP_PILL_OPEN_IMAGE if ok else _KO.DROP_PILL_ONLY_IMAGE, ok)
+        return (_KO.DROP_PILL_OPEN_IMAGE if ok else _KO.DROP_PILL_ONLY_IMAGE), ok
 
     def dragMoveEvent(self, e):  # noqa: N802
         self.dragEnterEvent(e)
@@ -829,10 +828,8 @@ class GlViewerDialog(QDialog):
         e.accept()
 
     def dropEvent(self, e):  # noqa: N802
-        drop_clear(self)
-        paths = local_paths(e.mimeData())
+        paths = dropped_paths(self, e)
         if paths:
-            e.acceptProposedAction()
             self._open_first_file(paths)
 
     def _open_first_file(self, paths) -> None:

@@ -50,6 +50,7 @@ from .widgets import sheet_host as sheets
 from .widgets.sheet_host import SheetHost
 from .widgets.window_controls import add_fullscreen_shortcut
 from .multi_val_flow import MultiValFlow
+from .detached import start_detached
 
 # ★ 무거운 것은 **여기서 import 하지 않는다**(시작 속도).  나머지 네 페이지와
 #   썸네일러는 cv2·OpenVINO·numpy·PIL 을 줄줄이 끌고 오는데, 첫 화면(SetupPage)은
@@ -1068,8 +1069,6 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 부모 없이 `_LIVE_SCANS` 가 수명을 잡는다 — 창의 자식이면 읽는 중에 창을 닫을 때 실행 중인
         # QThread 가 같이 파괴돼 Qt 가 앱을 강제 종료했다(Notch 자동 판정 · 폴더 스캔과 같은 방식).
         worker = KlaInfoReadWorker(jobs, parent=None)
-        _LIVE_SCANS.add(worker)
-        worker.finished.connect(lambda w=worker: _LIVE_SCANS.discard(w))
         self._kla_info_worker = worker
         worker.signals.progress.connect(
             lambda d, t: self._loading.set_progress(d, t, msg))
@@ -1079,7 +1078,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             then(read)
 
         worker.signals.done.connect(_done)
-        worker.start()
+        start_detached(worker, _LIVE_SCANS)
 
     def _kla_resolve_impl(self, sr: ScanResult, kla_side: str, on_done,
                           message: Optional[str] = None) -> None:
@@ -1408,10 +1407,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         worker.signals.progress.connect(self._on_scan_progress)
         worker.signals.done.connect(self._on_scan_done)
         worker.signals.failed.connect(self._on_scan_failed)
-        _LIVE_SCANS.add(worker)
-        worker.finished.connect(lambda w=worker: _LIVE_SCANS.discard(w))
         self._scan_worker = worker
-        worker.start()
+        start_detached(worker, _LIVE_SCANS)
 
     def _stage_clock(self, label: str = "", **info) -> None:
         """단계별 소요 시간을 app.log 에 남긴다 — 느린 단계를 실측으로 가리기 위해.
@@ -2223,10 +2220,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         worker = _CalibPrepWorker(groups, side, None, self._notch_dirs)
         worker.progress.connect(self._on_calib_progress)
         worker.ready.connect(self._on_calib_ready)
-        _LIVE_SCANS.add(worker)
-        worker.finished.connect(lambda w=worker: _LIVE_SCANS.discard(w))
         self._calib_worker = worker
-        worker.start()
+        start_detached(worker, _LIVE_SCANS)
 
     def _start_notch_auto(self) -> bool:
         """Notch 방향을 **자동으로** 확인한다(백그라운드) — 시작했으면 True.
@@ -2260,10 +2255,8 @@ class MainWindow(MultiValFlow, QMainWindow):
                                  ref_dir, tol, None)
         worker.progress.connect(self._on_notch_progress)
         worker.done.connect(self._on_notch_auto_done)
-        _LIVE_SCANS.add(worker)
-        worker.finished.connect(lambda w=worker: _LIVE_SCANS.discard(w))
         self._notch_worker = worker
-        worker.start()
+        start_detached(worker, _LIVE_SCANS)
         return True
 
     def _on_notch_progress(self, done: int, total: int) -> None:

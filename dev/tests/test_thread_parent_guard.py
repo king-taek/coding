@@ -7,7 +7,11 @@
 from __future__ import annotations
 
 import ast
+import threading
+import time
 from pathlib import Path
+
+import pytest
 
 _APP = Path(__file__).resolve().parents[2] / "aoi_verification" / "app"
 
@@ -15,7 +19,6 @@ _APP = Path(__file__).resolve().parents[2] / "aoi_verification" / "app"
 _ALLOWED = {
     "OpenVinoInstallWorker",   # main_window.closeEvent 가 stop + wait
     "WaferIdOcrWorker",        # main_window.closeEvent 가 stop + wait
-    "NotchAutoWorker",         # notch_dialog: done() 이 끝날 때까지 wait
     "_PoolWorker",             # thumbnailer 풀이 stop + wait
     # 매칭 화면의 백그라운드 채점 — closeEvent 가 stop + wait(500).  ⚠ 0.5초 안에 못 멈추면 같은 강제 종료가
     # 남는다(낮은 위험, 아직 손대지 않음 — 옮기려면 match_page `stop_live_matchers` 와 함께 본다).
@@ -59,3 +62,49 @@ def test_no_running_thread_is_parented_to_a_window():
                 bad.append(f"{p.relative_to(_APP)}:{node.lineno} {name}")
     assert not bad, ("작업 스레드를 창의 자식으로 만들었다 — 부모 없이 _LIVE 세트에 넣으세요"
                      "(닫힐 때 멈추고 기다린다면 _ALLOWED 에 이유와 함께): " + ", ".join(bad))
+
+
+def _is_live_add(node) -> bool:
+    f = node.func
+    return (isinstance(f, ast.Attribute) and f.attr == "add" and isinstance(f.value, ast.Name)
+            and f.value.id.startswith("_LIVE") and len(node.args) == 1)
+
+
+def test_detached_threads_start_through_one_helper():
+    """'세트에 넣기 · 끝나면 빼기 · 시작' 세 줄을 화면마다 다시 손으로 쓰지 않는다 — ``start_detached`` 로(C10②).
+
+    그대로 두는 곳: 스레드 생성자 안의 ``_LIVE.add(self)``, 매칭 화면이 멈춘 뒤 아직 도는 채점을 붙드는 곳."""
+    bad = []
+    for p in sorted(_APP.rglob("*.py")):
+        rel = p.relative_to(_APP).as_posix()
+        if rel == "ui/pages/match_page.py":
+            continue
+        for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and _is_live_add(node) and not _is_self(node.args[0]):
+                bad.append(f"{rel}:{node.lineno}")
+    assert not bad, "ui/detached.start_detached(스레드, 세트) 로 시작하세요: " + ", ".join(bad)
+
+
+def test_start_detached_holds_thread_until_finished(qapp):
+    pytest.importorskip("PyQt6.QtCore")
+    from PyQt6.QtCore import QThread
+    from aoi_verification.app.ui.detached import start_detached
+
+    gate = threading.Event()
+
+    class _Job(QThread):
+        def run(self):
+            gate.wait(5)
+
+    live: set = set()
+    job = _Job()
+    start_detached(job, live)
+    assert job in live and job.isRunning()
+    gate.set()
+    end = time.monotonic() + 5
+    while live and time.monotonic() < end:
+        qapp.processEvents()
+        time.sleep(0.01)
+    job.wait(1000)
+    assert not live
+

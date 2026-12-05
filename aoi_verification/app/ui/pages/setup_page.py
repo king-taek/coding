@@ -29,6 +29,7 @@ from ...utils import prefs as _prefs
 from ... import config
 from ...utils.prefs import AutomationLevel, EngineMode
 from ..rail_icons import rail_icon
+from ..detached import start_detached
 from ..widgets.app_logo import build_logo_label
 from ..widgets.neon_button import NeonButton
 from ..widgets.neon_card import NeonCard
@@ -2112,9 +2113,7 @@ class SetupPage(QWidget):
         probe = _DirProbe(self._probe_token, ref_text, val_text,
                           multi=self._extract_mode)
         probe.signals.done.connect(self._on_dir_probe_done)
-        _LIVE_DIR_PROBES.add(probe)
-        probe.finished.connect(lambda p=probe: _LIVE_DIR_PROBES.discard(p))
-        probe.start()
+        start_detached(probe, _LIVE_DIR_PROBES)
 
     def _on_dir_probe_done(self, token: int, ref_text: str, ref_state: str,
                            val_text: str, val_state: str) -> None:
@@ -2227,10 +2226,8 @@ class SetupPage(QWidget):
         self._set_die_hint_text(i18n.KO.DIE_SIZE_CHECKING, "muted")
         scan = _DieGeometryScan(self._die_token, ref_text)
         scan.signals.done.connect(self._on_die_scan_done)
-        _LIVE_DIE_SCANS.add(scan)
-        scan.finished.connect(lambda s=scan: _LIVE_DIE_SCANS.discard(s))
         self._die_scan = scan
-        scan.start()
+        start_detached(scan, _LIVE_DIE_SCANS)
 
     def _on_die_scan_done(self, token: int, pitch, src: str, broken: bool) -> None:
         """워커가 끝났다 — **최신 세대의 결과만** 반영한다.

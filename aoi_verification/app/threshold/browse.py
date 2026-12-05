@@ -121,7 +121,12 @@ def _ini_value(text: str, key: str) -> str:
 
 def read_lot_ids(folder: Path) -> tuple[str, str]:
     """``(LOT, 웨이퍼 ID)`` — ``WaferInfo.ini`` 의 ``GlobalLotId``(없으면 ``UseLot``) · ``UseWaferID``.
-    못 읽으면 LOT = 부모 폴더 이름, 웨이퍼 ID = 폴더 이름."""
+    못 읽으면 LOT = 부모 폴더 이름, 웨이퍼 ID = 폴더 이름.
+
+    ⚠ 예외(사용자 결정 2026-12-05, R7 '예외로 유지'): 매칭 · 엑셀 · Defect 정보 조회
+    (``models.lot_info.read_wafer_ids``)는 '폴더 이름으로 짐작하지 않는다'(2026-11-24)인데, Zone 화면만
+    폴더 이름을 쓴다 — LOT · 웨이퍼로 묶어 훑는 목록이라 빈 칸이면 묶을 수 없어서다.  이 값을 매칭 결과 ·
+    Defect 정보 조회 쪽으로 가져가지 마라."""
     folder = Path(folder)
     text = read_ini_text(folder / "WaferInfo.ini") or ""
     lot = next((v for v in (_ini_value(text, k) for k in _LOT_KEYS) if v), "") or folder.parent.name

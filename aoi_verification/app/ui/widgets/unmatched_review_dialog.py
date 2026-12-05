@@ -48,6 +48,7 @@ from PyQt6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout,
 from ... import config, i18n
 from .. import motion, theme
 from ..score_fmt import fmt_score
+from ..detached import start_detached
 from ...models.result import MatchResult, MissEntry
 from ...models.slot import ImageItem
 from ...utils import image_io
@@ -853,10 +854,8 @@ class UnmatchedReviewDialog(QDialog):
         worker.signals.done.connect(
             lambda tk, scored, c=cur, k=cand_key:
                 self._on_scoring_done(tk, c, k, scored))
-        _LIVE_SCORINGS.add(worker)
-        worker.finished.connect(lambda w=worker: _LIVE_SCORINGS.discard(w))
         self._scoring = worker
-        worker.start()
+        start_detached(worker, _LIVE_SCORINGS)
 
     def _on_scoring_progress(self, token: int, done: int, need: int) -> None:
         if token != self._score_token:

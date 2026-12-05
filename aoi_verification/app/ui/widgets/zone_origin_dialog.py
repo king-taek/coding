@@ -39,8 +39,8 @@ from ...coords import scan_image as SI
 from ...threshold import browse as B
 from ...utils import image_io, paths
 from .. import motion, theme
-from ..drop_overlay import drop_clear, drop_feedback
-from ..drop_paths import folders_of, guess_kinds, install_paste, local_paths
+from ..drop_overlay import add_folder_judge, drag_paths, drop_clear, dropped_paths
+from ..drop_paths import folders_of, install_paste
 from ..folder_picker import FolderPicker
 from . import photo_menu
 from . import sheet_host as sheets
@@ -48,6 +48,7 @@ from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
 from .tool_open_save import EmptyOpen, SavedLine
 from ..deferred import call_later
+from ..detached import start_detached
 from ..teardown import tolerate_teardown
 from ..undo_keys import bind_undo
 from .threshold_preview_dialog import (_CountBar, _OnMark, _ThumbBus, _Tile, _mid_key, _tile_key, expand_root,
@@ -1747,13 +1748,11 @@ class ZoneOriginDialog(QDialog):
         exporter = ex.ExcelExporter(result, dst, template_path=template if template.exists() else None,
                                     map_renderer=render_map_png, recipe_layout=choice)
         self._exporter = exporter
-        _LIVE.add(exporter)             # 창이 먼저 지워져도 저장 스레드가 끝날 때까지 산다
-        exporter.finished.connect(lambda: _LIVE.discard(exporter))
         self._loading.show_overlay(_KO.LOAD_EXPORT)
         exporter.signals.progress.connect(self._on_excel_progress)
         exporter.signals.done.connect(self._on_excel_done)
         exporter.signals.failed.connect(self._on_excel_failed)
-        exporter.start()
+        start_detached(exporter, _LIVE)     # 창이 먼저 지워져도 저장 스레드가 끝날 때까지 산다
 
     def done(self, r: int) -> None:     # type: ignore[override]
         """창을 닫으면 도는 엑셀 저장도 멈춘다 — 반쯤 쓴 파일이 남거나 닫힌 창이 저장 끝 안내를 띄우지 않게."""
@@ -1811,13 +1810,7 @@ class ZoneOriginDialog(QDialog):
         self._render(keep_scroll=True)
 
     def dragEnterEvent(self, e):    # noqa: N802
-        p = local_paths(e.mimeData())
-        if not p:
-            drop_clear(self)
-            e.ignore()
-            return
-        ok = bool(guess_kinds(p) & {"folder", "image"})
-        drop_feedback(self, e, None, _KO.DROP_PILL_ADD_FOLDER if ok else _KO.DROP_PILL_ONLY_FOLDER_PHOTO, ok)
+        drag_paths(self, e, add_folder_judge)
 
     def dragMoveEvent(self, e):     # noqa: N802
         self.dragEnterEvent(e)
@@ -1827,10 +1820,8 @@ class ZoneOriginDialog(QDialog):
         e.accept()
 
     def dropEvent(self, e):         # noqa: N802
-        drop_clear(self)
-        p = local_paths(e.mimeData())
+        p = dropped_paths(self, e)
         if p:
-            e.acceptProposedAction()
             self._add_dropped(p)
 
     def _add_dropped(self, paths_) -> None:

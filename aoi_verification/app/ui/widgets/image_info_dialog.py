@@ -63,9 +63,10 @@ from ...gl import loader as gl_loader
 from ...models import lot_info
 from ...utils import image_io as _io
 from .. import motion, theme
-from ..drop_overlay import drop_clear, drop_feedback
-from ..drop_paths import guess_kinds, install_paste, local_paths
+from ..drop_overlay import drag_paths, drop_clear, dropped_paths
+from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker
+from ..detached import start_detached
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
@@ -864,10 +865,12 @@ class ImageInfoDialog(QDialog):
 
     def dragEnterEvent(self, event):        # noqa: N802
         # 이름만 본다(끄는 동안 디스크를 읽지 않는다) — 사진 파일이나 폴더면 받는다.
-        kinds = guess_kinds(self._dropped_paths(event))
-        ok = bool(kinds & {"image", "folder"})
-        drop_feedback(self, event, None, i18n.KO.DROP_PILL_OPEN_IMAGE if ok
-                      else i18n.KO.DROP_PILL_ONLY_FOLDER_PHOTO, ok)
+        drag_paths(self, event, self._drop_judge)
+
+    @staticmethod
+    def _drop_judge(paths):
+        ok = bool(guess_kinds(paths) & {"image", "folder"})
+        return (i18n.KO.DROP_PILL_OPEN_IMAGE if ok else i18n.KO.DROP_PILL_ONLY_FOLDER_PHOTO), ok
 
     def dragMoveEvent(self, event):         # noqa: N802
         self.dragEnterEvent(event)
@@ -877,12 +880,10 @@ class ImageInfoDialog(QDialog):
         event.accept()
 
     def dropEvent(self, event):             # noqa: N802
-        drop_clear(self)
-        paths = self._dropped_paths(event)
+        paths = dropped_paths(self, event)
         if not guess_kinds(paths) & {"image", "folder"}:
             event.ignore()
             return
-        event.acceptProposedAction()
         self.open_many(paths)
 
     def _on_paste_paths(self, paths: list[str]) -> None:
@@ -913,12 +914,6 @@ class ImageInfoDialog(QDialog):
             f"border: 1px {style} {theme.THUMB_FRAME};"
             f" border-radius: {theme.PROFILE.radius_sm}px; color: {theme.MUTE};")
 
-    @staticmethod
-    def _dropped_paths(event) -> list[str]:
-        """드롭된 로컬 경로들(디스크를 보지 않는다)."""
-        data = event.mimeData()
-        return local_paths(data) if data is not None and data.hasUrls() else []
-
     # ------------------------------------------------------------------
     def _on_open_gl(self) -> None:
         if self._path is None:
@@ -942,9 +937,7 @@ class ImageInfoDialog(QDialog):
         self._loading.set_progress(0, 0, i18n.KO.IMAGE_INFO_LISTING)   # 양을 모른다 — busy
         ld = _ListLoader(paths, self._list_gen)
         ld.signals.done.connect(self._on_listed)
-        _LIVE_SCAN_LOADS.add(ld)
-        ld.finished.connect(lambda: _LIVE_SCAN_LOADS.discard(ld))
-        ld.start()
+        start_detached(ld, _LIVE_SCAN_LOADS)
 
     def _on_listed(self, gen: int, groups) -> None:
         if gen != self._list_gen:
@@ -1079,10 +1072,8 @@ class ImageInfoDialog(QDialog):
             self._thumb_job.requestInterruption()
         job = _ThumbLoader(paths)
         job.signals.ready.connect(self._on_thumb_ready)
-        _LIVE_SCAN_LOADS.add(job)
-        job.finished.connect(lambda: _LIVE_SCAN_LOADS.discard(job))
         self._thumb_job = job
-        job.start()
+        start_detached(job, _LIVE_SCAN_LOADS)
 
     def _on_thumb_ready(self, path: str, stack_n: int = 0) -> None:
         self._thumb_ok.add(path)
@@ -1129,9 +1120,7 @@ class ImageInfoDialog(QDialog):
         self._loading.set_progress(0, 0, i18n.KO.IMAGE_INFO_LOADING)   # busy — 0 에 멈추지 않는다
         ld = _InfoLoader(self._path, self._info_gen, fn)
         ld.signals.done.connect(self._on_info_done)
-        _LIVE_SCAN_LOADS.add(ld)
-        ld.finished.connect(lambda: _LIVE_SCAN_LOADS.discard(ld))
-        ld.start()
+        start_detached(ld, _LIVE_SCAN_LOADS)
 
     def _on_info_done(self, gen: int, groups) -> None:
         if gen != self._info_gen:
@@ -1193,9 +1182,7 @@ class ImageInfoDialog(QDialog):
                              [h.box for h in sheet.hits])
         ld.signals.full.connect(self._on_scan_full)
         ld.signals.color.connect(self._on_hit_color)
-        _LIVE_SCAN_LOADS.add(ld)
-        ld.finished.connect(lambda: _LIVE_SCAN_LOADS.discard(ld))
-        ld.start()
+        start_detached(ld, _LIVE_SCAN_LOADS)
 
     def _on_scan_full(self, gen: int, img, crops=None) -> None:
         if gen != self._scan_gen or self._sheet is None:
@@ -1258,9 +1245,7 @@ class ImageInfoDialog(QDialog):
         ld.signals.gl.connect(self._on_gl_known)
         ld.signals.others.connect(self._on_scan_others)
         ld.signals.done.connect(self._on_scan_done)
-        _LIVE_SCAN_LOADS.add(ld)
-        ld.finished.connect(lambda: _LIVE_SCAN_LOADS.discard(ld))
-        ld.start()
+        start_detached(ld, _LIVE_SCAN_LOADS)
 
     def _on_scan_others(self, gen: int, boxes) -> None:
         if gen == self._scan_gen:

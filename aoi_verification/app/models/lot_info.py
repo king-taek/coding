@@ -223,6 +223,7 @@ def read_wafer_ids(folder: Path) -> WaferIds:
     Camtek ``WaferInfo.ini`` 를 먼저 보고, 빈 칸은 KLA 정보파일 헤더(``LotID`` · ``WaferID`` · ``Slot``)로
     채운다.  폴더 이름으로 짐작하지 않는다 — 사진만 복사한 폴더(Conder)는 빈 칸이다(현택님 결정
     2026-11-24: 못 읽으면 줄은 두고 '—').  :func:`read_active_slot` 처럼 부모 폴더는 보지 않는다.
+    예외는 Zone 화면 하나뿐이다(``threshold.browse.read_lot_ids`` — 묶어 훑는 목록, 2026-12-05 R7).
     전 구간 fail-safe."""
     from ..coords import kla_info          # 무거운 import 순환을 피해 여기서
 

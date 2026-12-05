@@ -536,3 +536,51 @@ def test_tb500_pair_drops_quarter_turns_and_keeps_its_answer():
     res = na.score_directions(groups, lot / "KLA", lot / "Camtek", "down", 200.0)
     assert res.direction == notch.DOWN and res.support >= 100
     clear_caches()
+
+
+def test_auto_detect_stops_when_asked(monkeypatch):
+    """멈추라고 하면 방향을 세지 않고 '판단 안 함' — 같은 자료라도 멈추지 않으면 방향을 찾는다(C10③)."""
+    pytest.importorskip("PyQt6.QtCore")
+    pts = _points(60, seed=3)
+    na, groups, table = _auto_setup(monkeypatch, notch.LEFT, pts, pts)
+    resolve = lambda paths: {p: table[p] for p in paths}            # noqa: E731
+    res = na.score_directions(groups, "/r", "/v", "down", 200.0, resolve=resolve, stop=lambda: True)
+    assert res.direction is None and res.support == 0
+    res = na.score_directions(groups, "/r", "/v", "down", 200.0, resolve=resolve, stop=lambda: False)
+    assert res.direction == notch.LEFT
+
+
+def test_dialog_close_during_auto_does_not_wait_and_drops_result(styled_qapp, monkeypatch):
+    """감지 중 창을 닫으면 바로 닫힌다 — 예전엔 끝날 때까지 기다려 창이 멈췄다.  결과는 버리고, 스레드는
+    끝날 때까지 붙들어 둔다(파괴되면 앱이 꺼진다)."""
+    pytest.importorskip("PyQt6.QtWidgets")
+    import time
+    from PyQt6.QtWidgets import QApplication
+    from aoi_verification.app import i18n
+    from aoi_verification.app.ui.widgets import notch_dialog
+    from aoi_verification.app.workers import notch_auto
+    seen = []
+
+    def slow(*_a, stop=None, **_k):
+        end = time.monotonic() + 5
+        while not stop() and time.monotonic() < end:
+            time.sleep(0.01)
+        seen.append(stop())
+        return notch_auto.AutoNotch("right", 99, 0, 99)
+
+    monkeypatch.setattr(notch_auto, "score_directions", slow)
+    dlg = notch_dialog.NotchDialog("A", "B", "down", "down", auto_args=([], "/r", "/v", 200.0))
+    dlg._run_auto()
+    (w,) = notch_dialog._LIVE_AUTO
+    assert w.parent() is None
+    t0 = time.monotonic()
+    dlg.done(0)
+    assert time.monotonic() - t0 < 0.5
+    end = time.monotonic() + 5
+    while notch_dialog._LIVE_AUTO and time.monotonic() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    w.wait(1000)
+    assert seen == [True] and not notch_dialog._LIVE_AUTO
+    assert dlg.dirs == ("down", "down") and dlg.status.text() == i18n.KO.NOTCH_AUTO_BUSY
+    dlg.deleteLater()

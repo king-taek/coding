@@ -211,3 +211,76 @@ def test_gl_accepts_what_its_open_dialog_opens(styled_qapp, name):
     _send(d, "leave", [])
     d.close()
 
+
+
+def _dialog(name):
+    from aoi_verification.app.ui.widgets import (gl_viewer_dialog, image_info_dialog,
+                                                 threshold_preview_dialog, wafer_map_dialog,
+                                                 zone_origin_dialog)
+    return {"gl": gl_viewer_dialog.GlViewerDialog,
+            "overkill": threshold_preview_dialog.ThresholdPreviewDialog,
+            "info": image_info_dialog.ImageInfoDialog,
+            "map": wafer_map_dialog.WaferMapDialog,
+            "zone": zone_origin_dialog.ZoneOriginDialog}[name]()
+
+
+_PILL_FOR_PHOTO = {"gl": "DROP_PILL_OPEN_IMAGE", "overkill": "DROP_PILL_ADD_FOLDER",
+                   "info": "DROP_PILL_OPEN_IMAGE", "map": "DROP_PILL_SHOW_ON_MAP",
+                   "zone": "DROP_PILL_ADD_FOLDER"}
+
+
+def _send_text(widget, kind, text):
+    m = QMimeData()
+    m.setText(text)
+    cls = QDragEnterEvent if kind == "enter" else QDragMoveEvent
+    ev = cls(QPointF(5, 5).toPoint(), Qt.DropAction.CopyAction, m,
+             Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    ev.ignore()
+    QApplication.sendEvent(widget, ev)
+    return ev
+
+
+@pytest.fixture(params=sorted(_PILL_FOR_PHOTO))
+def tool(request, styled_qapp):
+    d = _dialog(request.param)
+    d.resize(900, 600)
+    d.show()
+    QApplication.processEvents()
+    yield request.param, d
+    d.close()
+    d.deleteLater()
+
+
+def test_dragged_path_text_is_read_like_paste(tool):
+    """탐색기 '경로로 복사' 글자를 끌어도 붙여넣기처럼 받는다 — GL · 사진 정보는 URL 만 보고 반응이 없었다(C4③)."""
+    name, d = tool
+    ev = _send_text(d, "enter", '"/nope/a.jpg"')
+    ov = _ov(d)
+    assert ev.isAccepted() and ov.isVisible() and ov.ok
+    assert ov.text == getattr(K, _PILL_FOR_PHOTO[name])
+
+
+def test_plain_text_drag_gets_no_reaction(tool):
+    """경로가 아닌 글자는 표시 없이 거절한다 — 사진 정보만 빨간 '사진 · 폴더만' 을 띄웠다(C4③)."""
+    _name, d = tool
+    ev = _send_text(d, "enter", "hello")
+    assert not ev.isAccepted()
+    ov = getattr(d, "_drop_overlay", None)
+    assert ov is None or not ov.isVisible()
+
+
+@pytest.mark.parametrize("name,handler", [("gl", "_open_first_file"), ("info", "open_many")])
+def test_dropped_path_text_opens(styled_qapp, name, handler, monkeypatch):
+    from PyQt6.QtGui import QDropEvent
+    d = _dialog(name)
+    got = []
+    monkeypatch.setattr(d, handler, got.append)
+    try:
+        m = QMimeData()
+        m.setText("/nope/a.jpg\n/nope/b.jpg")
+        ev = QDropEvent(QPointF(5, 5), Qt.DropAction.CopyAction, m,
+                        Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        d.dropEvent(ev)
+        assert ev.isAccepted() and got == [["/nope/a.jpg", "/nope/b.jpg"]]
+    finally:
+        d.deleteLater()
