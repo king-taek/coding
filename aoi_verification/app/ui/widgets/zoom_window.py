@@ -352,6 +352,9 @@ class FullscreenViewer(QDialog):
         """Color 사진 ↔ 전체 Scan(고른 Defect 빨강 · 다른 Defect 노랑) 을 이 자리에서 바꾼다(뷰어를 또 열지 않는다)."""
         if self._scan is None:
             return
+        if self._wait_orig is not None:             # 원본을 기다리던 복사·자르기는 그 사진 것 — 화면을 바꾸면 그만둔다
+            self._wait_orig = None                  # (두면 Color 로 돌아올 때 늦게 실행돼 그사이 한 복사를 덮는다)
+            self._hint.setText(i18n.KO.VIEWER_HINT)
         if not self._scan_on:
             self._color_state = (self._pix, self._orig, self._overlay, self._others)
             sc = self._scan

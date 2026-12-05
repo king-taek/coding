@@ -246,6 +246,50 @@ def test_color_original_arriving_while_on_scan_is_kept_for_the_way_back(styled_q
     assert (v._orig.width(), v._orig.height()) == (300, 200)
 
 
+def test_copy_waiting_for_original_is_dropped_when_switching_to_scan(styled_qapp, monkeypatch, tmp_path):
+    """원본을 기다리는 Ctrl+C 뒤 [Scan image 보기] 로 바꾸면 그 복사는 그만둔다(직접 실행에서 찾음, 2026-12-05).
+
+    예전엔 Scan 화면에 '원본을 불러오는 중' 이 남고, Color 로 돌아오는 순간 기다리던 복사가 늦게 실행돼
+    그사이 Scan 에서 복사한 것을 사용자 모르게 Color 원본으로 덮었다."""
+    from PyQt6.QtWidgets import QApplication
+    from aoi_verification.app.ui.widgets import zoom_window as ZW
+
+    class _Idle:                                        # 원본 디코드가 아직 안 끝났다
+        def __init__(self):
+            self.signals = self
+            self.loaded = self.failed = self
+
+        def connect(self, _fn):
+            pass
+
+        disconnect = connect                            # 닫을 때 연결을 끊는다(closeEvent)
+
+        def isRunning(self):
+            return True
+    monkeypatch.setattr(ZW, "_spawn_original_loader", lambda _p: _Idle())
+    color = QImage(300, 200, QImage.Format.Format_RGB32)
+    color.fill(QColor(30, 40, 50))
+    path = tmp_path / "c.png"
+    assert color.save(str(path))
+    v = FullscreenViewer(path)                          # 화면용 사진만 — 원본은 아직
+    v.resize(800, 600)
+    v.show()
+    v.set_scan(_scan_shown())
+    QApplication.clipboard().clear()
+    v._copy_original()
+    assert v._wait_orig is not None and v._hint.text() == i18n.KO.VIEWER_ORIG_WAIT
+    v._btn_scan.click()                                 # → 전체 Scan
+    assert v._wait_orig is None and v._hint.text() == i18n.KO.VIEWER_HINT
+    v._copy_original()                                  # Scan 에서 복사
+    assert QApplication.clipboard().image().width() == 600
+    v._on_original_loaded(color)                        # Scan 을 보는 사이 원본 도착
+    v._btn_scan.click()                                 # → Color 로(늦게 온 원본 적용)
+    assert (v._orig.width(), v._orig.height()) == (300, 200)
+    assert QApplication.clipboard().image().width() == 600     # Scan 복사가 그대로
+    assert v._hint.text() == i18n.KO.VIEWER_HINT
+    v.close()
+
+
 def test_scan_button_stays_put_when_box_button_appears(styled_qapp):
     """[Scan image 보기] 를 누르면 [박스 끄기] 가 나타난다 — 그 버튼이 방금 누른 버튼을 밀면 같은 자리를 다시
     눌렀을 때 Color 로 돌아가지 않고 박스가 꺼졌다(직접 실행 점검 2026-12-05)."""
