@@ -33,10 +33,10 @@ from ..coords import kla_info
 from ..models import cross_check
 from ..models import session as session_mod
 from ..models.result import FinalResult, MatchResult, MissEntry, extract_result
-from ..models.slot import (ImageItem, ScanResult, drop_empty_unmatched,
-                           merge_unmatched_by_wafer_id,
+from ..models.slot import (LOT_SEP, ImageItem, ScanResult, drop_empty_unmatched,
+                           kla_folder_slot_no, merge_unmatched_by_wafer_id,
                            push_one_sided_to_unmatched,
-                           rename_slots_by_wafer_id, scan, scan_lots,
+                           rename_slots_by_wafer_id, scan, scan_lots, typo_pairs,
                            wafer_ids_from_broken_info)
 from ..utils import paths, wafer_id, wakelock
 from ..utils import prefs as _prefs
@@ -1311,6 +1311,62 @@ class MainWindow(MultiValFlow, QMainWindow):
 
         self._read_kla_info(read_jobs, _after_info_safe, message=message)
 
+    def _merge_wafer_id_typos(self, sr: ScanResult) -> None:
+        """짝 없는 폴더 중 **WaferID 오타**로 갈라진 같은 웨이퍼를 묶고 알린다(`slot.typo_pairs`).
+
+        KLA 폴더는 읽은 WaferID(정보파일·OCR)와 헤더 ``Slot``(없으면 폴더명 끝 번호)을, 그 밖의
+        폴더는 폴더명과 ``WaferInfo.ini`` ``ActiveSlot`` 을 쓴다.  WaferID 를 못 읽은 KLA 폴더는 뺀다."""
+        from ..models.lot_info import read_active_slot
+        if not (sr.ref_only and sr.val_only):
+            return
+
+        def keys_of(names, is_ref: bool, meta) -> dict:
+            out: dict = {}
+            for n in names:
+                if LOT_SEP in n:
+                    continue        # 여러 LOT — 묶은 slot명에 LOT 접두가 빠지므로 손대지 않는다
+                m = (meta or {}).get(n) or {}
+                slot = sr.slots.get(n)
+                d = (slot.ref_dir if is_ref else slot.val_dir) if slot else None
+                if m.get("method") in ("info", "ocr"):
+                    no = (m.get("slot_no") or (kla_info.read_slot_no(Path(d)) if d else None)
+                          or kla_folder_slot_no(n))
+                    out[n] = (m.get("slot"), no)
+                elif m.get("method") in (None, "plain"):
+                    out[n] = (n, read_active_slot(Path(d)) if d else None)
+            return out
+
+        ref = keys_of(sr.ref_only, True, getattr(self, "_slot_meta_ref", None))
+        val = keys_of(sr.val_only, False, getattr(self, "_slot_meta_val", None))
+        pairs = typo_pairs(ref, val)
+        if not pairs:
+            return
+        merged = set(merge_unmatched_by_wafer_id(
+            sr, {r: good for r, _v, good, _d, _n in pairs},
+            {v: good for _r, v, good, _d, _n in pairs}))
+        done = [p for p in pairs if (p[0], p[1]) in merged]
+        if not done:
+            return
+        # 엑셀 B열 KLA 폴더 표기는 WaferID 로 찾는다 — 오타 ID 에 걸린 폴더를 바른 ID 로 옮긴다.
+        kla = self._kla_folders
+        for r, v, good, _d, _n in done:
+            for wrong in (ref[r][0], val[v][0]):
+                k = str(wrong).upper()
+                if k != good and k in kla:
+                    f = kla.pop(k)
+                    prev = kla.get(good)
+                    kla[good] = f"{prev} / {f}" if prev and prev != f else f
+        for r, v, good, d, no in done:
+            _LOG.warning("WaferID 오타로 보고 짝지음: 기준 %s(%s) ↔ 검증 %s(%s) → %s (%d글자, 슬롯 %s)",
+                         r, ref[r][0], v, val[v][0], good, d, no or "모름")
+        self._loading.hide_overlay()
+        sheets.info(self, i18n.KO.APP_TITLE, i18n.KO.WAFER_ID_TYPO_FMT.format(
+            n=len(done), rows="\n".join(
+                i18n.KO.WAFER_ID_TYPO_ROW_FMT.format(
+                    ref=ref[r][0], val=val[v][0], d=d,
+                    slot=i18n.KO.WAFER_ID_TYPO_SLOT_FMT.format(no=no) if no else "")
+                for r, v, _good, d, no in done)))
+
     def _apply_slot_pairs(self, sr: ScanResult, pairs) -> None:
         """(ref폴더명, val폴더명) 쌍을 통합 — val 사진을 ref slot명으로 합치고 제거."""
         from ..models.slot import ImageItem
@@ -1594,6 +1650,10 @@ class MainWindow(MultiValFlow, QMainWindow):
                 names=", ".join(f"{n}({w})" for n, w, _ok in broken)))
         # 사진이 한 장도 없는데 짝도 못 찾은 폴더는 손댈 게 없으므로 제외(그냥 넘어감).
         drop_empty_unmatched(sr)
+        try:
+            self._merge_wafer_id_typos(sr)
+        except Exception:
+            _LOG.exception("WaferID 오타 짝짓기 실패 — 남은 폴더는 수동 매핑으로 넘깁니다")
         if sr.ref_only or sr.val_only:
             self._resolve_slot_mismatch(sr)
         # 짝은 찾았지만 한쪽 사진이 0장인 슬롯을 '기준/검증 전용' 으로 되돌려 결과에 남긴다

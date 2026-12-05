@@ -594,3 +594,87 @@ def merge_unmatched_by_wafer_id(sr: ScanResult, wid_by_ref: dict,
                 sr.val_only.remove(n)
         paired.append((ref_name, match_val))
     return paired
+
+
+# ---------------------------------------------------------------------------
+# WaferID 오타 짝짓기 (사용자 제안 2026-12-05: 이름 2글자 · 슬롯 번호가 같으면 4글자까지 — 체크 문자 안전장치를 더함, 확인 대기)
+# ---------------------------------------------------------------------------
+# 같은 LOT 의 **서로 다른** 웨이퍼도 WaferID 가 2글자만 다를 수 있다(저장소 실물 64개 · 927쌍 중
+# 57쌍, 예: 27125628EWA5 ↔ 27125630EWA5, 관측 2026-12-05).  그래서 글자 차이만으로는 오타와
+# 다른 웨이퍼를 가를 수 없다 — 맨 끝 두 글자 SEMI 체크 문자로 '어느 쪽이 오타인가' 를 먼저 가린다
+# (실물 76개 전부 통과, 관측).  한 글자만 바뀌면 체크가 반드시 깨진다(59 는 소수, 8 과 서로소).
+TYPO_MAX_NAME_ONLY = 2
+TYPO_MAX_SAME_SLOT = 4
+_SEMI_MIN_LEN = 8
+
+
+def semi_id_ok(name) -> bool:
+    """WaferID 끝 두 글자(A~H · 0~7)가 SEMI 체크 문자와 맞는가 — 맞으면 오타 없는 ID 로 본다.
+
+    계산: 체크 자리를 ``A0`` 으로 바꾼 문자열을 ``v = (v·8 + (아스키 − 32)) mod 59`` 로 누적,
+    ``(59 − v) mod 59`` 를 8 로 나눈 몫·나머지가 체크 문자다."""
+    s = _norm_key(name)
+    if len(s) < _SEMI_MIN_LEN or not ("A" <= s[-2] <= "H" and "0" <= s[-1] <= "7"):
+        return False
+    v = 0
+    for c in s[:-2] + "A0":
+        v = (v * 8 + ord(c) - 32) % 59
+    v = (59 - v) % 59
+    return s[-2:] == "ABCDEFGH"[v // 8] + str(v % 8)
+
+
+def edit_distance(a: str, b: str) -> int:
+    """글자 바뀜 · 빠짐 · 더해짐을 각각 1 로 센 차이(Levenshtein)."""
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i]
+        for j, y in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
+        prev = cur
+    return prev[-1]
+
+
+def typo_pairs(ref: dict, val: dict) -> list[tuple[str, str, str, int, Optional[str]]]:
+    """짝 없는 폴더들에서 **WaferID 오타로 갈라진 같은 웨이퍼**를 찾는다.
+
+    ``ref``/``val`` : ``{폴더명: (WaferID 키, 카세트 슬롯 번호 또는 None)}`` — 키가 None 인 폴더는 뺀다.
+    반환 ``[(ref 폴더, val 폴더, 바른 WaferID, 글자 차이, 슬롯 번호)]``.
+
+    한 쌍으로 인정하는 조건(전부):
+      ① 한쪽 키는 체크 문자가 **깨지고**(오타) 다른 쪽은 **맞다**(진짜 ID) — 둘 다 맞으면 서로 다른
+         웨이퍼라 묶지 않는다.
+      ② 양쪽 슬롯 번호를 다 읽었는데 다르면 묶지 않는다.  같으면 4글자, 한쪽이라도 모르면 2글자까지.
+      ③ 오타 폴더의 후보가 **딱 하나**이고, 그 후보를 노리는 오타 폴더도 하나뿐이다.
+    순수 함수 — 파일을 읽지 않는다."""
+    def candidates(src: dict, dst: dict) -> dict:
+        found: dict = {}
+        for name, (key, slot_no) in src.items():
+            if not key or semi_id_ok(key):
+                continue
+            hits = []
+            for other, (okey, oslot) in dst.items():
+                if not okey or not semi_id_ok(okey):
+                    continue
+                if slot_no and oslot and slot_no != oslot:
+                    continue
+                limit = TYPO_MAX_SAME_SLOT if (slot_no and slot_no == oslot) else TYPO_MAX_NAME_ONLY
+                d = edit_distance(_norm_key(key), _norm_key(okey))
+                if d <= limit:
+                    hits.append((other, d, slot_no if slot_no == oslot else None))
+            if len(hits) == 1:
+                found[name] = hits[0]
+        return found
+
+    out = []
+    claims: dict = {}
+    for side, (src, dst) in (("ref", (ref, val)), ("val", (val, ref))):
+        for name, (other, d, slot_no) in candidates(src, dst).items():
+            claims.setdefault((side, other), []).append((name, d, slot_no))
+    for (side, other), names in sorted(claims.items()):
+        if len(names) != 1:
+            continue
+        name, d, slot_no = names[0]
+        good = _norm_key((val if side == "ref" else ref)[other][0])
+        r, v = (name, other) if side == "ref" else (other, name)
+        out.append((r, v, good, d, slot_no))
+    return out

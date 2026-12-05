@@ -1494,6 +1494,11 @@ KLA_INFO_BROKEN_FMT = (
     "KLA 정보파일(.001)이 비어 있는 슬롯이 {n}개 있어요:\n{names}\n\n"
     "파일 이름의 WaferID 와 슬롯 번호가 상대 장비와 맞는 {k}개는 짝을 지었어요.\n"
     "이 슬롯들은 KLA Defect 좌표가 없어 좌표 매칭이 되지 않아요. KLA 결과 파일을 확인해 주세요.")
+WAFER_ID_TYPO_FMT = (
+    "WaferID 가 조금 달라 오타로 보고 같은 웨이퍼로 짝지은 슬롯이 {n}개 있어요:\n{rows}\n\n"
+    "오타 쪽은 WaferID 끝 두 글자(체크 문자)가 맞지 않았어요. 다른 웨이퍼라면 결과를 확인해 주세요.")
+WAFER_ID_TYPO_ROW_FMT = "  기준 {ref}  ↔  검증 {val}   ({d}글자 다름{slot})"
+WAFER_ID_TYPO_SLOT_FMT = ", 슬롯 #{no} 같음"
 COORD_CAL_AUTO_FMT = "자동 계산값  가로 {dx:+.0f} µm · 세로 {dy:+.0f} µm   (근거 {n}쌍)"
 COORD_CAL_AUTO_WEAK_FMT = (
     "자동 계산은 근거가 부족해요(맞는 짝 {n} / {need}쌍). "
