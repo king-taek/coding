@@ -1664,62 +1664,6 @@ def _fill_photos(text: str, photos: list, progress=lambda i, n: None) -> str:
     return _PHOTO_TOKEN.sub(lambda m: uris[int(m.group(1))], text)
 
 
-class _FullScanLoad(QThread):
-    """Scan Crop 의 [크게보기] — 같은 폴더의 Scan 원본 전체와 Crop 범위를 뒤에서 읽는다(UI 를 막지 않는다).
-    사진 정보 화면(:mod:`image_info_dialog`)과 같은 :mod:`coords.scan_image` 가 계산한다.  못 읽으면 원본 · 범위 없이 알린다."""
-
-    class _Signals(QObject):
-        done = pyqtSignal(object, object, object, str, object)   # Crop QImage · 원본 QImage | None · 범위 | None · 원본 경로 · 같은 Scan 의 다른 Defect 범위들
-
-    def __init__(self, crop: QImage, folder: Path, xy: tuple, src: str) -> None:
-        super().__init__()
-        self._crop, self._folder, self._xy, self._src = crop, folder, xy, src
-        self.signals = self._Signals()
-        _LIVE.add(self)
-        self.finished.connect(lambda: _LIVE.discard(self))
-
-    def run(self) -> None:      # type: ignore[override]
-        full = box = None
-        path = ""
-        others: list = []
-        try:
-            m = SI.resolve_xy(self._folder, self._xy)
-            if m.ok:
-                cand = next((c for c in m.candidates if str(c.path) == self._src), m.best)
-                im = SI.load_full(cand)
-                if im is not None:
-                    full, box, path = _to_qimage(im), tuple(cand.box), str(cand.path)
-                    d = SI.defects_in(cand.path)        # 크게 볼 때 이 Scan 의 Defect 를 모두 보이게 — 실패하면 하나만
-                    if d.ok:
-                        others = [tuple(h.box) for h in d.hits]
-        except Exception:       # noqa: BLE001 — 못 읽으면 Crop 을 크게 보여 준다
-            _LOG.exception("Overkill 튜닝 Scan 원본 읽기 실패")
-        self.signals.done.emit(self._crop, full, box, path, others)
-
-
-class _ScanProbe(QThread):
-    """크게보기에서 이 Defect 의 Scan Crop 이 있는지 · 그 그림을 뒤에서 찾는다 — 타일과 같은 :func:`scan_crops`(Crop 캐시 포함).
-    ``done`` 은 Crop ``QImage`` 또는 ``None``(없음 · 못 읽음)."""
-
-    class _Signals(QObject):
-        done = pyqtSignal(object)
-
-    def __init__(self, item: tuple) -> None:
-        super().__init__()
-        self._item = item
-        self.signals = self._Signals()
-        _LIVE.add(self)
-        self.finished.connect(lambda: _LIVE.discard(self))
-
-    def run(self) -> None:      # type: ignore[override]
-        got = None
-        try:
-            got = scan_crops([self._item]).get(self._item[0])
-        except Exception:       # noqa: BLE001 — 못 찾으면 '없음' 으로 알린다
-            _LOG.exception("Overkill 튜닝 크게보기 Scan 확인 실패")
-        self.signals.done.emit(got)
-
-
 def _settle_layout(_h: int = 0) -> None:
     """띠 높이를 바꾼 틱에서 밀린 재배치(호스트 크기 갱신)를 바로 끝낸다 — 한 프레임 늦으면 그 사이 위쪽 줄이 눌려 출렁인다."""
     for _ in range(3):                       # 재배치가 다음 재배치를 부른다(띠 → 호스트 → 스크롤 영역 안 위젯)
@@ -1892,7 +1836,8 @@ class ThresholdPreviewDialog(QDialog):
         self._row_of: dict = {}           # 타일 키 → 그 타일이 든 줄 위젯
         self._col_of: dict = {}           # 타일 키 → 줄 안 몇 번째(삼각형 x 계산)
         self._tile_why: dict = {}         # 타일 키 → 빠진 이유(상세를 새로 만들 때)
-        self._full_scan: Optional[_FullScanLoad] = None
+        self._full_scan = None              # Scan Crop 크게보기 — 원본을 읽는 중인 photo_menu.ScanLoad(두 번 열지 않게)
+        self._full_scan_crop: Optional[QImage] = None
         self._shown = PAGE_TILES
         self._token = 0
         self._thread: Optional[_Load] = None
@@ -3961,29 +3906,16 @@ class ThresholdPreviewDialog(QDialog):
         self._render_tiles()
 
     def _enlarge(self, photo: Path, d: Optional[P.Defect] = None) -> None:
-        """Color 사진 크게보기.  ``d`` 를 주면 그 Defect 의 Scan 이 있는지 알리고 [Scan image 보기] 를 단다."""
-        from .zoom_window import FullscreenViewer
-        viewer = FullscreenViewer(photo, self, scan_slot=d is not None)
-        if d is not None:
-            self._probe_scan(viewer, d)
-        sheets.run(viewer, full_bleed=True)
-
-    def _probe_scan(self, viewer, d: P.Defect) -> None:
-        """뷰어에 이 Defect 의 Scan Crop 을 알린다 — 이미 잘라 둔 것은 바로, 아니면 뒤에서 찾는다(UI 를 막지 않는다)."""
-        idx = self._scan_index().get(key_of(d))
-        if idx is None:                                    # 이 웨이퍼 폴더에는 Scan 목록이 없다
-            viewer.set_scan_crop(None)
-            return
-        crop = self._scans.get(idx[0])
-        if crop is not None:
-            viewer.set_scan_crop(crop)
-            return
-        th = _ScanProbe(idx)
-        th.signals.done.connect(viewer.set_scan_crop)       # 뷰어가 닫혀도 안전하다 — 묶인 메서드는 위젯이 죽으면 끊긴다
-        th.start()
+        """Color 사진 크게보기.  ``d`` 를 주면 그 Defect 의 Surface.flt 좌표로 Scan 을 찾아 [Scan image 보기] 를 단다
+        (찾는 중 · 없음도 표시) — 모든 화면과 같은 :func:`photo_menu.open_large`."""
+        if d is not None and self._w is not None:
+            photo_menu.open_large(self, photo, scan_at=(_folder_of(self._w, d), (d.x, d.y)))
+        else:
+            photo_menu.open_large(self, photo)
 
     def _enlarge_tile(self, k) -> None:
-        """우클릭 [크게보기] — Color 사진은 바로, Scan Crop 은 Scan 원본 위에 Crop 범위를 그려(뒤에서 읽어) 연다."""
+        """우클릭 [크게보기] — Color 사진은 바로, Scan Crop 은 전체 Scan 위에 이 Defect(빨강) · 다른 Defect(노랑)를
+        그려(뒤에서 읽어) 연다."""
         d = self._tile_defects.get(k)
         if d is None and self._w is not None:
             d = next((x for x in self._w.defects + self._w.goods if key_of(x) == k), None)
@@ -3995,24 +3927,20 @@ class ThresholdPreviewDialog(QDialog):
             return
         idx = self._scan_index().get(key_of(d))
         if idx is None:
-            self._on_full_scan(photo, None, None, "")
+            photo_menu.open_scan(self, None, photo, _KO.OVERKILL_SCAN_TAG)
             return
         if self._full_scan is not None:         # 이미 원본을 읽는 중 — 빠른 두 번 클릭이 뷰어를 두 장 띄우지 않게
             return
-        th = _FullScanLoad(photo, idx[1], idx[2], photo.text("src"))
+        folder, xy = idx[1], idx[2]
+        th = photo_menu.ScanLoad(lambda: SI.resolve_xy(folder, xy), prefer=photo.text("src"))
         th.signals.done.connect(self._on_full_scan)
-        self._full_scan = th
+        self._full_scan, self._full_scan_crop = th, photo
         th.start()
 
-    def _on_full_scan(self, crop: QImage, full, box, path: str, others=()) -> None:
-        """Scan 원본을 읽었다 — 원본 + 범위, 못 읽었으면 Crop 그 자체를 크게 본다."""
-        self._full_scan = None
-        from .zoom_window import FullscreenViewer
-        if full is not None and box is not None:
-            viewer = FullscreenViewer(Path(path), self, image=full, overlay=box, others=others)
-        else:
-            viewer = FullscreenViewer(Path(crop.text("src") or _KO.OVERKILL_SCAN_TAG), self, image=crop)
-        sheets.run(viewer, full_bleed=True)
+    def _on_full_scan(self, shown) -> None:
+        """Scan 원본을 읽었다 — 전체 Scan + 상자, 못 읽었으면(``None``) Crop 그 자체를 크게 본다."""
+        crop, self._full_scan, self._full_scan_crop = self._full_scan_crop, None, None
+        photo_menu.open_scan(self, shown, crop, _KO.OVERKILL_SCAN_TAG)
 
     def _zone_dirty(self) -> bool:
         """지금 Zone 에 바꾼 값이나 고른 Defect 가 있다 — [레시피 값으로 되돌리기] 를 켜는 기준."""

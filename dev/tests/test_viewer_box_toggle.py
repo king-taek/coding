@@ -1,4 +1,5 @@
-"""Scan 범위 박스: 굵은 노란 선으로 그려지고, 버튼으로 끄고 켤 수 있다."""
+"""Scan 범위 박스: 고른 Defect 는 빨강 굵은 선, 같은 Scan 의 다른 Defect 는 노랑 가는 선(사용자 결정 R1,
+2026-12-05)이고, 버튼으로 끄고 켤 수 있다.  Color 사진 ↔ 전체 Scan 바꾸기(모든 화면 공용 뷰어)도 여기서 본다."""
 import pytest
 
 pytest.importorskip("PyQt6.QtWidgets")
@@ -23,7 +24,7 @@ def _viewer(styled_qapp, overlay):
 
 def _count_box_pixels(v):
     im = v._label.pixmap().toImage()
-    want = QColor(theme.VIEWER_BOX).rgb()
+    want = QColor(theme.VIEWER_PICK).rgb()
     return sum(1 for x in range(im.width()) for y in range(im.height())
                if im.pixelColor(x, y).rgb() == want)
 
@@ -42,7 +43,9 @@ def test_box_drawn_and_toggled(styled_qapp):
 
 def test_no_button_without_overlay(styled_qapp):
     v = _viewer(styled_qapp, None)
-    assert v._btn_box is None
+    assert not v._btn_box.isVisible()
+    v._toggle_box()                                     # B 키 — 박스 없는 사진에선 아무 일도 없다
+    assert v._show_box and v._btn_box.text() == i18n.KO.VIEWER_BOX_OFF
 
 
 def test_copy_is_original_pixels(styled_qapp):
@@ -126,10 +129,10 @@ def _count(v, color):
 
 
 def test_box_is_drawn_at_half_size(styled_qapp):
-    """노랑 박스는 Crop 범위의 50% — 같은 중심(`scan_image.mark_box`)."""
+    """고른 Defect 박스는 Crop 범위의 50% — 같은 중심(`scan_image.mark_box`)."""
     v = _viewer(styled_qapp, (100, 100, 100, 100))
     im = v._label.pixmap().toImage()
-    want = QColor(theme.VIEWER_BOX).rgb()
+    want = QColor(theme.VIEWER_PICK).rgb()
     xs = [x for x in range(im.width()) for y in range(im.height())
           if im.pixelColor(x, y).rgb() == want]
     ys = [y for x in range(im.width()) for y in range(im.height())
@@ -140,7 +143,7 @@ def test_box_is_drawn_at_half_size(styled_qapp):
     assert (max(ys) - min(ys)) >= 50 * sc - 4
 
 
-def test_others_drawn_in_accent_and_toggle_hides_all(styled_qapp):
+def test_picked_red_others_yellow_and_toggle_hides_all(styled_qapp):
     img = QImage(400, 300, QImage.Format.Format_Grayscale8)
     img.fill(QColor(120, 120, 120))
     v = FullscreenViewer(Path("scan.jpg"), image=img, overlay=(100, 100, 40, 40),
@@ -148,9 +151,115 @@ def test_others_drawn_in_accent_and_toggle_hides_all(styled_qapp):
     v.resize(800, 600)
     v.show()
     v._redraw()
+    assert _count(v, theme.VIEWER_PICK) > 0
+    assert _count(v, theme.VIEWER_BOX) > 0              # 다른 Defect 박스(고른 것과 같은 범위는 건너뜀)
+    v._btn_box.click()
+    assert _count(v, theme.VIEWER_PICK) == 0 and _count(v, theme.VIEWER_BOX) == 0
+    v._btn_box.click()
     assert _count(v, theme.VIEWER_BOX) > 0
-    assert _count(v, theme.VIEWER_ACCENT) > 0           # 다른 Defect 박스(고른 것과 같은 범위는 건너뜀)
+
+
+def test_picked_defect_is_not_drawn_again_in_yellow_when_off_by_a_pixel(styled_qapp):
+    """고른 Defect 는 다른 Defect 목록에도 들어 있다 — 좌표 출처가 달라 1px 어긋나도 노랑으로 또 그리지 않는다
+    (빨강 밑에 노랑이 비쳐 '두 개' 로 보였다).  2px 넘게 떨어지면 다른 Defect 다."""
+    img = QImage(400, 300, QImage.Format.Format_Grayscale8)
+    img.fill(QColor(120, 120, 120))
+    near = FullscreenViewer(Path("scan.jpg"), image=img, overlay=(100, 100, 40, 40),
+                            others=[(101, 99, 40, 40)])
+    far = FullscreenViewer(Path("scan.jpg"), image=img, overlay=(100, 100, 40, 40),
+                           others=[(110, 100, 40, 40)])
+    for v in (near, far):
+        v.resize(800, 600)
+        v.show()
+        v._redraw()
+    assert _count(near, theme.VIEWER_PICK) > 0 and _count(near, theme.VIEWER_BOX) == 0
+    assert _count(far, theme.VIEWER_BOX) > 0
+
+
+def _scan_shown(w=600, h=400, box=(200, 150, 60, 60), others=((400, 100, 60, 60),)):
+    from aoi_verification.app.ui.widgets.zoom_window import ScanShown
+    sc = QImage(w, h, QImage.Format.Format_Grayscale8)
+    sc.fill(QColor(90, 90, 90))
+    return ScanShown(sc, box, tuple(others), "W1.t.Scan.jpg")
+
+
+def test_scan_button_appears_only_after_scan_is_found(styled_qapp):
+    """모든 화면 공용 — Scan 을 찾기 전 · 없으면 버튼이 없고, 찾으면 생긴다.  표시 글자는 Overkill · Zone
+    (``scan_slot``)에만 있다."""
+    img = QImage(300, 200, QImage.Format.Format_RGB32)
+    img.fill(QColor(30, 40, 50))
+    plain = FullscreenViewer(Path("c.jpg"), image=img)
+    slot = FullscreenViewer(Path("c.jpg"), image=img, scan_slot=True)
+    for v in (plain, slot):
+        v.resize(800, 600)
+        v.show()
+        assert not v._btn_scan.isVisible() and not v._btn_box.isVisible()
+    assert plain._scan_tag is None and slot._scan_tag.text() == i18n.KO.VIEWER_SCAN_CHECKING
+    for v in (plain, slot):
+        v.set_scan(None)
+        assert not v._btn_scan.isVisible()
+    assert slot._scan_tag.text() == i18n.KO.VIEWER_SCAN_NONE
+    for v in (plain, slot):
+        v.set_scan(_scan_shown())
+        assert v._btn_scan.isVisible() and v._btn_scan.text() == i18n.KO.VIEWER_SCAN_VIEW
+    assert slot._scan_tag.text() == i18n.KO.VIEWER_SCAN_YES
+
+
+def test_toggle_to_full_scan_draws_red_and_yellow_then_back_to_color(styled_qapp):
+    img = QImage(300, 200, QImage.Format.Format_RGB32)
+    img.fill(QColor(30, 40, 50))
+    v = FullscreenViewer(Path("c.jpg"), image=img)
+    v.resize(800, 600)
+    v.show()
+    v.set_scan(_scan_shown())
+    v._redraw()
+    assert _count(v, theme.VIEWER_PICK) == 0
+    v._btn_scan.click()                                 # → 전체 Scan
+    assert v._scan_on and v._btn_scan.text() == i18n.KO.VIEWER_SCAN_BACK
+    assert (v._orig.width(), v._orig.height()) == (600, 400)
+    assert v._btn_box.isVisible()
+    assert _count(v, theme.VIEWER_PICK) > 0 and _count(v, theme.VIEWER_BOX) > 0
+    v._btn_box.click()                                  # 박스 끄기는 Scan 에서도 된다
+    assert _count(v, theme.VIEWER_PICK) == 0 and _count(v, theme.VIEWER_BOX) == 0
     v._btn_box.click()
-    assert _count(v, theme.VIEWER_BOX) == 0 and _count(v, theme.VIEWER_ACCENT) == 0
-    v._btn_box.click()
-    assert _count(v, theme.VIEWER_ACCENT) > 0
+    v._btn_scan.click()                                 # → Color 로 돌아온다(상자 없음)
+    assert not v._scan_on and v._btn_scan.text() == i18n.KO.VIEWER_SCAN_VIEW
+    assert (v._orig.width(), v._orig.height()) == (300, 200)
+    assert v._overlay is None and v._others == () and not v._btn_box.isVisible()
+    assert _count(v, theme.VIEWER_PICK) == 0 and _count(v, theme.VIEWER_BOX) == 0
+
+
+def test_color_original_arriving_while_on_scan_is_kept_for_the_way_back(styled_qapp):
+    """Scan 을 보는 사이 Color 원본이 도착하면 Scan 을 덮지 않고, Color 로 돌아갈 때 그 원본을 쓴다."""
+    small = QImage(150, 100, QImage.Format.Format_RGB32)
+    small.fill(QColor(30, 40, 50))
+    v = FullscreenViewer(Path("c.jpg"), image=small)
+    v.resize(800, 600)
+    v.show()
+    v.set_scan(_scan_shown())
+    v._btn_scan.click()
+    big = QImage(300, 200, QImage.Format.Format_RGB32)
+    big.fill(QColor(30, 40, 50))
+    v._on_original_loaded(big)
+    assert (v._orig.width(), v._orig.height()) == (600, 400)   # 여전히 Scan
+    v._btn_scan.click()
+    assert (v._orig.width(), v._orig.height()) == (300, 200)
+
+
+def test_scan_button_stays_put_when_box_button_appears(styled_qapp):
+    """[Scan image 보기] 를 누르면 [박스 끄기] 가 나타난다 — 그 버튼이 방금 누른 버튼을 밀면 같은 자리를 다시
+    눌렀을 때 Color 로 돌아가지 않고 박스가 꺼졌다(직접 실행 점검 2026-12-05)."""
+    for slot in (False, True):
+        img = QImage(300, 200, QImage.Format.Format_RGB32)
+        img.fill(QColor(30, 40, 50))
+        v = FullscreenViewer(Path("c.jpg"), image=img, scan_slot=slot)
+        v.resize(900, 600)
+        v.show()
+        v.set_scan(_scan_shown())
+        styled_qapp.processEvents()
+        before = v._btn_scan.geometry()
+        v._btn_scan.click()
+        styled_qapp.processEvents()
+        assert v._btn_box.isVisible() and v._btn_scan.geometry().x() == before.x()
+        assert v._btn_box.geometry().x() > v._btn_scan.geometry().x()
+        v.close()

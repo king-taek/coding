@@ -36,7 +36,6 @@ from ..widgets.neon_button import NeonButton
 from ..widgets.app_logo import build_logo_label
 from ..widgets.loading_overlay import LoadingOverlay
 from ..widgets.no_wheel_slider import NoWheelSlider
-from ..widgets.zoom_window import FullscreenViewer
 from ..widgets import photo_menu
 from ..widgets import sheet_host as sheets
 from ... import config as _config
@@ -111,12 +110,9 @@ _ROW_BORDER_W = 1
 
 
 def _open_fullscreen(path: Path, parent=None) -> None:
-    """기존 풀스크린 뷰어로 원본 이미지를 크게 보여준다 (#13)."""
-    try:
-        viewer = FullscreenViewer(Path(path), parent)
-        sheets.run(viewer, full_bleed=True)
-    except Exception:
-        pass
+    """기존 풀스크린 뷰어로 원본 이미지를 크게 보여준다 (#13) — 모든 화면과 같은 :func:`photo_menu.open_large`
+    (못 열면 거기서 남긴다 — 예전엔 여기서 조용히 삼켰다)."""
+    photo_menu.open_large(parent, path)
 
 
 def classify_row(score: float, coord_mode: bool, unmatched: bool) -> str:

@@ -35,6 +35,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFrame, Q
 
 from ... import i18n
 from ...config import CONFIG
+from ...coords import scan_image as SI
 from ...threshold import browse as B
 from ...utils import image_io, paths
 from .. import motion, theme
@@ -399,7 +400,8 @@ class ZoneOriginDialog(QDialog):
         self._batch: Optional[dict] = None          # 목록 사진 한 묶음의 걸린 시간 — 다 뜨면 app.log 에 한 줄
         self._detail_t0: Optional[tuple] = None     # (사진 경로, 요청 시각) — 큰 사진이 뜨면 app.log 에 한 줄
         self._scan_threads: dict = {}       # 찾는 중인 Scan — 같은 Defect 를 두 번 찾지 않는다
-        self._scan_viewer = None            # (키, 크게보기 뷰어) — 찾는 중에 연 뷰어에 결과를 넘긴다
+        self._full_scan = None              # Scan 칸 크게보기 — 원본을 읽는 중인 photo_menu.ScanLoad(두 번 열지 않게)
+        self._full_scan_crop: Optional[QImage] = None
         # 화살표를 누르고 있으면 지나가는 Defect 마다 Scan 을 찾으러 갔다(NAS 읽기 수백 개) — 멈춘 Defect 만 찾는다.
         self._scan_timer = QTimer(self)
         self._scan_timer.setSingleShot(True)
@@ -1384,8 +1386,6 @@ class ZoneOriginDialog(QDialog):
     def _on_scan(self, k: tuple, crop) -> None:
         self._scan_threads.pop(k, None)
         self._scans[k] = crop
-        if self._scan_viewer is not None and self._scan_viewer[0] == k:
-            self._scan_viewer[1].set_scan_crop(crop)
         if k == self._open:
             it = self.current()
             if it is not None:
@@ -1654,35 +1654,38 @@ class ZoneOriginDialog(QDialog):
 
     # ------------------------------------------------------------------ 크게 · 사진 정보 · 엑셀
     def enlarge_open(self) -> None:
+        """Color 사진 크게보기 — 모든 화면과 같은 :func:`photo_menu.open_large`.  Scan 이 있는 웨이퍼면 이 Defect 의
+        Surface.flt 좌표로 Scan 을 찾아 [Scan image 보기] 를 단다(Height 는 Scan 을 찾지 않는다 — 지금처럼)."""
         it = self.current()
         if it is None or it.photo is None:
             return
-        from .zoom_window import FullscreenViewer
         w = self._data.get(self._folder_of.get(it.wafer))
-        scan = w is not None and w.has_scan and it.kind != B.KIND_HEIGHT
-        viewer = FullscreenViewer(it.photo, self, scan_slot=scan)
-        if scan:
-            k = item_key(it)
-            if k in self._scans:
-                viewer.set_scan_crop(self._scans[k])
-            else:
-                self._scan_viewer = (k, viewer)     # 결과는 _on_scan 이 넘긴다(이미 끝난 스레드의 신호를 놓치지 않게)
-                self._scan_thread(k, w.folder, (it.x, it.y))
-        try:
-            sheets.run(viewer, full_bleed=True)
-        finally:
-            self._scan_viewer = None
-        viewer.deleteLater()            # 닫힌 뷰어가 이 창 아래 쌓이지 않게(sheets.run 은 닫힐 때까지 기다린다)
+        if w is not None and w.has_scan and it.kind != B.KIND_HEIGHT:
+            photo_menu.open_large(self, it.photo, scan_at=(w.folder, (it.x, it.y)))
+        else:
+            photo_menu.open_large(self, it.photo, find_scan=False)
 
     def _enlarge_scan(self) -> None:
+        """Scan 칸을 누르면 — 전체 Scan 위에 이 Defect(빨강) · 같은 Scan 의 다른 Defect(노랑)를 그려(뒤에서 읽어) 연다.
+        Overkill 튜닝의 Scan Crop 크게보기와 같은 길(예전엔 잘라낸 Crop 만 보였다, 사용자 결정 R1)."""
         it = self.current()
         crop = self._scans.get(item_key(it)) if it is not None else None
-        if crop is None:
+        if crop is None or self._full_scan is not None:     # 읽는 중 — 빠른 두 번 클릭이 뷰어를 두 장 띄우지 않게
             return
-        from .zoom_window import FullscreenViewer
-        viewer = FullscreenViewer(Path(crop.text("src") or _KO.ZO_DETAIL_SCAN), self, image=crop)
-        sheets.run(viewer, full_bleed=True)
-        viewer.deleteLater()
+        w = self._data.get(self._folder_of.get(it.wafer))
+        if w is None:
+            photo_menu.open_scan(self, None, crop, _KO.ZO_DETAIL_SCAN)
+            return
+        folder, xy = w.folder, (it.x, it.y)
+        th = photo_menu.ScanLoad(lambda: SI.resolve_xy(folder, xy), prefer=crop.text("src"))
+        th.signals.done.connect(self._on_full_scan)
+        self._full_scan, self._full_scan_crop = th, crop
+        th.start()
+
+    def _on_full_scan(self, shown) -> None:
+        """Scan 원본을 읽었다 — 전체 Scan + 상자, 못 읽었으면(``None``) Crop 그 자체를 크게 본다."""
+        crop, self._full_scan, self._full_scan_crop = self._full_scan_crop, None, None
+        photo_menu.open_scan(self, shown, crop, _KO.ZO_DETAIL_SCAN)
 
     def _current_photo(self):
         it = self.current()

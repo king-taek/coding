@@ -9,16 +9,28 @@ Overkill · Zone · 매치 없음 검토 …)이 **같은 메뉴**를 띄운다.
 - 나머지 둘은 여기서 그 사진으로 도구를 연다.  사진 경로를 모르는 그림(Scan 에서 잘라 온
   Crop 등)은 두 항목이 꺼진다.
 - 화면에만 있는 항목은 ``extras`` 로 구분선 뒤에 붙인다 — 지우면 기능이 사라지는 것만.
+
+크게 보기 창(``FullscreenViewer``)도 여기서만 연다(B1 · R1, 사용자 결정 2026-12-05) — :func:`open_large`
+(사진 파일) · :func:`open_image`(이미 읽은 그림) · :func:`open_scan`(전체 Scan + 상자).  예전엔 8곳이 각자
+열어 어떤 곳은 닫은 뷰어를 안 지우고(원본 사진이 메모리에 쌓임) 어떤 곳은 오류를 조용히 삼켰고, Scan 보기는
+Overkill · Zone 에만 있었다.  회귀 가드: ``test_photo_viewer_single_entry``.
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
+from PyQt6.QtCore import QObject, QThread, pyqtSignal
 from PyQt6.QtWidgets import QMenu, QWidget
 
 from ... import config, i18n
 from . import sheet_host as sheets
+
+_LOG = logging.getLogger("aoi.ui")
+# 뒤에서 Scan 을 읽는 작업 — 부모 없이 붙잡는다(창을 먼저 닫아도 'Destroyed while thread is still running' 으로
+# 앱이 꺼지지 않게, C10).  끝나면 스스로 빠진다.
+_LIVE_LOADS: set = set()
 
 
 def build(owner: QWidget, path=None,
@@ -60,14 +72,94 @@ def ask(owner: QWidget, global_pos, path=None,
     return False
 
 
-def open_large(owner: QWidget, path) -> None:
-    """사진 한 장을 큰 화면(``FullscreenViewer`` — 휠 확대 · 끌어 옮기기)으로.  더블클릭 · [크게 보기] 공용."""
+def open_large(owner: QWidget, path, *, scan_at=None, scan=None, find_scan: bool = True) -> None:
+    """사진 한 장을 큰 화면(``FullscreenViewer`` — 휠 확대 · 끌어 옮기기)으로 — **모든 화면의 단일 입구**.
+
+    Scan 사진이 있으면 어느 화면에서나 [Scan image 보기] 가 생긴다(뒤에서 찾는다 — UI 를 막지 않는다).
+    누르면 전체 Scan 위에 이 Defect 는 빨강, 같은 Scan 의 다른 Defect 는 노랑 가는 선이다(사용자 결정 R1).
+
+    - 기본: Color 사진 경로로 찾는다(:func:`coords.scan_image.resolve`).  없으면 아무 표시도 없다(예전처럼).
+    - ``scan_at=(웨이퍼 폴더, (x, y))``: Overkill · Zone — Surface.flt 좌표로 찾는다(Color 사진이 없는 Defect 가
+      있어서, 의도된 차이).  Scan 을 다루는 화면이라 찾는 중 · 없음도 표시한다.
+    - ``scan``: 이미 읽어 둔 ``ScanShown``(사진 정보 화면) — 다시 읽지 않는다.
+    - ``find_scan=False``: 찾지 않는다(Zone 의 Height · Scan 없는 웨이퍼 — 그 화면이 이미 '없음' 을 안다).
+    Scan 사진 자체(``.t.``)에서는 찾지 않는다 — 그 파일명의 두 수치는 결함 좌표가 아니다."""
     if path is None:
         return
+    from ...coords import scan_image as SI
     from .zoom_window import FullscreenViewer
-    viewer = FullscreenViewer(Path(path), _host(owner))
+    path = Path(path)
+    try:
+        viewer = FullscreenViewer(path, _host(owner), scan_slot=scan_at is not None)
+    except Exception:       # noqa: BLE001 — 사진 하나 못 여는 것이 화면을 죽이지 않게(조용히 삼키지 않고 남긴다)
+        _LOG.exception("크게 보기를 열지 못함: %s", path)
+        return
+    if scan is not None:
+        viewer.set_scan(scan)
+    elif scan_at is not None:
+        folder, xy = scan_at
+        _load_into(viewer, ScanLoad(lambda: SI.resolve_xy(folder, xy)))
+    elif find_scan and not SI.is_scan_name(path.name):
+        _load_into(viewer, ScanLoad(lambda: SI.resolve(path)))
+    _run(viewer)
+
+
+def open_image(owner: QWidget, name, image, *, overlay=None, others=()) -> None:
+    """이미 읽어 둔 그림(전체 Scan · Scan Crop)을 크게.  ``overlay`` = 고른 Defect 범위(빨강), ``others`` = 같은
+    Scan 의 다른 Defect 범위(노랑) — 둘 다 그 그림의 픽셀 (left, top, w, h)."""
+    from .zoom_window import FullscreenViewer
+    _run(FullscreenViewer(Path(str(name)), _host(owner), image=image, overlay=overlay, others=others))
+
+
+def open_scan(owner: QWidget, shown, fallback=None, fallback_name: str = "") -> None:
+    """:class:`ScanLoad` 결과로 전체 Scan + 상자를 크게 — 못 읽었으면(``None``) ``fallback`` 그림(Crop) 그 자체."""
+    if shown is not None:
+        open_image(owner, shown.path, shown.image, overlay=shown.box, others=shown.others)
+    elif fallback is not None:
+        open_image(owner, fallback.text("src") or fallback_name, fallback)
+
+
+def _run(viewer) -> None:
     sheets.run(viewer, full_bleed=True)
-    viewer.deleteLater()
+    viewer.deleteLater()            # 닫힌 뷰어(원본 사진을 쥔)가 창 아래 쌓이지 않게 — sheets.run 은 닫힐 때까지 기다린다
+
+
+def _load_into(viewer, th: "ScanLoad") -> None:
+    th.signals.done.connect(viewer.set_scan)   # 뷰어가 먼저 닫혀도 안전 — 묶인 메서드는 위젯이 지워지면 끊긴다
+    th.start()
+
+
+class ScanLoad(QThread):
+    """Scan 크게 보기의 뒤 작업 — ``find()``(파일 I/O, :class:`coords.scan_image.ScanMatch` 를 돌려준다) →
+    :func:`coords.scan_image.view_of` → ``done(ScanShown | None)``.  ``prefer`` = 그 Crop 을 자른 Scan 경로.
+
+    크게 보기 · Overkill · Zone 의 Scan Crop 크게 보기가 이 하나를 쓴다.  부모 없이 ``_LIVE_LOADS`` 로 붙잡는다."""
+
+    class _Signals(QObject):
+        done = pyqtSignal(object)
+
+    def __init__(self, find: Callable, prefer=None) -> None:
+        super().__init__()
+        self._find, self._prefer = find, prefer
+        self.signals = self._Signals()
+        _LIVE_LOADS.add(self)
+        self.finished.connect(self._forget)
+
+    def _forget(self) -> None:
+        _LIVE_LOADS.discard(self)
+
+    def run(self) -> None:      # type: ignore[override]
+        shown = None
+        try:
+            from ...coords import scan_image as SI
+            from ...utils.image_io import pil_to_qimage
+            from .zoom_window import ScanShown
+            v = SI.view_of(self._find(), self._prefer)
+            if v is not None:
+                shown = ScanShown(pil_to_qimage(v.image), tuple(v.box), tuple(v.others), str(v.path))
+        except Exception:       # noqa: BLE001 — 못 읽으면 'Scan 없음' 과 같게(사진 보기는 그대로)
+            _LOG.exception("Scan 크게 보기 읽기 실패")
+        self.signals.done.emit(shown)
 
 
 def _host(owner: QWidget) -> Optional[QWidget]:

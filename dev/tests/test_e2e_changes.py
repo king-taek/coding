@@ -149,17 +149,10 @@ def test_bulk_dialog_e2e(qapp, monkeypatch):
     dlg._apply_tile_size()       # 크기 적용은 150ms 디바운스 — 테스트는 강제 발화
     assert any(t._tile_px == 240 for t in dlg._tiles_by_key.values())
 
-    # 우클릭 확대 — FullscreenViewer 를 가짜로 대체(디스플레이/블로킹 회피)
+    # 우클릭 확대 — 모든 화면 공용 입구(photo_menu.open_large)로 간다(디스플레이/블로킹 회피로 가로챈다)
     opened = []
-
-    class _FakeViewer:
-        def __init__(self, path, parent=None):
-            opened.append(path)
-
-        def exec(self):
-            return 0
-    monkeypatch.setattr("aoi_verification.app.ui.widgets.zoom_window.FullscreenViewer",
-                        _FakeViewer)
+    monkeypatch.setattr("aoi_verification.app.ui.widgets.photo_menu.open_large",
+                        lambda owner, path, **k: opened.append(path))
     dlg._open_zoom(last)
     assert opened == [last.path]
 

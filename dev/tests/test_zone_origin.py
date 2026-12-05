@@ -755,18 +755,30 @@ def test_scan_waits_until_arrow_stops(dlg, monkeypatch):
     dlg._on_scan(started[0], None)
 
 
-def test_open_viewer_gets_scan_result(dlg):
-    """크게보기를 연 뒤 끝난 Scan 찾기도 뷰어에 넘어간다(이미 끝난 스레드의 신호를 놓치지 않게)."""
-    got = []
-
-    class _V:
-        def set_scan_crop(self, crop):
-            got.append(crop)
-    k = ("k",)
-    dlg._scan_viewer = (k, _V())
-    dlg._on_scan(k, None)
-    dlg._scan_viewer = None
-    assert got == [None]
+def test_enlarge_open_finds_scan_by_surface_xy_but_not_for_height(dlg_photos, monkeypatch):
+    """크게보기는 모든 화면과 같은 ``photo_menu.open_large``(B1 · R1) — Scan 웨이퍼의 Surface Defect 는 Surface.flt
+    좌표로 Scan 을 찾고(``scan_at``), Height · Scan 없는 웨이퍼는 찾지 않는다(그 화면이 이미 '없음' 을 안다)."""
+    from dataclasses import replace
+    import aoi_verification.app.ui.widgets.zone_origin_dialog as Z
+    dlg = dlg_photos
+    calls = []
+    monkeypatch.setattr(Z.photo_menu, "open_large", lambda owner, path, **k: calls.append((path, k)))
+    items = [i for w in dlg._data.values() for i in w.items]
+    height = next(i for i in items if i.kind == B.KIND_HEIGHT)
+    surf = next(i for i in items if i.kind == B.KIND_SURFACE)
+    for f, w in list(dlg._data.items()):
+        dlg._data[f] = replace(w, has_scan=True)
+    for it in (surf, height):
+        monkeypatch.setattr(dlg, "current", lambda it=it: it)
+        dlg.enlarge_open()
+    folder = dlg._data[dlg._folder_of[surf.wafer]].folder
+    assert calls == [(surf.photo, {"scan_at": (folder, (surf.x, surf.y))}),
+                     (height.photo, {"find_scan": False})]
+    for f, w in list(dlg._data.items()):
+        dlg._data[f] = replace(w, has_scan=False)
+    monkeypatch.setattr(dlg, "current", lambda: surf)
+    dlg.enlarge_open()
+    assert calls[-1] == (surf.photo, {"find_scan": False})
 
 
 def test_arrows_still_move_after_clicking_sort(dlg):

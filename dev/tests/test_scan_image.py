@@ -299,3 +299,43 @@ def test_mark_box_half_size_same_center():
     assert abs((l + w / 2) - (7 + 301 / 2)) <= 1 and abs((t + h / 2) - (9 + 299 / 2)) <= 1
     assert (w, h) == (round(301 * .5), round(299 * .5))
     assert si.mark_box(box, 1.0)[2:] == (301, 299)
+
+
+# ---------------------------------------------------------------------------
+# Scan 크게 보기 한 벌(B2 · R1, 사용자 결정 2026-12-05) — 사진 정보 · Overkill · Zone · 모든 크게 보기가
+# 같은 ``view_of`` 로 '전체 Scan + 고른 Defect 범위 + 같은 Scan 의 다른 Defect 범위' 를 얻는다.
+# ---------------------------------------------------------------------------
+def test_view_of_gives_full_scan_box_and_other_defects(tmp_path):
+    folder, color = _wafer(tmp_path)
+    (folder / "ColorImageGrabingInfo.ini").write_text(
+        f"[{color.name}]\nX=1000.0\nY=2000.0\n[1050.2010.c.124.jpeg]\nX=1050.0\nY=2010.0\n")
+    m = si.resolve(color, side_um=20.0)
+    v = si.view_of(m)
+    assert v.path == m.best.path and v.image.size == (200, 100) and v.box == m.best.box
+    # 다른 Defect 는 defects_in 과 같은 계산 — 고른 것도 들어 있다(그릴 때 고른 것과 겹치면 건너뛴다)
+    assert set(v.others) == {tuple(h.box) for h in si.defects_in(m.best.path).hits}
+    assert len(v.others) == 2
+
+
+def test_view_of_prefers_given_scan_and_falls_back_to_best(tmp_path):
+    folder, color = _wafer(tmp_path)
+    m = si.resolve(color)
+    assert si.view_of(m, prefer=str(m.best.path)).path == m.best.path
+    assert si.view_of(m, prefer=str(folder / "없는.t.jpeg")).path == m.best.path
+
+
+def test_view_of_without_other_defect_list_keeps_only_the_picked_one(tmp_path):
+    _folder, color = _wafer(tmp_path)            # INI 없음 → defects_in 실패 → 다른 Defect 없음
+    v = si.view_of(si.resolve(color))
+    assert v is not None and v.others == ()
+
+
+def test_view_of_is_none_when_no_scan_or_unreadable(tmp_path):
+    folder, color = _wafer(tmp_path, manifest=False)
+    assert si.view_of(si.resolve(color)) is None
+    (folder / si.SCAN_LIST_NAME).write_text("Version=1\n-97826.8291.t.jpeg,1000.0,2000.0\n")
+    si.clear_caches()
+    m = si.resolve(color)
+    (folder / "-97826.8291.t.jpeg").write_bytes(b"broken")
+    si.clear_caches()
+    assert si.view_of(m) is None

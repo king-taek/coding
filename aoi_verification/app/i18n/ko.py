@@ -646,13 +646,13 @@ VIEWER_COPIED_CROP = "구역 복사됨 ({w}×{h}px)"
 VIEWER_BOX_OFF = "박스 끄기"
 VIEWER_BOX_ON = "박스 켜기"
 VIEWER_BOX_TIP = "Scan 범위 박스를 숨기거나 다시 보여줍니다 (B)"
-# Defect 의 Scan 사진 — Overkill 튜닝의 크게보기에서만
+# Defect 의 Scan 사진 — 모든 크게 보기(Scan 이 있을 때).  '확인 중 · 있음 · 없음' 표시는 Overkill · Zone 에서만
 VIEWER_SCAN_CHECKING = "Scan 확인 중"
 VIEWER_SCAN_YES = "Scan 있음"
 VIEWER_SCAN_NONE = "Scan 없음"
 VIEWER_SCAN_VIEW = "Scan image 보기"
 VIEWER_SCAN_BACK = "Color 사진 보기"
-VIEWER_SCAN_TIP = "이 Defect 자리의 Scan 사진(300 µm Crop)을 보여 줍니다"
+VIEWER_SCAN_TIP = "이 Defect 가 찍힌 Scan 사진 전체를 보여 줍니다 — 이 Defect 는 빨강, 다른 Defect 는 노랑 선"
 # ※ 검토 화면의 키보드 상호작용(↑↓ 줄 이동 · R 매치 없음 · Enter 검토 완료)과 키캡 힌트
 #   줄, '확인 필요만' 필터는 제거했다.  '매치 없음'은 행마다 있는 ✕ 토글, '검토 완료'는
 #   상단 버튼이 한다.  Enter 가 검토 전체를 끝내던 것은 특히 위험했다.

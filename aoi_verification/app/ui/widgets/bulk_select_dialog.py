@@ -32,7 +32,6 @@ from . import popup_layout
 from .no_wheel_slider import NoWheelSlider
 from .option_group import columns_for_width
 from . import photo_menu
-from . import sheet_host as sheets
 
 
 _TILE_PX = config.Sizing.BULK_TILE_PX   # 다중 선택 그리드 기본 타일 (= 180)
@@ -459,10 +458,9 @@ class BulkSelectDialog(QDialog):
         self._relayout_grids()
 
     def _open_zoom(self, item: ImageItem) -> None:
-        """우클릭 → 풀스크린 확대 뷰 (휠 줌 + 드래그 팬)."""
-        from .zoom_window import FullscreenViewer
-        viewer = FullscreenViewer(item.path, self)
-        sheets.run(viewer, full_bleed=True)
+        """우클릭 → 풀스크린 확대 뷰 (휠 줌 + 드래그 팬) — 모든 화면과 같은 :func:`photo_menu.open_large`."""
+        from . import photo_menu
+        photo_menu.open_large(self, item.path)
 
     # ------------------------------------------------------------------
     def _relayout_grids(self) -> None:

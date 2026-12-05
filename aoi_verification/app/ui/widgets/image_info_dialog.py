@@ -1400,8 +1400,7 @@ class ImageInfoDialog(QDialog):
             self._open_full_scan()
             return
         if sheet.hits and sheet.color_ok.get(self._hit_i):
-            from .zoom_window import FullscreenViewer
-            sheets.run(FullscreenViewer(sheet.hits[self._hit_i].path, self), full_bleed=True)
+            photo_menu.open_large(self, sheet.hits[self._hit_i].path)
 
     def _open_full_color(self) -> None:
         """사진(Color) 미리보기를 누르면 기존 전체화면 뷰어로 크게 본다(Scan 칸과 같은 뷰어)."""
@@ -1410,18 +1409,20 @@ class ImageInfoDialog(QDialog):
         if self._sheet is not None and self._scan_full is not None:
             self._open_full_scan()           # 흑백 Scan 사진 — 고른 Defect 범위를 덧그려 연다
             return
-        from .zoom_window import FullscreenViewer
-        sheets.run(FullscreenViewer(self._path, self), full_bleed=True)
+        # 이미 읽어 둔 Scan 이 있으면 넘긴다(다시 읽지 않는다) — 없으면 photo_menu 가 뒤에서 찾는다.
+        shown = None
+        if self._sheet is None and self._scan_full is not None and self._scan_box is not None:
+            from .zoom_window import ScanShown
+            shown = ScanShown(self._scan_full, tuple(self._scan_box),
+                              tuple(tuple(b) for b in self._scan_others), self._scan_name)
+        photo_menu.open_large(self, self._path, scan=shown)
 
     def _open_full_scan(self) -> None:
-        """전체 Scan 원본에 잘라낸 범위를 덧그려 기존 전체화면 뷰어로 연다."""
+        """전체 Scan 원본에 고른 Defect(빨강) · 같은 Scan 의 다른 Defect(노랑)를 덧그려 크게 본다."""
         if self._scan_full is None or self._scan_box is None:
             return
-        from .zoom_window import FullscreenViewer
-        viewer = FullscreenViewer(Path(self._scan_name), self,
-                                  image=self._scan_full, overlay=self._scan_box,
-                                  others=self._scan_others)
-        sheets.run(viewer, full_bleed=True)
+        photo_menu.open_image(self, self._scan_name, self._scan_full,
+                              overlay=self._scan_box, others=self._scan_others)
 
     def resizeEvent(self, event):           # noqa: N802
         super().resizeEvent(event)

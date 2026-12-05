@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
@@ -25,9 +26,9 @@ from ...utils import image_io
 from .neon_button import NeonButton
 from .option_group import columns_for_width
 from . import photo_menu
-from . import sheet_host as sheets
 
-_BOX_PX = 3     # Scan 범위 박스 선 두께(화면 픽셀)
+_BOX_PX = 3     # Scan 범위 박스 선 두께(화면 픽셀) — 고른 Defect.  다른 Defect 는 1 가늘다
+_SAME_BOX_PX = 2  # 고른 상자와 이만큼 안쪽으로 겹치면 같은 Defect 로 보고 다른 Defect 로 또 그리지 않는다
 _TOAST_MS = 1600  # 복사됨 알림 — 예전 힌트 줄 덮어쓰기와 같은 길이
 
 # source 종류 ----------------------------------------------------------------
@@ -202,6 +203,21 @@ def _spawn_original_loader(path: Path) -> "_OriginalLoader":
     return ld
 
 
+@dataclass(frozen=True)
+class ScanShown:
+    """뷰어에 넘기는 Scan 한 벌 — :func:`coords.scan_image.view_of` 를 그림으로 바꾼 것(``photo_menu`` 가 만든다)."""
+    image: QImage
+    box: tuple
+    others: tuple = ()
+    path: str = ""
+
+
+def _same_box(a, b) -> bool:
+    """두 범위가 같은 Defect 인가 — 크기가 같고 자리가 ``_SAME_BOX_PX`` 안."""
+    return (tuple(a[2:]) == tuple(b[2:])
+            and abs(a[0] - b[0]) <= _SAME_BOX_PX and abs(a[1] - b[1]) <= _SAME_BOX_PX)
+
+
 class FullscreenViewer(QDialog):
     """우클릭 '크게 보기' 로 열리는 풀스크린 뷰어 (휠 줌 + 드래그 팬).
 
@@ -224,12 +240,15 @@ class FullscreenViewer(QDialog):
                  overlay: Optional[tuple[int, int, int, int]] = None,
                  others: Sequence[tuple[int, int, int, int]] = (),
                  scan_slot: bool = False) -> None:
-        """``scan_slot`` 이면 이 Defect 의 Scan 사진이 있는지 알리는 표시와 [Scan image 보기] 를 단다 —
-        부모가 찾아 :meth:`set_scan_crop` 으로 알려 준다(없으면 표시만 '없음').
+        """뷰어는 :mod:`photo_menu` 가 연다(``open_large`` · ``open_image``) — 화면이 직접 만들지 않는다.
+
+        Scan 이 있으면 :meth:`set_scan` 으로 받아 [Scan image 보기] 를 켠다(누르면 전체 Scan + 상자로
+        이 자리에서 바꾼다).  ``scan_slot`` 이면 찾는 동안 · 없을 때도 표시를 단다(Overkill · Zone —
+        Scan 을 다루는 화면).  아니면 찾았을 때만 버튼이 나타난다.
         ``image`` 를 주면 그 픽셀을 그대로 보여 준다(mid·원본 로드 생략).
         ``overlay`` = 그 이미지 픽셀 좌표의 (left, top, w, h) 사각형 — 사진에 굽지 않고
-        그릴 때마다 위에 덧그린다(Scan 원본 위 Crop 범위 표시).  ``others`` = 같은 Scan 안의 다른 Defect
-        범위들 — 보조색 가는 선으로 함께 그린다(고른 ``overlay`` 가 노랑으로 맨 위).  표시는 둘 다
+        그릴 때마다 위에 덧그린다(Scan 원본 위 고른 Defect).  ``others`` = 같은 Scan 안의 다른 Defect
+        범위들.  고른 것은 빨강 굵은 선, 다른 것은 노랑 가는 선이다(사용자 결정 R1, 2026-12-05).  표시는 둘 다
         :func:`coords.scan_image.mark_box` 로 줄인 크기다."""
         super().__init__(parent)
         self.setWindowTitle(image_path.name)
@@ -292,32 +311,31 @@ class FullscreenViewer(QDialog):
         self._btn_crop.setStyleSheet(btn_css)
         self._btn_crop.clicked.connect(self._toggle_crop)
         row.addWidget(self._btn_crop)
-        # 박스(Scan 범위)가 있을 때만 끄고 켤 수 있다 — 박스 밑 결함을 가리면 볼 수 없어서.
-        self._show_box = overlay is not None
-        self._btn_box: Optional[NeonButton] = None
-        if overlay is not None:
-            self._btn_box = NeonButton(i18n.KO.VIEWER_BOX_OFF, role="ghost")
-            self._btn_box.setToolTip(i18n.KO.VIEWER_BOX_TIP)
-            self._btn_box.setStyleSheet(btn_css)
-            self._btn_box.clicked.connect(self._toggle_box)
-            row.addWidget(self._btn_box)
-            QShortcut(QKeySequence("B"), self, activated=self._toggle_box)
-        self._scan_img: Optional[QImage] = None     # 이 Defect 의 Scan Crop — 있으면 [Scan image 보기]
-        self._scan_on = False                       # 지금 Scan Crop 을 보는 중
+        # 박스(Scan 범위)를 끄고 켠다 — 박스 밑 결함을 가리면 볼 수 없어서.  박스가 보이는 동안만
+        # 버튼이 나타난다(Color 사진을 보다가 [Scan image 보기] 로 바꾸면 그때 생긴다).  줄에는 Scan 버튼
+        # **뒤에** 둔다 — 앞에 두면 나타날 때 방금 누른 Scan 버튼을 밀어, 같은 자리를 다시 누르면 박스가 꺼졌다.
+        self._show_box = True
+        self._btn_box = NeonButton(i18n.KO.VIEWER_BOX_OFF, role="ghost")
+        self._btn_box.setToolTip(i18n.KO.VIEWER_BOX_TIP)
+        self._btn_box.setStyleSheet(btn_css)
+        self._btn_box.clicked.connect(self._toggle_box)
+        QShortcut(QKeySequence("B"), self, activated=self._toggle_box)
+        self._scan: Optional[ScanShown] = None      # 이 Defect 의 Scan(전체 + 상자) — 있으면 [Scan image 보기]
+        self._scan_on = False                       # 지금 Scan 을 보는 중
         self._late_orig: Optional[QImage] = None    # Scan 을 보는 사이 도착한 Color 원본
-        self._color_state: Optional[tuple] = None   # Scan 으로 바꾸기 전 (pix, orig, overlay)
+        self._color_state: Optional[tuple] = None   # Scan 으로 바꾸기 전 (pix, orig, overlay, others)
         self._scan_tag: Optional[QLabel] = None
-        self._btn_scan: Optional[NeonButton] = None
         if scan_slot:
             self._scan_tag = QLabel(i18n.KO.VIEWER_SCAN_CHECKING, self)
             self._scan_tag.setProperty("role", "viewerHint")
             row.addWidget(self._scan_tag)
-            self._btn_scan = NeonButton(i18n.KO.VIEWER_SCAN_VIEW, role="ghost")
-            self._btn_scan.setToolTip(i18n.KO.VIEWER_SCAN_TIP)
-            self._btn_scan.setStyleSheet(btn_css)
-            self._btn_scan.clicked.connect(self._toggle_scan)
-            self._btn_scan.setVisible(False)            # Scan 이 있다고 확인된 뒤에만
-            row.addWidget(self._btn_scan)
+        self._btn_scan = NeonButton(i18n.KO.VIEWER_SCAN_VIEW, role="ghost")
+        self._btn_scan.setToolTip(i18n.KO.VIEWER_SCAN_TIP)
+        self._btn_scan.setStyleSheet(btn_css)
+        self._btn_scan.clicked.connect(self._toggle_scan)
+        self._btn_scan.setVisible(False)                # Scan 이 있다고 확인된 뒤에만
+        row.addWidget(self._btn_scan)
+        row.addWidget(self._btn_box)
         # 짧은 알림(복사됨 등) — 힌트 줄과 따로 둔다.  예전엔 힌트 줄을 덮어썼다가 1.6초 뒤
         # 되돌려, 연달아 복사하면 앞 타이머가 뒤 알림을 일찍 지웠다(B5 · R5③, 2026-12-05).
         self._toast = QLabel("", self)
@@ -328,33 +346,34 @@ class FullscreenViewer(QDialog):
         lay.addLayout(row)
         QShortcut(QKeySequence.StandardKey.Copy, self, activated=self._copy_original)
         QShortcut(QKeySequence("Esc"), self, activated=self.close)
+        self._sync_box_button()
         if image is None:
             self._start_original_load()
 
     # -- Scan image ------------------------------------------------------
-    def set_scan_crop(self, img: Optional[QImage]) -> None:
-        """부모가 이 Defect 의 Scan Crop 을 찾았다(``None`` = 없음).  표시를 바꾸고, 있으면 [Scan image 보기] 를 켠다."""
-        if self._scan_tag is None:
-            return
-        has = img is not None and not img.isNull()
-        self._scan_img = img if has else None
-        self._scan_tag.setText(i18n.KO.VIEWER_SCAN_YES if has else i18n.KO.VIEWER_SCAN_NONE)
-        if self._btn_scan is not None:
-            self._btn_scan.setVisible(has)
+    def set_scan(self, shown: Optional["ScanShown"]) -> None:
+        """이 Defect 의 Scan 을 찾았다(``None`` = 없음 · 못 읽음).  있으면 [Scan image 보기] 를 켠다."""
+        has = shown is not None and shown.image is not None and not shown.image.isNull()
+        self._scan = shown if has else None
+        if self._scan_tag is not None:
+            self._scan_tag.setText(i18n.KO.VIEWER_SCAN_YES if has else i18n.KO.VIEWER_SCAN_NONE)
+        self._btn_scan.setVisible(has)
 
     def _toggle_scan(self) -> None:
-        """Color 사진 ↔ Scan Crop 을 이 자리에서 바꾼다(뷰어를 또 열지 않는다)."""
-        if self._btn_scan is None or self._scan_img is None:
+        """Color 사진 ↔ 전체 Scan(고른 Defect 빨강 · 다른 Defect 노랑) 을 이 자리에서 바꾼다(뷰어를 또 열지 않는다)."""
+        if self._scan is None:
             return
         if not self._scan_on:
-            self._color_state = (self._pix, self._orig, self._overlay)
-            self._pix = QPixmap.fromImage(self._scan_img)
-            self._orig, self._overlay = self._scan_img, None
+            self._color_state = (self._pix, self._orig, self._overlay, self._others)
+            sc = self._scan
+            self._pix = QPixmap.fromImage(sc.image)
+            self._orig, self._overlay, self._others = sc.image, tuple(sc.box), tuple(tuple(b) for b in sc.others)
         elif self._color_state is not None:
-            self._pix, self._orig, self._overlay = self._color_state
+            self._pix, self._orig, self._overlay, self._others = self._color_state
             self._color_state = None
         self._scan_on = not self._scan_on
         self._btn_scan.setText(i18n.KO.VIEWER_SCAN_BACK if self._scan_on else i18n.KO.VIEWER_SCAN_VIEW)
+        self._sync_box_button()
         self._fitted = False                        # 크기가 다른 사진이라 다시 창에 맞춘다
         self._offset_x = self._offset_y = 0
         self._redraw()
@@ -439,11 +458,16 @@ class FullscreenViewer(QDialog):
             self._copy_crop(frac)
 
     def _toggle_box(self) -> None:
+        if self._overlay is None:          # 박스가 없는 사진(B 키) — 아무 일도 하지 않는다
+            return
         self._show_box = not self._show_box
-        if self._btn_box is not None:
-            self._btn_box.setText(i18n.KO.VIEWER_BOX_OFF if self._show_box
-                                  else i18n.KO.VIEWER_BOX_ON)
+        self._btn_box.setText(i18n.KO.VIEWER_BOX_OFF if self._show_box
+                              else i18n.KO.VIEWER_BOX_ON)
         self._redraw()
+
+    def _sync_box_button(self) -> None:
+        """박스 끄고 켜기 버튼은 박스가 있는 그림을 보는 동안만 보인다."""
+        self._btn_box.setVisible(self._overlay is not None)
 
     # -- 원본 화질로 교체 ------------------------------------------------
     def _start_original_load(self, force: bool = False) -> None:
@@ -483,7 +507,7 @@ class FullscreenViewer(QDialog):
         갑자기 몇 배로 커진다.  사용자가 이미 줌/팬 했더라도 화면은 그대로다."""
         if img.isNull():
             return
-        if self._scan_on:               # Scan Crop 을 보는 중 — 늦게 온 Color 원본은 Color 로 돌아갈 때 적용한다
+        if self._scan_on:               # Scan 을 보는 중 — 늦게 온 Color 원본은 Color 로 돌아갈 때 적용한다
             self._late_orig = img
             return
         self._orig = img                # 복사용 — 아래 상한 축소 전의 원본
@@ -647,12 +671,14 @@ class FullscreenViewer(QDialog):
                 self._scaled_cache = scaled
             p.drawPixmap(int(round(x)), int(round(y)), scaled)
         if self._overlay is not None and self._show_box:
-            # 다른 Defect 는 가는 보조색, 고른 Defect 는 굵은 노랑이 맨 위 — 흑백 사진 위에서도
-            # 보이게 검은 테두리로 감싼다(선 두께는 확대 배율과 무관한 화면 픽셀).
+            # 다른 Defect 는 노랑 가는 선, 고른 Defect 는 빨강 굵은 선이 맨 위(사용자 결정 R1) — 흑백
+            # 사진 위에서도 보이게 검은 테두리로 감싼다(선 두께는 확대 배율과 무관한 화면 픽셀).
+            # 고른 Defect 는 다른 Defect 목록에도 들어 있다 — 좌표 출처(Surface.flt · INI)가 달라 1px
+            # 어긋날 수 있어, 거의 같은 자리면 노랑으로 또 그리지 않는다.
             p.setBrush(Qt.BrushStyle.NoBrush)
-            drawn = [(b, theme.VIEWER_ACCENT, _BOX_PX - 1) for b in self._others
-                     if tuple(b) != tuple(self._overlay)]
-            drawn.append((self._overlay, theme.VIEWER_BOX, _BOX_PX))
+            drawn = [(b, theme.VIEWER_BOX, _BOX_PX - 1) for b in self._others
+                     if not _same_box(b, self._overlay)]
+            drawn.append((self._overlay, theme.VIEWER_PICK, _BOX_PX))
             for box, color, width in drawn:
                 left, top, ow, oh = scan_image.mark_box(box)
                 rect = QRectF(x + left * sc, y + top * sc,
@@ -903,5 +929,4 @@ class ZoomWindow(QDialog):
         self.accept()
 
     def _open_fullscreen(self, item: ImageItem) -> None:
-        viewer = FullscreenViewer(item.path, self)
-        sheets.run(viewer, full_bleed=True)
+        photo_menu.open_large(self, item.path)
