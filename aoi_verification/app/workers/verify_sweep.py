@@ -65,6 +65,9 @@ _DATE_DIR = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SYSTEM = {"windows", "program files", "program files (x86)", "programdata", "$recycle.bin",
            "system volume information", "recovery", "perflogs", "msocache", "appdata", "$windows.~bt",
            "$windows.~ws", "config.msi", "intel", "amd", "nvidia"}
+# NAS 휴지통 · 색인 폴더 — 정확한 이름만(첫 실행에서 Q:\#recycle\Scanresult 를 뿌리로 잡았다).  '#' 로 시작하는
+# 웨이퍼 이름이 실제로 있어(수집 목록 '#GT5700210', `관측`) 머리 글자로 거르지 않는다.
+_NAS_META = {"#recycle", "#snapshot", "@eadir", "@recycle", "@tmp", "@sharebin"}
 _IMAGE_EXT = set(CONFIG.image_extensions) | set(TIFF_EXTENSIONS)
 _WAFER_MARK = ("ColorImageGrabingInfo.ini", "Params_WaferInfo.ini")
 
@@ -127,7 +130,10 @@ REASONS = {
 # 수집 자료 Camtek 834폴더 · `관측`): 번호표 · DieLut 없음 398(48%) · 출발점 ≠ 0 은 대부분((4, 320) 178 등 — 폴더 하나로는
 # 이상이 아니고 두 스캔의 차이가 문제라 짝 대조 PAIR_DELTA 가 본다) · 신뢰 출처가 중심식과 다름 158/436(36%).
 # 저장소 표본 · K6↔4F-05 수집(Camtek 24 · KLA 25)에서는 정상 폴더에 어느 코드도 뜨지 않았다.
-COUNT_ONLY: frozenset = frozenset({"NUMBER_WARN", "SCAN_START", "SCAN_START_UNKNOWN", "TABLE_NE_DERIVED"})
+# 이름표 차이 미사용(LABEL_DIFF_UNUSED)도 세기만: 기하가 채택됐다는 것은 그 레시피 Col 이 좌표 칸과 같았다는 뜻(X 등호)이라
+# 되돌릴 필요가 없던 경우다 — 드라이브 첫 점검 20건 모두 신뢰 출처(`관측`).
+COUNT_ONLY: frozenset = frozenset({"NUMBER_WARN", "SCAN_START", "SCAN_START_UNKNOWN", "TABLE_NE_DERIVED",
+                                   "LABEL_DIFF_UNUSED"})
 
 
 class _Cancelled(Exception):
@@ -165,7 +171,7 @@ def _subdirs(d: Path, cap: int = _ENTRY_CAP) -> list[tuple[str, Path, float]]:
             if not e.is_dir(follow_symlinks=False) or _is_link(e):
                 continue
             n = e.name
-            if n.startswith((".", "$")) or n.casefold() in _SYSTEM:
+            if n.startswith((".", "$")) or n.casefold() in _SYSTEM or n.casefold() in _NAS_META:
                 continue
             out.append((n, Path(e.path), e.stat(follow_symlinks=False).st_mtime))
         except OSError:
@@ -226,11 +232,11 @@ def find_roots(bases, *, skip: tuple = (), log: Callable[[str], None] = lambda s
 
     def look(d: Path, depth: int, parent_label: str):
         subs = _subdirs(d, 2000)
-        if sum(1 for n, _p, _t in subs if _DATE_DIR.match(n)) >= 1:
+        if not _DATE_DIR.match(d.name) and any(_DATE_DIR.match(n) for n, _p, _t in subs):
             add("kla", d, f"KLA {d}")
         for n, p, _t in subs:
             low = n.casefold()
-            if str(p).casefold() in skip_s:
+            if str(p).casefold() in skip_s or _DATE_DIR.match(n):   # 날짜 폴더는 그 위 KLA 뿌리가 본다(첫 실행에 둘로 잡혔다)
                 continue
             if low in _SCANRESULT:
                 add("camtek", p, parent_label or str(d))
@@ -448,11 +454,13 @@ def check_camtek(folder: Path) -> tuple[list[str], dict]:
         codes.append("NUMBER_WARN")
     rng = wg._export_range(folder)
     exp = wg._export_origins(folder, px, py, dia, cx, cy) if rng else None
-    if rng and exp is None:
+    # 블록 제품은 번호표를 칸 간격으로 따로 읽는다(`_block_geometry`) — die 간격으로 다시 따지면 거짓 '안 씀' 이 된다
+    # (드라이브 첫 점검 6건 전부 블록, 앱은 번호표를 썼다).
+    if rng and exp is None and g.block is None and wg.EXPORT_SOURCE_TAG not in g.source:
         codes.append("EXPORT_REJECTED")
     cells = wg.dielut_cells(folder)
     lut = wg._dielut_origins(folder, px, py, dia, cx, cy) if cells else None
-    if cells and lut is None:
+    if cells and lut is None and g.block is None:
         codes.append("DIELUT_REJECTED")
     if exp and lut and exp != lut:
         codes.append("EXPORT_NE_DIELUT")
@@ -467,7 +475,9 @@ def check_camtek(folder: Path) -> tuple[list[str], dict]:
             codes.append("INDEX_CAP")
             info["center_raw"] = raw
         own = wg.die_map_cells(folder, px, py)
-        if own is not None and not wg._covers_wafer(own, cx, cy, dia, px, py, folder):
+        # 번호표 · DieLut 가 있으면 맵은 번호에 안 쓰인다 — 맵이 번호 기준일 수 있을 때만(첫 점검 27 중 25 가 무관했다)
+        if (own is not None and not wg.is_trusted_source(g.source)
+                and not wg._covers_wafer(own, cx, cy, dia, px, py, folder)):
             codes.append("DIEMAP_PARTIAL")
     if g.block is not None:
         codes.append("BLOCK")
@@ -979,12 +989,23 @@ def write_zips(out_dir: Path, records: list, summary: list, log: list, per_root:
     for r in records:
         by_sig[(r.kind, r.group, r.codes)].append(r)
     rarity = {sig: min((code_n[c] for c in sig[2] if c not in COUNT_ONLY), default=0) for sig in by_sig}
-    picks, per_codes = [], Counter()
-    for sig in sorted(by_sig, key=lambda s: (rarity[s], s[0])):
-        for r in by_sig[sig][:PER_SIGNATURE]:
-            if per_codes[sig[2]] < PER_CODES:
-                per_codes[sig[2]] += 1
-                picks.append(r)
+    # 같은 이유 조합 안에서는 뿌리(장비 · 드라이브)를 번갈아, 묶음마다 1폴더씩 먼저 — 첫 실행에서 KLA 목록 폴백 6폴더가
+    # 전부 Z:(Kendall)에서 채워져 K:(TB500) 원본이 하나도 담기지 않았다(2026-12-06 드라이브 점검).
+    by_codes: dict = defaultdict(list)
+    for sig in by_sig:
+        by_codes[sig[2]].append(sig)
+    picks = []
+    for codes in sorted(by_codes, key=lambda c: (min(rarity[s] for s in by_codes[c]), c)):
+        lanes: dict = defaultdict(list)
+        for sig in sorted(by_codes[codes]):
+            lanes[str(sig[1][0])].append(sig)
+        chosen: list = []
+        for k in range(PER_SIGNATURE):
+            for i in range(max(len(v) for v in lanes.values())):
+                for lane in lanes.values():
+                    if i < len(lane) and k < len(by_sig[lane[i]]):
+                        chosen.append(by_sig[lane[i]][k])
+        picks += chosen[:PER_CODES]
     rows = []
     for i, r in enumerate(records):
         rows.append({"no": i, "kind": r.kind, "group": " / ".join(map(str, r.group)), "codes": " ".join(r.codes),

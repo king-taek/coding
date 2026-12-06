@@ -11,6 +11,7 @@ import os
 import shutil
 import time
 import zipfile
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -203,3 +204,48 @@ def test_kla_checks_flag_rule_branches(tmp_path):
     (bad / src.name).write_text(text[:i] + text[i:].replace("SampleTestPlan", "XSampleTestPlanX", 1),
                                 encoding="utf-8")
     assert "KLA_PLAN_MISSING" in vs.check_kla(bad)[0]
+
+
+def test_nas_trash_and_nested_date_folders_are_not_roots(tmp_path):
+    """첫 실제 실행(2026-12-06, `관측`): ``Q:\\#recycle\\Scanresult`` 를 뿌리로 잡았고, ``K:\\2026-09-19`` 가
+    날짜 폴더를 품고 있어 KLA 뿌리가 둘(K:\\ · K:\\2026-09-19)로 잡혔다."""
+    q, k = tmp_path / "Q", tmp_path / "K"
+    (q / "#recycle" / "Scanresult" / "JOB").mkdir(parents=True)
+    (q / "Scanresult" / "JOB").mkdir(parents=True)
+    (k / "2026-09-19" / "2026-09-18").mkdir(parents=True)
+    (k / "2026-12-01").mkdir(parents=True)
+    roots = vs.find_roots([q, k])
+    assert [(r.kind, r.path) for r in roots] == [("camtek", q / "Scanresult"), ("kla", k)]
+
+
+def test_examples_of_one_reason_come_from_every_root(tmp_path):
+    """같은 이유 조합이면 뿌리를 번갈아 담는다 — 첫 실행에서 KLA 목록 폴백 6폴더가 전부 Z:(Kendall)였고
+    K:(TB500) 원본이 없었다(`관측`)."""
+    recs = []
+    for i in range(8):
+        f = tmp_path / ("Z" if i < 6 else "K") / f"lot{i}" / f"w{i}"
+        f.mkdir(parents=True)
+        (f / "x.001").write_text("FileVersion 1 2;\n", encoding="utf-8")
+        recs.append(vs.Record("kla", (f"KLA {f.parents[1].name}", f"lot{i}"), f, ("KLA_PLAN_MISSING",), {}, f.parent))
+    (tmp_path / "out").mkdir()
+    zips, _skipped = vs.write_zips(tmp_path / "out", recs, ["끝"], [], {}, Counter({"KLA_PLAN_MISSING": 8}), {})
+    with zipfile.ZipFile(zips[0]) as z:
+        tops = {n.split("/")[0] for n in z.namelist() if "/" in n}
+    got = {t.rsplit("_", 1)[-1] for t in tops}
+    assert len(tops) == vs.PER_CODES and {"w6", "w7"} & got and {"w0", "w1"} & got
+
+
+def test_block_product_with_table_is_not_export_rejected(tmp_path):
+    """블록 제품은 번호표를 칸 간격으로 읽는다 — die 간격으로 다시 따져 '안 씀' 이라 하면 거짓(첫 점검 6건, `관측`)."""
+    w = _copy(SAMPLES / "블록제품(XP2100)" / "7-8WW058SOD2", tmp_path / "W")
+    codes, info = vs.check_camtek(w)
+    assert "BLOCK" in codes and "EXPORT_REJECTED" not in codes and "DIELUT_REJECTED" not in codes
+    assert "[ExportData]" in info["source"]
+
+
+def test_hash_named_wafer_is_kept_but_nas_trash_is_not(tmp_path):
+    """수집 목록에 '#GT5700210' 이라는 웨이퍼가 실제로 있다(`관측`) — 머리 글자로 거르지 않는다."""
+    lot = tmp_path / "LOT"
+    for n in ("#GT5700210", "#recycle", "@eaDir", "W1"):
+        (lot / n).mkdir(parents=True)
+    assert sorted(n for n, _p, _t in vs._subdirs(lot)) == ["#GT5700210", "W1"]
