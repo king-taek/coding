@@ -13,8 +13,9 @@
    (실행 전체 ``resolve_batch`` 를 쓰지 않는다 — 서로 다른 제품을 한 실행으로 풀면 틀이 섞여 없는 이상이 생긴다).
    늘 뜨는 코드(:data:`COUNT_ONLY`)는 세기만 한다.
 4. 짝(:func:`check_pair`) — 본 LOT 들에서 같은 WaferID 가 두 폴더에 있으면 그 두 폴더만 함께 풀어 번호 차를 본다.
-5. 저장(:func:`write_zips`) — 이상 표 · 보고는 늘, 원재료 글자 파일은 같은 (묶음, 이유) 마다 2폴더까지,
-   드문 이유부터 zip 최대 4개(각 :data:`PART_MB`)에 담는다.  시간 초과 · 취소 · 예외에도 모은 데까지 쓴다.
+5. 저장(:func:`write_zips`) — 이상 표 · 묶음별 개수 · 보고는 늘, 원재료 글자 파일은 같은 (묶음, 이유) 마다 2폴더 ·
+   같은 이유 조합 전체 6폴더까지, 드문 이유부터 zip 최대 4개(각 :data:`PART_MB`)에 담는다.  시간 초과 · 취소 · 예외에도
+   모은 데까지 쓴다.  끝까지 점검했고 담을 것을 다 담은 LOT 만 '본 곳' 으로 남겨 다음 실행에서 건너뛴다.
 
 사진은 이름만(사진 정책).  원본은 바꾸지 않는다.
 """
@@ -46,6 +47,7 @@ MINUTES = 60              # 전체 시간 — 찾기 · 점검 · 짝 · 저장 
 MAX_ZIPS = 4              # 한 번에 만드는 zip 수(사용자 결정)
 PART_MB = 20              # zip 하나의 크기 — 지금까지 올라온 가장 큰 파일이 20 MB 였다
 PER_SIGNATURE = 2         # 같은 (묶음, 이유) 에서 원재료를 담는 폴더 수 — 그 이상은 표에만
+PER_CODES = 6             # 같은 이유 조합(묶음 무관)에서 원재료를 담는 폴더 수 — 흔한 모양(A5 등)이 zip 을 다 쓰지 않게
 PER_LOT = 2               # Camtek · KLA LOT 마다 점검하는 웨이퍼 수
 LOTS_PER_SETUP = 3        # Setup(레시피) 폴더마다 보는 최근 LOT 수
 MAX_PAIRS = 40            # 같은 WaferID 짝 점검 수
@@ -64,7 +66,7 @@ _SYSTEM = {"windows", "program files", "program files (x86)", "programdata", "$r
            "system volume information", "recovery", "perflogs", "msocache", "appdata", "$windows.~bt",
            "$windows.~ws", "config.msi", "intel", "amd", "nvidia"}
 _IMAGE_EXT = set(CONFIG.image_extensions) | set(TIFF_EXTENSIONS)
-_WAFER_MARK = ("colorimagegrabinginfo.ini", "params_waferinfo.ini")
+_WAFER_MARK = ("ColorImageGrabingInfo.ini", "Params_WaferInfo.ini")
 
 # 이유 코드 — 사람이 읽는 뜻은 보고.txt 머리에 같이 적는다.
 REASONS = {
@@ -121,8 +123,11 @@ REASONS = {
     "PAIR_FEW": "사진은 많은데 같은 Defect 짝이 거의 없음",
     "PAIR_SLOT": "KLA Slot ≠ Camtek ActiveSlot",
 }
-# 늘 뜨는 코드 — 실물 표본 보정으로 정한다(세기만 하고 원재료는 담지 않는다).
-COUNT_ONLY: frozenset = frozenset()
+# 늘 뜨는 코드 — 세기만 한다(이것뿐인 폴더는 이상표에 넣지 않고 묶음별 개수로만).  근거(좌표노트 검토 2026-12-06,
+# 수집 자료 Camtek 834폴더 · `관측`): 번호표 · DieLut 없음 398(48%) · 출발점 ≠ 0 은 대부분((4, 320) 178 등 — 폴더 하나로는
+# 이상이 아니고 두 스캔의 차이가 문제라 짝 대조 PAIR_DELTA 가 본다) · 신뢰 출처가 중심식과 다름 158/436(36%).
+# 저장소 표본 · K6↔4F-05 수집(Camtek 24 · KLA 25)에서는 정상 폴더에 어느 코드도 뜨지 않았다.
+COUNT_ONLY: frozenset = frozenset({"NUMBER_WARN", "SCAN_START", "SCAN_START_UNKNOWN", "TABLE_NE_DERIVED"})
 
 
 class _Cancelled(Exception):
@@ -264,7 +269,11 @@ def _spread(items: list, n: int) -> list:
 
 
 def _is_camtek_wafer(d: Path) -> bool:
-    return any(e.name.casefold() in _WAFER_MARK for e in _files(d, 400))
+    """표식 파일을 바로 본다 — 목록 앞 몇 개만 보면 사진이 많은 폴더(이름이 숫자라 앞에 온다)를 놓친다."""
+    try:
+        return any((d / m).is_file() for m in _WAFER_MARK)
+    except OSError:
+        return False
 
 
 def _camtek_units(root: Root, cutoff: float, seen: set, stat: Counter,
@@ -296,11 +305,23 @@ def _camtek_units(root: Root, cutoff: float, seen: set, stat: Counter,
                     break
 
 
-def _kla_info_name(d: Path) -> Optional[str]:
-    """KLA 웨이퍼 폴더의 정보파일 이름(``…_<WaferID>.001`` 또는 확장자 없는 파일)."""
-    for e in _files(d, 400):
+def _kla_info_name(d: Path, verify: bool = False) -> Optional[str]:
+    """KLA 웨이퍼 폴더의 정보파일 이름(``…_<WaferID>.001`` 또는 확장자 없는 파일).  사진이 많아도 끝까지 본다.
+
+    ``verify`` 면 첫 줄이 ``FileVersion`` 인 파일만(KLARF — 좌표노트 검토 2026-12-06: 확장자 없는 정보파일이 많고,
+    날짜 폴더만으로 KLA 라고 보면 엉뚱한 폴더의 파일을 담는다)."""
+    for e in _files(d, 50000):
         s = Path(e.name).suffix.lower()
-        if s == ".001" or (not s and not e.name.startswith(".")):
+        if not (s == ".001" or (not s and not e.name.startswith("."))):
+            continue
+        if not verify:
+            return e.name
+        try:
+            with open(e.path, "rb") as fh:
+                head = fh.read(64).lstrip(b"\xef\xbb\xbf \t\r\n")
+        except OSError:
+            continue
+        if head[:11].lower() == b"fileversion":
             return e.name
     return None
 
@@ -323,10 +344,10 @@ def _kla_units(root: Root, cutoff: float, seen: set, stat: Counter,
             wafers = [(n, p) for n, p, _t2 in sorted(_subdirs(lp))]
             infos = {n: _kla_info_name(p) for n, p in wafers}
             wafers = [(n, p) for n, p in wafers if infos[n]]
-            if not wafers:
+            picked = [p for _n, p in _spread(wafers, PER_LOT) if _kla_info_name(p, verify=True)]
+            if not picked:                      # 첫 줄이 FileVersion 인 파일이 없다 — KLA 가 아니다
                 stat["not_wafer"] += 1
                 continue
-            picked = [p for _n, p in _spread(wafers, PER_LOT)]
             from ..coords import kla_info
             ids = []
             for n, p in wafers:                 # 정보파일 이름 끝이 WaferID(관측) — 짝 찾기용
@@ -748,19 +769,31 @@ def sweep(out_dir: Path, *, bases=None, days: int = DAYS, minutes: float = MINUT
     checked: Counter = Counter()          # 종류별 점검 폴더 수
     code_n: Counter = Counter()           # 이유별 폴더 수(표에만 간 것 포함)
     per_root: dict = {}
-    new_seen: list = []
+    per_group: dict = defaultdict(Counter)   # (종류, 묶음) → 점검 폴더 수 · 이유별 수(세기만 하는 코드 포함)
+    lots: dict = {}                       # LOT → 끝까지 점검했고 점검 실패가 없었나(본 곳에 남길지)
     index: dict = defaultdict(list)       # WaferID → [(종류, 묶음, 폴더)]
     ended = "끝까지"
+    state = {"msg": "드라이브 찾는 중", "last": -1.0, "busy": True}
 
-    def tick(msg):
+    def tick(msg=None):
+        """진행 — 처음 단위를 찾기 전에는 움직이는 busy, 그 뒤는 지난 시간(로딩바 규칙: 0 에 멈춰 있지 않게)."""
+        if msg:
+            state["msg"] = msg
         el = clock() - t0
-        progress(int(min(el, budget)), int(budget), f"{msg} · 폴더 {sum(checked.values())} · 이상 {len(records)}")
+        text = f"{state['msg']} · 폴더 {sum(checked.values())} · 이상 {len(records)}"
+        if state["busy"]:
+            progress(0, 0, text)
+        else:
+            progress(int(min(el, budget)), int(budget), text)
+        state["last"] = el
 
     def alive(limit=walk_end):
+        if clock() - t0 - state["last"] >= 1.0:      # 큰 폴더를 훑는 동안에도 1초마다 알린다
+            tick()
         return clock() < limit and not stop()
 
     try:
-        progress(0, int(budget), "드라이브 찾는 중")
+        tick("드라이브 찾는 중")
         roots = find_roots(drive_bases() if bases is None else bases, skip=(out_dir,), log=log.append)
         log.append(f"뿌리 {len(roots)}곳")
         for r in roots:
@@ -786,9 +819,11 @@ def sweep(out_dir: Path, *, bases=None, days: int = DAYS, minutes: float = MINUT
                     gens.remove(item)
                     continue
                 st["lots"] += 1
-                new_seen.append(str(unit.lot))
+                state["busy"] = False
                 for wid, p in unit.wafers:
                     index[str(wid).strip().upper()].append((unit.kind, unit.group, p))
+                done = 0
+                ok = True
                 for f in unit.folders:
                     if not alive():
                         break
@@ -797,12 +832,18 @@ def sweep(out_dir: Path, *, bases=None, days: int = DAYS, minutes: float = MINUT
                         codes, info = _CHECKS[unit.kind](f)
                     except Exception:
                         codes, info = ["CHECK_ERROR"], {"error": traceback.format_exc(limit=2).strip()[-300:]}
+                        ok = False
+                    done += 1
                     checked[unit.kind] += 1
                     st["folders"] += 1
+                    g = per_group[(unit.kind, unit.group)]
+                    g["folders"] += 1
                     for c in codes:
                         code_n[c] += 1
-                    if codes:
+                        g[c] += 1
+                    if not set(codes) <= COUNT_ONLY:
                         records.append(Record(unit.kind, unit.group, f, tuple(codes), info, unit.lot))
+                lots[str(unit.lot)] = ok and done == len(unit.folders)
         if stop():
             ended = "멈춤"
         elif clock() >= walk_end:
@@ -838,24 +879,30 @@ def sweep(out_dir: Path, *, bases=None, days: int = DAYS, minutes: float = MINUT
             checked["pair"] += 1
             for c in codes:
                 code_n[c] += 1
-            if codes:
+            if not set(codes) <= COUNT_ONLY:
                 records.append(Record("pair", (g1, g2), p1, tuple(codes), info, other=p2))
         log.append(f"짝 후보 {len(cands)} · 점검 {n_pair}")
+        if stop() and ended == "끝까지":
+            ended = "멈춤"
     except Exception:
         ended = "예외"
         log.append("예외로 멈춤 — 모은 데까지 씁니다\n" + traceback.format_exc())
         _LOG.exception("좌표 검증 훑기 실패")
-    try:
-        _save_seen(out_dir, new_seen, days)
-    except Exception:
-        log.append("본 곳 목록 저장 실패")
     summary = [f"끝: {ended} · {(clock() - t0) / 60:.0f}분",
                f"점검 폴더 Camtek {checked['camtek']} · KLA {checked['kla']} · Conder LOT {checked['conder']} · "
                f"같은 웨이퍼 짝 {checked['pair']}",
-               f"이상 {len(records)}건 — " + ", ".join(f"{c} {n}" for c, n in code_n.most_common(8))]
+               f"이상 {len(records)}건 — " + ", ".join(f"{c} {n}" for c, n in code_n.most_common(8)
+                                                     if c not in COUNT_ONLY),
+               "세기만: " + ", ".join(f"{c} {code_n[c]}" for c in sorted(COUNT_ONLY) if code_n[c])]
     progress(int(budget), int(budget), "zip 쓰는 중")
-    zips = write_zips(out_dir, records, summary, log, per_root, code_n, checked,
-                      max_zips=max_zips, part_mb=part_mb)
+    zips, skipped = write_zips(out_dir, records, summary, log, per_root, code_n, per_group,
+                               max_zips=max_zips, part_mb=part_mb)
+    # 본 곳 — 끝까지 점검했고 실패가 없고, 원재료를 담기로 고른 폴더가 zip 이 차서 빠지지 않은 LOT 만(다음엔 다시 본다)
+    blocked = {str(r.lot) for r in records if str(r.path) in skipped and r.lot is not None}
+    try:
+        _save_seen(out_dir, [lot for lot, ok in lots.items() if ok and lot not in blocked], days)
+    except Exception:
+        _LOG.warning("본 곳 목록 저장 실패", exc_info=True)
     return zips, summary
 
 
@@ -898,7 +945,8 @@ def _folder_files(src: Path, *, kla: bool) -> tuple[list, list, list]:
 
 
 def write_zips(out_dir: Path, records: list, summary: list, log: list, per_root: dict, code_n: Counter,
-               checked: Counter, *, max_zips: int = MAX_ZIPS, part_mb: float = PART_MB) -> list:
+               per_group: dict, *, max_zips: int = MAX_ZIPS, part_mb: float = PART_MB) -> tuple[list, set]:
+    """``(zip 경로들, zip 이 차서 원재료를 못 담은 폴더 경로)``."""
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     limit = part_mb * 2 ** 20
     paths = [Path(out_dir) / f"좌표검증_드라이브_{stamp}.zip"]
@@ -930,9 +978,13 @@ def write_zips(out_dir: Path, records: list, summary: list, log: list, per_root:
     by_sig: dict = defaultdict(list)
     for r in records:
         by_sig[(r.kind, r.group, r.codes)].append(r)
-    rarity = {sig: min(code_n[c] for c in sig[2]) for sig in by_sig}
-    picks = [r for sig in sorted(by_sig, key=lambda s: (rarity[s], s[0])) for r in by_sig[sig][:PER_SIGNATURE]
-             if not set(sig[2]) <= COUNT_ONLY]
+    rarity = {sig: min((code_n[c] for c in sig[2] if c not in COUNT_ONLY), default=0) for sig in by_sig}
+    picks, per_codes = [], Counter()
+    for sig in sorted(by_sig, key=lambda s: (rarity[s], s[0])):
+        for r in by_sig[sig][:PER_SIGNATURE]:
+            if per_codes[sig[2]] < PER_CODES:
+                per_codes[sig[2]] += 1
+                picks.append(r)
     rows = []
     for i, r in enumerate(records):
         rows.append({"no": i, "kind": r.kind, "group": " / ".join(map(str, r.group)), "codes": " ".join(r.codes),
@@ -942,10 +994,15 @@ def write_zips(out_dir: Path, records: list, summary: list, log: list, per_root:
     root_cols = ["root"] + sorted({c for st in per_root.values() for c in st})
     skipped = []
     head = ["# 좌표 규칙이 갈리는 자료 — 이상표.tsv 에 전부, 원재료는 같은 (묶음, 이유) 마다 "
-            f"{PER_SIGNATURE}폴더까지 드문 이유부터.", *summary, "",
+            f"{PER_SIGNATURE}폴더 · 같은 이유 조합 전체 {PER_CODES}폴더까지 드문 이유부터.",
+            f"# 세기만 하는 코드({', '.join(sorted(COUNT_ONLY))})뿐인 폴더는 표에 없고 묶음별.tsv 에 개수만 있다.",
+            *summary, "",
             "## 이유 코드(이상 폴더 수)"] + [f"{c}\t{code_n[c]}\t{REASONS.get(c, '')}" for c in sorted(code_n)]
     text("이상표.tsv", _tsv(["no", "kind", "codes", "group", "path", "other", "lot", "info"], rows))
     text("뿌리별.tsv", _tsv(root_cols, root_rows))
+    gcols = sorted({c for g in per_group.values() for c in g} - {"folders"})
+    text("묶음별.tsv", _tsv(["kind", "group", "folders", *gcols],
+                           [{"kind": k, "group": " / ".join(map(str, g)), **cnt} for (k, g), cnt in per_group.items()]))
     done_dirs: set = set()
     for n, r in enumerate(picks):
         if full:
@@ -984,6 +1041,8 @@ def write_zips(out_dir: Path, records: list, summary: list, log: list, per_root:
                             z.write(q, f"{arc}/_위/{up.name}/{name}")
                     except OSError:
                         continue
+        if full:                                          # 담는 도중에 찼다 — 이 폴더도 덜 담겼다(다음 실행에서 다시 본다)
+            skipped.append(str(r.path))
     if skipped:
         head += ["", f"## zip {max_zips}개가 차서 원재료를 못 담은 폴더 {len(skipped)}개(표에는 있음)", *skipped[:200]]
     body = "\n".join(head + ["", "## 진행 기록", *log]) + "\n"
@@ -993,7 +1052,7 @@ def write_zips(out_dir: Path, records: list, summary: list, log: list, per_root:
         with zipfile.ZipFile(paths[0], "a", zipfile.ZIP_DEFLATED) as z0:
             if "보고.txt" not in z0.namelist():
                 z0.writestr("보고.txt", body)
-    return [str(p) for p in paths]
+    return [str(p) for p in paths], set(skipped)
 
 
 def _add_conder(lot: Path, arc: str, room, text, z_get) -> None:

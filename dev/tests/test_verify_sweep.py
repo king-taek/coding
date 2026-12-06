@@ -116,6 +116,8 @@ def test_sweep_collects_only_odd_folders(drives, tmp_path):
     assert not any(n.lower().endswith((".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff")) for n in names)
     assert any(n.endswith("GX57529995/ProductInfo.ini") for n in names)   # 이상 폴더는 원재료까지
     assert any(n.endswith("/사진목록.txt") for n in names)
+    assert not any(r["codes"] == "NUMBER_WARN" for r in rows)          # ⚠ 경로뿐인 폴더는 세기만(묶음별.tsv)
+    assert "묶음별.tsv" in names
 
 
 def test_second_run_skips_lots_already_seen(drives, tmp_path):
@@ -147,6 +149,45 @@ def test_time_budget_stops_the_walk(drives, tmp_path):
     zips, summary = vs.sweep(tmp_path / "out", bases=drives, clock=clock)
     assert summary[0].startswith("끝: 시간")
     assert zips
+
+
+def test_progress_is_busy_until_the_first_lot(drives, tmp_path):
+    seen = []
+    vs.sweep(tmp_path / "out", bases=drives, progress=lambda d, t, m: seen.append((d, t)))
+    assert seen[0] == (0, 0)                                    # 찾는 동안은 움직이는 busy(로딩바 규칙)
+    assert any(t > 0 for _d, t in seen)                         # 단위를 찾은 뒤는 지난 시간
+
+
+def test_many_photos_still_count_as_a_wafer(tmp_path):
+    """사진 이름(숫자)이 표식 파일보다 앞에 오고 수백 장이어도 웨이퍼 폴더다."""
+    w = _copy(sorted((VPK / "Camtek").iterdir())[0], tmp_path / "W")
+    for i in range(600):
+        (w / f"{100000 + i}.{200000 + i}.c.1.jpeg").touch()
+    assert vs._is_camtek_wafer(w)
+    k = _copy(sorted((VPK / "KLA").iterdir())[0], tmp_path / "K")
+    for i in range(600):
+        (k / f"0000{i:04d}_1_2_3_4.jpg").touch()
+    assert vs._kla_info_name(k, verify=True)
+
+
+def test_date_folders_without_klarf_are_not_kla(tmp_path):
+    """날짜 이름 폴더만으로 KLA 라고 보지 않는다 — 첫 줄이 FileVersion 인 파일이 있어야 한다."""
+    d = tmp_path / "D"
+    w = d / datetime.now().strftime("%Y-%m-%d") / "x" / "y"
+    w.mkdir(parents=True)
+    (w / "README").write_text("hello\n", encoding="utf-8")
+    zips, summary = vs.sweep(tmp_path / "out", bases=[d])
+    assert "KLA 0" in summary[1]
+    with zipfile.ZipFile(zips[0]) as z:
+        assert not any("README" in n for n in z.namelist())
+
+
+def test_lots_cut_by_the_zip_cap_are_checked_again(drives, tmp_path):
+    out = tmp_path / "out"
+    vs.sweep(out, bases=drives, max_zips=1, part_mb=0.002)     # 첫 zip 이 바로 차서 원재료를 못 담는다
+    seen = vs._load_seen(out, vs.DAYS)
+    assert not any("LOT1" in s or "1. LOT" in s for s in seen)  # 이상 LOT 은 다음에 다시 본다
+    assert any(s.endswith("VPK") for s in seen)                # 세기만 한 LOT 은 본 곳
 
 
 def test_kla_checks_flag_rule_branches(tmp_path):
