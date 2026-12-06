@@ -179,27 +179,34 @@ def test_scan_click_dialog_records_the_click_and_saves(styled_qapp, tmp_path):
     assert "찍은 사진 1장" in dlg.summary[0]
 
 
-# ── 자동 진행(알려 준 경로) ─────────────────────────────────────────────────
-def test_button_runs_known_folders_without_asking(styled_qapp, tmp_path, monkeypatch):
-    """K6 ↔ 4F-05 두 폴더가 있으면 창 없이 자료 모으기 → (끝나면) Scan 위치 찍기로 잇는다."""
+# ── 버튼: 기본은 드라이브 훑기(묻지 않음), Shift 는 두 폴더 창 ─────────────────
+def test_button_runs_the_drive_sweep_without_asking(styled_qapp, monkeypatch):
+    """사용자 요청(2026-12-06): 누르면 연결된 드라이브를 훑는다 — 폴더를 묻지 않는다."""
+    from types import SimpleNamespace
+
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtWidgets import QApplication
+
+    from aoi_verification.app.ui import main_window as mw
+    sweeps, dialogs = [], []
+    fake = SimpleNamespace(_start_verify_sweep=lambda: sweeps.append(1),
+                           _start_verify_collect=lambda r, v: dialogs.append((r, v)))
+    monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: Qt.KeyboardModifier.NoModifier))
+    mw.MainWindow._open_verify_collect(fake)
+    assert sweeps == [1] and dialogs == []
+
+
+def test_sweep_done_shows_zips_and_opens_folder(styled_qapp, tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     from aoi_verification.app.ui import main_window as mw
-    from aoi_verification.app.workers import verify_collect as vc
-    ref, val = tmp_path / "K6", tmp_path / "4F05"
-    ref.mkdir()
-    val.mkdir()
-    monkeypatch.setattr(vc, "KNOWN_REF", str(ref))
-    monkeypatch.setattr(vc, "KNOWN_VAL", str(val))
-    calls, scans = [], []
-    fake = SimpleNamespace(_start_verify_collect=lambda r, v, then_scan=False: calls.append((r, v, then_scan)),
-                           _start_scan_click=lambda root: scans.append(root),
-                           _loading=SimpleNamespace(hide_overlay=lambda: None))
-    mw.MainWindow._open_verify_collect(fake)
-    assert calls == [(ref, val, True)]
-    fake._verify_then_scan, fake._verify_worker = val, object()
-    mw.MainWindow._on_verify_done(fake, str(tmp_path / "x.zip"), ["요약"])
-    assert scans == [val] and fake._verify_summary[0] == "요약"
+    shown, opened = [], []
+    monkeypatch.setattr(mw.sheets, "info", lambda *a, **k: shown.append(a[2]))
+    fake = SimpleNamespace(_loading=SimpleNamespace(hide_overlay=lambda: None),
+                           _open_folder=lambda d: opened.append(d))
+    mw.MainWindow._on_sweep_done(fake, [str(tmp_path / "a.zip"), str(tmp_path / "a_2.zip")], ["끝: 끝까지"])
+    assert "a_2.zip" in shown[0] and "끝: 끝까지" in shown[0] and opened == [tmp_path]
+    assert fake._sweep_worker is None
 
 
 def test_dialog_prefills_the_known_folders(styled_qapp):
