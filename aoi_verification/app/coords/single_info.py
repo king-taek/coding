@@ -32,7 +32,7 @@ from .. import i18n
 from . import abs_coord, geometry
 from ..models import lot_info
 from . import resolve as _resolve_coord
-from .models import KIND_HEIGHT, NUMBER_WARN_KLA_GUESS, NUMBER_WARN_NO_TABLE
+from .models import KIND_HEIGHT, NUMBER_WARN_KLA_GUESS, NUMBER_WARN_NO_TABLE, NUMBER_WARN_TABLE_EDGE
 
 __all__ = ["Measure", "InfoRow", "InfoGroup", "measures", "geometry_lines",
            "coord_lines", "defect_lines", "describe", "describe_in_scan",
@@ -149,6 +149,7 @@ def geometry_measures(image_path: Path) -> tuple[str, list[Measure]]:
 _NUMBER_WARN_TEXT = {
     NUMBER_WARN_NO_TABLE: "DEFECT_NUMBER_WARN_NO_TABLE",
     NUMBER_WARN_KLA_GUESS: "DEFECT_NUMBER_WARN_KLA_GUESS",
+    NUMBER_WARN_TABLE_EDGE: "DEFECT_NUMBER_WARN_TABLE_EDGE",
 }
 
 

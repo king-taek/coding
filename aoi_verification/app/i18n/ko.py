@@ -951,6 +951,7 @@ DEFECT_COL_UNKNOWN_FMT = "⚠ col / row 확인 불가 — die 격자 정보를 �
 DEFECT_NUMBER_WARN_LABEL = "⚠ 번호"
 DEFECT_NUMBER_WARN_NO_TABLE = "장비 번호표·die 목록이 없고 계산이 서로 달라 확실하지 않은 col / row — 장비 화면으로 확인"
 DEFECT_NUMBER_WARN_KLA_GUESS = "KLA 파일에 웨이퍼 중심이 없어 추정한 col / row — 장비 화면으로 확인"
+DEFECT_NUMBER_WARN_TABLE_EDGE = "장비 번호표 범위가 웨이퍼보다 1칸 넓어 아직 확인하지 않은 col / row — 장비 화면으로 확인"
 DEFECT_NUMBER_WARN_FMT = "⚠ {text}"
 # 매칭·검토 화면 위 큰 경고 — col / row 를 장비 번호표 없이 계산한 웨이퍼(`coords.number_risk`).
 # 좌표 매칭 중 좌표를 못 읽어 사진 모양(유사도)으로 짝을 찾은 사진 — 검토 화면.  {side} 는 왼쪽 열
@@ -966,7 +967,7 @@ REVIEW_FALLBACK_ALL = "고효율(GPU) 채점을 못 해 이번 매칭은 모두 
 REVIEW_FALLBACK_TAG = "기본 방식 점수"
 REVIEW_FALLBACK_TIP = "고효율(GPU) 채점을 못 해 기본 방식으로 채점한 사진입니다. 점수 척도가 다른 줄과 다릅니다."
 NUMBER_RISK_HEAD = "⚠ 틀릴 확률이 매우 높습니다!!  col / row 번호를 확실히 정하지 못한 웨이퍼가 있습니다"
-NUMBER_RISK_BODY = ("장비 번호표·die 목록이 없어 번호를 계산했습니다. 번호가 한 칸 어긋나면 좌표 매칭도 엇나갈 수 있으니 "
+NUMBER_RISK_BODY = ("장비 번호표·die 목록으로 번호를 확정하지 못했습니다. 번호가 한 칸 어긋나면 좌표 매칭도 엇나갈 수 있으니 "
                     "아래 슬롯은 반드시 장비 화면으로 확인하세요")
 NUMBER_RISK_SLOT_FMT = "{slot} ({n}장)"
 NUMBER_RISK_MORE_FMT = " 외 {n}개 슬롯"
@@ -1336,7 +1337,7 @@ WAFER_MAP_WARN_OFF_DIE_FMT = "die 가 없는 칸(또는 웨이퍼 밖)에 찍힌
 WAFER_MAP_WARN_MIXED_FRAMES = "합친 슬롯들의 die 격자가 서로 달라 다른 슬롯 점이 엉뚱한 칸에 찍힐 수 있음"
 WAFER_MAP_WARN_MIXED_KINDS = "KLA · Camtek 사진이 섞임 — 노치 방향이 달라 위치가 틀릴 수 있음"
 WAFER_MAP_WARN_UNPLACED_FMT = "좌표를 읽지 못해 맵에서 빠진 사진 {n}장"
-WAFER_MAP_WARN_NUMBER_GUESS_FMT = "col / row 를 장비 번호표 없이 계산한 사진 {n}장 — 장비 화면으로 확인"
+WAFER_MAP_WARN_NUMBER_GUESS_FMT = "col / row 를 장비 번호표로 확정하지 못한 사진 {n}장 — 장비 화면으로 확인"
 WAFER_MAP_WARN_NOTCH_UP_FMT = "노치가 위쪽인 맵으로 칸을 정한 사진 {n}장 — 아래쪽 맵과 같다고 보고 읽음, 장비 화면으로 확인"
 WAFER_MAP_WARN_SHIFT_UNKNOWN_FMT = "화면 번호 시프트를 쓴 적 있는 레시피인데 맵으로 확인하지 못한 사진 {n}장 — col / row 가 한 칸 다를 수 있음, 장비 화면으로 확인"
 WAFER_MAP_WARN_MAP_MISMATCH_FMT = "Conder 맵 불량 칸과 번호가 맞지 않는 사진 {n}장 — 몇 칸 어긋났는지 못 정해 번호를 그대로 씀, 장비 화면으로 확인"

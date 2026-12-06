@@ -11,6 +11,7 @@ from typing import Optional
 
 __all__ = ["DefectCoord", "DefectGeometry", "CAMTEK_PITCH_X", "CAMTEK_PITCH_Y",
            "NUMBER_WARN_NO_GRID", "NUMBER_WARN_NO_TABLE", "NUMBER_WARN_KLA_GUESS",
+           "NUMBER_WARN_TABLE_EDGE",
            "CAMTEK_COL_OFFSET", "DEFAULT_WAFER_DIAMETER",
            "KLA_ZERO_X", "KLA_ZERO_Y",
            "SURFACE_AREA_FACTOR", "SURFACE_LEN_FACTOR",
@@ -24,6 +25,7 @@ __all__ = ["DefectCoord", "DefectGeometry", "CAMTEK_PITCH_X", "CAMTEK_PITCH_Y",
 NUMBER_WARN_NO_GRID = "no_grid"      # die 격자를 못 읽어 col 을 상수(CAMTEK_COL_OFFSET)로 계산
 NUMBER_WARN_NO_TABLE = "no_table"    # Camtek 번호표([ExportData])·die 목록(DieLut.dat)이 없고 계산도 서로 달라 유도값
 NUMBER_WARN_KLA_GUESS = "kla_guess"  # KLA 헤더에 웨이퍼 중심이 없어 원점을 목록·상수로 정함
+NUMBER_WARN_TABLE_EDGE = "table_edge"  # 번호표 범위가 웨이퍼 원보다 딱 1칸 넓어 장비 화면 확인 전(wafer_geometry._export_edge_origins)
 
 
 @dataclass(frozen=True)
