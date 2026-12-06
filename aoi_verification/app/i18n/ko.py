@@ -490,6 +490,44 @@ DEV_MODE_ON = "개발자 모드를 켰습니다."
 DEV_MODE_OFF = "개발자 모드를 껐습니다. 자동 업데이트는 기본 브랜치를 따릅니다."
 DEV_MODE_BUTTON = "개발자 모드"
 DEV_MODE_TITLE = "개발자 모드 — 업데이트 대상"
+
+# 개발자 모드 — 좌표 개선안 검증 자료 · Scan 위치 찍기(개발자 모드에서만 보인다)
+VERIFY_BUTTON = "좌표 검증 자료"
+VERIFY_OUT_DIR = "좌표검증"               # 바탕화면 아래 저장 폴더 이름
+VERIFY_ZIP_PREFIX = "좌표검증_"
+SCAN_CLICK_ZIP_PREFIX = "Scan어긋남_"
+VERIFY_TITLE = "좌표 개선안 검증 자료"
+VERIFY_BODY = ("좌표 점검(2026-12-05)에서 결정이 필요한 항목을 실물로 가리려고, 두 폴더를 앱 계산 그대로 읽어 표와 글자 파일을 "
+               "zip 하나로 모아요. 원본은 바꾸지 않고, 사진은 이름만 담아요.\n"
+               "Scan 위치 찍기는 검증 폴더의 Scan 에서 실제 Defect 자리를 직접 누르는 화면이에요.")
+VERIFY_REF = "기준 폴더(KLA 또는 Camtek)"
+VERIFY_VAL = "검증 폴더(Camtek)"
+VERIFY_BROWSE = "찾기…"
+VERIFY_COLLECT = "검증 자료 모으기"
+VERIFY_SCAN = "Scan 위치 찍기"
+VERIFY_CLOSE = "닫기"
+VERIFY_NEED_FOLDERS = "두 폴더를 모두 골라 주세요."
+VERIFY_NEED_SCAN_FOLDER = "Scan 을 찍을 검증 폴더를 골라 주세요."
+VERIFY_LOADING = "좌표 검증 자료 모으는 중"
+VERIFY_SAVED_FMT = "검증 자료 저장: {path}\n이어서 Scan 위치 찍기 화면을 엽니다."
+VERIFY_DONE_FMT = "다 모았어요.\n\n{summary}\n\n저장: {path}\nzip 을 대화에 올려 주세요."
+VERIFY_FAILED_FMT = "자료를 모으지 못했어요: {error}"
+SCAN_CLICK_LOADING = "Scan 찍을 사진 고르는 중"
+SCAN_CLICK_NONE_FMT = "찍을 사진을 못 찾았어요.\n\n{log}"
+SCAN_CLICK_TITLE = "Scan 위치 찍기 — 실제 Defect 자리를 눌러 주세요"
+SCAN_CLICK_COLOR = "Color 사진 — Defect 모양(하늘색 + = 사진 가운데)"
+SCAN_CLICK_SCAN = "Scan — 실제 Defect 를 누르세요 · 빨강 = 지금 앱 Crop · 초록 점선 = 무늬 추천 · 주황 = 누른 자리"
+SCAN_CLICK_INFO_FMT = "{i} / {n}  (찍음 {done})   웨이퍼 {wafer} · Color {color} · Scan {scan} · 픽셀 {px:.4g} µm{auto}"
+SCAN_CLICK_AUTO_FMT = " · 무늬 추천 점수 {score:.2f}"
+SCAN_CLICK_AUTO_ODD_FMT = " (배율 {scale} · {orient})"
+SCAN_CLICK_PREV = "◀ 이전 (Backspace)"
+SCAN_CLICK_SKIP = "안 보여요 · 건너뛰기 (S)"
+SCAN_CLICK_TAKE_AUTO = "초록 자리로 (A)"
+SCAN_CLICK_NEXT = "다음 ▶ (Enter)"
+SCAN_CLICK_FINISH = "끝내고 저장 (Esc)"
+SCAN_CLICK_ZOOM = "휠 · +/− 확대"
+SCAN_CLICK_SAVED_FMT = "{summary}\n\n저장: {path}\nzip 을 대화에 올려 주세요."
+
 DEV_MODE_BODY = "브랜치를 비우면 기본 브랜치를 따릅니다.  끄기: Ctrl+Shift+D"
 DEV_MODE_CURRENT_FMT = "지금 설치된 버전: {branch} @ {sha}  ({repo})"
 DEV_MODE_CURRENT_UNKNOWN = "지금 설치된 버전: 알 수 없음"
@@ -1494,6 +1532,11 @@ KLA_INFO_BROKEN_FMT = (
     "KLA 정보파일(.001)이 비어 있는 슬롯이 {n}개 있어요:\n{names}\n\n"
     "파일 이름의 WaferID 와 슬롯 번호가 상대 장비와 맞는 {k}개는 짝을 지었어요.\n"
     "이 슬롯들은 KLA Defect 좌표가 없어 좌표 매칭이 되지 않아요. KLA 결과 파일을 확인해 주세요.")
+WAFER_ID_TYPO_FMT = (
+    "WaferID 가 조금 달라 오타로 보고 같은 웨이퍼로 짝지은 슬롯이 {n}개 있어요:\n{rows}\n\n"
+    "오타 쪽은 WaferID 끝 두 글자(체크 문자)가 맞지 않았어요. 다른 웨이퍼라면 결과를 확인해 주세요.")
+WAFER_ID_TYPO_ROW_FMT = "  기준 {ref}  ↔  검증 {val}   ({d}글자 다름{slot})"
+WAFER_ID_TYPO_SLOT_FMT = ", 슬롯 #{no} 같음"
 COORD_CAL_AUTO_FMT = "자동 계산값  가로 {dx:+.0f} µm · 세로 {dy:+.0f} µm   (근거 {n}쌍)"
 COORD_CAL_AUTO_WEAK_FMT = (
     "자동 계산은 근거가 부족해요(맞는 짝 {n} / {need}쌍). "
@@ -1504,6 +1547,19 @@ COORD_CAL_AUTO_AMBIGUOUS_FMT = (
 COORD_CAL_AUTO_DIFF_FMT = (
     "고른 쌍의 보정값이 자동 계산값(가로 {ax:+.0f} · 세로 {ay:+.0f} µm)과 {d:.0f} µm 달라요. "
     "같은 Defect 가 맞는지 확인해 주세요.")
+COORD_CAL_AUTO_DIFF_WEAK_FMT = (
+    "고른 쌍의 보정값이 자동 추정값(근거 부족 · 가로 {ax:+.0f} · 세로 {ay:+.0f} µm)과 {d:.0f} µm 달라요. "
+    "같은 Defect 가 맞는지 확인해 주세요.")
+COORD_CAL_FEW_PAIRS_FMT = (
+    "쌍이 {n}개뿐이라 잘못 고른 쌍을 가려낼 수 없어요 — {need}쌍 이상 골라 주세요(적용은 할 수 있어요).")
+COORD_CAL_UNDECIDED_TITLE = "좌표 보정을 정하지 못했어요"
+COORD_CAL_UNDECIDED_FMT = (
+    "KLA 와 Camtek 의 기준점 차이(보정값)를 정하지 못한 채 매칭합니다.\n"
+    "{why}\n\n"
+    "두 장비의 차이가 허용 오차({tol:.0f} µm)보다 크면 대부분의 짝이 매치 실패로 나올 수 있어요. "
+    "결과가 이상하면 이 경고를 떠올려 주세요.")
+COORD_CAL_UNDECIDED_NO_CAND = "가까운 짝 후보가 있는 사진이 없었어요(차이가 아주 크거나, 같은 웨이퍼가 아닐 수 있어요)."
+COORD_CAL_UNDECIDED_SKIPPED = "보정 화면에서 쌍을 고르지 않고 넘어갔어요."
 COORD_CAL_REMOVE = "지우기"
 COORD_CAL_SKIP = "보정 건너뛰기"
 COORD_CAL_APPLY = "보정 적용"

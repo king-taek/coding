@@ -17,6 +17,7 @@ import logging
 import math
 import re
 from dataclasses import replace
+import functools
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
@@ -62,7 +63,30 @@ def has_ini(folder: Path) -> bool:
         return False
 
 
-@lru_cache(maxsize=256)
+class _ReadFailed(OSError):
+    """INI 가 있는데 읽지 못함(NAS 순단 등) — 이 결과는 캐시하지 않는다."""
+
+
+def _cache_ok(fn):
+    """``lru_cache`` 와 같되 **읽기 실패는 기억하지 않는다** — 이번만 빈 dict 를 돌려주고 다음 호출이 다시 읽는다.
+
+    예전에는 한 번의 순단이 ``{}`` 로 캐시돼 그 폴더 사진이 실행 내내 '좌표 없음'(고전 유사도)으로
+    굳었다(좌표 점검 2026-12-05 A4).  ``cache_clear`` 는 그대로 내놓는다(:func:`coords.clear_caches`)."""
+    cached = lru_cache(maxsize=256)(fn)
+
+    @functools.wraps(fn)
+    def wrapper(folder):
+        try:
+            return cached(folder)
+        except _ReadFailed as e:
+            _LOG.warning("Camtek INI 를 읽지 못했다 — 이번엔 비우고 다음에 다시 읽는다: %s", e)
+            return {}
+    wrapper.cache_clear = cached.cache_clear
+    wrapper.cache_info = cached.cache_info
+    return wrapper
+
+
+@_cache_ok
 def load_folder(folder: Path) -> dict[str, DefectCoord]:
     """폴더의 INI 파일을 파싱해 {stem(소문자) → DefectCoord} 맵 반환.
 
@@ -87,6 +111,8 @@ def load_folder(folder: Path) -> dict[str, DefectCoord]:
             out = {k: replace(c, col_shift=shift[0], row_shift=shift[1])
                    for k, c in out.items()}
         return out
+    except _ReadFailed:
+        raise
     except Exception:
         _LOG.warning("Camtek INI 파싱 실패 — 이 폴더의 좌표를 비웁니다: %s", folder,
                      exc_info=True)
@@ -300,14 +326,16 @@ def _sections(folder: Path) -> tuple:
         return ()
     try:
         st = ini.stat()
-    except OSError:
-        return ()
+    except OSError as e:
+        raise _ReadFailed(ini) from e
     return _parse_sections(ini, st.st_mtime_ns, st.st_size)
 
 
 @lru_cache(maxsize=256)
 def _parse_sections(ini: Path, _mtime_ns: int, _size: int) -> tuple:
-    text = read_ini_text(ini) or ""
+    text = read_ini_text(ini)
+    if text is None:                # 읽기 실패 — 빈 결과로 캐시하지 않는다(_cache_ok)
+        raise _ReadFailed(ini)
     parts = _SECTION_PAT.split(text)
     out = []
     it = iter(parts[1:])
@@ -339,12 +367,14 @@ def load_name_folder(folder: Path) -> dict[str, str]:
 
 @lru_cache(maxsize=256)
 def _section_names(ini: Path, _mtime_ns: int, _size: int) -> tuple:
-    text = read_ini_text(ini) or ""
+    text = read_ini_text(ini)
+    if text is None:                # 읽기 실패는 캐시하지 않는다 — load_name_folder 가 이번만 비운다
+        raise _ReadFailed(ini)
     return tuple((Path(n.strip()).stem.lower(), n.strip())
                  for n in _SECTION_PAT.findall(text))
 
 
-@lru_cache(maxsize=256)
+@_cache_ok
 def load_raw_folder(folder: Path) -> dict[str, tuple[float, float, int, int]]:
     """폴더의 INI → ``{stem(소문자) → (X, Y, Col, Row)}`` 원시값.
 
@@ -354,12 +384,14 @@ def load_raw_folder(folder: Path) -> dict[str, tuple[float, float, int, int]]:
     try:
         return {stem: raw for stem, raw, _xy, _recipe, _t in _sections(folder)
                 if raw is not None}
+    except _ReadFailed:
+        raise
     except Exception:
         _LOG.warning("Camtek INI 원시값 파싱 실패: %s", folder, exc_info=True)
         return {}
 
 
-@lru_cache(maxsize=256)
+@_cache_ok
 def load_recipe_folder(folder: Path) -> dict[str, int]:
     """폴더의 INI → ``{stem(소문자) → RecipeNumber}``.  키가 없으면 ``0``.
 
@@ -371,12 +403,14 @@ def load_recipe_folder(folder: Path) -> dict[str, int]:
     (``load_abs_folder`` 와 같은 관습)."""
     try:
         return {stem: recipe for stem, _raw, _xy, recipe, _t in _sections(folder)}
+    except _ReadFailed:
+        raise
     except Exception:
         _LOG.warning("Camtek INI RecipeNumber 파싱 실패: %s", folder, exc_info=True)
         return {}
 
 
-@lru_cache(maxsize=256)
+@_cache_ok
 def load_type_folder(folder: Path) -> dict[str, Optional[int]]:
     """폴더의 INI → ``{stem(소문자) → Type}``.  키가 없으면 ``None``.
 
@@ -385,6 +419,8 @@ def load_type_folder(folder: Path) -> dict[str, Optional[int]]:
     Type 2 사진 1,368장 = Height.flt 레코드).  :func:`~.geometry.resolve` 가 결과 파일을 고를 때 쓴다."""
     try:
         return {stem: t for stem, _raw, _xy, _recipe, t in _sections(folder)}
+    except _ReadFailed:
+        raise
     except Exception:
         _LOG.warning("Camtek INI Type 파싱 실패: %s", folder, exc_info=True)
         return {}
@@ -401,12 +437,14 @@ def resolve(image_path: Path) -> Optional[DefectCoord]:
 # **원시 절대 wafer 좌표** 를 그대로 보존한다.  기존 resolve/_parse_ini 경로는
 # 손대지 않고, 같은 섹션 분리를 재사용해 X/Y(또는 FaultX/FaultY)만 뽑아 캐시한다.
 
-@lru_cache(maxsize=256)
+@_cache_ok
 def load_abs_folder(folder: Path) -> dict[str, tuple[float, float]]:
     """폴더의 INI → {stem(소문자) → (절대 X, 절대 Y)}.  없으면 빈 dict."""
     try:
         return {stem: xy for stem, _raw, xy, _recipe, _t in _sections(folder)
                 if xy is not None}
+    except _ReadFailed:
+        raise
     except Exception:
         _LOG.warning("Camtek INI 절대 좌표 파싱 실패: %s", folder, exc_info=True)
         return {}

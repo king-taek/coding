@@ -123,9 +123,12 @@ def test_start_from_the_recipe(tmp_path, stub_geom):
     assert ss.scan_start(tmp_path) is None                       # 파일 없음
 
 
-def test_fallback_or_block_geometry_gives_no_start(tmp_path, stub_geom):
+@pytest.mark.parametrize("src", ["fallback", "models.py 상수+중심식=격자식"])
+def test_fallback_or_block_geometry_gives_no_start(tmp_path, stub_geom, src):
+    """코드 상수 pitch 도 믿지 않는다 — 예전 조건('fallback' 만)은 실제 출처 문자열('models.py 상수…')과
+    달라 한 번도 걸리지 않았다(좌표 점검 2026-12-05 A9)."""
     d = _recipe(tmp_path / "w")
-    stub_geom[d] = CamtekGeometry(pitch_x=1.0, pitch_y=1.0, col_origin=0, row_total=7, source="fallback")
+    stub_geom[d] = CamtekGeometry(pitch_x=1.0, pitch_y=1.0, col_origin=0, row_total=7, source=src)
     assert ss.scan_start(d) is None
     stub_geom[d] = None
     ss.scan_start.cache_clear()

@@ -145,7 +145,7 @@ def parse_live_name(stem: str) -> Optional[LiveName]:
 # LIVE 42장이 전부 LOT 맵 txt 불량 칸의 한 칸 왼쪽이었고(관측), 시프트 없는 4 LOT 223장은
 # 시프트 0 에서 불량 칸에 떨어졌다(관측).  조건은 그 두 표본을 가르는 보수적 선(가정).
 _SHIFTS = tuple((dc, dr) for dc in (-1, 0, 1) for dr in (-1, 0, 1))
-_SHIFT_MIN_SUPPORT = 3        # 채택에 필요한 서로 다른 (웨이퍼, 칸) 수
+_SHIFT_MIN_SUPPORT = 3        # 채택에 필요한 서로 다른 칸 수(물리 칸 — 웨이퍼가 달라도 같은 칸이면 하나)
 _SHIFT_MIN_SHARE = 0.9        # 어느 후보에든 맞은 사진 중 채택 후보가 맞힌 비율 하한
 _SHIFT_MAX_ZERO = 0.1         # 그중 시프트 0 이 맞힌 비율 상한
 # ±1 에서 못 정했을 때만 보는 바깥 고리(±2, 16가지).  근거: QORVO 6H7ENK CTX 는 장비 번호 상자가
@@ -178,18 +178,18 @@ def lot_display_shift(lot_folder: Path) -> tuple[int, int]:
     **추정**한다: 후보 시프트마다 '파일명 − 시프트' 칸이 불량 bin 인 사진 수를 센다.
 
     0 이 아닌 값은 아래를 모두 만족할 때만 채택한다(아니면 0 — 지금까지의 동작):
-    서로 다른 (웨이퍼, 칸) 이 :data:`_SHIFT_MIN_SUPPORT` 개 이상, 맞은 사진의
+    서로 다른 칸(물리 칸)이 :data:`_SHIFT_MIN_SUPPORT` 개 이상, 맞은 사진의
     :data:`_SHIFT_MIN_SHARE` 이상을 그 후보가 맞힘, 시프트 0 은 :data:`_SHIFT_MAX_ZERO` 이하.
     ±1 에서 못 정하면 ±2 바깥 고리를 같은 조건 + '2등도 10% 이하' 로 한 번 더 본다(:func:`_ring_shift`).
     QORVO 6H7ENK CTX 는 시프트 0 에서 55장 모두 양품 칸, (1, 2) 에서 55장 모두 불량 bin(093 특수 die
     52 · 031 3)이었다(관측) — 레시피 시프트가 아니라 장비 번호 상자가 고객 맵보다 넓었던 스캔이다.
     어느 쪽이든 결과는 같다: ``col/row`` 는 맵 번호, 화면·엑셀 번호는 파일명 그대로."""
-    return _lot_shift(lot_folder)[0]
+    return _lot_shift_safe(lot_folder)[0]
 
 
 def lot_shift_confirmed(lot_folder: Path) -> bool:
     """맵 근거로 시프트(0 포함)를 **확인했나** — 0 도 같은 조건(칸 3개 · 90% · 다른 후보 10% 이하)을 넘어야 참."""
-    return _lot_shift(lot_folder)[1]
+    return _lot_shift_safe(lot_folder)[1]
 
 
 def lot_shift_doubtful(lot_folder: Path) -> bool:
@@ -199,8 +199,20 @@ def lot_shift_doubtful(lot_folder: Path) -> bool:
     사진이 적어 (1, 2) 같은 시프트를 채택하지 못한 LOT 이 경고 없이 0 으로 남지 않게 한다(사용자 결정
     2026-11-15 'A 노란 경고').  번호는 고치지 않는다.  QORVO Conder 50개 단계에서 미확인 12개는 모두 0 이
     맞혀 거짓 경고 0 개였다(관측) — 넓은 번호 상자인데 사진이 적은 실물은 아직 없다(미확인)."""
-    _shift, ok, zero_misses = _lot_shift(lot_folder)
+    _shift, ok, zero_misses = _lot_shift_safe(lot_folder)
     return not ok and zero_misses
+
+
+def _lot_shift_safe(lot_folder: Path) -> tuple[tuple[int, int], bool, bool]:
+    """:func:`_lot_shift` — 폴더 · 맵을 읽다 실패하면(NAS 순단) 이번만 '확인 못 함' 이고 **기억하지 않는다**.
+
+    예전엔 순단 한 번이 시프트 (0, 0) 으로 캐시돼 FS UBM 42장이 실행 내내 col 1 작았다(좌표 점검 2026-12-05 L6)."""
+    try:
+        return _lot_shift(lot_folder)
+    except OSError:
+        _LOG.warning("LOT 맵 대조 중 폴더를 읽지 못했다 — 이번엔 시프트를 정하지 않고 다음에 다시 본다: %s",
+                     lot_folder)
+        return (0, 0), False, False
 
 
 @lru_cache(maxsize=64)
@@ -209,25 +221,18 @@ def _lot_shift(lot_folder: Path) -> tuple[tuple[int, int], bool, bool]:
     from . import wafer_txt
     cands = _SHIFTS + _RING
     hits = {sh: 0 for sh in cands}            # 후보별 맞힌 사진 수
-    support = {sh: set() for sh in cands}     # 후보별 맞힌 (웨이퍼, 칸)
+    support = {sh: set() for sh in cands}     # 후보별 맞힌 칸(물리 칸 — 웨이퍼끼리 같은 칸은 하나)
     n_photos = 0                              # ±1 후보 어디에든 맞은 사진 수
     n_ring = 0                                # ±2 까지 어디에든 맞은 사진 수
-    try:
-        txts = sorted(p for p in lot_folder.iterdir()
-                      if p.suffix.lower() == ".txt" and p.is_file())[:_MAX_LOT_TXT]
-    except OSError:
-        return (0, 0), False, False
-    for t in txts:
-        slot = lot_folder / t.stem
-        if not slot.is_dir():
-            continue
-        wt = wafer_txt.load(slot)
+    # 슬롯 폴더마다 그 슬롯의 맵을 찾는다 — 맵 이름과 폴더 이름이 조금 달라 :func:`wafer_txt._named_like` 로
+    # 맵을 찾는 슬롯도 투표에 넣는다(예전엔 '<맵 이름> 폴더' 만 봐서 빠졌다 — 좌표 점검 2026-12-05 L9).
+    # 폴더 · 맵을 못 읽으면 OSError 를 그대로 올린다(캐시되지 않게 — :func:`_lot_shift_safe`).
+    slots = sorted(p for p in lot_folder.iterdir() if p.is_dir())[:_MAX_LOT_TXT]
+    for slot in slots:
+        wt = wafer_txt.load_strict(slot)
         if wt is None or not wt.bad:
             continue
-        try:
-            stems = [f.stem for f in slot.iterdir()]
-        except OSError:
-            continue
+        stems = [f.stem for f in slot.iterdir()]
         for stem in stems:
             got = parse_live_name(stem)
             if got is None:
@@ -237,7 +242,7 @@ def _lot_shift(lot_folder: Path) -> tuple[tuple[int, int], bool, bool]:
                 cell = (got.col - dc, wt.rows - 1 - (got.row - dr))
                 if cell in wt.bad:
                     hits[(dc, dr)] += 1
-                    support[(dc, dr)].add((t.stem, cell))
+                    support[(dc, dr)].add(cell)
                     ring_hit = True
                     any_hit = any_hit or (dc, dr) in _SHIFTS
             n_photos += any_hit
