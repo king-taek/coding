@@ -347,19 +347,26 @@ def _kla_units(root: Root, cutoff: float, seen: set, stat: Counter,
             if str(lp) in seen:
                 stat["seen"] += 1
                 continue
-            wafers = [(n, p) for n, p, _t2 in sorted(_subdirs(lp))]
-            infos = {n: _kla_info_name(p) for n, p in wafers}
-            wafers = [(n, p) for n, p in wafers if infos[n]]
-            picked = [p for _n, p in _spread(wafers, PER_LOT) if _kla_info_name(p, verify=True)]
-            if not picked:                      # 첫 줄이 FileVersion 인 파일이 없다 — KLA 가 아니다
-                stat["not_wafer"] += 1
-                continue
-            from ..coords import kla_info
-            ids = []
-            for n, p in wafers:                 # 정보파일 이름 끝이 WaferID(관측) — 짝 찾기용
-                m = kla_info._NAME_WAFER_ID_PAT.search(Path(infos[n]).stem)
-                ids.append((m.group(1) if m else n, p))
-            yield Unit("kla", (root.label, lot.split("@")[0]), lp, picked, ids)
+            unit = _kla_unit(root, lp, stat)
+            if unit is not None:
+                yield unit
+
+
+def _kla_unit(root: Root, lp: Path, stat: Counter) -> Optional[Unit]:
+    """KLA LOT 폴더 하나 → 점검 단위.  첫 줄이 FileVersion 인 정보파일이 없으면 None(KLA 가 아니다)."""
+    from ..coords import kla_info
+    wafers = [(n, p) for n, p, _t2 in sorted(_subdirs(lp))]
+    infos = {n: _kla_info_name(p) for n, p in wafers}
+    wafers = [(n, p) for n, p in wafers if infos[n]]
+    picked = [p for _n, p in _spread(wafers, PER_LOT) if _kla_info_name(p, verify=True)]
+    if not picked:
+        stat["not_wafer"] += 1
+        return None
+    ids = []
+    for n, p in wafers:                         # 정보파일 이름 끝이 WaferID(관측) — 짝 찾기용
+        m = kla_info._NAME_WAFER_ID_PAT.search(Path(infos[n]).stem)
+        ids.append((m.group(1) if m else n, p))
+    return Unit("kla", (root.label, lp.name.split("@")[0]), lp, picked, ids)
 
 
 def _live_names(d: Path) -> list[str]:
@@ -725,35 +732,57 @@ class Record:
     other: Optional[Path] = None          # 짝이면 상대 폴더
 
 
+def _lane(r: "Record") -> str:
+    """원재료를 번갈아 담는 단위 — 묶음의 첫 칸(장비 · 드라이브 뿌리)."""
+    return str(r.group[0])
+
+
 def _seen_file(out_dir: Path) -> Path:
     return Path(out_dir) / "좌표검증_본곳.txt"
 
 
-def _load_seen(out_dir: Path, days: int) -> set:
-    """앞선 실행에서 본 LOT — ``날짜\\t경로``.  :data:`DAYS` 보다 오래된 줄은 버린다."""
-    cut = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
-    out = set()
+# 한 번만 다시 볼 LOT(사용자 요청 2026-12-06 '알아서 포함') — 첫 실행(2026-12-06)에서 옛 원재료 상한(같은 이유 조합
+# 6폴더)이 전부 Z:(Kendall)로 채워져, 원재료가 하나도 안 담긴 채 '본 곳' 이 된 TB500 KLA 검사 목록 폴백 LOT.
+# 본 곳 목록에 :data:`REVISIT_TAG` 줄이 없으면 훑기 맨 앞에서 다시 보고, 다섯 개를 다 보고 담았을 때만 그 줄을 남긴다.
+REVISIT = (r"K:\2026-12-04\TB500.INT1608@6412", r"K:\2026-12-04\TB500.INT1616@6412",
+           r"K:\2026-12-04\TB500.INT1592@6412", r"K:\2026-12-01\TB500.INT1563@6412",
+           r"K:\2026-12-01\TB500.INT1571@6412")
+REVISIT_TAG = "#다시봄 2026-12-06 TB500"
+
+
+def _seen_lines(out_dir: Path) -> list[str]:
     try:
-        for ln in _seen_file(out_dir).read_text(encoding="utf-8").splitlines():
-            day, _, path = ln.partition("\t")
-            if path and day >= cut:
-                out.add(path)
+        return _seen_file(out_dir).read_text(encoding="utf-8").splitlines()
     except OSError:
-        pass
+        return []
+
+
+def _revisit_due(out_dir: Path) -> list[str]:
+    """아직 다시 보지 않은 :data:`REVISIT` — 표식 줄이 있으면 빈 목록."""
+    return [] if REVISIT_TAG in _seen_lines(out_dir) else list(REVISIT)
+
+
+def _load_seen(out_dir: Path, days: int) -> set:
+    """앞선 실행에서 본 LOT — ``날짜\\t경로``.  :data:`DAYS` 보다 오래된 줄과 아직 다시 볼 LOT 은 뺀다."""
+    cut = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    again = {p.casefold() for p in _revisit_due(out_dir)}
+    out = set()
+    for ln in _seen_lines(out_dir):
+        day, _, path = ln.partition("\t")
+        if path and day >= cut and path.casefold() not in again:
+            out.add(path)
     return out
 
 
 def _save_seen(out_dir: Path, new: list, days: int) -> None:
     today = datetime.now().strftime("%Y-%m-%d")
+    due = _revisit_due(out_dir)
     keep = _load_seen(out_dir, days)
-    lines = []
-    try:
-        for ln in _seen_file(out_dir).read_text(encoding="utf-8").splitlines():
-            if ln.partition("\t")[2] in keep:
-                lines.append(ln)
-    except OSError:
-        pass
+    lines = [ln for ln in _seen_lines(out_dir) if ln.partition("\t")[2] in keep]
     lines += [f"{today}\t{p}" for p in new if p not in keep]
+    done = {p.casefold() for p in new}
+    if not due or all(p.casefold() in done for p in due):      # 다섯 개를 다 보고 담았을 때만 — 아니면 다음에 또
+        lines.insert(0, REVISIT_TAG)
     try:
         _seen_file(out_dir).write_text("\n".join(lines) + "\n", encoding="utf-8")
     except OSError:
@@ -809,6 +838,53 @@ def sweep(out_dir: Path, *, bases=None, days: int = DAYS, minutes: float = MINUT
         for r in roots:
             log.append(f"  {r.kind:7s} {r.label} — {r.path}")
         seen = _load_seen(out_dir, days)
+
+        def handle(r: Root, unit: Unit, st: Counter) -> None:
+            st["lots"] += 1
+            state["busy"] = False
+            for wid, p in unit.wafers:
+                index[str(wid).strip().upper()].append((unit.kind, unit.group, p))
+            done = 0
+            ok = True
+            for f in unit.folders:
+                if not alive():
+                    break
+                tick(f"{r.label} 점검 중")
+                try:
+                    codes, info = _CHECKS[unit.kind](f)
+                except Exception:
+                    codes, info = ["CHECK_ERROR"], {"error": traceback.format_exc(limit=2).strip()[-300:]}
+                    ok = False
+                done += 1
+                checked[unit.kind] += 1
+                st["folders"] += 1
+                g = per_group[(unit.kind, unit.group)]
+                g["folders"] += 1
+                for c in codes:
+                    code_n[c] += 1
+                    g[c] += 1
+                if not set(codes) <= COUNT_ONLY:
+                    records.append(Record(unit.kind, unit.group, f, tuple(codes), info, unit.lot))
+            lots[str(unit.lot)] = ok and done == len(unit.folders)
+
+        # 한 번만 다시 볼 LOT 을 맨 앞에서(시간이 모자라 못 가는 일이 없게) — 찾은 KLA 뿌리 아래면 그 뿌리 이름으로 묶는다
+        for path in _revisit_due(out_dir):
+            lp = Path(path)
+            if not alive() or not lp.is_dir():
+                continue
+            root = next((r for r in roots if r.kind == "kla"
+                         and str(lp).casefold().startswith(str(r.path).casefold())),
+                        Root("kla", lp.parent.parent, f"KLA {lp.anchor or lp.parent.parent}"))
+            st = per_root.setdefault(root.label + f" ({root.kind})", Counter())
+            try:
+                unit = _kla_unit(root, lp, st)
+            except Exception:
+                log.append(f"다시 보기 실패 {lp}: {traceback.format_exc(limit=1).strip()}")
+                continue
+            if unit is not None:
+                log.append(f"다시 봄 {lp}")
+                seen.add(str(lp))                    # 아래 뿌리 훑기가 같은 LOT 을 또 보지 않게
+                handle(root, unit, st)
         gens = []
         for r in roots:
             st = per_root.setdefault(r.label + f" ({r.kind})", Counter())
@@ -828,32 +904,7 @@ def sweep(out_dir: Path, *, bases=None, days: int = DAYS, minutes: float = MINUT
                     log.append(f"훑기 실패 {r.path}: {traceback.format_exc(limit=1).strip()}")
                     gens.remove(item)
                     continue
-                st["lots"] += 1
-                state["busy"] = False
-                for wid, p in unit.wafers:
-                    index[str(wid).strip().upper()].append((unit.kind, unit.group, p))
-                done = 0
-                ok = True
-                for f in unit.folders:
-                    if not alive():
-                        break
-                    tick(f"{r.label} 점검 중")
-                    try:
-                        codes, info = _CHECKS[unit.kind](f)
-                    except Exception:
-                        codes, info = ["CHECK_ERROR"], {"error": traceback.format_exc(limit=2).strip()[-300:]}
-                        ok = False
-                    done += 1
-                    checked[unit.kind] += 1
-                    st["folders"] += 1
-                    g = per_group[(unit.kind, unit.group)]
-                    g["folders"] += 1
-                    for c in codes:
-                        code_n[c] += 1
-                        g[c] += 1
-                    if not set(codes) <= COUNT_ONLY:
-                        records.append(Record(unit.kind, unit.group, f, tuple(codes), info, unit.lot))
-                lots[str(unit.lot)] = ok and done == len(unit.folders)
+                handle(r, unit, st)
         if stop():
             ended = "멈춤"
         elif clock() >= walk_end:
@@ -905,10 +956,12 @@ def sweep(out_dir: Path, *, bases=None, days: int = DAYS, minutes: float = MINUT
                                                      if c not in COUNT_ONLY),
                "세기만: " + ", ".join(f"{c} {code_n[c]}" for c in sorted(COUNT_ONLY) if code_n[c])]
     progress(int(budget), int(budget), "zip 쓰는 중")
-    zips, skipped = write_zips(out_dir, records, summary, log, per_root, code_n, per_group,
-                               max_zips=max_zips, part_mb=part_mb)
+    zips, skipped, covered = write_zips(out_dir, records, summary, log, per_root, code_n, per_group,
+                                        max_zips=max_zips, part_mb=part_mb)
     # 본 곳 — 끝까지 점검했고 실패가 없고, 원재료를 담기로 고른 폴더가 zip 이 차서 빠지지 않은 LOT 만(다음엔 다시 본다)
-    blocked = {str(r.lot) for r in records if str(r.path) in skipped and r.lot is not None}
+    # + 그 (이유, 뿌리) 에서 원재료를 하나도 못 담은 LOT — 첫 실행에서 TB500(K:) 가 상한에 밀려 원재료 없이 '본 곳' 이 됐다
+    blocked = {str(r.lot) for r in records if r.lot is not None
+               and (str(r.path) in skipped or (r.codes, _lane(r)) not in covered)}
     try:
         _save_seen(out_dir, [lot for lot, ok in lots.items() if ok and lot not in blocked], days)
     except Exception:
@@ -956,7 +1009,7 @@ def _folder_files(src: Path, *, kla: bool) -> tuple[list, list, list]:
 
 def write_zips(out_dir: Path, records: list, summary: list, log: list, per_root: dict, code_n: Counter,
                per_group: dict, *, max_zips: int = MAX_ZIPS, part_mb: float = PART_MB) -> tuple[list, set]:
-    """``(zip 경로들, zip 이 차서 원재료를 못 담은 폴더 경로)``."""
+    """``(zip 경로들, zip 이 차서 원재료를 못 담은 폴더 경로, 원재료를 담은 (이유, 뿌리))``."""
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     limit = part_mb * 2 ** 20
     paths = [Path(out_dir) / f"좌표검증_드라이브_{stamp}.zip"]
@@ -998,7 +1051,7 @@ def write_zips(out_dir: Path, records: list, summary: list, log: list, per_root:
     for codes in sorted(by_codes, key=lambda c: (min(rarity[s] for s in by_codes[c]), c)):
         lanes: dict = defaultdict(list)
         for sig in sorted(by_codes[codes]):
-            lanes[str(sig[1][0])].append(sig)
+            lanes[str(sig[1][0])].append(sig)          # = _lane(record)
         chosen: list = []
         for k in range(PER_SIGNATURE):
             for i in range(max(len(v) for v in lanes.values())):
@@ -1025,6 +1078,7 @@ def write_zips(out_dir: Path, records: list, summary: list, log: list, per_root:
     text("묶음별.tsv", _tsv(["kind", "group", "folders", *gcols],
                            [{"kind": k, "group": " / ".join(map(str, g)), **cnt} for (k, g), cnt in per_group.items()]))
     done_dirs: set = set()
+    covered: set = set()
     for n, r in enumerate(picks):
         if full:
             skipped.append(str(r.path))
@@ -1064,6 +1118,8 @@ def write_zips(out_dir: Path, records: list, summary: list, log: list, per_root:
                         continue
         if full:                                          # 담는 도중에 찼다 — 이 폴더도 덜 담겼다(다음 실행에서 다시 본다)
             skipped.append(str(r.path))
+        else:
+            covered.add((r.codes, _lane(r)))
     if skipped:
         head += ["", f"## zip {max_zips}개가 차서 원재료를 못 담은 폴더 {len(skipped)}개(표에는 있음)", *skipped[:200]]
     body = "\n".join(head + ["", "## 진행 기록", *log]) + "\n"
@@ -1073,7 +1129,7 @@ def write_zips(out_dir: Path, records: list, summary: list, log: list, per_root:
         with zipfile.ZipFile(paths[0], "a", zipfile.ZIP_DEFLATED) as z0:
             if "보고.txt" not in z0.namelist():
                 z0.writestr("보고.txt", body)
-    return [str(p) for p in paths], set(skipped)
+    return [str(p) for p in paths], set(skipped), covered
 
 
 def _add_conder(lot: Path, arc: str, room, text, z_get) -> None:

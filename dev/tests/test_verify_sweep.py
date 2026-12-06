@@ -228,7 +228,8 @@ def test_examples_of_one_reason_come_from_every_root(tmp_path):
         (f / "x.001").write_text("FileVersion 1 2;\n", encoding="utf-8")
         recs.append(vs.Record("kla", (f"KLA {f.parents[1].name}", f"lot{i}"), f, ("KLA_PLAN_MISSING",), {}, f.parent))
     (tmp_path / "out").mkdir()
-    zips, _skipped = vs.write_zips(tmp_path / "out", recs, ["끝"], [], {}, Counter({"KLA_PLAN_MISSING": 8}), {})
+    zips, _skipped, _covered = vs.write_zips(tmp_path / "out", recs, ["끝"], [], {},
+                                             Counter({"KLA_PLAN_MISSING": 8}), {})
     with zipfile.ZipFile(zips[0]) as z:
         tops = {n.split("/")[0] for n in z.namelist() if "/" in n}
     got = {t.rsplit("_", 1)[-1] for t in tops}
@@ -249,3 +250,51 @@ def test_hash_named_wafer_is_kept_but_nas_trash_is_not(tmp_path):
     for n in ("#GT5700210", "#recycle", "@eaDir", "W1"):
         (lot / n).mkdir(parents=True)
     assert sorted(n for n, _p, _t in vs._subdirs(lot)) == ["#GT5700210", "W1"]
+
+
+
+def _kla_lot(drive: Path, lot: str, *, broken: bool) -> Path:
+    """드라이브 아래 ``오늘 \\ LOT \\ 웨이퍼`` — ``broken`` 이면 검사 목록을 못 읽게(목록 폴백)."""
+    src = SAMPLES / "KLA" / "예시1"
+    w = _copy(src, drive / datetime.now().strftime("%Y-%m-%d") / lot / "2026-12-04-10-00_1")
+    if broken:
+        f = next(w.glob("*.001"))
+        t = f.read_text(encoding="utf-8", errors="replace")
+        f.write_text(t.replace("SampleTestPlan", "XSampleTestPlanX", 1), encoding="utf-8")
+    return w.parent
+
+
+def test_revisit_lots_are_checked_first_then_skipped(tmp_path, monkeypatch):
+    """사용자 요청(2026-12-06): '본 곳' 에 든 TB500 다섯 LOT 도 알아서 다시 본다 — 한 번만."""
+    k = tmp_path / "K"
+    lot = _kla_lot(k, "TB500.INT1608@6412", broken=True)
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "좌표검증_본곳.txt").write_text(f"{datetime.now():%Y-%m-%d}\t{lot}\n", encoding="utf-8")
+    monkeypatch.setattr(vs, "REVISIT", (str(lot), str(tmp_path / "없는LOT")))
+    zips, summary = vs.sweep(out, bases=[k])
+    assert "다시 봄" in _report(zips) and "KLA 1" in summary[1]
+    assert any("KLA_PLAN_MISSING" in r["codes"].split() for r in _table(zips))
+    seen_text = (out / "좌표검증_본곳.txt").read_text(encoding="utf-8")
+    assert vs.REVISIT_TAG not in seen_text               # 없는 LOT 이 남아 다음에 또 시도한다
+    monkeypatch.setattr(vs, "REVISIT", (str(lot),))
+    clear_caches()
+    zips, _s = vs.sweep(out, bases=[k])
+    assert vs.REVISIT_TAG in (out / "좌표검증_본곳.txt").read_text(encoding="utf-8")
+    clear_caches()
+    zips, summary = vs.sweep(out, bases=[k])
+    assert "다시 봄" not in _report(zips) and "KLA 0" in summary[1]
+
+
+def test_lots_of_a_root_without_any_example_stay_unseen(tmp_path, monkeypatch):
+    """같은 이유가 두 드라이브에 있는데 원재료 상한이 한쪽만 담으면, 못 담은 쪽 LOT 은 '본 곳' 에 넣지 않는다
+    (첫 실행의 TB500 이 그렇게 원재료 없이 건너뛰어졌다, `관측`)."""
+    monkeypatch.setattr(vs, "PER_CODES", 1)
+    z, k = tmp_path / "Z", tmp_path / "K"
+    lz = _kla_lot(z, "INTP-KENDALL-221@6412", broken=True)
+    lk = _kla_lot(k, "TB500.INT1608@6412", broken=True)
+    monkeypatch.setattr(vs, "REVISIT", ())
+    out = tmp_path / "out"
+    vs.sweep(out, bases=[z, k])
+    seen = vs._load_seen(out, vs.DAYS)
+    assert (str(lz) in seen) != (str(lk) in seen)          # 담긴 쪽만 본 곳
