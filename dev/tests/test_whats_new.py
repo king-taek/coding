@@ -29,6 +29,17 @@ def test_unknown_or_first_time_shows_only_latest(seen):
     assert [e["id"] for e in wn.pending(seen, E)] == ["c"]
 
 
+def test_silent_entry_is_never_shown_but_keeps_its_id():
+    """배포 뒤 거둔 항목 — 본 PC 에 직전 안내가 다시 뜨지 않고, 안 본 PC 에도 뜨지 않는다."""
+    hushed = [{"id": "d", "date": "2026-10-04", "headline": "숨김", "silent": True}] + E
+    assert wn.pending("d", hushed) == []                         # 이미 본 PC
+    assert wn.pending("c", hushed) == []                         # 바로 전까지 본 PC
+    assert [e["id"] for e in wn.pending("a", hushed)] == ["c", "b"]
+    assert wn.pending("", hushed) == []
+    newer = [{"id": "e", "date": "2026-10-05", "headline": "다음"}] + hushed
+    assert [e["id"] for e in wn.pending("c", newer)] == ["e"]    # 다음 배포 안내에도 섞이지 않는다
+
+
 def test_merge_keeps_latest_as_highlight_and_folds_older_ones():
     v = wn.merge(E)
     assert (v.date, v.headline, v.summary, v.image) == ("2026.10.03", "새 기능\n셋", "설명", "")
@@ -74,6 +85,7 @@ def test_startup_shows_once_then_records_seen(qapp, monkeypatch):
     from aoi_verification.app.utils import prefs
 
     store = {"seen": ""}
+    monkeypatch.setattr(notes, "ENTRIES", E)       # 실제 맨 위가 silent 여도 이 흐름은 본다
     monkeypatch.setattr(prefs, "load", lambda: prefs.UiPrefs(whats_new_seen=store["seen"]))
     monkeypatch.setattr(prefs, "patch",
                         lambda **kw: store.update(seen=kw["whats_new_seen"]))
@@ -88,7 +100,7 @@ def test_startup_shows_once_then_records_seen(qapp, monkeypatch):
     host = _Stub()
     host._maybe_show_whats_new()
     assert len(shown) == 1 and isinstance(shown[0], WhatsNewDialog)
-    assert store["seen"] == notes.ENTRIES[0]["id"]
+    assert store["seen"] == "c"
     host._maybe_show_whats_new()                   # 두 번째 실행 — 다시 뜨지 않는다
     assert len(shown) == 1
 

@@ -25,14 +25,13 @@ def pending(seen: str, entries) -> list:
     """아직 안 본 항목(최신이 앞).
 
     ``seen`` 이 비었거나 목록에 없으면(이 기능 이전 사용자·지워진 항목) **최신 1개만**
-    보여 준다 — 과거 이력 전체를 쏟아 내지 않는다."""
+    보여 준다 — 과거 이력 전체를 쏟아 내지 않는다.  ``silent`` 항목은 늘 뺀다."""
     entries = list(entries)
     ids = [e["id"] for e in entries]
     if not entries:
         return []
-    if not seen or seen not in ids:
-        return entries[:1]
-    return entries[:ids.index(seen)]
+    todo = entries[:1] if not seen or seen not in ids else entries[:ids.index(seen)]
+    return [e for e in todo if not e.get("silent")]
 
 
 def merge(entries) -> View:
