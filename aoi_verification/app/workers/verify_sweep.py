@@ -165,7 +165,7 @@ def _subdirs(d: Path, cap: int = _ENTRY_CAP) -> list[tuple[str, Path, float]]:
             if not e.is_dir(follow_symlinks=False) or _is_link(e):
                 continue
             n = e.name
-            if n.startswith((".", "$")) or n.casefold() in _SYSTEM:
+            if n.startswith((".", "$", "#", "@")) or n.casefold() in _SYSTEM:   # '#recycle' · '@eaDir' = NAS 휴지통 · 색인
                 continue
             out.append((n, Path(e.path), e.stat(follow_symlinks=False).st_mtime))
         except OSError:
@@ -226,11 +226,11 @@ def find_roots(bases, *, skip: tuple = (), log: Callable[[str], None] = lambda s
 
     def look(d: Path, depth: int, parent_label: str):
         subs = _subdirs(d, 2000)
-        if sum(1 for n, _p, _t in subs if _DATE_DIR.match(n)) >= 1:
+        if not _DATE_DIR.match(d.name) and any(_DATE_DIR.match(n) for n, _p, _t in subs):
             add("kla", d, f"KLA {d}")
         for n, p, _t in subs:
             low = n.casefold()
-            if str(p).casefold() in skip_s:
+            if str(p).casefold() in skip_s or _DATE_DIR.match(n):   # 날짜 폴더는 그 위 KLA 뿌리가 본다(첫 실행에 둘로 잡혔다)
                 continue
             if low in _SCANRESULT:
                 add("camtek", p, parent_label or str(d))
@@ -979,12 +979,23 @@ def write_zips(out_dir: Path, records: list, summary: list, log: list, per_root:
     for r in records:
         by_sig[(r.kind, r.group, r.codes)].append(r)
     rarity = {sig: min((code_n[c] for c in sig[2] if c not in COUNT_ONLY), default=0) for sig in by_sig}
-    picks, per_codes = [], Counter()
-    for sig in sorted(by_sig, key=lambda s: (rarity[s], s[0])):
-        for r in by_sig[sig][:PER_SIGNATURE]:
-            if per_codes[sig[2]] < PER_CODES:
-                per_codes[sig[2]] += 1
-                picks.append(r)
+    # 같은 이유 조합 안에서는 뿌리(장비 · 드라이브)를 번갈아, 묶음마다 1폴더씩 먼저 — 첫 실행에서 KLA 목록 폴백 6폴더가
+    # 전부 Z:(Kendall)에서 채워져 K:(TB500) 원본이 하나도 담기지 않았다(2026-12-06 드라이브 점검).
+    by_codes: dict = defaultdict(list)
+    for sig in by_sig:
+        by_codes[sig[2]].append(sig)
+    picks = []
+    for codes in sorted(by_codes, key=lambda c: (min(rarity[s] for s in by_codes[c]), c)):
+        lanes: dict = defaultdict(list)
+        for sig in sorted(by_codes[codes]):
+            lanes[str(sig[1][0])].append(sig)
+        chosen: list = []
+        for k in range(PER_SIGNATURE):
+            for i in range(max(len(v) for v in lanes.values())):
+                for lane in lanes.values():
+                    if i < len(lane) and k < len(by_sig[lane[i]]):
+                        chosen.append(by_sig[lane[i]][k])
+        picks += chosen[:PER_CODES]
     rows = []
     for i, r in enumerate(records):
         rows.append({"no": i, "kind": r.kind, "group": " / ".join(map(str, r.group)), "codes": " ".join(r.codes),

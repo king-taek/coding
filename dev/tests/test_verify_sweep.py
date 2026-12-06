@@ -11,6 +11,7 @@ import os
 import shutil
 import time
 import zipfile
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -203,3 +204,32 @@ def test_kla_checks_flag_rule_branches(tmp_path):
     (bad / src.name).write_text(text[:i] + text[i:].replace("SampleTestPlan", "XSampleTestPlanX", 1),
                                 encoding="utf-8")
     assert "KLA_PLAN_MISSING" in vs.check_kla(bad)[0]
+
+
+def test_nas_trash_and_nested_date_folders_are_not_roots(tmp_path):
+    """첫 실제 실행(2026-12-06, `관측`): ``Q:\\#recycle\\Scanresult`` 를 뿌리로 잡았고, ``K:\\2026-09-19`` 가
+    날짜 폴더를 품고 있어 KLA 뿌리가 둘(K:\\ · K:\\2026-09-19)로 잡혔다."""
+    q, k = tmp_path / "Q", tmp_path / "K"
+    (q / "#recycle" / "Scanresult" / "JOB").mkdir(parents=True)
+    (q / "Scanresult" / "JOB").mkdir(parents=True)
+    (k / "2026-09-19" / "2026-09-18").mkdir(parents=True)
+    (k / "2026-12-01").mkdir(parents=True)
+    roots = vs.find_roots([q, k])
+    assert [(r.kind, r.path) for r in roots] == [("camtek", q / "Scanresult"), ("kla", k)]
+
+
+def test_examples_of_one_reason_come_from_every_root(tmp_path):
+    """같은 이유 조합이면 뿌리를 번갈아 담는다 — 첫 실행에서 KLA 목록 폴백 6폴더가 전부 Z:(Kendall)였고
+    K:(TB500) 원본이 없었다(`관측`)."""
+    recs = []
+    for i in range(8):
+        f = tmp_path / ("Z" if i < 6 else "K") / f"lot{i}" / f"w{i}"
+        f.mkdir(parents=True)
+        (f / "x.001").write_text("FileVersion 1 2;\n", encoding="utf-8")
+        recs.append(vs.Record("kla", (f"KLA {f.parents[1].name}", f"lot{i}"), f, ("KLA_PLAN_MISSING",), {}, f.parent))
+    (tmp_path / "out").mkdir()
+    zips, _skipped = vs.write_zips(tmp_path / "out", recs, ["끝"], [], {}, Counter({"KLA_PLAN_MISSING": 8}), {})
+    with zipfile.ZipFile(zips[0]) as z:
+        tops = {n.split("/")[0] for n in z.namelist() if "/" in n}
+    got = {t.rsplit("_", 1)[-1] for t in tops}
+    assert len(tops) == vs.PER_CODES and {"w6", "w7"} & got and {"w0", "w1"} & got
