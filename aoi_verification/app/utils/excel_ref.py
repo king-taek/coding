@@ -9,8 +9,10 @@
   · 기준 사진 = C열 그림(축소본) — 사진 칸의 셀 글자 또는 옆 '정보' 칸 = 파일명 + 계측 + 좌표 줄
   · 원본 경로 · 원본 해상도 · 레시피 화면 번호 시프트는 남지 않는다.
 
-⚠ 좌표는 엑셀에 **화면 번호(시프트 적용)** 로 적혀 있어 그 값을 그대로 ``col``/``row`` 로 쓴다
-(시프트 0 으로 간주).  시프트가 0 이 아닌 레시피는 ±1 이웃 게이트가 받아 주는 범위다.
+⚠ ``col / row`` 줄은 **화면 번호(시프트 적용)** 다.  화면 번호와 실제 die 번호가 다른 사진(레시피 화면 시프트 ·
+LOT 맵 시프트)은 그 밑에 ``맵 번호 col / row`` 줄이 함께 적혀 있어 그 값을 ``col``/``row`` 로 쓴다(L1, 2026-12-06).
+그 줄이 없는 옛 엑셀은 화면 번호를 그대로 쓴다(시프트 0 으로 간주) — QORVO (1, 2) 처럼 ±1 을 넘는 시프트는
+±1 이웃 게이트도 받지 못하므로(엑셀 기준 ↔ Conder 55/55 매칭 0, 관측) 새로 저장한 엑셀을 쓴다.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ _PHOTO_COL = 2                 # C (0-based) — 기준 사진 열
 _NUM = r"(-?\d+(?:\.\d+)?)"
 # 줄 모양은 ko.py 의 *_FMT 와 같다(test_excel_ref 가 서로 맞는지 확인한다).
 _RE_COLROW = re.compile(rf"^col\s+(-?\d+)\s*/\s*row\s+(-?\d+)\s*$")
+_RE_MAP_COLROW = re.compile(r"^맵 번호 col\s+(-?\d+)\s*/\s*row\s+(-?\d+)\s*$")
 _RE_XY = re.compile(rf"^x\s+{_NUM}\s*/\s*y\s+{_NUM}\s*㎛\s*$")
 _RE_ABS = re.compile(rf"^wafer\s+x\s+{_NUM}\s*/\s*y\s+{_NUM}\s*㎛\s*$")
 _RE_NATIVE = re.compile(rf"^KLA원본\s+x\s+{_NUM}\s*/\s*y\s+{_NUM}\s*㎛\s*$")
@@ -95,17 +98,21 @@ def parse_coord_lines(lines) -> Optional[dict]:
     · + ``KLA원본`` 줄 → ``kla``
     · ``wafer x / y`` 만 → 절대 wafer 좌표(``camtek_abs``, col/row 는 0)
     """
-    col = row = x = y = ax = ay = nx = ny = None
+    col = row = x = y = ax = ay = nx = ny = mc = mr = None
     for raw in lines:
         s = raw.strip()
         if (m := _RE_COLROW.match(s)):
             col, row = int(m.group(1)), int(m.group(2))
+        elif (m := _RE_MAP_COLROW.match(s)):           # 실제 die 번호 — 있으면 화면 번호 대신(L1)
+            mc, mr = int(m.group(1)), int(m.group(2))
         elif (m := _RE_NATIVE.match(s)):
             nx, ny = float(m.group(1)), float(m.group(2))
         elif (m := _RE_ABS.match(s)):
             ax, ay = float(m.group(1)), float(m.group(2))
         elif (m := _RE_XY.match(s)):
             x, y = float(m.group(1)), float(m.group(2))
+    if mc is not None:
+        col, row = mc, mr
     if col is not None and x is not None:
         rec = {"col": col, "row": row, "x": x, "y": y,
                "source": "kla" if nx is not None else "camtek_live"}

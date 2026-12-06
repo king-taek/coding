@@ -191,6 +191,15 @@ def coord_measures(image_path: Path) -> list[Measure]:
                 cluster=CLUSTER_WHERE,
             ),
         ]
+        # 화면 번호와 실제 die 번호가 다르면(레시피 화면 시프트 · LOT 맵 시프트) 실제 번호도 적는다 — 이전 엑셀을
+        # 기준으로 다시 읽을 때 화면 번호를 실제 번호로 오해하지 않게(L1, 사용자 결정 2026-12-06).
+        if (c.col, c.row) != (c.screen_col, c.screen_row):
+            out.append(Measure(
+                label=i18n.KO.DEFECT_MAP_COLROW_LABEL,
+                value=i18n.KO.DEFECT_COLROW_VALUE_FMT.format(col=c.col, row=c.row),
+                line=i18n.KO.DEFECT_MAP_COLROW_FMT.format(col=c.col, row=c.row),
+                cluster=CLUSTER_WHERE,
+            ))
         # 번호가 틀렸을 수 있을 때만 바로 밑에 경고 — 정상이면 아무것도 붙이지 않는다.
         warn = _NUMBER_WARN_TEXT.get(c.number_warn)
         if warn:
