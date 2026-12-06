@@ -11,7 +11,7 @@ from typing import Optional
 
 __all__ = ["DefectCoord", "DefectGeometry", "CAMTEK_PITCH_X", "CAMTEK_PITCH_Y",
            "NUMBER_WARN_NO_GRID", "NUMBER_WARN_NO_TABLE", "NUMBER_WARN_KLA_GUESS",
-           "NUMBER_WARN_TABLE_EDGE",
+           "NUMBER_WARN_TABLE_EDGE", "NUMBER_WARN_SHIFT_UNKNOWN", "NUMBER_WARN_SHIFT_DOUBT",
            "CAMTEK_COL_OFFSET", "DEFAULT_WAFER_DIAMETER",
            "KLA_ZERO_X", "KLA_ZERO_Y",
            "SURFACE_AREA_FACTOR", "SURFACE_LEN_FACTOR",
@@ -26,6 +26,9 @@ NUMBER_WARN_NO_GRID = "no_grid"      # die 격자를 못 읽어 col 을 상수(C
 NUMBER_WARN_NO_TABLE = "no_table"    # Camtek 번호표([ExportData])·die 목록(DieLut.dat)이 없고 계산도 서로 달라 유도값
 NUMBER_WARN_KLA_GUESS = "kla_guess"  # KLA 헤더에 웨이퍼 중심이 없어 원점을 목록·상수로 정함
 NUMBER_WARN_TABLE_EDGE = "table_edge"  # 번호표 범위가 웨이퍼 원보다 딱 1칸 넓어 장비 화면 확인 전(wafer_geometry._export_edge_origins)
+# Conder LIVE 파일명 — 화면 번호 시프트를 LOT 맵으로 확인하지 못함(camtek_live.resolve).  번호는 그대로다.
+NUMBER_WARN_SHIFT_UNKNOWN = "shift_unknown"  # 시프트를 쓴 적 있는 Job 인데 맵으로 확인 못 함 — 한 칸 다를 수 있음
+NUMBER_WARN_SHIFT_DOUBT = "shift_doubt"      # 시프트를 못 정했고 0 으로도 맵 불량 칸에 안 맞음 — 몇 칸 어긋났을 수 있음
 
 
 @dataclass(frozen=True)
