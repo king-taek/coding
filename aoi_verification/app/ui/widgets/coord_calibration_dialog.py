@@ -446,13 +446,21 @@ class CoordCalibrationDialog(QDialog):
                 dx=off[0], dy=off[1], n=len(self._pairs), r=r))
             warn = (i18n.KO.COORD_CAL_RESIDUAL_WARN_FMT.format(r=r)
                     if r > self._tol * 0.5 else "")
-            # 쌍 하나는 남은 오차가 늘 0 이라 위 경고가 안 뜬다 — 믿을 만한 자동값과
-            # 크게 다르면 잘못 고른 쌍일 수 있다고 알린다(적용은 막지 않는다).
-            if not warn and self._auto is not None:
-                ax, ay = self._auto.offset
+            # 쌍 하나는 남은 오차가 늘 0 이라 위 경고가 안 뜬다 — 자동값과 크게 다르면 잘못 고른
+            # 쌍일 수 있다고 알린다(적용은 막지 않는다).  이 화면은 자동값을 **못 믿을 때만** 뜨므로
+            # 근거가 약한 자동값과도 비교한다 — 믿을 만한 값만 보던 예전엔 이 경고가 실제로 한 번도
+            # 뜨지 않았다(좌표 점검 2026-12-05 B4).
+            ref = self._auto or self._auto_weak
+            if not warn and ref is not None:
+                ax, ay = ref.offset
                 d = math.hypot(off[0] - ax, off[1] - ay)
                 if d > self._tol * 0.5:
-                    warn = i18n.KO.COORD_CAL_AUTO_DIFF_FMT.format(ax=ax, ay=ay, d=d)
+                    fmt = (i18n.KO.COORD_CAL_AUTO_DIFF_FMT if ref is self._auto
+                           else i18n.KO.COORD_CAL_AUTO_DIFF_WEAK_FMT)
+                    warn = fmt.format(ax=ax, ay=ay, d=d)
+            if not warn and ref is None and len(self._pairs) < cal.MIN_PICKED_PAIRS:
+                warn = i18n.KO.COORD_CAL_FEW_PAIRS_FMT.format(
+                    n=len(self._pairs), need=cal.MIN_PICKED_PAIRS)
             self._warn.setText(warn)
         self._apply.setEnabled(off is not None)
 
