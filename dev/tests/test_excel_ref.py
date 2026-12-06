@@ -301,3 +301,41 @@ def test_sheet_picker_reuses_slot_tiles_and_blocks_empty(styled_qapp):
     dlg._refresh_counts()
     assert "모든 슬롯" not in dlg._head.text()
     dlg.deleteLater()
+
+
+# ── L1: 화면 번호 ≠ 실제 번호면 '맵 번호' 줄 — 엑셀 기준 복원이 그 값을 쓴다(사용자 결정 2026-12-06) ──────────────
+def test_map_number_line_wins_over_screen_number():
+    lines = [K.DEFECT_COLROW_FMT.format(col=20, row=140), K.DEFECT_MAP_COLROW_FMT.format(col=19, row=138),
+             K.DEFECT_XY_FMT.format(x=748, y=448)]
+    got = excel_ref.parse_coord_lines(lines)
+    assert (got["col"], got["row"]) == (19, 138)
+    assert excel_ref.parse_coord_lines(CAMTEK)["col"] == 3        # 그 줄이 없는 옛 엑셀은 그대로
+
+
+def test_qorvo_shift_photo_round_trips_to_map_number(tmp_path):
+    """QORVO 6H7ENK CTX(시프트 (1, 2), 저장소 실물 · `관측`): 파일명(화면) 20, 140 · 맵 19, 138.
+    사진 정보 줄에 맵 번호가 함께 적히고, 그 줄로 복원하면 맵 번호가 돌아온다 — 예전엔 화면 번호로 돌아와 짝 0."""
+    import base64
+    import lzma
+    from pathlib import Path
+
+    from aoi_verification.app.coords import single_info
+
+    src = Path(__file__).resolve().parents[1] / "좌표 확인" / "장비격자(ExportData)" / "Conder_UBM"
+    lot = tmp_path / "1. UBM"
+    lot.mkdir()
+    for t in src.glob("*.txt.xz.b64"):
+        (lot / t.name[:-len(".xz.b64")]).write_bytes(lzma.decompress(base64.b64decode(t.read_text())))
+    for wafer in (p for p in src.iterdir() if p.is_dir()):
+        (lot / wafer.name).mkdir()
+        for ln in (wafer / "사진목록.txt").read_text(encoding="utf-8").splitlines():
+            if ln.strip() and not ln.startswith("#"):
+                (lot / wafer.name / ln.strip()).touch()
+    photo = next(p for p in (lot / "SQ67P01-D1").iterdir() if "_20_140_" in p.name)
+    coords.clear_caches()
+    lines = [m.line for m in single_info.coord_measures(photo)]
+    assert K.DEFECT_COLROW_FMT.format(col=20, row=140) in lines
+    assert K.DEFECT_MAP_COLROW_FMT.format(col=19, row=138) in lines
+    got = excel_ref.parse_coord_lines(lines)
+    assert (got["col"], got["row"]) == (19, 138)
+    coords.clear_caches()

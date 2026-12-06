@@ -32,7 +32,8 @@ from .. import i18n
 from . import abs_coord, geometry
 from ..models import lot_info
 from . import resolve as _resolve_coord
-from .models import KIND_HEIGHT, NUMBER_WARN_KLA_GUESS, NUMBER_WARN_NO_TABLE
+from .models import (KIND_HEIGHT, NUMBER_WARN_KLA_GUESS, NUMBER_WARN_NO_TABLE, NUMBER_WARN_SHIFT_DOUBT,
+                     NUMBER_WARN_SHIFT_UNKNOWN, NUMBER_WARN_TABLE_EDGE)
 
 __all__ = ["Measure", "InfoRow", "InfoGroup", "measures", "geometry_lines",
            "coord_lines", "defect_lines", "describe", "describe_in_scan",
@@ -149,6 +150,9 @@ def geometry_measures(image_path: Path) -> tuple[str, list[Measure]]:
 _NUMBER_WARN_TEXT = {
     NUMBER_WARN_NO_TABLE: "DEFECT_NUMBER_WARN_NO_TABLE",
     NUMBER_WARN_KLA_GUESS: "DEFECT_NUMBER_WARN_KLA_GUESS",
+    NUMBER_WARN_TABLE_EDGE: "DEFECT_NUMBER_WARN_TABLE_EDGE",
+    NUMBER_WARN_SHIFT_UNKNOWN: "DEFECT_NUMBER_WARN_SHIFT_UNKNOWN",
+    NUMBER_WARN_SHIFT_DOUBT: "DEFECT_NUMBER_WARN_SHIFT_DOUBT",
 }
 
 
@@ -190,6 +194,15 @@ def coord_measures(image_path: Path) -> list[Measure]:
                 cluster=CLUSTER_WHERE,
             ),
         ]
+        # 화면 번호와 실제 die 번호가 다르면(레시피 화면 시프트 · LOT 맵 시프트) 실제 번호도 적는다 — 이전 엑셀을
+        # 기준으로 다시 읽을 때 화면 번호를 실제 번호로 오해하지 않게(L1, 사용자 결정 2026-12-06).
+        if (c.col, c.row) != (c.screen_col, c.screen_row):
+            out.append(Measure(
+                label=i18n.KO.DEFECT_MAP_COLROW_LABEL,
+                value=i18n.KO.DEFECT_COLROW_VALUE_FMT.format(col=c.col, row=c.row),
+                line=i18n.KO.DEFECT_MAP_COLROW_FMT.format(col=c.col, row=c.row),
+                cluster=CLUSTER_WHERE,
+            ))
         # 번호가 틀렸을 수 있을 때만 바로 밑에 경고 — 정상이면 아무것도 붙이지 않는다.
         warn = _NUMBER_WARN_TEXT.get(c.number_warn)
         if warn:

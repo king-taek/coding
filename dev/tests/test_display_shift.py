@@ -374,3 +374,38 @@ def test_no_warning_without_map_evidence_or_once_confirmed(tmp_path):
     assert not camtek_live.lot_shift_doubtful(qorvo)
     ring = _grid_lot(tmp_path / "r", 20, 20, _BAD, [_live2(c - 2, r + 1) for c, r in _BAD])
     assert not camtek_live.lot_shift_doubtful(ring)
+
+
+# ---------------------------------------------------------------------------
+# 시프트 경고를 매칭 · 검토 화면 큰 경고와 사진 정보 · 엑셀에도(좌표 점검 L2, 2026-12-06)
+# ---------------------------------------------------------------------------
+def test_unconfirmed_shift_reaches_the_matching_banner_and_photo_info(tmp_path):
+    """시프트 경고가 Wafer map 노란 띠에만 있어 매칭 화면에서는 보이지 않았다 — 사진 좌표에 경고 코드를 남긴다."""
+    from aoi_verification.app import i18n
+    from aoi_verification.app.coords import number_risk, resolve_batch, single_info
+    from aoi_verification.app.coords.models import NUMBER_WARN_SHIFT_DOUBT, NUMBER_WARN_SHIFT_UNKNOWN
+    risk = _synthetic_lot(tmp_path / "risk", set(), [_risk_live(1), _risk_live(3)])
+    doubt = _grid_lot(tmp_path / "d", 20, 20, _BAD, [_live2(c + 1, r + 2) for c, r in sorted(_BAD)[:2]])
+    plain = _synthetic_lot(tmp_path / "plain", set(), [_live(1), _live(3)])
+    coords = {}
+    for lot in (risk, doubt, plain):
+        coords.update(resolve_batch(sorted((lot / "W1").iterdir())))
+    warn_of = lambda lot: {coords[p].number_warn for p in (lot / "W1").iterdir()}   # noqa: E731
+    assert warn_of(risk) == {NUMBER_WARN_SHIFT_UNKNOWN}
+    assert warn_of(doubt) == {NUMBER_WARN_SHIFT_DOUBT}
+    assert warn_of(plain) == {""}
+    groups = [(name, sorted((lot / "W1").iterdir())) for name, lot in (("risk", risk), ("d", doubt), ("plain", plain))]
+    assert number_risk.count_by_slot(groups, coords.get) == (("risk", 2), ("d", 2))
+    lines = single_info.defect_lines(next((risk / "W1").iterdir()))
+    assert any(i18n.KO.DEFECT_NUMBER_WARN_SHIFT_UNKNOWN in ln for ln in lines)
+
+
+def test_shift_warnings_stay_yellow_on_the_wafer_map(tmp_path):
+    """Wafer map 에서는 노란 띠로 이미 알린다 — 빨간 '번호 확정 못 함' 띠를 겹쳐 띄우지 않는다."""
+    from aoi_verification.app.coords import resolve_batch
+    from aoi_verification.app.coords import wafer_map as wm
+    lot = _synthetic_lot(tmp_path, set(), [_risk_live(1), _risk_live(3)])
+    data = wm.build_map(resolve_batch(sorted((lot / "W1").iterdir())))
+    assert data.shift_unknown_points == 2
+    assert data.guessed_points == 0
+    assert wm.WARN_NUMBER_GUESS not in dict(wm.map_warnings(data))

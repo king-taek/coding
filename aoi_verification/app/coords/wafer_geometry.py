@@ -44,7 +44,7 @@ from .models import (CAMTEK_COL_OFFSET, CAMTEK_PITCH_X, CAMTEK_PITCH_Y,
 __all__ = ["CamtekGeometry", "KlaGeometry", "camtek_geometry", "kla_geometry",
            "has_camtek_entries", "peek_die_pitch", "live_geometry", "FALLBACK_CAMTEK",
            "FALLBACK_KLA", "EXPORT_SOURCE_TAG", "DIELUT_SOURCE_TAG", "AGREE_SOURCE_TAG",
-           "SMALL_MAP_SOURCE_TAG", "is_alignment_photo",
+           "SMALL_MAP_SOURCE_TAG", "EXPORT_EDGE_SOURCE_TAG", "is_alignment_photo",
            "is_trusted_source", "dielut_cells", "KLA_CENTER_SOURCE"]
 
 _LOG = logging.getLogger("aoi.coords")
@@ -661,6 +661,9 @@ AGREE_SOURCE_TAG = "중심식=격자식"
 SMALL_MAP_SOURCE_TAG = "작은 die 맵"
 # 다른 웨이퍼(같은 셋업)의 번호표를 빌리는 방법은 쓰지 않는다(사용자 결정 2026-11-14) —
 # 배포받는 사람은 Conder 만 봐서 그 방법을 쓸 수 없고, 현택 PC 에서도 쓰지 않기로 했다.
+# 번호표 범위가 웨이퍼 원의 칸 범위보다 **딱 1칸** 넓을 때 그 번호표를 쓴 것(:func:`_export_edge_origins`).
+# 장비 화면으로 아직 확인하지 않아 신뢰 목록 밖 — ⚠ 가 남는다.  ``[ExportData]`` 글자를 넣지 않는다(신뢰 판정이 부분 문자열).
+EXPORT_EDGE_SOURCE_TAG = f"{_EXPORT_FILE} 번호표(원 밖 1칸)"
 _TRUSTED_TAGS = (EXPORT_SOURCE_TAG, DIELUT_SOURCE_TAG, SMALL_MAP_SOURCE_TAG)
 _SMALL_DIE = 1600.0
 # 정렬 사진(파일명에 ``.wlup``) — 결함이 아니라 die 정렬용으로 찍은 사진이라 INI 의 Col/Row 가
@@ -931,6 +934,36 @@ def _export_origins(folder: Path, px: float, py: float, dia: float,
     return c_min, r_max
 
 
+def _export_edge_origins(folder: Path, px: float, py: float, dia: float,
+                         cx: Optional[float], cy: Optional[float]) -> Optional[tuple[int, int]]:
+    """번호표 상자가 웨이퍼 원의 칸 범위보다 **딱 1칸** 넓어 :func:`_export_origins` 가 버린 번호표의 원점.
+
+    그 밖의 조건(네 키 정수 · ``XDieIndex/YDieIndex`` = 채택 pitch · 중심을 앎 · die 맵이 상자 안)은 그대로다.
+    근거(2026-12-06, 사용자 결정 '권장안대로'): 드라이브 점검 2차 14 폴더 · 4 제품에서 상자가 원보다 딱 1칸 넓어
+    버려졌고(관측), QORVO ST68C(W97218) · GCGWA(W96816)는 대신 쓴 작은 die 맵 기준으로 Defect 23개 중 14개가 **음수
+    번호**였다 — 장비 번호에는 없는 값(파일 · 재현). 번호표 기준으로는 0개이고, ST68C 는 중심식도 번호표와 같다(관측).
+    수집 자료 834 폴더에서도 같은 '딱 1칸' 이 20(W97218 18 · W96816 · W96817), 2칸 이상은 0(수집).
+    경쟁 가설 '상자는 여유를 둔 다른 격자' 는 음수 번호를 설명하지 못하지만 장비 화면 대조는 아직 없다 — 그래서
+    :data:`EXPORT_EDGE_SOURCE_TAG` 는 신뢰 목록 밖(⚠ 유지)이다.  2칸 이상 넘치면 지금처럼 쓰지 않는다."""
+    rng = _export_range(folder)
+    if rng is None or not cx or not cy:
+        return None
+    c_min, c_max, r_min, r_max = rng
+    xi = _read_key(folder / _EXPORT_FILE, "XDieIndex", _MIN_PITCH, _MAX_PITCH)
+    yi = _read_key(folder / _EXPORT_FILE, "YDieIndex", _MIN_PITCH, _MAX_PITCH)
+    if xi is None or yi is None or abs(xi - px) > 0.01 or abs(yi - py) > 0.01:
+        return None
+    r = dia / 2.0
+    over = max(math.floor((cx - r) / px) - c_min, c_max - math.floor((cx + r) / px),
+               math.floor((cy - r) / py) - r_min, r_max - math.floor((cy + r) / py))
+    if over != 1:
+        return None
+    cells = die_map_cells(folder, px, py)
+    if cells is not None and not all(c_min <= i <= c_max and r_min <= j <= r_max for i, j in cells):
+        return None
+    return c_min, r_max
+
+
 def _with_origins(folder: Path, px: float, py: float, src: str) -> CamtekGeometry:
     """채택한 pitch 에 col·row 기준을 붙인다 — :func:`camtek_geometry` 와
     :func:`live_geometry` 가 **같은 규칙**을 쓰게 한 곳에 둔다."""
@@ -954,6 +987,13 @@ def _with_origins(folder: Path, px: float, py: float, src: str) -> CamtekGeometr
     if lut is not None:
         return CamtekGeometry(pitch_x=px, pitch_y=py, col_origin=lut[0], row_total=lut[1],
                               source=f"{src}+{DIELUT_SOURCE_TAG}")
+    # 번호표가 원보다 딱 1칸 넓어 버려졌으면 그 번호표를 쓴다(⚠ 유지) — 작은 die 맵 · 중심식보다 앞.
+    edge = _export_edge_origins(folder, px, py, dia, cx, cy)
+    if edge is not None:
+        _LOG.warning("%s [ExportData] 범위가 웨이퍼 원보다 1칸 넓지만 번호표를 씁니다(장비 화면 확인 전 ⚠): %s",
+                     _EXPORT_FILE, folder)
+        return CamtekGeometry(pitch_x=px, pitch_y=py, col_origin=edge[0], row_total=edge[1],
+                              source=f"{src}+{EXPORT_EDGE_SOURCE_TAG}")
     if px <= _SMALL_DIE and py <= _SMALL_DIE:
         # ★ 2순위(작은 die): 그 웨이퍼의 die 맵.  ±1 클램프를 두지 않는다 — 작은 die 에서는
         #   중심 유도가 수 칸 틀려(GNF7K21: 유도 (1, 452) · 맵·장비 (7, 438)) 클램프가 맞는
