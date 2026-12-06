@@ -233,3 +233,19 @@ def test_examples_of_one_reason_come_from_every_root(tmp_path):
         tops = {n.split("/")[0] for n in z.namelist() if "/" in n}
     got = {t.rsplit("_", 1)[-1] for t in tops}
     assert len(tops) == vs.PER_CODES and {"w6", "w7"} & got and {"w0", "w1"} & got
+
+
+def test_block_product_with_table_is_not_export_rejected(tmp_path):
+    """블록 제품은 번호표를 칸 간격으로 읽는다 — die 간격으로 다시 따져 '안 씀' 이라 하면 거짓(첫 점검 6건, `관측`)."""
+    w = _copy(SAMPLES / "블록제품(XP2100)" / "7-8WW058SOD2", tmp_path / "W")
+    codes, info = vs.check_camtek(w)
+    assert "BLOCK" in codes and "EXPORT_REJECTED" not in codes and "DIELUT_REJECTED" not in codes
+    assert "[ExportData]" in info["source"]
+
+
+def test_hash_named_wafer_is_kept_but_nas_trash_is_not(tmp_path):
+    """수집 목록에 '#GT5700210' 이라는 웨이퍼가 실제로 있다(`관측`) — 머리 글자로 거르지 않는다."""
+    lot = tmp_path / "LOT"
+    for n in ("#GT5700210", "#recycle", "@eaDir", "W1"):
+        (lot / n).mkdir(parents=True)
+    assert sorted(n for n, _p, _t in vs._subdirs(lot)) == ["#GT5700210", "W1"]
