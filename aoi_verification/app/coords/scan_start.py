@@ -29,7 +29,10 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, Optional, Tuple
 
 from .ini_text import read_ini_text
-from .wafer_geometry import camtek_geometry
+from .wafer_geometry import _CONST_SOURCE, camtek_geometry
+
+# 출발점을 믿지 않는 pitch 출처 — 코드 상수와 옛 TB500 폴백.
+_UNTRUSTED_PITCH = (_CONST_SOURCE, "fallback")
 
 __all__ = ["scan_start", "start_shift", "apply_start_shift"]
 
@@ -80,7 +83,9 @@ def scan_start(folder: Path) -> Optional[Tuple[int, int]]:
     앱 번호 = stage 칸 − 기준이고 고객 맵 칸 = stage 칸 − Δ 라, 둘의 차이가 곧 출발점이다(stage 칸은 ``DieStep`` 으로 센다)."""
     try:
         geom = camtek_geometry(folder)
-        if geom is None or geom.source.startswith("fallback") or geom.block is not None:
+        # 코드 상수 pitch('models.py 상수') · 옛 TB500 폴백은 믿지 않는다 — 예전 조건('fallback' 만)은 실제
+        # 출처 문자열과 달라 한 번도 걸리지 않았다(좌표 점검 2026-12-05 A9).
+        if geom is None or geom.source.startswith(_UNTRUSTED_PITCH) or geom.block is not None:
             return None
         delta = _map_delta(folder)
         if delta is None:

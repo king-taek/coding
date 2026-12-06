@@ -51,7 +51,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from .ini_text import read_ini_text
+from .ini_text import decode_ini_bytes
 
 __all__ = ["WaferTxt", "parse", "load"]
 
@@ -139,27 +139,44 @@ def parse(text: str, path: Path, wafer: str = "") -> Optional[WaferTxt]:
                     fnloc=fnloc, bad=bad)
 
 
-@lru_cache(maxsize=256)
 def load(slot_folder: Path) -> Optional[WaferTxt]:
     """슬롯 폴더의 웨이퍼 맵 — **LOT 폴더(부모)의 ``<슬롯명>.txt``** 만 본다.
 
     다른 자리(예: ``0. ASSY\\…\\Mirroring_Converted``)에도 같은 이름 파일이 있지만
     대조로 확인한 것은 LOT 폴더의 파일뿐이다.  그 이름이 없으면 폴더 이름이 맵 이름과 조금
-    다른 경우(사람이 줄이거나 메모를 붙임)만 :func:`_named_like` 로 메운다.  전 구간 fail-safe."""
+    다른 경우(사람이 줄이거나 메모를 붙임)만 :func:`_named_like` 로 메운다.  전 구간 fail-safe —
+    읽기 실패(NAS 순단)는 이번만 None 이고 기억하지 않는다(다음 호출이 다시 읽는다)."""
     try:
-        p = slot_folder.parent / f"{slot_folder.name}.txt"
-        wafer = slot_folder.name
-        if not p.is_file():
-            p = _named_like(slot_folder)
-            if p is None:
-                return None
-            wafer = p.stem
-        if p.stat().st_size > _MAX_BYTES:
+        return load_strict(slot_folder)
+    except OSError:
+        _LOG.warning("웨이퍼 맵을 읽지 못했다 — 이번엔 없이 가고 다음에 다시 읽는다: %s", slot_folder)
+        return None
+
+
+@lru_cache(maxsize=256)
+def load_strict(slot_folder: Path) -> Optional[WaferTxt]:
+    """:func:`load` 의 본체 — 읽기 실패(OSError)는 **위로 올린다**(캐시되지 않게).
+
+    LOT 시프트 추정(:func:`.camtek_live.lot_display_shift`)이 이것을 써서, 순단 한 번이 '시프트 0' 으로
+    실행 내내 굳지 않게 한다(좌표 점검 2026-12-05 L6)."""
+    p = slot_folder.parent / f"{slot_folder.name}.txt"
+    wafer = slot_folder.name
+    if not p.is_file():
+        p = _named_like(slot_folder)
+        if p is None:
             return None
-        text = read_ini_text(p)
+        wafer = p.stem
+    if p.stat().st_size > _MAX_BYTES:
+        return None
+    text = decode_ini_bytes(p.read_bytes())
+    try:
         return parse(text, p, wafer) if text else None
     except Exception:
+        _LOG.warning("웨이퍼 맵을 해석하지 못했다: %s", p, exc_info=True)
         return None
+
+
+load.cache_clear = load_strict.cache_clear     # 예전 load(lru_cache) 와 같은 손잡이 — 테스트·clear_caches
 
 
 def _named_like(slot_folder: Path) -> Optional[Path]:

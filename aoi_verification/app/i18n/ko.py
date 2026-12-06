@@ -1509,6 +1509,19 @@ COORD_CAL_AUTO_AMBIGUOUS_FMT = (
 COORD_CAL_AUTO_DIFF_FMT = (
     "고른 쌍의 보정값이 자동 계산값(가로 {ax:+.0f} · 세로 {ay:+.0f} µm)과 {d:.0f} µm 달라요. "
     "같은 Defect 가 맞는지 확인해 주세요.")
+COORD_CAL_AUTO_DIFF_WEAK_FMT = (
+    "고른 쌍의 보정값이 자동 추정값(근거 부족 · 가로 {ax:+.0f} · 세로 {ay:+.0f} µm)과 {d:.0f} µm 달라요. "
+    "같은 Defect 가 맞는지 확인해 주세요.")
+COORD_CAL_FEW_PAIRS_FMT = (
+    "쌍이 {n}개뿐이라 잘못 고른 쌍을 가려낼 수 없어요 — {need}쌍 이상 골라 주세요(적용은 할 수 있어요).")
+COORD_CAL_UNDECIDED_TITLE = "좌표 보정을 정하지 못했어요"
+COORD_CAL_UNDECIDED_FMT = (
+    "KLA 와 Camtek 의 기준점 차이(보정값)를 정하지 못한 채 매칭합니다.\n"
+    "{why}\n\n"
+    "두 장비의 차이가 허용 오차({tol:.0f} µm)보다 크면 대부분의 짝이 매치 실패로 나올 수 있어요. "
+    "결과가 이상하면 이 경고를 떠올려 주세요.")
+COORD_CAL_UNDECIDED_NO_CAND = "가까운 짝 후보가 있는 사진이 없었어요(차이가 아주 크거나, 같은 웨이퍼가 아닐 수 있어요)."
+COORD_CAL_UNDECIDED_SKIPPED = "보정 화면에서 쌍을 고르지 않고 넘어갔어요."
 COORD_CAL_REMOVE = "지우기"
 COORD_CAL_SKIP = "보정 건너뛰기"
 COORD_CAL_APPLY = "보정 적용"

@@ -2491,9 +2491,19 @@ class MainWindow(MultiValFlow, QMainWindow):
                 self._coord_offset = dlg.offset
                 _LOG.info("좌표 보정 적용(KLA→Camtek, 매칭 전용): dx=%.1f dy=%.1f µm",
                           *dlg.offset)
+            else:
+                self._warn_calibration_undecided(i18n.KO.COORD_CAL_UNDECIDED_SKIPPED)
         else:
-            _LOG.info("좌표 보정: 가까운 짝 후보가 있는 사진이 없어 건너뜀")
+            _LOG.warning("좌표 보정: 가까운 짝 후보가 있는 사진이 없어 보정 없이 매칭한다")
+            self._warn_calibration_undecided(i18n.KO.COORD_CAL_UNDECIDED_NO_CAND)
         self._start_stage2()
+
+    def _warn_calibration_undecided(self, why: str) -> None:
+        """KLA↔Camtek 보정값 없이 매칭에 들어가면 **알린다** — 예전엔 로그 한 줄뿐이라, 두 장비 기준점 차이가
+        허용 오차를 넘는 제품에서 모든 짝이 조용히 '매치 실패' 가 됐다(좌표 점검 2026-12-05 B3)."""
+        tol = float(getattr(self._input, "coord_tolerance", config.DEFAULT_COORD_TOLERANCE))
+        sheets.warn(self, i18n.KO.COORD_CAL_UNDECIDED_TITLE,
+                    i18n.KO.COORD_CAL_UNDECIDED_FMT.format(why=why, tol=tol))
 
     def _start_stage2(self) -> None:
         nxt, self._calib_next = self._calib_next, None

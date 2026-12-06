@@ -712,16 +712,17 @@ def _dielut_by_recipe(folder: Path) -> dict[Optional[int], frozenset[tuple[int, 
         st = p.stat()
     except OSError:
         return {}
-    return dict(_dielut_records(p, st.st_mtime_ns, st.st_size))
+    try:
+        return dict(_dielut_records(p, st.st_mtime_ns, st.st_size))
+    except OSError:                 # 읽기 실패는 캐시하지 않는다(다음 호출이 다시 읽는다)
+        _LOG.warning("%s 를 읽지 못했다 — 이번엔 쓰지 않는다: %s", _DIELUT_FILE, folder)
+        return {}
 
 
 @lru_cache(maxsize=256)
 def _dielut_records(p: Path, _mtime_ns: int, _size: int
                     ) -> tuple[tuple[Optional[int], frozenset[tuple[int, int]]], ...]:
-    try:
-        txt = p.read_bytes().decode("utf-8", "replace")
-    except OSError:
-        return ()
+    txt = p.read_bytes().decode("utf-8", "replace")     # OSError 는 위로 — 캐시하지 않는다
     by: dict[Optional[int], set[tuple[int, int]]] = {}
     for m in _DIELUT_REC.finditer(txt):
         kv = dict(_DIELUT_ATTR.findall(m.group(1)))
@@ -769,10 +770,8 @@ def _int_key(path: Path, key: str) -> Optional[int]:
 
 @lru_cache(maxsize=256)
 def _recipe_label_shifts(folder: Path) -> tuple[tuple[int, tuple[int, int]], ...]:
-    try:
-        names = sorted(f.name for f in folder.iterdir() if _RECIPE_PI.match(f.name))
-    except OSError:
-        return ()
+    # 폴더를 못 읽으면(OSError) 위로 올린다 — 빈 값을 캐시하면 순단 한 번이 실행 내내 굳는다(A4).
+    names = sorted(f.name for f in folder.iterdir() if _RECIPE_PI.match(f.name))
     if not names:
         return ()
     base = folder / _EXPORT_FILE
@@ -813,6 +812,24 @@ def _recipe_label_shifts(folder: Path) -> tuple[tuple[int, tuple[int, int]], ...
     return tuple(out)
 
 
+def _dielut_union_ok(folder: Path, cells) -> bool:
+    """레시피를 합친 범위가 **레시피 1 범위와 같은가** — 다르면 DieLut 를 번호 기준으로 쓰지 않는다.
+
+    레시피 N 의 이름표 차이(:func:`recipe_label_shifts`)를 확인하지 못하면 그 칸이 옮겨진 채 합쳐져 끝 줄이
+    늘고 row 가 1 컸다 — 그런데도 '신뢰'로 표시됐다(E5025794EWF5 사본에서 Recipe2-ProductInfo.ini 가 없으면
+    24/24장 row +1, 좌표 점검 2026-12-05 A1).  레시피 N 이 레시피 1 의 일부만 찍은 경우는 범위가 같아 통과한다.
+    레시피 1 이 없거나 레시피가 하나면 비교할 것이 없어 통과."""
+    recs = _dielut_by_recipe(folder)
+    base = recs.get(1)
+    if base is None or len(recs) < 2:
+        return True
+    if _box(cells) == _box(base):
+        return True
+    _LOG.warning("%s 의 레시피를 합친 범위 %s 가 레시피 1 범위 %s 와 달라(이름표 차이를 확인하지 못함) "
+                 "번호 기준으로 쓰지 않습니다: %s", _DIELUT_FILE, _box(cells), _box(base), folder)
+    return False
+
+
 def _dielut_origins(folder: Path, px: float, py: float, dia: float,
                     cx: Optional[float], cy: Optional[float]) -> Optional[tuple[int, int]]:
     """``DieLut.dat`` 의 die 목록 범위로 ``(col_origin, row_total)`` = ``(min Col, max Row)``.
@@ -824,6 +841,8 @@ def _dielut_origins(folder: Path, px: float, py: float, dia: float,
     쓰지 않는다(번호표와 같은 이유)."""
     cells = dielut_cells(folder)
     if cells is None:
+        return None
+    if not _dielut_union_ok(folder, cells):
         return None
     c_min, c_max = min(i for i, _ in cells), max(i for i, _ in cells)
     r_min, r_max = min(j for _, j in cells), max(j for _, j in cells)

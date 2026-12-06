@@ -507,3 +507,35 @@ def test_dialog_weak_auto_text_shows_pairs_against_required(styled_qapp, tmp_pat
         assert not dlg._apply.isEnabled() and dlg._apply.property("role") == "primary"
     finally:
         dlg.deleteLater()
+
+
+def test_dialog_compares_with_a_weak_auto_value_too(styled_qapp, tmp_path):
+    """보정 화면은 자동값을 **못 믿을 때만** 뜬다 — 그래서 근거가 약한 자동값과도 비교해 알린다.
+    믿을 만한 값만 보던 예전엔 이 경고가 실제 흐름에서 한 번도 뜨지 않았다(좌표 점검 2026-12-05 B4)."""
+    from aoi_verification.app.ui.widgets.coord_calibration_dialog import (
+        CoordCalibrationDialog)
+    entries, _shift = _make_entries(tmp_path)                # 쌍 어긋남 ≈ (15, −120)
+    weak = cal.AutoOffset(offset=(87.0, -91.0), support=cal.MIN_AUTO_SUPPORT - 2,
+                          runner_up=0, votes=10)
+    assert not cal.is_confident(weak)
+    dlg = CoordCalibrationDialog(entries, kla_side="ref", auto=weak, tolerance=100.0)
+    ref, _kc, found = entries[0]
+    dlg._on_src_clicked(ref)
+    dlg._on_cand_clicked(found[0][0])
+    assert "자동 추정값" in dlg._warn.text() and "근거 부족" in dlg._warn.text()
+    assert dlg._apply.isEnabled()                            # 막지는 않는다
+    dlg.deleteLater()
+
+
+def test_dialog_without_any_auto_asks_for_more_pairs(styled_qapp, tmp_path):
+    """비교할 자동값이 없고 쌍이 3개 미만이면 잘못 고른 쌍을 가려낼 수 없다고 알린다(적용은 된다)."""
+    from aoi_verification.app.ui.widgets.coord_calibration_dialog import (
+        CoordCalibrationDialog)
+    entries, _shift = _make_entries(tmp_path)
+    dlg = CoordCalibrationDialog(entries, kla_side="ref", auto=None, tolerance=100.0)
+    ref, _kc, found = entries[0]
+    dlg._on_src_clicked(ref)
+    dlg._on_cand_clicked(found[0][0])
+    assert "1개뿐" in dlg._warn.text()
+    assert dlg._apply.isEnabled()
+    dlg.deleteLater()
