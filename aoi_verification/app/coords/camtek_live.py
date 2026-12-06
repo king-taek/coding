@@ -58,7 +58,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple, Optional
 
-from .models import DefectCoord
+from .models import NUMBER_WARN_SHIFT_DOUBT, NUMBER_WARN_SHIFT_UNKNOWN, DefectCoord
 
 _LOG = logging.getLogger("aoi.coords")
 
@@ -304,10 +304,21 @@ def resolve(image_path: Path) -> Optional[DefectCoord]:
 
     파일명 번호는 장비 **화면 번호**다.  LOT 맵 txt 로 시프트가 확인되면
     (:func:`lot_display_shift`) ``col/row`` 는 실제 die 로 되돌리고, 화면 번호는
-    ``screen_col/screen_row`` 로 남긴다(Camtek INI 와 같은 규약)."""
+    ``screen_col/screen_row`` 로 남긴다(Camtek INI 와 같은 규약).
+
+    시프트를 확인하지 못한 사진은 번호를 그대로 두고 ``number_warn`` 만 남긴다 — Wafer map 노란 띠뿐
+    아니라 매칭 · 검토 화면 큰 경고(:mod:`.number_risk`)와 사진 정보 · 엑셀 '⚠ 번호' 줄에도 뜨게
+    (좌표 점검 L2, 2026-12-06: 기준 LOT 은 (1, 2) 를 확인하고 사진 2장인 검증 LOT 은 0 으로 남으면
+    같은 die 가 다른 번호가 되는데 매칭 화면에서는 보이지 않았다)."""
     got = parse_live_name(image_path.stem)
     if got is None:
         return None
-    sc, sr = lot_display_shift(image_path.parent.parent)
+    (sc, sr), confirmed, zero_misses = _lot_shift_safe(image_path.parent.parent)   # 한 번만 — 순단 땐 캐시가 없다
+    if not confirmed and zero_misses:                       # = lot_shift_doubtful
+        warn = NUMBER_WARN_SHIFT_DOUBT
+    elif not confirmed and shift_risk_job(image_path.stem):
+        warn = NUMBER_WARN_SHIFT_UNKNOWN
+    else:
+        warn = ""
     return DefectCoord(col=got.col - sc, row=got.row - sr, x=got.x, y=got.y,
-                       source="camtek_live", col_shift=sc, row_shift=sr)
+                       source="camtek_live", col_shift=sc, row_shift=sr, number_warn=warn)

@@ -295,8 +295,8 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
   Recipe.ini · 번호표 · DieLut 는 Scanresult 전용이라 다른 사람에게는 쓸모가 없다. 새 해법은 'Conder 만 있을 때' 무엇이
   나오는지로 먼저 판단하고, Conder 에 없는 정보를 NAS 에서 읽어 오는 설계를 하지 마라. Conder LIVE 파일명 col/row 는 장비 화면 번호라
   번호 원점 문제는 없고, 남는 것은 화면 시프트(맵 대조) · LOT 맵 txt(노치 · die 크기) · 노치가 다른 매칭이다.
-- **Notch 방향(`coords/notch.py` · `workers/notch_auto.py`)은 매칭 계산 전용이다.** Camtek 파일에는 노치 값이 없다(`FlatNotchOrientation=3`
-  119건 동일) — KLA 정보파일 `OrientationMarkLocation` 만 읽고, Camtek 은 네 방향을 돌려 짝이 가장 많은 쪽을 고른다(짝 8 미만 · 2등의 2배
+- **Notch 방향(`coords/notch.py` · `workers/notch_auto.py`)은 매칭 계산 전용이다.** Camtek 노치 값은 쓰지 않는다(`FlatNotchOrientation` 은 3 이
+  대부분이지만 드라이브 점검 2,661 중 27 은 1 · 0 — 값 1 인 Kendall RDL4 가 노치 오른쪽이라 방향일 수도 있지만 근거가 한 제품뿐, 관측 2026-12-06) — KLA 정보파일 `OrientationMarkLocation` 만 읽고, Camtek 은 네 방향을 돌려 짝이 가장 많은 쪽을 고른다(짝 8 미만 · 2등의 2배
   미만이면 판단 안 함 → 사용자에게 묻는다). 실물 Kendall RDL4 KLA(아래) ↔ Camtek(오른쪽) 10쌍(관측). 돌리려면 웨이퍼 중심이 필요해
   Conder 만 있으면 `NotchError` 로 매칭을 멈춘다 — 중심을 추측해 돌리지 마라. `WaferDisplayOrientation` 은 노치가 아니라 화면 표시 기준(시프트)이다.
   짝을 세기 전에 두 폴더 **좌표가 쓴** die pitch(가로 · 세로 — KLA `DiePitch` · Camtek 검산을 통과한 값, `notch_auto._pitch_of`)로 90° 돌림이
@@ -308,6 +308,10 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
   3 mm 격자 모두 틀렸고 이 값만 장비 화면·Conder 55장과 맞았다(관측, 2026-10-25). 이미 맞던 165 웨이퍼에서도 기존 결과와 같다.
   **자기 폴더 파일만**, 네 키 정수 · `XDieIndex/YDieIndex` = 채택 pitch · 중심을 알고 범위가 웨이퍼 원 안 · die 맵이 범위 안일 때만
   쓴다 — 하나라도 어긋나면 아래 규칙으로 간다. `_MAX_DIE_INDEX` 상한은 여기 쓰지 않는다(QORVO row 319). 골든: `test_export_grid.py`.
+  ⚠ **범위가 웨이퍼 원보다 딱 1칸 넓을 때만은 그 번호표를 쓰되 ⚠ 를 남긴다**(`_export_edge_origins` · `table_edge`, 사용자 결정 2026-12-06).
+  DieLut 다음 · 작은 die 맵 앞이고 나머지 조건은 같다. 근거: 드라이브 점검 14 폴더 · 4 제품, 작은 die 맵 기준 QORVO Defect 23 중 14 가 음수 번호
+  (번호표 기준 0) · 수집 834 중 같은 '딱 1칸' 20 · 2칸 이상 0. 장비 화면 대조 전이라 신뢰 목록 밖이다 — 확인되면 ⚠ 를 뗄지 정한다.
+  2칸 이상은 지금처럼 쓰지 않는다. 골든: `test_export_edge.py`(실물 `dev/좌표 확인/번호표 1칸(QORVO·GA285)`).
 - **블록 제품(한 칸에 die 여러 개)**: `ProductInfo.ini [Geometric] ColsInBlock/RowsInBlock` 과 `[DieRectInfo] a_b=사용,폭,높이,x0,y0`
   가 있으면 `XDieIndex/YDieIndex` 는 **칸 간격**이다(`wafer_geometry.block_layout`·`_block_geometry`). `i = floor(X/칸)×Cols + a`
   (a = 칸 안 가장 가까운 die 열), die 안 `x = floor(칸 안 X − x0)`. 균등 나눔은 근사라 쓰지 마라(AMD Sepio 45/357 틀림, 칸 표는 795/795).
@@ -371,7 +375,8 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
   (`camtek_live.lot_display_shift`) — 서로 다른 칸 3개 이상 · 맞은 사진의 90% 이상 · 시프트 0 은 10% 이하일 때만
   0 이 아닌 값을 채택한다(시프트 없는 4 LOT 278장은 0, FS UBM 42장은 −1). ±1 에서 못 정할 때만 ±2 바깥 고리를 같은 조건 +
   '2등도 10% 이하' 로 본다 — QORVO 6H7ENK CTX 는 장비 번호 상자가 고객 맵보다 넓어 (1, 2) 어긋났다(장비 화면 · Export 파일 · 55/55,
-  관측 2026-11-15, 사용자 결정 A '번호는 그대로, 매칭만 맞춤'). QORVO 는 특수 die 무늬가 되풀이돼 ±3 이상은 보지 마라. 이 조건을 느슨하게 하지 마라 — 틀린 시프트는 모든 사진을 한 칸 옮긴다. 맵으로 확인하지 못했고 파일명이 시프트를 쓴 적 있는 Job(`camtek_live.SHIFT_RISK_JOBS`, LIVE 파일명 맨 앞 = Scanresult Job 이름)이면 번호는 그대로 두고 Wafer map 에 노란 경고(`WARN_SHIFT_UNKNOWN`)만 띄운다 — 레시피는 바뀔 수 있어 그 목록으로 번호를 고치지 마라(사용자 결정 2026-11-14). Job 과 상관없이, 못 정했는데 시프트 0 도 사진의 90% 를 못 맞히면 노란 경고(`WARN_MAP_MISMATCH`, `camtek_live.lot_shift_doubtful`)를 띄운다 — 번호는 그대로다(사용자 결정 2026-11-15, QORVO 50개 단계 거짓 경고 0). row 시프트 실물은 없다(가정).
+  관측 2026-11-15, 사용자 결정 A '번호는 그대로, 매칭만 맞춤'). QORVO 는 특수 die 무늬가 되풀이돼 ±3 이상은 보지 마라. 이 조건을 느슨하게 하지 마라 — 틀린 시프트는 모든 사진을 한 칸 옮긴다. 맵으로 확인하지 못했고 파일명이 시프트를 쓴 적 있는 Job(`camtek_live.SHIFT_RISK_JOBS`, LIVE 파일명 맨 앞 = Scanresult Job 이름)이면 번호는 그대로 두고 Wafer map 에 노란 경고(`WARN_SHIFT_UNKNOWN`)를 띄운다 — 레시피는 바뀔 수 있어 그 목록으로 번호를 고치지 마라(사용자 결정 2026-11-14). Job 과 상관없이, 못 정했는데 시프트 0 도 사진의 90% 를 못 맞히면 노란 경고(`WARN_MAP_MISMATCH`, `camtek_live.lot_shift_doubtful`)를 띄운다 — 번호는 그대로다(사용자 결정 2026-11-15, QORVO 50개 단계 거짓 경고 0). 두 경우 모두 `camtek_live.resolve` 가 `number_warn`(`shift_unknown` · `shift_doubt`)을 남겨 매칭 · 검토 화면 큰 경고와 사진 정보 · 엑셀 '⚠ 번호' 줄에도 나온다(사용자 결정 2026-12-06, 좌표 점검 L2 — 노란 띠만으로는 매칭 화면에서 안 보였다). Wafer map 은 그 코드로 노란 띠를 세고 빨간 번호 경고(`guessed`)에는 넣지 않는다. row 시프트 실물은 없다(가정).
+  row 시프트는 방향 1 실물만 있다(KENDALL A0 PI3 (−1, −3), 장비도 앱도 안 더함) — 방향 2 로 row 를 더하는 실물은 아직 없다(가정, 2026-12-06).
   ⚠ 시프트 −1 레시피의 맨 왼쪽 열은 화면 col −1 이다 — Scanresult 쪽 앱 화면 번호 (−1, 5) 가 장비 화면과 같았다(T254 UFM-FS W6634103XYB1, 관측 2026-11-14).
   다만 그런 LIVE 파일명이 오면 `parse_live_name` 이 음수로 버린다(Conder 이름 18,322장 중 음수 0장이라 미해결로 둔다). 골든: `test_display_shift.py`.
 - **LIVE 파일명(`camtek_live`)은 정규식이 아니라 `_` 토큰으로 읽는다.** 배치가 셋이라

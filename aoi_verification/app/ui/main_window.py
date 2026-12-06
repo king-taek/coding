@@ -328,13 +328,6 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._dev_btn.clicked.connect(self._open_dev_mode)
         self._status_bar.addPermanentWidget(self._dev_btn)
         self._dev_btn.setVisible(_prefs.load().dev_mode)
-        # 개발자 모드 전용 — 좌표 개선안 검증 자료 · Scan 위치 찍기(2026-12-06 사용자 요청).
-        self._verify_btn = QPushButton(i18n.KO.VERIFY_BUTTON, self._status_bar)
-        self._verify_btn.setFlat(True)
-        self._verify_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._verify_btn.clicked.connect(self._open_verify_collect)
-        self._status_bar.addPermanentWidget(self._verify_btn)
-        self._verify_btn.setVisible(_prefs.load().dev_mode)
         QShortcut(QKeySequence("Ctrl+Shift+D"), self,
                   activated=self._toggle_dev_mode)
         self._mem_timer = QTimer(self)
@@ -592,7 +585,6 @@ class MainWindow(MultiValFlow, QMainWindow):
         on = not _prefs.load().dev_mode
         _prefs.patch(dev_mode=on)
         self._dev_btn.setVisible(on)
-        self._verify_btn.setVisible(on)
         self._sync_statusbar(self._stack.currentWidget())
         self._status_bar.showMessage(
             i18n.KO.DEV_MODE_ON if on else i18n.KO.DEV_MODE_OFF, 4000)
@@ -617,121 +609,6 @@ class MainWindow(MultiValFlow, QMainWindow):
         )
         if ans == QMessageBox.StandardButton.Yes:
             self._start_update_download(info, dev=True)
-
-    # ------------------------------------------------------------------
-    # 개발자 모드 — 좌표 개선안 검증 자료 · Scan 위치 찍기
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _verify_out_dir() -> Path:
-        """바탕화면 ``좌표검증`` — 바탕화면이 없으면 캐시 폴더 아래."""
-        desk = Path.home() / "Desktop"
-        return (desk if desk.is_dir() else paths.cache_root()) / i18n.KO.VERIFY_OUT_DIR
-
-    def _open_verify_collect(self) -> None:
-        """누르면 **묻지 않고** 연결된 드라이브를 훑어 좌표 규칙이 갈리는 자료만 모은다(사용자 요청 2026-12-06 —
-        최근 30일 · 60분 · zip 최대 4개).  Shift 를 누른 채 누르면 두 폴더를 고르는 창(한 쌍 모으기 · Scan 위치 찍기)."""
-        from PyQt6.QtWidgets import QApplication as _QA
-
-        if not (_QA.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier):
-            self._start_verify_sweep()
-            return
-        from .widgets.verify_collect_dialog import VerifyCollectDialog
-        dlg = VerifyCollectDialog(parent=self)
-        sheets.run(dlg)
-        if dlg.action == "collect":
-            self._start_verify_collect(dlg.ref, dlg.val)
-        elif dlg.action == "scan":
-            self._start_scan_click(dlg.val)
-
-    def _start_verify_sweep(self) -> None:
-        """드라이브 훑기 — 백그라운드, 진행은 지난 시간으로 덮개에(로딩바 규칙).  [중지] 도 모은 데까지 저장한다."""
-        from ..workers.verify_sweep import VerifySweepWorker
-        worker = VerifySweepWorker(self._verify_out_dir(), parent=None)
-        self._sweep_worker = worker
-        self._loading.show_overlay(i18n.KO.VERIFY_SWEEP_LOADING, cancelable=True)
-        self._loading.set_progress(0, 0, i18n.KO.VERIFY_SWEEP_LOADING)
-        worker.progress.connect(self._on_sweep_progress)
-        worker.done.connect(self._on_sweep_done)
-        worker.failed.connect(self._on_verify_failed)
-        start_detached(worker, _LIVE_SCANS)
-
-    def _on_sweep_progress(self, done: int, total: int, msg: str) -> None:
-        self._loading.set_progress(done, total, f"{i18n.KO.VERIFY_SWEEP_LOADING} · {msg}")
-
-    def _on_sweep_done(self, zips: list, summary: list) -> None:
-        self._sweep_worker = None
-        self._loading.hide_overlay()
-        sheets.info(self, i18n.KO.VERIFY_TITLE, i18n.KO.VERIFY_SWEEP_DONE_FMT.format(
-            summary="\n".join(summary), n=len(zips), paths="\n".join(Path(z).name for z in zips)))
-        if zips:
-            self._open_folder(Path(zips[0]).parent)
-
-    def _start_verify_collect(self, ref: Path, val: Path) -> None:
-        """백그라운드로 모으고 진행은 덮개에(로딩바 규칙) — 끝나면 요약과 저장 위치를 알린다."""
-        from datetime import datetime as _dt
-
-        from ..workers.verify_collect import VerifyCollectWorker
-        out = self._verify_out_dir()
-        out.mkdir(parents=True, exist_ok=True)
-        dst = out / f"{i18n.KO.VERIFY_ZIP_PREFIX}{_dt.now():%Y%m%d_%H%M%S}.zip"
-        tol = float(getattr(self._input, "coord_tolerance", None) or config.DEFAULT_COORD_TOLERANCE)
-        worker = VerifyCollectWorker(ref, val, dst, tol, parent=None)
-        self._verify_worker = worker
-        self._loading.show_overlay(i18n.KO.VERIFY_LOADING, cancelable=True)
-        self._loading.set_progress(0, 0, i18n.KO.VERIFY_LOADING)
-        worker.progress.connect(self._on_verify_progress)
-        worker.done.connect(self._on_verify_done)
-        worker.failed.connect(self._on_verify_failed)
-        start_detached(worker, _LIVE_SCANS)
-
-    def _on_verify_progress(self, done: int, total: int, msg: str) -> None:
-        self._loading.set_progress(done, total, f"{i18n.KO.VERIFY_LOADING} · {msg}")
-
-    def _on_verify_done(self, path: str, summary: list) -> None:
-        self._verify_worker = None
-        self._loading.hide_overlay()
-        sheets.info(self, i18n.KO.VERIFY_TITLE, i18n.KO.VERIFY_DONE_FMT.format(
-            summary="\n".join(summary), path=path))
-        self._open_folder(Path(path).parent)
-
-    def _on_verify_failed(self, error: str) -> None:
-        self._verify_worker = None
-        self._scan_prep_worker = None
-        self._sweep_worker = None
-        self._loading.hide_overlay()
-        if error:                                   # 빈 문자열 = [중지]
-            sheets.warn(self, i18n.KO.VERIFY_TITLE, i18n.KO.VERIFY_FAILED_FMT.format(error=error))
-
-    def _start_scan_click(self, root: Path) -> None:
-        from ..workers.scan_click import ScanCasePrepWorker
-        worker = ScanCasePrepWorker(root, parent=None)
-        self._scan_prep_worker = worker
-        self._loading.show_overlay(i18n.KO.SCAN_CLICK_LOADING, cancelable=True)
-        self._loading.set_progress(0, 0, i18n.KO.SCAN_CLICK_LOADING)
-        worker.progress.connect(self._on_verify_progress)
-        worker.done.connect(self._on_scan_prep_done)
-        worker.failed.connect(self._on_verify_failed)
-        start_detached(worker, _LIVE_SCANS)
-
-    def _on_scan_prep_done(self, cases: list, wafers: list, log: list) -> None:
-        self._scan_prep_worker = None
-        self._loading.hide_overlay()
-        if not cases:
-            sheets.warn(self, i18n.KO.VERIFY_TITLE, i18n.KO.SCAN_CLICK_NONE_FMT.format(log="\n".join(log)))
-            return
-        from .widgets.scan_click_dialog import ScanClickDialog
-        dlg = ScanClickDialog(cases, wafers, log, self._verify_out_dir(), parent=self)
-        sheets.run(dlg, full_bleed=True)
-        if dlg.saved is not None:
-            sheets.info(self, i18n.KO.VERIFY_TITLE, i18n.KO.SCAN_CLICK_SAVED_FMT.format(
-                summary="\n".join(dlg.summary), path=dlg.saved))
-            self._open_folder(dlg.saved.parent)
-
-    @staticmethod
-    def _open_folder(folder: Path) -> None:
-        from PyQt6.QtCore import QUrl
-        from PyQt6.QtGui import QDesktopServices
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _on_update_found(self, info: dict) -> None:
         """'업데이트 있음' 안내 → 동의하면 백그라운드로 다운로드/교체."""
@@ -2012,11 +1889,6 @@ class MainWindow(MultiValFlow, QMainWindow):
         if self._stage == "scan":
             self._cancel_scan()
             return
-        for attr in ("_verify_worker", "_scan_prep_worker", "_sweep_worker"):      # 개발자 모드 자료 모으기
-            w = self.__dict__.get(attr)          # 한 번도 띄운 적 없으면 속성이 없다(Qt 쪽 조회를 피한다)
-            if w is not None and w.isRunning():
-                w.requestInterruption()
-                return
         exp = getattr(self, "_extract_exporter", None)
         if exp is not None and exp.isRunning():
             self._cancel_extract_export(exp)

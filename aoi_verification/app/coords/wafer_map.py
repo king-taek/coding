@@ -31,8 +31,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from . import camtek_live, kla_info, wafer_geometry as wg, wafer_txt
-from .models import DefectCoord
+from . import kla_info, wafer_geometry as wg, wafer_txt
+from .models import NUMBER_WARN_SHIFT_DOUBT, NUMBER_WARN_SHIFT_UNKNOWN, DefectCoord
 from ..models.result import EXTRACT_MODE
 
 __all__ = ["WaferFrame", "MapPoint", "MapData", "frame_for_folder", "to_plane",
@@ -43,6 +43,8 @@ __all__ = ["WaferFrame", "MapPoint", "MapData", "frame_for_folder", "to_plane",
            "WARN_PITCH_ASSUMED"]
 
 _LOG = logging.getLogger("aoi.coords.wafer_map")
+# Conder 시프트 경고 — 노란 띠(WARN_SHIFT_UNKNOWN · WARN_MAP_MISMATCH)로 따로 알리니 빨간 번호 경고에서는 뺀다.
+_SHIFT_WARNS = (NUMBER_WARN_SHIFT_UNKNOWN, NUMBER_WARN_SHIFT_DOUBT)
 
 SOURCE_OBSERVED = "관측"
 SOURCE_ASSUMED = "가정"
@@ -536,13 +538,9 @@ def build_map(coords: dict, matched=None) -> MapData:
         if coord is None:
             unplaced.append(path)
             continue
-        if coord.source == "camtek_live":     # 놓지 못한 점도 센다 — 번호 자체가 의심이다
-            lot = path.parent.parent
-            if camtek_live.lot_shift_doubtful(lot):
-                map_mismatch += 1
-            else:
-                shift_unknown += (camtek_live.shift_risk_job(path.stem)
-                                  and not camtek_live.lot_shift_confirmed(lot))
+        # Conder 시프트 경고는 놓지 못한 점도 센다 — 번호 자체가 의심이다(:func:`camtek_live.resolve`)
+        map_mismatch += coord.number_warn == NUMBER_WARN_SHIFT_DOUBT
+        shift_unknown += coord.number_warn == NUMBER_WARN_SHIFT_UNKNOWN
         xy = to_plane(coord, path.parent)
         if xy is None:
             unplaced.append(path)
@@ -554,7 +552,7 @@ def build_map(coords: dict, matched=None) -> MapData:
             frame = folder_frames[key]
         xy = _align_phase(xy, folder_frames[key], frame)
         die_known = coord.source != "camtek_abs"
-        guessed += bool(coord.number_warn) and die_known
+        guessed += bool(coord.number_warn) and die_known and coord.number_warn not in _SHIFT_WARNS   # 노란 띠가 따로 있다
         if coord.source == "camtek_live":
             wt = wafer_txt.load(path.parent)
             notch_up += wt is not None and wt.fnloc == "0"

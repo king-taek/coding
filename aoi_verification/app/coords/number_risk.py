@@ -2,6 +2,8 @@
 
 번호표(``[ExportData]``)·die 목록·같은 셋업 빌리기·작은 die 맵으로 번호 원점을 못 정하면
 좌표 파서가 :attr:`DefectCoord.number_warn` 을 남긴다(``wafer_geometry.is_trusted_source``).
+Conder LIVE 파일명은 화면 번호 시프트를 LOT 맵으로 확인하지 못했을 때 남긴다
+(``camtek_live.resolve`` — ``shift_unknown`` · ``shift_doubt``, 좌표 점검 L2 2026-12-06).
 2026-11 검증에서 그런 웨이퍼는 장비 화면과 자주 달랐다(장비 확인 13장 중 6장 오답, 전부
 그 표시가 붙은 웨이퍼).  사진 한 장 정보에만 작게 적어 두면 놓치므로, 사용자 지시
 (2026-11-13 "경고가 나오는 웨이퍼를 진행할 때에는 경고를 크게") 대로 슬롯 단위로 모아
