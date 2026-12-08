@@ -345,3 +345,106 @@ def test_viewer_draws_marks_without_a_picked_box(styled_qapp, tmp_path):
         assert v._orig is img and v._pix.width() == 200
     finally:
         v.deleteLater()
+
+
+# ---------------------------------------------------------------------------
+# 정보파일(ColorImageGrabingInfo.ini)이 없는 폴더 — Surface.flt Defect 의 col / row
+# ---------------------------------------------------------------------------
+NO_INI = Path(__file__).resolve().parents[1] / "좌표 확인" / "정보파일 없음(Defects.csv)"
+
+
+def _csv_rows(folder):
+    import csv
+    with open(folder / "Defects.csv", encoding="utf-8-sig") as fh:
+        return [r for r in csv.DictReader(fh) if not r["Type"].startswith("Die Status")]
+
+
+@pytest.mark.parametrize("name, n", [("GX57526745", 660), ("35174144EWF6", 1974)])
+def test_no_ini_flt_numbers_equal_equipment_defects_csv(name, n):
+    """실물 골든 — 정보파일이 없는 두 폴더의 Surface.flt Defect 번호가 장비 Export(Defects.csv)와 전부 같다.
+
+    T254 GX57526745(번호 기준 DieLut.dat) · TB500 PI4 35174144EWF6(Scan 사진만 든 폴더, 번호 기준 계산 → ⚠ 유지)."""
+    from aoi_verification.app.coords import surface_flt
+    from aoi_verification.app.coords import wafer_geometry as wg
+    from aoi_verification.app.coords.models import NUMBER_WARN_NO_TABLE, NUMBER_WARN_PITCH_UNCHECKED
+    f = NO_INI / name
+    assert wg.camtek_geometry(f) is None and wg.unchecked_geometry(f) is not None
+    got = set()
+    for r in surface_flt.load_folder(f):
+        c = camtek_ini.coord_at(f, r.actual_x, r.actual_y)
+        assert c.source == "camtek_ini"
+        assert c.number_warn in (NUMBER_WARN_PITCH_UNCHECKED, NUMBER_WARN_NO_TABLE)
+        got.add((c.screen_col, c.screen_row, int(c.x), int(c.y)))
+    rows = _csv_rows(f)
+    assert len(rows) == n
+    miss = [r["#"] for r in rows
+            if not any((int(r["Col"]), int(r["Row"]), int(r["X"]) + dx, int(r["Y"]) + dy) in got
+                       for dx in (-1, 0, 1) for dy in (-1, 0, 1))]
+    assert miss == []
+
+
+def test_no_ini_trusted_origin_gets_the_unchecked_warning():
+    """번호 기준은 장비 기록(DieLut)이어도 pitch 를 검산하지 않았으니 ⚠ — 정보 화면 · 맵 모두 노란 경고."""
+    from aoi_verification.app.coords import wafer_map as wm
+    from aoi_verification.app.coords.models import NUMBER_WARN_PITCH_UNCHECKED
+    f = NO_INI / "GX57526745"
+    c = camtek_ini.coord_at(f, 165000.0, 100000.0)
+    assert c.number_warn == NUMBER_WARN_PITCH_UNCHECKED
+    data = wm.build_map({f / "Surface.flt#1": c})
+    codes = dict(wm.map_warnings(data))
+    assert codes.get(wm.WARN_PITCH_UNCHECKED) == 1 and wm.WARN_NUMBER_GUESS not in codes
+    assert not wm.is_high_risk(data)
+
+
+def _no_ini_wafer(tmp_path, *, params=(1000.0, 500.0), product=(1000.0, 500.0), extra="", ini=None):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    f = _wafer(tmp_path, flt=[(1050, 2000)])
+    (f / "Params_WaferInfo.ini").write_text(
+        "[General]\nRefPixelSizeX=1\nRefPixelSizeY=1\n"
+        + ("" if params is None else f"[Geometric]\nDieStep_X={params[0]}\nDieStep_Y={params[1]}\n"))
+    (f / "ProductInfo.ini").write_text(
+        "[Geometric]\n" + ("" if product is None else f"XDieIndex={product[0]}\nYDieIndex={product[1]}\n") + extra)
+    if ini is not None:
+        (f / "ColorImageGrabingInfo.ini").write_text(ini)
+    return f
+
+
+def test_no_ini_numbers_need_a_safe_folder(tmp_path):
+    """검산 없는 pitch 는 안전할 때만 — 하나라도 어긋나면 절대좌표(번호 없음)."""
+    from aoi_verification.app.coords import wafer_geometry as wg
+    ok = _no_ini_wafer(tmp_path / "ok")
+    assert wg.unchecked_geometry(ok) is not None
+    assert wg.unchecked_geometry(_no_ini_wafer(tmp_path / "one", params=None)) is not None   # 한 파일만 있어도 된다
+    bad = {
+        "block": _no_ini_wafer(tmp_path / "b", extra="ColsInBlock=19\nRowsInBlock=13\n"),   # 칸 간격 — 표가 없어도
+        "disagree": _no_ini_wafer(tmp_path / "d", product=(1250.0, 500.0)),               # 두 파일이 다르다
+        "none": _no_ini_wafer(tmp_path / "n", params=None, product=None),
+        "empty_ini": _no_ini_wafer(tmp_path / "e", ini=""),                               # 정보파일이 있다(항목 0)
+        "broken_ini": _no_ini_wafer(tmp_path / "c", ini="[a.jpeg]\nX=abc\n"),
+    }
+    no_pi = _no_ini_wafer(tmp_path / "p")
+    (no_pi / "ProductInfo.ini").unlink()                                                 # 블록형인지 모른다
+    bad["no_product_info"] = no_pi
+    for why, f in bad.items():
+        assert wg.unchecked_geometry(f) is None, why
+        assert camtek_ini.coord_at(f, 1050.0, 2000.0).source == "camtek_abs", why
+
+
+def test_no_ini_pitch_is_not_borrowed_from_the_parent(tmp_path):
+    """부모 폴더의 Params_WaferInfo.ini 는 번호에 쓰지 않는다(맵 격자만 쓴다)."""
+    from aoi_verification.app.coords import wafer_geometry as wg
+    f = _no_ini_wafer(tmp_path / "lot", params=None, product=None)
+    (f.parent / "Params_WaferInfo.ini").write_text("[Geometric]\nDieStep_X=1000\nDieStep_Y=500\n")
+    assert wg.peek_die_pitch(f) is not None and wg.unchecked_geometry(f) is None
+
+
+def test_no_ini_flt_info_shows_numbers_with_the_warning():
+    """Defect 정보 조회(Surface.flt 번째) — 정보파일 없는 폴더도 col / row 와 ⚠ 를 보인다(맵과 같은 coord_at)."""
+    from aoi_verification.app.coords import surface_flt
+    f = NO_INI / "GX57526745"
+    rec = surface_flt.load_folder(f)[0]
+    c = camtek_ini.coord_at(f, rec.actual_x, rec.actual_y)
+    groups = single_info.describe_flt_in_scan(f / "x.t.1.jpeg", 0)
+    rows = {r.label: r.value for g in groups for r in g.rows}
+    assert rows[i18n.KO.DEFECT_COLROW_LABEL] == i18n.KO.DEFECT_COLROW_VALUE_FMT.format(col=c.screen_col, row=c.screen_row)
+    assert rows[i18n.KO.DEFECT_NUMBER_WARN_LABEL] == i18n.KO.DEFECT_NUMBER_WARN_PITCH_UNCHECKED
