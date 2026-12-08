@@ -228,3 +228,23 @@ def test_scan_source_from_path_then_files(tmp_path):
     (w / "ScanLog.ini").write_text("[General]\nMachine=EagleT_108783\n", encoding="utf-8")
     (w / "Params_WaferInfo.ini").write_text("SetupPath=c:\\job\\R_T254 FS UBM\\6324\\Recipes\\FS\\\n", encoding="utf-8")
     assert R.scan_source(w) == ("EagleT_108783", "R_T254 FS UBM")
+
+
+def test_lot_row_uses_parent_folder_when_wafers_added_one_by_one(styled_qapp, tmp_path):
+    """웨이퍼 폴더를 칩 하나씩 넣어도 LOT 줄은 웨이퍼 이름이 아니라 그 LOT 폴더 이름(PR #248 Codex 지적)."""
+    d = T.ThresholdPreviewDialog()
+    try:
+        ws = []
+        for name in ("W0", "W1"):
+            f = tmp_path / "LOT_A" / name
+            f.mkdir(parents=True)
+            d._expand[f] = [(f, os.path.normcase(str(f)))]
+            ws.append(f)
+        d._cache[ws[0]] = _w(ws[0])
+        d._cache[ws[1]] = _w(ws[1], optics={"Zones": (("mag", 5.0),)})
+        d._roots = ws
+        d._rebuild_owner()
+        d._remerge()
+        assert d.diff_folder_rows(ws[1])[2] == (K.OVERKILL_DIFF_LOT, "LOT_A", "LOT_A")
+    finally:
+        d.deleteLater()

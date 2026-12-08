@@ -2681,10 +2681,10 @@ class ThresholdPreviewDialog(QDialog):
 
         def src(fs, i):
             return join(self._cache[f].source[i] if f in self._cache else "" for f in fs)
-        base_lots = list(dict.fromkeys(self._owner.get(f, f).name for f in w.folders)) or [w.folder.name]
+        # LOT = 웨이퍼 폴더의 부모 — 웨이퍼 폴더를 하나씩 넣은 칩은 칩 이름이 웨이퍼라 칩 이름을 쓰면 안 된다
         return ((_KO.OVERKILL_DIFF_EQUIP, src(w.folders, 0), src(own, 0)),
                 (_KO.OVERKILL_DIFF_JOB, src(w.folders, 1), src(own, 1)),
-                (_KO.OVERKILL_DIFF_LOT, ", ".join(base_lots), root.name))
+                (_KO.OVERKILL_DIFF_LOT, join(f.parent.name for f in w.folders), join(f.parent.name for f in own)))
 
     def show_diff(self, root: Path) -> None:
         """'제외: … 다름' 칩을 눌렀다 — 기준과 다른 값을 표로(현택님 2026-12-08)."""
