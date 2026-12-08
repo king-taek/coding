@@ -21,6 +21,15 @@
 
 ENTRIES = [
     {
+        "id": "2026-12-08b-overkill-diff",
+        "date": "2026-12-08",
+        "headline": "Overkill 튜닝에서 빠진 폴더를 누르면\n기준과 다른 값이 보입니다",
+        "summary": "‘제외: 레시피 · 조명 · Zone 값 다름’ 을 누르면 다른 항목과 두 값을 표로 보여 줍니다.",
+        "others": [
+            ("Overkill 튜닝", "LOT 안에서 차이가 같은 웨이퍼는 한 표로 묶습니다"),
+        ],
+    },
+    {
         "id": "2026-12-08-scan-defects",
         "date": "2026-12-08",
         "headline": "Scan image 를 열면\n그 안 Defect 가 전부 표시됩니다",
