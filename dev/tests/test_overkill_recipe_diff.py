@@ -153,13 +153,18 @@ def test_excluded_chip_opens_diff_table(styled_qapp, tmp_path):
         assert rows == ((K.OVERKILL_DIFF_SEC_OPTICS + " · " + K.THRESH_PREVIEW_RECIPE_HEAD.format(n=1, name="x20"),
                          "LightSrcRef_NominalGL", "784.2", "700"),)    # 키는 파일 철자로
         assert groups[1][1][0][1:] == (K.OVERKILL_DIFF_RECIPE_NAME.format(n=2), "x5", "PAD")
-        assert d.diff_base_name() == "LOT0"
-        dlg = RecipeDiffDialog("t", d.diff_base_name(), "LOT1", groups, parent=d)
+        folder = d.diff_folder_rows(lots[1])                         # 장비 · Job · LOT — 경로에 AOI-n 이 없어 모름
+        assert folder == ((K.OVERKILL_DIFF_EQUIP, K.OVERKILL_DIFF_UNKNOWN, K.OVERKILL_DIFF_UNKNOWN),
+                          (K.OVERKILL_DIFF_JOB, K.OVERKILL_DIFF_UNKNOWN, K.OVERKILL_DIFF_UNKNOWN),
+                          (K.OVERKILL_DIFF_LOT, "LOT0", "LOT1"))
+        dlg = RecipeDiffDialog("t", folder, groups, parent=d)
         assert ("LightSrcRef_NominalGL", "784.2", "700") in dlg.cells
-        t = dlg.table                                                # 칸 있는 표 — 묶음 줄 · 머리줄은 세 칸을 합친다
-        assert t.columnCount() == 3 and t.horizontalHeaderItem(2).text() == "LOT1"
-        assert t.item(0, 0).text() == label and t.columnSpan(0, 0) == 3
-        assert [t.item(2, c).text() for c in range(3)] == ["LightSrcRef_NominalGL", "784.2", "700"]
+        assert dlg.marked == ["LOT1", "700", "PAD"]                  # 기준과 다른 이 폴더 값만 주황
+        t = dlg.table                                                # 칸 있는 표 — 폴더 · 묶음 · 머리줄은 세 칸을 합친다
+        assert t.columnCount() == 3 and t.property("role") == "diffTable"
+        assert t.item(0, 0).text() == K.OVERKILL_DIFF_SEC_FOLDER and t.columnSpan(0, 0) == 3
+        assert t.item(4, 0).text() == label and t.columnSpan(4, 0) == 3
+        assert [t.item(6, c).text() for c in range(3)] == ["LightSrcRef_NominalGL", "784.2", "700"]
         dlg.deleteLater()
         shown = []
         d.show_diff = shown.append                                   # 누르면 그 칩의 표
@@ -184,5 +189,62 @@ def test_unread_chip_is_not_clickable(styled_qapp, tmp_path):
         d._remerge()
         info = d._chip_info(lots[1], d._included())
         assert info.state == "excluded" and not info.diff and d.diff_groups(lots[1]) == []
+    finally:
+        d.deleteLater()
+
+
+def test_folder_rows_name_equipment_and_job(styled_qapp, tmp_path):
+    """폴더 경로의 AOI-n · Scanresult 다음 Job 을 쓴다 — 같은 LOT 이름이라도 장비가 다르면 주황."""
+    d = T.ThresholdPreviewDialog()
+    try:
+        lots = []
+        for eq in ("AOI-21", "AOI-13"):
+            lot = tmp_path / eq / "Scanresult" / "2D@RE-VHW" / "6412" / "VHW RE"
+            f = lot / "W0"
+            f.mkdir(parents=True)
+            d._expand[lot] = [(f, os.path.normcase(str(f)))]
+            lots.append(lot)
+        f0, f1 = (d._expand[x][0][0] for x in lots)
+        d._cache[f0] = replace(_w(f0), source=R.scan_source(f0))
+        d._cache[f1] = replace(_w(f1, optics={"Zones": (("mag", 5.0),)}), source=R.scan_source(f1))
+        d._roots = lots
+        d._rebuild_owner()
+        d._remerge()
+        assert d.diff_folder_rows(lots[1]) == ((K.OVERKILL_DIFF_EQUIP, "AOI-21", "AOI-13"),
+                                               (K.OVERKILL_DIFF_JOB, "2D@RE-VHW", "2D@RE-VHW"),
+                                               (K.OVERKILL_DIFF_LOT, "VHW RE", "VHW RE"))
+    finally:
+        d.deleteLater()
+
+
+def test_scan_source_from_path_then_files(tmp_path):
+    from pathlib import PureWindowsPath
+    assert R.scan_source(PureWindowsPath(r"\\10.142.80.88\AOI-22\Scanresult\TB500_RDL1_SAO\Setup1\HHB-RDL1\W1")) \
+        == ("AOI-22", "TB500_RDL1_SAO")
+    assert R.scan_source(PureWindowsPath(r"P:\4F-AOI-05\Scanresult\JobA\S\L\W")) == ("4F-AOI-05", "JobA")
+    w = tmp_path / "copied" / "W"                                     # 경로에 장비가 없다 — 파일에서
+    w.mkdir(parents=True)
+    assert R.scan_source(w) == ("", "")
+    (w / "ScanLog.ini").write_text("[General]\nMachine=EagleT_108783\n", encoding="utf-8")
+    (w / "Params_WaferInfo.ini").write_text("SetupPath=c:\\job\\R_T254 FS UBM\\6324\\Recipes\\FS\\\n", encoding="utf-8")
+    assert R.scan_source(w) == ("EagleT_108783", "R_T254 FS UBM")
+
+
+def test_lot_row_uses_parent_folder_when_wafers_added_one_by_one(styled_qapp, tmp_path):
+    """웨이퍼 폴더를 칩 하나씩 넣어도 LOT 줄은 웨이퍼 이름이 아니라 그 LOT 폴더 이름(PR #248 Codex 지적)."""
+    d = T.ThresholdPreviewDialog()
+    try:
+        ws = []
+        for name in ("W0", "W1"):
+            f = tmp_path / "LOT_A" / name
+            f.mkdir(parents=True)
+            d._expand[f] = [(f, os.path.normcase(str(f)))]
+            ws.append(f)
+        d._cache[ws[0]] = _w(ws[0])
+        d._cache[ws[1]] = _w(ws[1], optics={"Zones": (("mag", 5.0),)})
+        d._roots = ws
+        d._rebuild_owner()
+        d._remerge()
+        assert d.diff_folder_rows(ws[1])[2] == (K.OVERKILL_DIFF_LOT, "LOT_A", "LOT_A")
     finally:
         d.deleteLater()

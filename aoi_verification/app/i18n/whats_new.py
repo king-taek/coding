@@ -21,6 +21,16 @@
 
 ENTRIES = [
     {
+        "id": "2026-12-08c-overkill-diff-folder",
+        "date": "2026-12-08",
+        "headline": "‘기준과 다른 값’ 표에\n장비 · Job · LOT 가 함께 나옵니다",
+        "summary": "표 맨 위 ‘폴더’ 줄에 기준과 이 폴더의 장비 · Job · LOT 를 적습니다.\n"
+                   "기준과 다른 값은 주황 굵게 보입니다.",
+        "others": [
+            ("Overkill 튜닝", "표 색을 앱 색에 맞췄습니다"),
+        ],
+    },
+    {
         "id": "2026-12-08b-overkill-diff",
         "date": "2026-12-08",
         "headline": "Overkill 튜닝에서 빠진 폴더를 누르면\n기준과 다른 값이 보입니다",

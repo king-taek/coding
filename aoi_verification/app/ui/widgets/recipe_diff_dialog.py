@@ -1,8 +1,9 @@
 """Overkill 튜닝 — '제외: … 다름' 칩을 누르면 뜨는 '기준과 다른 값' 표(현택님 2026-12-08).
 
 표의 줄은 :func:`threshold_preview_dialog.misfit_rows` 가 합칠 때 만든 것 그대로다(이 창은 그리기만 한다).
-같은 차이를 가진 웨이퍼는 한 묶음으로 보인다(LOT 25장이 같은 조명이면 묶음 하나).
-칸 테두리가 있는 표(``QTableWidget``) — 묶음 · 레시피/조명/Zone 머리줄은 세 칸을 합친 줄이다.
+맨 위 '폴더' 묶음은 장비 · Job · LOT(현택님 C안) — 차이가 왜 났는지(다른 장비 · 다른 Job)가 값과 같은 표에 보인다.
+같은 차이를 가진 웨이퍼는 한 묶음(LOT 25장이 같은 조명이면 묶음 하나).  이 폴더 값이 기준과 다르면 주황 굵게.
+색은 앱 테마(``style.qss`` 의 ``diffTable``)를 따른다.
 """
 
 from __future__ import annotations
@@ -33,16 +34,18 @@ def _qcolor(css: str) -> QColor:
 
 
 class RecipeDiffDialog(QDialog):
-    """``groups`` = ``[(웨이퍼 표시, ((묶음, 항목, 기준 값, 이 값), …)), …]`` — 웨이퍼 표시가 빈 글자면 묶음 줄을 안 쓴다."""
+    """``folder_rows`` = ``((항목, 기준, 이 폴더), …)`` — 장비 · Job · LOT.
+    ``groups`` = ``[(웨이퍼 표시, ((묶음, 항목, 기준 값, 이 값), …)), …]`` — 웨이퍼 표시가 빈 글자면 묶음 줄을 안 쓴다."""
 
-    def __init__(self, title: str, base_name: str, own_name: str, groups: list, parent=None) -> None:
+    def __init__(self, title: str, folder_rows, groups: list, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
         root = QVBoxLayout(self)
         m = theme.PROFILE.page_margin // 2
         root.setContentsMargins(m, m, m, m)
         t = self.table = QTableWidget(0, 3, self)
-        t.setHorizontalHeaderLabels([_KO.OVERKILL_DIFF_ITEM, _KO.OVERKILL_DIFF_BASE.format(name=base_name), own_name])
+        t.setProperty("role", "diffTable")
+        t.setHorizontalHeaderLabels([_KO.OVERKILL_DIFF_ITEM, _KO.OVERKILL_DIFF_BASE, _KO.OVERKILL_DIFF_OWN])
         t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         t.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         t.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -50,36 +53,57 @@ class RecipeDiffDialog(QDialog):
         t.setShowGrid(True)
         t.setWordWrap(True)
         head = t.horizontalHeader()
+        head.setProperty("role", "diffHead")
+        head.style().unpolish(head)                       # 표가 만들 때 이미 다듬은 머리줄 — 역할을 준 뒤 다시
+        head.style().polish(head)
+        head.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         for c in range(3):
             head.setSectionResizeMode(c, QHeaderView.ResizeMode.Stretch)
         head.sectionResized.connect(self._fit_rows)       # 칸 폭이 정해진 뒤 접힌 줄 높이를 다시
         bold = QFont(t.font())
         bold.setBold(True)
         self.cells: list = []           # 테스트용 — 값 줄 ((항목, 기준, 이 값), …)
+        self.marked: list = []          # 테스트용 — 주황으로 칠한 이 폴더 값
 
-        def span_row(text: str, tint: bool = False) -> None:
+        def span_row(text: str, tint: bool) -> None:
             r = t.rowCount()
             t.insertRow(r)
             it = QTableWidgetItem(text)
             it.setFont(bold)
             if tint:                    # 웨이퍼 묶음 줄 — 레시피/조명/Zone 머리줄과 구분
                 it.setBackground(_qcolor(theme.ACCENT_TINT))
+            else:
+                it.setForeground(_qcolor(theme.INK2))
             t.setItem(r, 0, it)
             t.setSpan(r, 0, 1, 3)
 
+        def value_row(item: str, a, b) -> None:
+            r = t.rowCount()
+            t.insertRow(r)
+            for c, text in enumerate((item, a, b)):
+                it = QTableWidgetItem(_wrap(text))
+                if c == 0:
+                    it.setForeground(_qcolor(theme.MUTE))
+                elif c == 2 and a != b:
+                    it.setForeground(_qcolor(theme.WARN))
+                    it.setFont(bold)
+                    self.marked.append(b)
+                t.setItem(r, c, it)
+            self.cells.append((item, a, b))
+
+        if folder_rows:
+            span_row(_KO.OVERKILL_DIFF_SEC_FOLDER, False)
+            for item, a, b in folder_rows:
+                value_row(item, a, b)
         for label, rows in groups:
             if label:
-                span_row(label, tint=True)
+                span_row(label, True)
             sec = None
             for s, item, a, b in rows:
                 if s != sec:
                     sec = s
-                    span_row(s)
-                r = t.rowCount()
-                t.insertRow(r)
-                for c, text in enumerate((item, a, b)):
-                    t.setItem(r, c, QTableWidgetItem(_wrap(text)))
-                self.cells.append((item, a, b))
+                    span_row(s, False)
+                value_row(item, a, b)
         root.addWidget(t)
         self.setMinimumWidth(620)
         t.resizeRowsToContents()
