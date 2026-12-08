@@ -212,6 +212,7 @@ class WaferData:
     folders: tuple = ()               # 합친 웨이퍼 폴더들(하나면 folder 하나)
     skipped: tuple = ()               # 못 합친 웨이퍼 폴더 — 못 읽었거나 레시피(:func:`same_base`)가 기준 웨이퍼와 다름
     reasons: dict = field(default_factory=dict)     # 못 합친 웨이퍼 폴더 → 까닭(칩에 적는 글자) — :func:`_misfit`
+    diffs: dict = field(default_factory=dict)       # 못 합친 웨이퍼 폴더 → 기준과 다른 값 — :func:`misfit_rows`
     has_scan: bool = False            # 폴더에 Scan 목록이 있다 — 칩의 [스캔] 을 켤 수 있다
     slot: str = ""                    # 카세트 슬롯 번호(WaferInfo.ini ActiveSlot) — 모르면 빈 글자
     cut: tuple = ()                   # 장비 저장 상한에 닿은 웨이퍼 ((폴더, 상한), …) — Defect 가 일부만 있다
@@ -492,6 +493,92 @@ def _misfit(acc_zones: dict, acc_optics: dict, acc_id: tuple, w: WaferData) -> s
     return ""
 
 
+def _diff_text(v) -> str:
+    """차이 표의 값 한 칸 — 없음은 '없음', 정수 실수는 소수점 없이, 나머지 실수는 끝자리까지(반올림하면 다른 값이 같아 보인다)."""
+    if v is None:
+        return _KO.OVERKILL_DIFF_NONE
+    if isinstance(v, float):
+        return str(int(v)) if v.is_integer() else repr(v)
+    return str(v)
+
+
+def _filter_text(f) -> str:
+    """Zone 기준 한 칸 — '≥ 12' · 범위(1 · 2)는 '3 ~ 9'."""
+    if f is None:
+        return _KO.OVERKILL_DIFF_NONE
+    if f.ftype in (1, 2):
+        return f"{_diff_text(f.low)} ~ {_diff_text(f.high)}"
+    return f"{filter_op(f.ftype)} {_diff_text(f.low)}"
+
+
+def _filter_name(f) -> str:
+    return f.name or next((x[1] for x in _FEATURES if x[0] == f.feature), f"FeatureType {f.feature}")
+
+
+def misfit_rows(acc_zones: dict, acc_optics: dict, acc_id: tuple, w: WaferData, classes: dict | None = None) -> tuple:
+    """기준(모은 것)과 ``w`` 가 **무엇이** 다른가 → ``((묶음, 항목, 기준 값, w 값), …)`` — 칩의 '제외: … 다름' 을 누르면
+    보이는 표(현택님 2026-12-08: '레시피 다를 때 뭐가 다른지 보여주도록').  :func:`_misfit` 이 보는 것과 같은 것만,
+    같은 규칙(모르는 칸 · 한쪽만 아는 레시피는 비교하지 않음 · 반올림 차이는 같음)으로 적는다 — 레시피 → 조명 → Zone 순."""
+    rows: list = []
+    na, nb = dict(acc_id[1]), dict(w.recipe_id[1])
+    names = {**nb, **na}
+    dirs = {k[0] for k in acc_zones} | {k[0] for k in w.zones} | set(acc_optics) | set(w.optics)
+    multi = len(dirs) > 1
+
+    def head(sec: str, zone_dir: str) -> str:
+        if zone_dir == "Zones" and not multi:
+            return sec
+        plain = _KO.THRESH_PREVIEW_RECIPE.format(n=recipe_no(zone_dir))
+        return f"{sec} · {recipe_head(zone_dir, names.get(recipe_no(zone_dir)) or plain)}"
+
+    sec = _KO.OVERKILL_DIFF_SEC_RECIPE
+    if acc_id[0] and w.recipe_id[0] and acc_id[0] != w.recipe_id[0]:
+        rows.append((sec, "SetupPath", acc_id[0], w.recipe_id[0]))
+    for n in sorted(na.keys() & nb.keys()):
+        if na[n] != nb[n]:
+            rows.append((sec, _KO.OVERKILL_DIFF_RECIPE_NAME.format(n=n), na[n], nb[n]))
+
+    for zd in sorted(acc_optics.keys() & w.optics.keys(), key=recipe_no):
+        a, b = dict(acc_optics[zd]), dict(w.optics[zd])
+        for k in sorted(a.keys() | b.keys()):
+            if a.get(k) != b.get(k):
+                rows.append((head(_KO.OVERKILL_DIFF_SEC_OPTICS, zd), k, _diff_text(a.get(k)), _diff_text(b.get(k))))
+
+    da, db = _by_dir(acc_zones), _by_dir(w.zones)
+    shared = da.keys() & db.keys()
+    if (da or db) and not shared:
+        rows.append((_KO.OVERKILL_DIFF_SEC_ZONE, _KO.OVERKILL_DIFF_ZONE_DIRS, ", ".join(sorted(da)) or
+                     _KO.OVERKILL_DIFF_NONE, ", ".join(sorted(db)) or _KO.OVERKILL_DIFF_NONE))
+    cls = classes or {}
+    for zd in sorted(shared, key=recipe_no):
+        sec = head(_KO.OVERKILL_DIFF_SEC_ZONE, zd)
+        for zid in sorted(da[zd].keys() | db[zd].keys()):
+            za, zb = da[zd].get(zid), db[zd].get(zid)
+            zname = (za or zb).name or f"Zone {zid}"
+            if za is None or zb is None:
+                rows.append((sec, zname, _KO.OVERKILL_DIFF_HAS if za else _KO.OVERKILL_DIFF_NONE,
+                             _KO.OVERKILL_DIFF_HAS if zb else _KO.OVERKILL_DIFF_NONE))
+                continue
+            if _zone_same(za, zb):
+                continue
+            if za.name != zb.name:
+                rows.append((sec, f"Zone {zid}", za.name, zb.name))
+            for c in sorted(za.bundles.keys() | zb.bundles.keys()):
+                fa, fb = za.bundles.get(c, ()), zb.bundles.get(c, ())
+                cname = cls[c].name if c in cls else f"class {c}"
+                for i in range(max(len(fa), len(fb))):
+                    x, y = (fa[i] if i < len(fa) else None), (fb[i] if i < len(fb) else None)
+                    if x is not None and y is not None and (x.feature, x.ftype) == (y.feature, y.ftype) \
+                            and _close(x.low, y.low) and _close(x.high, y.high):
+                        continue
+                    rows.append((sec, f"{zname} · {cname} · {_filter_name(x or y)}", _filter_text(x), _filter_text(y)))
+            for pol, kind, ini, *_r in _DETECT_ROWS:
+                x, y = za.detect.get((pol, kind)), zb.detect.get((pol, kind))
+                if (x is None) != (y is None) or (x is not None and not _close(x, y)):
+                    rows.append((sec, f"{zname} · {ini}", _diff_text(x), _diff_text(y)))
+    return tuple(rows)
+
+
 def _fits(acc_zones: dict, acc_optics: dict, acc_id: tuple, w: WaferData) -> bool:
     """(base 픽셀로 바꾼) ``w`` 를 모은 것과 합칠 수 있나 — Zone 기준 · 스캔 광학 · 레시피 정보."""
     return not _misfit(acc_zones, acc_optics, acc_id, w)
@@ -540,11 +627,13 @@ def merge_wafers(ws: list) -> WaferData:
     zones, optics, rid, same = dict(base.zones), dict(base.optics), base.recipe_id, [base]
     scales = dict(base.scales)
     reasons = {w.folder: w.note for w in ws if w.note}
+    diffs: dict = {}
     for w in good[1:]:
         w = _in_frame(w, scales)
         why = _misfit(zones, optics, rid, w)
         if why:
             reasons[w.folder] = why
+            diffs[w.folder] = misfit_rows(zones, optics, rid, w, base.classes)
         else:
             same.append(w)
             zones.update({k: z for k, z in w.zones.items() if k not in zones})
@@ -555,7 +644,7 @@ def merge_wafers(ws: list) -> WaferData:
                     optics=optics, scales=scales,
                     folders=tuple(w.folder for w in same),
                     skipped=tuple(w.folder for w in ws if not any(w.folder == x.folder for x in same)),
-                    reasons=reasons, rich=base.rich if len(same) == 1 else {})
+                    reasons=reasons, diffs=diffs, rich=base.rich if len(same) == 1 else {})
     defects, goods = [], []
     for i, w in enumerate(same):
         ds = {d.index: _with_wafer(d, i) for d in w.defects + w.goods}
@@ -1225,6 +1314,7 @@ class _ChipInfo:
     partial: int = 0              # LOT 안에서 못 합친 웨이퍼 수
     progress: str = ""            # loading — '읽는 중 i/n'
     reason: str = ""              # excluded — '제외: …'
+    diff: bool = False            # excluded — 누르면 기준과 다른 값을 보인다(:meth:`ThresholdPreviewDialog.show_diff`)
     can_color: bool = False
     can_scan: bool = False
     view: str = "color"
@@ -1270,6 +1360,7 @@ class _FolderRow(QFrame):
     remove = pyqtSignal()
     view = pyqtSignal(str)
     toggle_open = pyqtSignal()
+    diff = pyqtSignal()                 # '제외: … 다름' 을 눌렀다 — 기준과 다른 값
 
     ROW_H = 32
 
@@ -1322,9 +1413,12 @@ class _FolderRow(QFrame):
         if info.state != "ok":                          # 읽는 중 · 제외 — 상태 한 줄
             self.side.setProperty("role", "ovRowNote")
             self.side.setProperty("warn", info.state == "excluded")
-            self.side.setText(info.progress if info.state == "loading" else info.reason)
+            self.side.setText(info.progress if info.state == "loading"
+                              else info.reason + (_KO.OVERKILL_DIFF_OPEN if info.diff else ""))
             self.side.setContentsMargins(0, 0, 0, 6)
             col.addWidget(self.side)
+            if info.diff:
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
         else:
             seg = QHBoxLayout()
             seg.setContentsMargins(0, 0, 0, 6)
@@ -1356,6 +1450,8 @@ class _FolderRow(QFrame):
     def mousePressEvent(self, e):   # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton and self.info.state == "ok":
             self.select.emit()
+        elif e.button() == Qt.MouseButton.LeftButton and self.info.diff:
+            self.diff.emit()
         super().mousePressEvent(e)
 
 
@@ -2510,6 +2606,7 @@ class ThresholdPreviewDialog(QDialog):
         if not ok and active:
             info.state = "excluded"
             info.reason = why(out[0]) if out else _KO.OVERKILL_CHIP_EX_UNREAD
+            info.diff = not pending and self._w is not None and any(self._w.diffs.get(d) for d in out)
             return info
         info.count = sum(len(data[d].defects) for d in ok)
         info.wafers, info.partial = len(ok), 0 if pending else len(active) - len(ok)
@@ -2523,6 +2620,7 @@ class ThresholdPreviewDialog(QDialog):
         c.select.connect(lambda r=info.root: self.select_folder(r))
         c.remove.connect(lambda r=info.root: self.remove_folder(r))
         c.view.connect(lambda m, r=info.root: self.set_view(r, m))
+        c.diff.connect(lambda r=info.root: self.show_diff(r))
         if info.rows:
             c.toggle_open.connect(lambda r=info.root: self.toggle_lot_open(r))
         return c
@@ -2544,6 +2642,41 @@ class ThresholdPreviewDialog(QDialog):
             self._folder_lay.addWidget(self._make_chip(info, self))
             if info.open and len(info.rows) >= 2:
                 self._folder_lay.addWidget(self._make_wafer_list(info))
+
+    def diff_groups(self, root: Path) -> list:
+        """칩 ``root`` 에서 기준과 못 합친 웨이퍼의 다른 값 → :class:`RecipeDiffDialog` 의 ``groups``.
+        같은 차이를 가진 웨이퍼는 한 묶음(LOT 이면 '첫 웨이퍼 외 n장'), 조명 키는 파일 철자로."""
+        w = self._w
+        if w is None or w.note:
+            return []
+        owned = [d for d, _r in self._expand.get(root, ()) if self._owner.get(d) == root and d not in self._off]
+        by_rows: dict = {}
+        for d in owned:
+            if w.diffs.get(d):
+                by_rows.setdefault(w.diffs[d], []).append(d)
+        lot = not (len(self._expand.get(root, ())) == 1 and self._expand[root][0][0] == root)
+        out = []
+        for rows, ds in by_rows.items():
+            names = R.optic_key_names(w.folder)
+            for d in ds[:1]:
+                names = {**R.optic_key_names(d), **names}
+            rows = tuple((s, names.get(item, item) if s.startswith(_KO.OVERKILL_DIFF_SEC_OPTICS) else item, a, b)
+                         for s, item, a, b in rows)
+            first = _wafer_label(ds[0], self._cache[ds[0]]) if ds[0] in self._cache else ds[0].name
+            label = (_KO.OVERKILL_DIFF_MORE.format(first=first, n=len(ds) - 1) if len(ds) > 1 else first) if lot else ""
+            out.append((label, first if lot else root.name, rows))
+        return out
+
+    def show_diff(self, root: Path) -> None:
+        """'제외: … 다름' 칩을 눌렀다 — 기준과 다른 값을 표로(현택님 2026-12-08)."""
+        groups = self.diff_groups(root)
+        if not groups:
+            return
+        from .recipe_diff_dialog import RecipeDiffDialog
+        base = self._owner.get(self._w.folder, self._w.folder)
+        dlg = RecipeDiffDialog(_KO.OVERKILL_DIFF_TITLE.format(name=root.name), base.name, groups, parent=self)
+        dlg.finished.connect(dlg.deleteLater)
+        sheets.run(dlg)
 
     # ------------------------------------------------------------------ LOT 안 웨이퍼 고르기
     def toggle_lot_open(self, root: Path) -> None:

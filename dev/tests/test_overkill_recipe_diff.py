@@ -1,0 +1,183 @@
+"""Overkill 튜닝 — '제외: … 다름' 칩을 누르면 기준과 **무엇이** 다른지 보인다(현택님 2026-12-08).
+
+표 줄(:func:`misfit_rows`)은 합치기 판정(:func:`_misfit`)과 같은 것만, 같은 규칙으로 적어야 한다 —
+판정은 '다름' 인데 표가 비거나, 판정은 '같음' 인데 표에 줄이 생기면 안 된다(아래 ``test_rows_agree_with_misfit``).
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import replace
+
+import pytest
+
+from aoi_verification.app.threshold import rules as R
+
+T = pytest.importorskip("aoi_verification.app.ui.widgets.threshold_preview_dialog")
+K = T._KO
+
+SETUP = r"c:\job\tb500\setup1\recipes\x20"
+
+
+def _zone(zid: int = 1, low: float = 10.0, dark: float = 35.0, name: str = "Scan Area") -> R.Zone:
+    return R.Zone(zid, name, {5: (R.Filter(R.FEATURE_AREA, 5, low, low, "Surface Feature Filter Area"),)},
+                  {("dark", "area"): dark})
+
+
+def _w(folder, **kw) -> "T.WaferData":
+    base = dict(zones={("Zones", 1): _zone(), ("Recipe2-Zones", 1): _zone()},
+                optics={"Zones": (("lightsrcref_nominalgl", 784.2), ("mag", 10.0)),
+                        "Recipe2-Zones": (("lightsrcref_nominalgl", 370.6), ("mag", 20.0))},
+                recipe_id=(SETUP, ((1, "x20"), (2, "x5"))), px=(1.0, 1.0))
+    base.update(kw)
+    return T.WaferData(folder, **base)
+
+
+def _rows(a, b):
+    return T.misfit_rows(a.zones, a.optics, a.recipe_id, b)
+
+
+# --------------------------------------------------------------------------- 무엇이 다른가
+def test_recipe_rows_setup_path_and_names(tmp_path):
+    a = _w(tmp_path / "a")
+    b = _w(tmp_path / "b", recipe_id=(r"c:\job\other\setup1\recipes\x20", ((1, "x20"), (2, "PAD"))))
+    assert _rows(a, b) == ((K.OVERKILL_DIFF_SEC_RECIPE, "SetupPath", SETUP, r"c:\job\other\setup1\recipes\x20"),
+                           (K.OVERKILL_DIFF_SEC_RECIPE, K.OVERKILL_DIFF_RECIPE_NAME.format(n=2), "x5", "PAD"))
+    # 모르는 칸 · 한쪽만 가진 레시피 번호는 비교하지 않는다(합치기 판정과 같다)
+    assert _rows(a, _w(tmp_path / "c", recipe_id=("", ((1, "x20"), (3, "x10"))))) == ()
+
+
+def test_optics_rows_only_differing_keys_of_shared_recipes(tmp_path):
+    a = _w(tmp_path / "a")
+    b = _w(tmp_path / "b", optics={"Zones": a.optics["Zones"],
+                                   "Recipe2-Zones": (("lightsrcref_nominalgl", 380.0), ("mag", 20.0),
+                                                     ("analoggain", 2.0))})
+    sec = f"{K.OVERKILL_DIFF_SEC_OPTICS} · {K.THRESH_PREVIEW_RECIPE_HEAD.format(n=2, name='x5')}"
+    assert _rows(a, b) == ((sec, "analoggain", K.OVERKILL_DIFF_NONE, "2"),
+                           (sec, "lightsrcref_nominalgl", "370.6", "380"))
+    only_one = _w(tmp_path / "c", optics={"Zones": a.optics["Zones"]})       # 레시피 2 광학을 모른다
+    assert _rows(a, only_one) == ()
+
+
+def test_zone_rows_filter_detect_and_missing_zone(tmp_path):
+    a = _w(tmp_path / "a")
+    b = _w(tmp_path / "b", zones={("Zones", 1): _zone(low=11.0, dark=40.0), ("Zones", 2): _zone(2, name="Edge"),
+                                  ("Recipe2-Zones", 1): _zone()})
+    sec = f"{K.OVERKILL_DIFF_SEC_ZONE} · {K.THRESH_PREVIEW_RECIPE_HEAD.format(n=1, name='x20')}"
+    assert _rows(a, b) == (
+        (sec, "Scan Area · class 5 · Surface Feature Filter Area", "≥ 10", "≥ 11"),
+        (sec, "Scan Area · DarkArea", "35", "40"),
+        (sec, "Edge", K.OVERKILL_DIFF_NONE, K.OVERKILL_DIFF_HAS))
+    # 픽셀 환산의 반올림 차이만 있으면 같은 값(_zone_same 과 같은 허용)
+    tiny = _w(tmp_path / "c", zones={**a.zones, ("Zones", 1): _zone(low=10.0 * (1 + 1e-12))})
+    assert _rows(a, tiny) == ()
+
+
+def test_single_recipe_section_has_no_recipe_suffix(tmp_path):
+    a = T.WaferData(tmp_path / "a", zones={("Zones", 1): _zone()}, optics={"Zones": (("mag", 10.0),)})
+    b = T.WaferData(tmp_path / "b", zones={("Zones", 1): _zone()}, optics={"Zones": (("mag", 7.5),)})
+    assert _rows(a, b) == ((K.OVERKILL_DIFF_SEC_OPTICS, "mag", "10", "7.5"),)
+
+
+def test_rows_agree_with_misfit(tmp_path):
+    """표에 줄이 있다 ⇔ 합치기에서 빠진다 — 여러 모양으로 확인."""
+    a = _w(tmp_path / "a")
+    cases = [
+        _w(tmp_path / "same"),
+        _w(tmp_path / "unknown", recipe_id=("", ()), optics={}),
+        _w(tmp_path / "setup", recipe_id=("c:\\job\\x", ())),
+        _w(tmp_path / "optic", optics={"Zones": (("mag", 5.0),)}),
+        _w(tmp_path / "zone", zones={("Zones", 1): _zone(low=12.0)}),
+        _w(tmp_path / "nodir", zones={("Recipe3-Zones", 1): _zone()}),
+        _w(tmp_path / "noz", zones={}),
+        _w(tmp_path / "partial", zones={("Zones", 1): _zone()}),
+    ]
+    for b in cases:
+        why = T._misfit(a.zones, a.optics, a.recipe_id, b)
+        assert bool(_rows(a, b)) == bool(why), b.folder.name
+
+
+def test_merge_keeps_rows_of_skipped_wafers_only(tmp_path):
+    a, same = _w(tmp_path / "a"), _w(tmp_path / "s")
+    bright = _w(tmp_path / "b", optics={**a.optics, "Zones": (("lightsrcref_nominalgl", 800.0), ("mag", 10.0))})
+    m = T.merge_wafers([a, same, bright])
+    assert m.folders == (a.folder, same.folder) and m.reasons[bright.folder] == K.OVERKILL_CHIP_EX_OPTICS
+    assert set(m.diffs) == {bright.folder}
+    assert [r[1:] for r in m.diffs[bright.folder]] == [("lightsrcref_nominalgl", "784.2", "800")]
+
+
+def test_optic_key_names_reads_file_spelling(tmp_path):
+    (tmp_path / "Recipe2-OpticPreset.ini").write_text("[New]\nLightSrcRef_NominalGL=1\nMag=10\n", encoding="utf-8")
+    assert R.optic_key_names(tmp_path) == {"lightsrcref_nominalgl": "LightSrcRef_NominalGL", "mag": "Mag"}
+    assert R.optic_key_names(tmp_path / "없음") == {}
+
+
+# --------------------------------------------------------------------------- 칩을 누르면 표
+def _two_lots(d, tmp_path, n1: int = 1):
+    lots = []
+    for L, n in enumerate((1, n1)):
+        lot = tmp_path / f"LOT{L}"
+        ents = []
+        for i in range(n):
+            f = lot / f"W{i}"
+            f.mkdir(parents=True)
+            ents.append((f, os.path.normcase(str(f))))
+        d._expand[lot] = ents
+        lots.append(lot)
+    return lots
+
+
+def test_excluded_chip_opens_diff_table(styled_qapp, tmp_path):
+    from aoi_verification.app.ui.widgets.recipe_diff_dialog import RecipeDiffDialog
+    d = T.ThresholdPreviewDialog()
+    try:
+        lots = _two_lots(d, tmp_path, n1=3)
+        f0 = d._expand[lots[0]][0][0]
+        d._cache[f0] = _w(f0)
+        dim = {"Zones": (("lightsrcref_nominalgl", 700.0), ("mag", 10.0))}
+        for i, (f, _r) in enumerate(d._expand[lots[1]]):          # 두 장은 같은 조명, 한 장은 다른 레시피 2 이름
+            d._cache[f] = _w(f, optics=dim) if i < 2 else _w(f, recipe_id=(SETUP, ((1, "x20"), (2, "PAD"))))
+        (f0 / "OpticPreset.ini").write_text("[New]\nLightSrcRef_NominalGL=784.2\n", encoding="utf-8")
+        d._roots = lots
+        d._rebuild_owner()
+        d._remerge()
+        info = d._chip_info(lots[1], d._included())
+        assert info.state == "excluded" and info.diff
+        row = d._make_chip(info, d)
+        assert row.side.text().endswith(K.OVERKILL_DIFF_OPEN)
+        assert not d._chip_info(lots[0], d._included()).diff
+        groups = d.diff_groups(lots[1])
+        assert len(groups) == 2                                      # 같은 차이는 한 묶음
+        label, own, rows = groups[0]
+        assert label == K.OVERKILL_DIFF_MORE.format(first="W0", n=1) and own == "W0"
+        assert rows == ((K.OVERKILL_DIFF_SEC_OPTICS + " · " + K.THRESH_PREVIEW_RECIPE_HEAD.format(n=1, name="x20"),
+                         "LightSrcRef_NominalGL", "784.2", "700"),)    # 키는 파일 철자로
+        assert groups[1][2][0][1:] == (K.OVERKILL_DIFF_RECIPE_NAME.format(n=2), "x5", "PAD")
+        dlg = RecipeDiffDialog("t", "LOT0", groups, parent=d)
+        assert ("LightSrcRef_NominalGL", "784.2", "700") in dlg.cells
+        dlg.deleteLater()
+        shown = []
+        d.show_diff = shown.append                                   # 누르면 그 칩의 표
+        row = d._make_chip(info, d)
+        from PyQt6.QtCore import QPoint, Qt
+        from PyQt6.QtTest import QTest
+        QTest.mouseClick(row, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
+        assert shown == [lots[1]]
+    finally:
+        d.deleteLater()
+
+
+def test_unread_chip_is_not_clickable(styled_qapp, tmp_path):
+    d = T.ThresholdPreviewDialog()
+    try:
+        lots = _two_lots(d, tmp_path)
+        f0, f1 = (d._expand[x][0][0] for x in lots)
+        d._cache[f0] = _w(f0)
+        d._cache[f1] = replace(_w(f1), note="못 읽음")
+        d._roots = lots
+        d._rebuild_owner()
+        d._remerge()
+        info = d._chip_info(lots[1], d._included())
+        assert info.state == "excluded" and not info.diff and d.diff_groups(lots[1]) == []
+    finally:
+        d.deleteLater()
