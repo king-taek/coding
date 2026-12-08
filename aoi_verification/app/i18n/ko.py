@@ -957,6 +957,7 @@ DEFECT_NUMBER_WARN_KLA_GUESS = "KLA 파일에 웨이퍼 중심이 없어 추정�
 DEFECT_NUMBER_WARN_TABLE_EDGE = "장비 번호표 범위가 웨이퍼보다 1칸 넓어 아직 확인하지 않은 col / row — 장비 화면으로 확인"
 DEFECT_NUMBER_WARN_SHIFT_UNKNOWN = "화면 번호 시프트를 쓴 적 있는 레시피인데 Conder 맵으로 확인하지 못한 col / row — 한 칸 다를 수 있음, 장비 화면으로 확인"
 DEFECT_NUMBER_WARN_SHIFT_DOUBT = "Conder 맵 불량 칸과 맞지 않는 col / row — 몇 칸 어긋났을 수 있음, 장비 화면으로 확인"
+DEFECT_NUMBER_WARN_PITCH_UNCHECKED = "정보파일 없이 정한 col / row — 장비 화면으로 확인"
 DEFECT_NUMBER_WARN_FMT = "⚠ {text}"
 # 매칭·검토 화면 위 큰 경고 — col / row 를 장비 번호표 없이 계산한 웨이퍼(`coords.number_risk`).
 # 좌표 매칭 중 좌표를 못 읽어 사진 모양(유사도)으로 짝을 찾은 사진 — 검토 화면.  {side} 는 왼쪽 열
@@ -1349,6 +1350,7 @@ WAFER_MAP_WARN_NUMBER_GUESS_FMT = "col / row 를 장비 번호표로 확정하�
 WAFER_MAP_WARN_NOTCH_UP_FMT = "노치가 위쪽인 맵으로 칸을 정한 사진 {n}장 — 아래쪽 맵과 같다고 보고 읽음, 장비 화면으로 확인"
 WAFER_MAP_WARN_SHIFT_UNKNOWN_FMT = "화면 번호 시프트를 쓴 적 있는 레시피인데 맵으로 확인하지 못한 사진 {n}장 — col / row 가 한 칸 다를 수 있음, 장비 화면으로 확인"
 WAFER_MAP_WARN_MAP_MISMATCH_FMT = "Conder 맵 불량 칸과 번호가 맞지 않는 사진 {n}장 — 몇 칸 어긋났는지 못 정해 번호를 그대로 씀, 장비 화면으로 확인"
+WAFER_MAP_WARN_PITCH_UNCHECKED_FMT = "정보파일 없이 정한 col / row {n}개 — 장비 화면으로 확인"
 WAFER_MAP_WARN_PITCH_ASSUMED = "die 크기 정보가 없어 사진으로 추정함 — die 칸은 맞지만 die 크기·웨이퍼 외곽은 근사"
 WAFER_MAP_WARN_SIDE_FMT = "{side} — {reasons}"
 # 칸·번호가 틀렸을 가능성이 큰 맵(번호 계산·die 없는 칸·격자 불일치) — 빨간 큰 배너 머리말

@@ -23,9 +23,9 @@ from pathlib import Path
 from typing import Optional
 
 from .models import (CAMTEK_COL_OFFSET, NUMBER_WARN_NO_GRID, NUMBER_WARN_NO_TABLE,
-                     NUMBER_WARN_TABLE_EDGE, DefectCoord)
+                     NUMBER_WARN_PITCH_UNCHECKED, NUMBER_WARN_TABLE_EDGE, DefectCoord)
 from .wafer_geometry import (EXPORT_EDGE_SOURCE_TAG, CamtekGeometry, FALLBACK_CAMTEK,
-                             is_trusted_source, camtek_geometry)
+                             is_trusted_source, camtek_geometry, unchecked_geometry)
 from .ini_text import read_ini_text
 
 __all__ = ["resolve", "load_folder", "load_abs_folder", "load_raw_folder",
@@ -239,7 +239,9 @@ def coord_at(folder: Path, X: float, Y: float) -> Optional[DefectCoord]:
     """폴더의 절대 ``(X, Y)`` → DefectCoord — Color 사진 항목이 없는 Defect(Surface.flt 에만 있는 것)용.
 
     die 격자(:func:`camtek_geometry`)를 정했으면 :func:`coord_from_xy`(사진 INI 경로와 같은 계산 · 화면 시프트 포함).
-    못 정했으면 절대좌표(``camtek_abs``) — 사진 INI 의 폴백은 그 항목의 ``Col`` 로 col 을 내지만 여기엔 그 값이 없어
+    정보파일이 아예 없는 폴더는 :func:`wafer_geometry.unchecked_geometry`(파일 pitch, 검산 없음)로 같은 계산을 하고
+    번호 경고가 없던 점에 ``NUMBER_WARN_PITCH_UNCHECKED`` 를 단다(번호 기준 경고가 있으면 그것을 둔다 — 더 센 경고다).
+    둘 다 못 정했으면 절대좌표(``camtek_abs``) — 사진 INI 의 폴백은 그 항목의 ``Col`` 로 col 을 내지만 여기엔 그 값이 없어
     col / row 를 0 으로 둔다.  **이 경우 col / row 는 번호가 아니다** — Defect Map 은 ``camtek_abs`` 의 번호를 보이지 않고
     (점 위치는 x / y), 정보 화면은 이 함수를 쓰지 않는다.  매칭에 넣지 마라.  못 읽으면 None."""
     try:
@@ -247,6 +249,10 @@ def coord_at(folder: Path, X: float, Y: float) -> Optional[DefectCoord]:
         geom = camtek_geometry(folder)
         if geom is not None:
             return coord_from_xy(X, Y, geom, display_shift(folder))
+        geom = unchecked_geometry(folder)
+        if geom is not None:
+            c = coord_from_xy(X, Y, geom, display_shift(folder))
+            return c if c.number_warn else replace(c, number_warn=NUMBER_WARN_PITCH_UNCHECKED)
         return DefectCoord(col=0, row=0, x=float(math.floor(X)), y=float(math.floor(Y)),
                            source="camtek_abs", number_warn=NUMBER_WARN_NO_GRID)
     except Exception:
