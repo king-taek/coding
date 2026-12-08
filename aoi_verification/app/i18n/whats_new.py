@@ -21,6 +21,18 @@
 
 ENTRIES = [
     {
+        "id": "2026-12-08-scan-defects",
+        "date": "2026-12-08",
+        "headline": "Scan image 를 열면\n그 안 Defect 가 전부 표시됩니다",
+        "summary": "Color 사진이 없는 Defect 도 Surface.flt 에서 찾아 상자로 그립니다.\n"
+                   "Overkill · Zone · Defect 정보 조회 · 크게 보기 모두 같습니다.",
+        "others": [
+            ("Defect 정보 조회", "Scan image 만 넣어도 그 안 Defect 마다 위치 · 측정값이 나옵니다"),
+            ("Defect Map", "Scan image 만 든 폴더도 그 Defect 로 맵을 그립니다"),
+            ("col / row", "ColorImageGrabingInfo.ini 가 없는 폴더도 Surface.flt Defect 에 col / row 를 매깁니다(⚠ 표시 · 팝업)"),
+        ],
+    },
+    {
         "id": "2026-12-06c-number-edge",
         "date": "2026-12-06",
         "silent": True,          # 사용자 결정 2026-12-06 '이번엔 what's new 없이' — 배포 뒤 거둠

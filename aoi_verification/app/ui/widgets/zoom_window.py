@@ -196,7 +196,7 @@ def _spawn_original_loader(path: Path) -> "_OriginalLoader":
 class ScanShown:
     """뷰어에 넘기는 Scan 한 벌 — :func:`coords.scan_image.view_of` 를 그림으로 바꾼 것(``photo_menu`` 가 만든다)."""
     image: QImage
-    box: tuple
+    box: Optional[tuple]           # 고른 Defect — None 이면 없다(Scan 사진 자체)
     others: tuple = ()
     path: str = ""
 
@@ -314,6 +314,7 @@ class FullscreenViewer(QDialog):
         self._late_orig: Optional[QImage] = None    # Scan 을 보는 사이 도착한 Color 원본
         self._color_state: Optional[tuple] = None   # Scan 으로 바꾸기 전 (pix, orig, overlay, others)
         self._scan_tag: Optional[QLabel] = None
+        self._marks_on = False                      # :meth:`set_marks` 로 Scan 원본 + 상자를 받았다
         if scan_slot:
             self._scan_tag = QLabel(i18n.KO.VIEWER_SCAN_CHECKING, self)
             self._scan_tag.setProperty("role", "viewerHint")
@@ -359,7 +360,8 @@ class FullscreenViewer(QDialog):
             self._color_state = (self._pix, self._orig, self._overlay, self._others)
             sc = self._scan
             self._pix = QPixmap.fromImage(sc.image)
-            self._orig, self._overlay, self._others = sc.image, tuple(sc.box), tuple(tuple(b) for b in sc.others)
+            self._orig, self._others = sc.image, tuple(tuple(b) for b in sc.others)
+            self._overlay = None if sc.box is None else tuple(sc.box)
         elif self._color_state is not None:
             self._pix, self._orig, self._overlay, self._others = self._color_state
             self._color_state = None
@@ -372,6 +374,39 @@ class FullscreenViewer(QDialog):
         if not self._scan_on and self._late_orig is not None:
             late, self._late_orig = self._late_orig, None
             self._on_original_loaded(late)
+
+    def set_marks(self, shown: Optional["ScanShown"]) -> None:
+        """Scan 사진 **자체**를 연 뷰어 — 그 원본과 안에 든 Defect 상자 전부로 바꾼다(:func:`photo_menu.open_large` 가
+        뒤에서 읽어 준다, 사용자 요청 2026-12-08 'Scan 을 켜면 그 안 Defect 가 다 체크').  상자는 원본 픽셀이라 그림도
+        원본 그대로 둔다 — 원본 디코드(상한 축소)는 멈춘다.  ``None`` · 빈 그림이면 그대로(그냥 크게 보기)."""
+        if shown is None or shown.image is None or shown.image.isNull():
+            return
+        pix = QPixmap.fromImage(shown.image)
+        if pix.isNull():
+            return
+        ld, self._loader = self._loader, None
+        if ld is not None:                      # 늦게 온 원본이 줄인 그림으로 바꿔 상자가 어긋나지 않게
+            try:
+                ld.signals.loaded.disconnect(self._on_original_loaded)
+                ld.signals.failed.disconnect(self._on_original_failed)
+            except (TypeError, RuntimeError):
+                pass
+        if self._pix.width() > 0:
+            self._scale *= self._pix.width() / float(pix.width())   # 화면 크기가 튀지 않게
+        self._pix, self._orig = pix, shown.image
+        self._marks_on = True
+        self._overlay = None if shown.box is None else tuple(shown.box)
+        self._others = tuple(tuple(b) for b in shown.others)
+        self._sync_box_button()
+        self._redraw()
+        act, self._wait_orig = self._wait_orig, None
+        if act is not None:                     # 원본을 기다리던 복사 · 자르기 — 이제 원본이 있다
+            if self._hint.text() == i18n.KO.VIEWER_ORIG_WAIT:
+                self._hint.setText(i18n.KO.VIEWER_HINT)
+            act()
+
+    def _has_boxes(self) -> bool:
+        return self._overlay is not None or bool(self._others)
 
     # -- 복사(원본 화질) -------------------------------------------------
     def _after_original(self, action) -> bool:
@@ -450,7 +485,7 @@ class FullscreenViewer(QDialog):
             self._copy_crop(frac)
 
     def _toggle_box(self) -> None:
-        if self._overlay is None:          # 박스가 없는 사진(B 키) — 아무 일도 하지 않는다
+        if not self._has_boxes():          # 박스가 없는 사진(B 키) — 아무 일도 하지 않는다
             return
         self._show_box = not self._show_box
         self._btn_box.setText(i18n.KO.VIEWER_BOX_OFF if self._show_box
@@ -459,7 +494,7 @@ class FullscreenViewer(QDialog):
 
     def _sync_box_button(self) -> None:
         """박스 끄고 켜기 버튼은 박스가 있는 그림을 보는 동안만 보인다."""
-        self._btn_box.setVisible(self._overlay is not None)
+        self._btn_box.setVisible(self._has_boxes())
 
     # -- 원본 화질로 교체 ------------------------------------------------
     def _start_original_load(self, force: bool = False) -> None:
@@ -498,6 +533,8 @@ class FullscreenViewer(QDialog):
         ★ 배율을 픽셀 비율로 나눠 준다 — 안 그러면 화질이 좋아지는 순간 사진이
         갑자기 몇 배로 커진다.  사용자가 이미 줌/팬 했더라도 화면은 그대로다."""
         if img.isNull():
+            return
+        if self._marks_on:              # Scan 사진 자체에 상자를 그리는 중 — 원본은 이미 있다(줄인 그림이면 상자가 어긋난다)
             return
         if self._scan_on:               # Scan 을 보는 중 — 늦게 온 Color 원본은 Color 로 돌아갈 때 적용한다
             self._late_orig = img
@@ -662,15 +699,17 @@ class FullscreenViewer(QDialog):
                 self._scaled_key = key
                 self._scaled_cache = scaled
             p.drawPixmap(int(round(x)), int(round(y)), scaled)
-        if self._overlay is not None and self._show_box:
+        if self._has_boxes() and self._show_box:
             # 다른 Defect 는 노랑 가는 선, 고른 Defect 는 빨강 굵은 선이 맨 위(사용자 결정 R1) — 흑백
             # 사진 위에서도 보이게 검은 테두리로 감싼다(선 두께는 확대 배율과 무관한 화면 픽셀).
             # 고른 Defect 는 다른 Defect 목록에도 들어 있다 — 좌표 출처(Surface.flt · INI)가 달라 1px
             # 어긋날 수 있어, 거의 같은 자리면 노랑으로 또 그리지 않는다.
             p.setBrush(Qt.BrushStyle.NoBrush)
+            # 고른 Defect 가 없으면(Scan 사진 자체를 열었을 때) 전부 노랑이다.
             drawn = [(b, theme.VIEWER_BOX, _BOX_PX - 1) for b in self._others
-                     if not _same_box(b, self._overlay)]
-            drawn.append((self._overlay, theme.VIEWER_PICK, _BOX_PX))
+                     if self._overlay is None or not _same_box(b, self._overlay)]
+            if self._overlay is not None:
+                drawn.append((self._overlay, theme.VIEWER_PICK, _BOX_PX))
             for box, color, width in drawn:
                 left, top, ow, oh = scan_image.mark_box(box)
                 rect = QRectF(x + left * sc, y + top * sc,
