@@ -11,7 +11,8 @@
   다시 계산한다(옛 사진이 앞 — 원·격자 기준 폴더가 그대로).  그 계산으로 먼저 넣은 사진의
   col / row · 위치가 바뀌면(예: 함께 넣은 폴더 때문에 좌표 프레임이 바뀜) 알린다.
   흑백 Scan 사진(``X.Y.t.N.jpeg``)을 넣으면 **그 안에 든 Defect 들**을 찍는다 — 사진 정보
-  화면과 같은 계산(:func:`scan_image.defects_in`)이고, 점은 그 Defect 의 Color 사진 좌표다.
+  화면과 같은 계산(:func:`scan_image.defects_in` — 정보파일 + Surface.flt)이다.  Color 사진 없이
+  Scan 사진만 든 폴더도 그 Scan 들로 폴더 맵을 그린다(사용자 요청 2026-12-08).
 * **결과 단계**(``WaferMapDialog(parent, result=...)``): 슬롯을 고르면 기준/검증 맵을
   나란히, '전체' 를 고르면 LOT 의 모든 슬롯을 한 맵에 합산한다.  점은 매치됨/미매치.
 
@@ -216,24 +217,101 @@ def _chip(color: str, label: str, n: int) -> str:
             f"{i18n.KO.WAFER_MAP_COUNT_FMT.format(n=n)}")
 
 
-def expand_scans(paths: list[Path]) -> list[Path]:
-    """흑백 Scan 사진을 **그 안에 든 Defect 의 Color 사진**들로 바꾼다(순서 유지 · 중복 한 번).
+# Color 사진이 없는 Defect 의 맵 점 키(파일 아님 — 좌표는 :func:`map_coords` 가 낸다).  번호는 정보 화면의
+# 'Surface.flt N번' 과 같은 1부터다.
+FLT_KEY_FMT = "Surface.flt#{n}"
 
-    Scan 은 INI 에 좌표 항목이 없어 그대로는 맵에 못 놓는다.  :func:`scan_image.defects_in`
-    (사진 정보 화면과 같은 계산 — 값은 전부 그 폴더 파일)이 고른 Defect 의 경로를 넣으면,
-    점 좌표는 그 Defect 의 Color 사진과 **같은 생산자**(``resolve_batch``)가 정한다.
-    Defect 를 못 찾은 Scan 은 그대로 둔다 — '좌표 없음' 으로 세어 사라지지 않게.
-    디스크를 읽으므로 워커에서 부른다."""
+
+def _flt_key(folder: Path, index: int) -> Path:
+    return folder / FLT_KEY_FMT.format(n=index + 1)
+
+
+def _expand(paths: list[Path], whole_folder: bool = False):
+    """``(점 키들, {Surface.flt 키: (폴더, 절대 XY)}, {점 키: (그 Defect 가 든 Scan, 고를 Defect)})``.
+
+    ``whole_folder`` 면 Scan 이 든 폴더의 Defect 전부(:func:`scan_image.folder_spots`)를 마저 넣는다 — Scan 만 든
+    폴더의 맵이 저장된 Scan 밖 Defect 를 빠뜨리지 않게.  그런 Defect 는 열 Scan 이 없다."""
     from ...coords import scan_image
-    out: list[Path] = []
+    keys: list[Path] = []
+    flt: dict = {}
+    owner: dict = {}
+    folders: list[Path] = []
     for p in paths:
         if scan_image.is_scan_name(p.name):
+            folders.append(p.parent)
             found = scan_image.defects_in(p)
             if found.ok and found.hits:
-                out.extend(h.path for h in found.hits)
+                for h in found.hits:
+                    if h.path is not None:
+                        key, focus = h.path, h.path
+                    else:
+                        key, focus = _flt_key(p.parent, h.flt), h.flt
+                        flt.setdefault(key, (p.parent, h.xy))
+                    owner.setdefault(key, (p, focus))
+                    keys.append(key)
                 continue
-        out.append(p)
-    return list(dict.fromkeys(out))
+        keys.append(p)
+    if whole_folder:
+        for folder in dict.fromkeys(folders):
+            try:
+                spots = scan_image.folder_spots(folder)
+            except Exception:           # noqa: BLE001 — 못 읽으면 Scan 안 Defect 만(위에서 이미 넣었다)
+                _LOG.exception("폴더 Defect 목록을 읽지 못함: %s", folder)
+                continue
+            for sp in spots:
+                if sp.path is not None:
+                    keys.append(sp.path)
+                else:
+                    key = _flt_key(folder, sp.flt)
+                    flt.setdefault(key, (folder, sp.xy))
+                    keys.append(key)
+    return list(dict.fromkeys(keys)), flt, owner
+
+
+def expand_scans(paths: list[Path]) -> list[Path]:
+    """흑백 Scan 사진을 **그 안에 든 Defect** 들로 바꾼다(순서 유지 · 중복 한 번).
+
+    Scan 은 INI 에 좌표 항목이 없어 그대로는 맵에 못 놓는다.  :func:`scan_image.defects_in`
+    (사진 정보 화면과 같은 계산 — 값은 전부 그 폴더 파일)이 고른 Defect 를 넣는다 — Color 사진이 있는
+    Defect 는 그 경로(점 좌표는 그 Color 사진과 **같은 생산자** ``resolve_batch``), Surface.flt 에만 있는
+    Defect 는 :data:`FLT_KEY_FMT` 키(좌표는 :func:`map_coords`).
+    Defect 를 못 찾은 Scan 은 그대로 둔다 — '좌표 없음' 으로 세어 사라지지 않게.
+    디스크를 읽으므로 워커에서 부른다."""
+    return _expand(paths)[0]
+
+
+def map_coords(paths: list[Path], progress=None, *, whole_folder: bool = False) -> tuple[dict, dict]:
+    """사진들 → ``({점 키: DefectCoord | None}, {점 키: (Scan 사진, 고를 Defect)})`` — 맵 만들기의 한 입구.
+
+    Scan 사진은 :func:`expand_scans` 로 펼친다.  Color 사진 키는 ``resolve_batch``(프레임 통일 포함) 그대로이고,
+    Surface.flt 키는 :func:`camtek_ini.coord_at`(사진 INI 경로와 같은 die 계산 · 격자를 모르면 절대좌표)이다.
+    두 번째 값은 점을 눌렀을 때 Color 사진 파일이 없으면 열 Scan 이다.  ``whole_folder`` = 폴더 맵(:func:`_expand`).
+    디스크를 읽으므로 워커에서 부른다."""
+    from ...coords import camtek_ini
+    keys, flt, owner = _expand(list(paths), whole_folder)
+    coords = resolve_batch([k for k in keys if k not in flt], progress)
+    for key, (folder, xy) in flt.items():
+        coords[key] = camtek_ini.coord_at(folder, *xy)
+    return {k: coords.get(k) for k in keys}, owner
+
+
+def _scan_only(folder: Path) -> list[Path]:
+    """Color 사진 없이 흑백 Scan 사진만 든 폴더의 Scan 들(이름순) — Scan 목록 파일이 있을 때만.  아니면 빈 목록."""
+    from ...coords import scan_image
+    try:
+        if not (folder / scan_image.SCAN_LIST_NAME).is_file():
+            return []
+        with os.scandir(folder) as it:
+            names = sorted((e.path for e in it if e.is_file() and CONFIG.is_image(e.name)
+                            and scan_image.is_scan_name(e.name)), key=lambda x: os.path.basename(x).lower())
+    except OSError:
+        return []
+    return [Path(n) for n in names]
+
+
+def _map_photos(folder: Path) -> list[Path]:
+    """폴더 맵에 넣을 사진 — 보통 사진(Color 등), 없으면 흑백 Scan 사진(그 안 Defect 로 펼친다, 사용자 요청 2026-12-08)."""
+    return _list_images(folder) or _scan_only(folder)
 
 
 def moved_points(before: dict, data: MapData, tol_um: float = 1.0) -> int:
@@ -253,12 +331,13 @@ def moved_points(before: dict, data: MapData, tol_um: float = 1.0) -> int:
 
 def classify_folder(folder: Path) -> tuple[str, dict[str, Path]]:
     """``("slot", {})`` — 사진이 바로 든 폴더, ``("lot", {슬롯명: 경로})`` — 슬롯
-    폴더들이 든 폴더, ``("empty", {})`` — 둘 다 아님.  순수 — 헤드리스."""
+    폴더들이 든 폴더, ``("empty", {})`` — 둘 다 아님.  Color 사진 없이 Scan 사진만 든 폴더도 사진이 든 폴더다
+    (:func:`_map_photos`).  폴더를 읽는다 — 워커에서 부른다."""
     # 사진이 바로 들어 있어도 슬롯다운 하위 폴더가 둘 이상이면 LOT 이다 — KLA LOT 폴더 바로 안의
     # 안내 사진(REPORT.JPG) 때문에 폴더 전체를 슬롯 1개로 보던 것(2026-11-02 매칭 쪽 수정)을 여기도 맞춘다.
-    if _list_images(folder) and not _looks_like_lot(_enum_slot_dirs(folder)):
+    if _map_photos(folder) and not _looks_like_lot(_enum_slot_dirs(folder)):
         return "slot", {}
-    slots = {n: d for n, d in list_slot_dirs(folder).items() if _list_images(d)}
+    slots = {n: d for n, d in list_slot_dirs(folder).items() if _map_photos(d)}
     return ("lot", slots) if slots else ("empty", {})
 
 
@@ -275,6 +354,7 @@ class WaferMapDialog(QDialog):
         self._folder_picker = FolderPicker(self, purpose="wafer_map")
         self._folder_picker.picked.connect(self._on_folder_picked)
         self._images: list[Path] = []                 # 끌어놓은 사진만 볼 때
+        self._scan_owner: dict = {}                   # 맵 점 키 → (Scan 사진, 고를 Defect) — Scan 에서 펼친 점
         self._pending_images: list[Path] = []         # 추가 / 새로 그리기를 물을 사진
         self._lot_slots: dict[str, Path] = {}         # LOT 폴더일 때만
         self._selected: Optional[set[str]] = None     # None = 전체
@@ -689,19 +769,20 @@ class WaferMapDialog(QDialog):
         def job(report):
             report(i18n.KO.WAFER_MAP_LOADING_SCAN)
             if not folder.is_dir():
-                return MapData(None, (), ()), None, ("missing", {})
+                return MapData(None, (), ()), None, ("missing", {}, {})
             kind, slots = classify_folder(folder)
             if kind == "empty":
-                return MapData(None, (), ()), None, (kind, slots)
-            paths = (_list_images(folder) if kind == "slot"
-                     else [p for n in sorted(slots) for p in _list_images(slots[n])])
+                return MapData(None, (), ()), None, (kind, slots, {})
+            paths = (_map_photos(folder) if kind == "slot"
+                     else [p for n in sorted(slots) for p in _map_photos(slots[n])])
             report(i18n.KO.WAFER_MAP_LOADING_COORDS)
-            coords = resolve_batch(paths, _coord_progress(report))
-            return build_map(coords), None, (kind, slots)
+            coords, owner = map_coords(paths, _coord_progress(report), whole_folder=True)
+            return build_map(coords), None, (kind, slots, owner)
 
         def done(data, _right, extra):
-            kind, slots = extra or ("empty", {})
+            kind, slots, owner = extra or ("empty", {}, {})
             self._lot_slots = slots
+            self._scan_owner = owner
             self.slots_btn.setVisible(kind == "lot")
             if kind == "missing":
                 self._render_empty(missing=folder)
@@ -863,12 +944,16 @@ class WaferMapDialog(QDialog):
 
         def job(report):
             report(i18n.KO.WAFER_MAP_LOADING_SCAN)
-            paths = [p for n in names for p in _list_images(slots[n])]
+            paths = [p for n in names for p in _map_photos(slots[n])]
             report(i18n.KO.WAFER_MAP_LOADING_COORDS)
-            return build_map(resolve_batch(paths, _coord_progress(report))), None, None
+            coords, owner = map_coords(paths, _coord_progress(report), whole_folder=True)
+            return build_map(coords), None, owner
 
-        self._start_build(job, lambda d, _r, _e: self._show_folder_map(d),
-                          i18n.KO.WAFER_MAP_LOADING_SCAN)
+        def done(data, _right, owner):
+            self._scan_owner = owner or {}
+            self._show_folder_map(data)
+
+        self._start_build(job, done, i18n.KO.WAFER_MAP_LOADING_SCAN)
 
     def show_image(self, path: Path) -> None:
         self.show_images([path])
@@ -890,10 +975,11 @@ class WaferMapDialog(QDialog):
 
         def job(report):
             report(i18n.KO.WAFER_MAP_LOADING_COORDS)
-            placed = expand_scans(paths)
-            return build_map(resolve_batch(placed, _coord_progress(report))), None, None
+            coords, owner = map_coords(paths, _coord_progress(report))
+            return build_map(coords), None, owner
 
-        def done(data, _right, _extra):
+        def done(data, _right, owner):
+            self._scan_owner = owner or {}
             self._show_folder_map(data, i18n.KO.WAFER_MAP_NO_COORD)
             # 추가로 다시 그렸을 때만 — 먼저 넣은 사진이 옮겨졌으면 알린다(Fable 검토).
             n = moved_points(before, data) if before else 0
@@ -954,6 +1040,12 @@ class WaferMapDialog(QDialog):
 
     # ------------------------------------------------------------------
     def _on_point(self, path) -> None:
+        """점 더블클릭 → 그 사진의 Defect 정보.  Color 사진 파일이 없는 Defect(Scan 에서 펼친 것)는 그 Defect 가
+        든 Scan 을 그 Defect 로 고른 채 연다."""
         from .image_info_dialog import ImageInfoDialog
-        dlg = ImageInfoDialog(self, image_path=str(path))
+        scan = self._scan_owner.get(Path(path))
+        if scan is not None and not Path(path).is_file():
+            dlg = ImageInfoDialog(self, image_path=str(scan[0]), focus=scan[1])
+        else:
+            dlg = ImageInfoDialog(self, image_path=str(path))
         sheets.run(dlg, full_bleed=True)
