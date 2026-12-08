@@ -250,6 +250,8 @@ def _expand(paths: list[Path], whole_folder: bool = False):
                     owner.setdefault(key, (p, focus))
                     keys.append(key)
                 continue
+            if found.ok and whole_folder:
+                continue                # Defect 없는 Scan — 폴더 Defect 는 아래에서 넣는다('좌표 없음' 으로 세지 않게)
         keys.append(p)
     if whole_folder:
         for folder in dict.fromkeys(folders):

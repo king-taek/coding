@@ -225,6 +225,17 @@ def test_scan_only_folder_is_a_slot_and_maps_its_defects(tmp_path):
     wm.build_map(whole)                                           # 터지지 않는다(중심을 모르면 놓지 못함으로 센다)
 
 
+def test_whole_folder_map_drops_a_scan_with_no_defect_inside(tmp_path):
+    """폴더 맵에서 Defect 없는 Scan 은 점 키가 아니다 — '좌표 없음' 으로 세지 않는다(PR 리뷰 지적)."""
+    pytest.importorskip("PyQt6.QtWidgets")
+    from aoi_verification.app.ui.widgets import wafer_map_dialog as wmd
+    f = _wafer(tmp_path, flt=[(1500, 2000)])                     # Scan(X 900~1100) 밖 Defect 만
+    assert si.defects_in(f / SCAN).ok and not si.defects_in(f / SCAN).hits
+    whole, _ = wmd.map_coords([f / SCAN], whole_folder=True)
+    assert list(whole) == [f / wmd.FLT_KEY_FMT.format(n=1)]
+    assert wmd.expand_scans([f / SCAN]) == [f / SCAN]            # 폴더 맵이 아니면 그대로 둔다(사라지지 않게)
+
+
 def test_abs_fallback_point_shows_no_number(tmp_path):
     """격자를 모르는 폴더의 Surface.flt 점 — 절대좌표로 놓고 col / row(0, 0)를 번호로 보이지 않는다."""
     from aoi_verification.app.coords import wafer_map as wm
