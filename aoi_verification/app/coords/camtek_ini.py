@@ -29,7 +29,7 @@ from .wafer_geometry import (EXPORT_EDGE_SOURCE_TAG, CamtekGeometry, FALLBACK_CA
 from .ini_text import read_ini_text
 
 __all__ = ["resolve", "load_folder", "load_abs_folder", "load_raw_folder",
-           "load_recipe_folder", "abs_coord", "has_ini", "coord_from_xy"]
+           "load_recipe_folder", "abs_coord", "has_ini", "coord_from_xy", "coord_at"]
 
 _LOG = logging.getLogger("aoi.coords")
 
@@ -233,6 +233,25 @@ def coord_from_xy(X: float, Y: float, geom: CamtekGeometry,
     :func:`display_shift` — 화면 번호는 ``screen_col/screen_row`` 로 읽는다."""
     c = _coord_from_raw((float(X), float(Y), 0, 0), geom)
     return replace(c, col_shift=shift[0], row_shift=shift[1]) if shift != (0, 0) else c
+
+
+def coord_at(folder: Path, X: float, Y: float) -> Optional[DefectCoord]:
+    """폴더의 절대 ``(X, Y)`` → DefectCoord — Color 사진 항목이 없는 Defect(Surface.flt 에만 있는 것)용.
+
+    die 격자(:func:`camtek_geometry`)를 정했으면 :func:`coord_from_xy`(사진 INI 경로와 같은 계산 · 화면 시프트 포함).
+    못 정했으면 절대좌표(``camtek_abs``) — 사진 INI 의 폴백은 그 항목의 ``Col`` 로 col 을 내지만 여기엔 그 값이 없어
+    col / row 를 0 으로 둔다.  **이 경우 col / row 는 번호가 아니다** — Defect Map 은 ``camtek_abs`` 의 번호를 보이지 않고
+    (점 위치는 x / y), 정보 화면은 이 함수를 쓰지 않는다.  매칭에 넣지 마라.  못 읽으면 None."""
+    try:
+        folder = Path(folder)
+        geom = camtek_geometry(folder)
+        if geom is not None:
+            return coord_from_xy(X, Y, geom, display_shift(folder))
+        return DefectCoord(col=0, row=0, x=float(math.floor(X)), y=float(math.floor(Y)),
+                           source="camtek_abs", number_warn=NUMBER_WARN_NO_GRID)
+    except Exception:
+        _LOG.warning("절대좌표 → die 좌표 실패: %s (%s, %s)", folder, X, Y, exc_info=True)
+        return None
 
 
 def abs_coord(X: float, Y: float, col_i: int, row_i: int) -> DefectCoord:

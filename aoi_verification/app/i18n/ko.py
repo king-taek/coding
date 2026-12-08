@@ -1035,6 +1035,9 @@ IMAGE_INFO_OPEN_TIP = "크게 보기"
 # ── 흑백 Scan 사진만 넣었을 때 — 그 안에 찍힌 Defect 를 찾아 잘라 보인다(사용자 요청 2026-11-24) ──
 IMAGE_INFO_ROW_SCAN = "Scan image"
 IMAGE_INFO_ROW_DEFECT_PHOTO = "Color image"
+# Color 사진이 없는 Defect(Surface.flt 에만 있음) — 파일 덩이에 Color image 대신 적는다.
+IMAGE_INFO_ROW_FLT_DEFECT = "Defect"
+IMAGE_INFO_FLT_DEFECT_FMT = "Surface.flt {n}번"
 SCAN_DEFECT_COLOR_TITLE = "Color image"          # Scan 사진을 열었을 때 아래 칸 — 고른 Defect 의 Color 사진
 SCAN_DEFECT_COLOR_MISSING = "이 Defect 의 Color 사진 파일이 없습니다"
 SCAN_DEFECT_STEP_FMT = "Defect {i} / {n}"
@@ -1047,7 +1050,7 @@ SCAN_DEFECT_FAIL = {
     "unsupported_version": "ScanResultImageList.txt 형식을 읽을 수 없습니다.",
     "not_listed": "ScanResultImageList.txt 에 이 Scan 사진이 없습니다.",
     "no_pixel_size": "이 Scan 레시피의 픽셀 크기를 읽지 못해 Defect 위치를 계산할 수 없습니다.",
-    "no_coordinates": "폴더에 ColorImageGrabingInfo.ini 가 없어 Defect 를 찾을 수 없습니다.",
+    "no_coordinates": "폴더에 ColorImageGrabingInfo.ini · Surface.flt 가 없어 Defect 를 찾을 수 없습니다.",
 }
 SCAN_DEFECT_FAIL_OTHER = "Scan 사진을 읽을 수 없습니다."
 # 엑셀 — Scan 열 머리(2행)와, Scan 열이 생긴 시트에서 그 행만 Scan 이 없을 때의 칸 문구.
