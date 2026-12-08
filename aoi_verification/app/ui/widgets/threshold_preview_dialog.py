@@ -2664,8 +2664,17 @@ class ThresholdPreviewDialog(QDialog):
                          for s, item, a, b in rows)
             first = _wafer_label(ds[0], self._cache[ds[0]]) if ds[0] in self._cache else ds[0].name
             label = (_KO.OVERKILL_DIFF_MORE.format(first=first, n=len(ds) - 1) if len(ds) > 1 else first) if lot else ""
-            out.append((label, first if lot else root.name, rows))
+            out.append((label, rows))
         return out
+
+    def diff_base_name(self) -> str:
+        """표의 '기준' 열 이름 — 기준 값은 **합친 것 전체**에서 모은 것이라(뒤에 합친 LOT 이 가져온 레시피도 있다)
+        합친 칩 이름을 모두 적는다(셋 이상이면 '첫 칩 외 n')."""
+        w = self._w
+        roots = list(dict.fromkeys(self._owner.get(f, f) for f in w.folders)) or [w.folder]
+        first = roots[0].name
+        return _KO.OVERKILL_DIFF_MORE_LOTS.format(first=first, n=len(roots) - 1) if len(roots) > 2 \
+            else ", ".join(r.name for r in roots)
 
     def show_diff(self, root: Path) -> None:
         """'제외: … 다름' 칩을 눌렀다 — 기준과 다른 값을 표로(현택님 2026-12-08)."""
@@ -2673,8 +2682,8 @@ class ThresholdPreviewDialog(QDialog):
         if not groups:
             return
         from .recipe_diff_dialog import RecipeDiffDialog
-        base = self._owner.get(self._w.folder, self._w.folder)
-        dlg = RecipeDiffDialog(_KO.OVERKILL_DIFF_TITLE.format(name=root.name), base.name, groups, parent=self)
+        dlg = RecipeDiffDialog(_KO.OVERKILL_DIFF_TITLE.format(name=root.name), self.diff_base_name(), root.name, groups,
+                               parent=self)
         dlg.finished.connect(dlg.deleteLater)
         sheets.run(dlg)
 

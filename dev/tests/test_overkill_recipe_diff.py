@@ -148,13 +148,18 @@ def test_excluded_chip_opens_diff_table(styled_qapp, tmp_path):
         assert not d._chip_info(lots[0], d._included()).diff
         groups = d.diff_groups(lots[1])
         assert len(groups) == 2                                      # 같은 차이는 한 묶음
-        label, own, rows = groups[0]
-        assert label == K.OVERKILL_DIFF_MORE.format(first="W0", n=1) and own == "W0"
+        label, rows = groups[0]
+        assert label == K.OVERKILL_DIFF_MORE.format(first="W0", n=1)
         assert rows == ((K.OVERKILL_DIFF_SEC_OPTICS + " · " + K.THRESH_PREVIEW_RECIPE_HEAD.format(n=1, name="x20"),
                          "LightSrcRef_NominalGL", "784.2", "700"),)    # 키는 파일 철자로
-        assert groups[1][2][0][1:] == (K.OVERKILL_DIFF_RECIPE_NAME.format(n=2), "x5", "PAD")
-        dlg = RecipeDiffDialog("t", "LOT0", groups, parent=d)
+        assert groups[1][1][0][1:] == (K.OVERKILL_DIFF_RECIPE_NAME.format(n=2), "x5", "PAD")
+        assert d.diff_base_name() == "LOT0"
+        dlg = RecipeDiffDialog("t", d.diff_base_name(), "LOT1", groups, parent=d)
         assert ("LightSrcRef_NominalGL", "784.2", "700") in dlg.cells
+        t = dlg.table                                                # 칸 있는 표 — 묶음 줄 · 머리줄은 세 칸을 합친다
+        assert t.columnCount() == 3 and t.horizontalHeaderItem(2).text() == "LOT1"
+        assert t.item(0, 0).text() == label and t.columnSpan(0, 0) == 3
+        assert [t.item(2, c).text() for c in range(3)] == ["LightSrcRef_NominalGL", "784.2", "700"]
         dlg.deleteLater()
         shown = []
         d.show_diff = shown.append                                   # 누르면 그 칩의 표
