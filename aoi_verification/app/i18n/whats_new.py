@@ -29,7 +29,7 @@ ENTRIES = [
         "others": [
             ("Defect 정보 조회", "Scan image 만 넣어도 그 안 Defect 마다 위치 · 측정값이 나옵니다"),
             ("Defect Map", "Scan image 만 든 폴더도 그 Defect 로 맵을 그립니다"),
-            ("col / row", "ColorImageGrabingInfo.ini 가 없는 폴더도 Surface.flt Defect 에 col / row 를 매깁니다(⚠ 표시)"),
+            ("col / row", "ColorImageGrabingInfo.ini 가 없는 폴더도 Surface.flt Defect 에 col / row 를 매깁니다(⚠ 표시 · 팝업)"),
         ],
     },
     {

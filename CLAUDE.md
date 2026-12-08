@@ -367,7 +367,7 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
 - **정보파일(`ColorImageGrabingInfo.ini`)이 아예 없는 폴더의 Surface.flt Defect 만** 검산 없이 자기 폴더 pitch 로 번호를 낸다
   (`wafer_geometry.unchecked_geometry` → `camtek_ini.coord_at`, Defect 정보 조회 · Defect Map 전용, 매칭에는 쓰지 않음, 사용자 확인 2026-12-08:
   Scan 만 든 폴더엔 정보파일이 없다). 조건: 정보파일 없음 · 자기 폴더 `ProductInfo.ini` 있음 · `ColsInBlock/RowsInBlock` 1 ·
-  자기 폴더 `DieStep` · `XDieIndex` 중 있는 값이 하나로 같음(부모 · 상수 금지). 번호엔 늘 ⚠(`NUMBER_WARN_PITCH_UNCHECKED`, 맵은 노란 띠,
+  자기 폴더 `DieStep` · `XDieIndex` 중 있는 값이 하나로 같음(부모 · 상수 금지). 번호엔 늘 ⚠(`NUMBER_WARN_PITCH_UNCHECKED`, 맵은 노란 띠, 두 화면 다 팝업 — 정보는 사진마다 · 맵은 창마다 한 번,
   번호 기준 경고가 있으면 그것). 근거: 정보파일을 가린 916 폴더 중 검산값이 있는 899 에서 같음 882 · 다름 0 · 거절 17(블록형 등),
   장비 `Defects.csv` 660/660 · 1974/1974(관측). 블록형은 `XDieIndex` 가 칸 간격이라 7 폴더가 틀렸다 — 조건을 풀지 마라.
   골든: `test_scan_all_defects.py`(실물 `dev/좌표 확인/정보파일 없음(Defects.csv)`).

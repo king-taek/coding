@@ -448,3 +448,55 @@ def test_no_ini_flt_info_shows_numbers_with_the_warning():
     rows = {r.label: r.value for g in groups for r in g.rows}
     assert rows[i18n.KO.DEFECT_COLROW_LABEL] == i18n.KO.DEFECT_COLROW_VALUE_FMT.format(col=c.screen_col, row=c.screen_row)
     assert rows[i18n.KO.DEFECT_NUMBER_WARN_LABEL] == i18n.KO.DEFECT_NUMBER_WARN_PITCH_UNCHECKED
+
+
+def _pump():
+    from PyQt6.QtWidgets import QApplication
+    for _ in range(5):
+        QApplication.processEvents()
+
+
+def test_no_ini_number_warning_pops_up_once_per_photo(styled_qapp, monkeypatch):
+    """Defect 정보 조회 — '정보파일 없이 정한 col / row' ⚠ 가 보이면 팝업도(사용자 요청 2026-12-08), 사진마다 한 번."""
+    from aoi_verification.app.ui.widgets import image_info_dialog as iid
+    calls = []
+    monkeypatch.setattr(iid.sheets, "warn", lambda _parent, title, text, *a, **k: calls.append((title, text)))
+    d = iid.ImageInfoDialog(None)
+    f = NO_INI / "GX57526745"
+    d._path = f / "a.t.1.jpeg"
+    d._groups = single_info.describe_flt_in_scan(d._path, 0)
+    d._render()
+    d._groups = single_info.describe_flt_in_scan(d._path, 1)      # 같은 Scan 안 ◀ ▶ — 다시 뜨지 않는다
+    d._render()
+    _pump()
+    assert calls == [(i18n.KO.DEFECT_NUMBER_WARN_LABEL, i18n.KO.DEFECT_NUMBER_WARN_PITCH_UNCHECKED)]
+    d._path = f / "b.t.1.jpeg"                                     # 다른 사진 — 한 번 더
+    d._render()
+    _pump()
+    assert len(calls) == 2
+    d._path = REAL / SCAN if (REAL / SCAN).exists() else f / "c.t.1.jpeg"
+    d._groups = []                                                 # ⚠ 없음 — 뜨지 않는다
+    d._render()
+    _pump()
+    assert len(calls) == 2
+    d.deleteLater()
+
+
+def test_no_ini_number_warning_pops_up_once_on_the_map(styled_qapp, monkeypatch):
+    """Defect Map — 정보파일 없이 정한 번호의 점이 있으면 노란 띠 + 팝업(창마다 한 번)."""
+    from aoi_verification.app.coords import surface_flt
+    from aoi_verification.app.coords import wafer_map as wm
+    from aoi_verification.app.ui.widgets import wafer_map_dialog as wmd
+    calls = []
+    monkeypatch.setattr(wmd.sheets, "warn", lambda _parent, title, text, *a, **k: calls.append((title, text)))
+    f = NO_INI / "GX57526745"
+    recs = surface_flt.load_folder(f)[:3]
+    data = wm.build_map({f / wmd.FLT_KEY_FMT.format(n=i + 1): camtek_ini.coord_at(f, r.actual_x, r.actual_y)
+                         for i, r in enumerate(recs)})
+    assert data.pitch_unchecked_points == 3
+    dlg = wmd.WaferMapDialog()
+    dlg._show_maps(("", data), None)
+    dlg._show_maps(("", data), None)
+    _pump()
+    assert calls == [(i18n.KO.DEFECT_NUMBER_WARN_LABEL, i18n.KO.WAFER_MAP_WARN_PITCH_UNCHECKED_FMT.format(n=3))]
+    dlg.deleteLater()

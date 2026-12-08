@@ -362,6 +362,7 @@ class WaferMapDialog(QDialog):
         self._selected: Optional[set[str]] = None     # None = 전체
         self._rot = 0                                 # 노치 방향(90° 단위)
         self._fullscreen = False
+        self._pitch_warned = False    # ⚠ 정보파일 없이 정한 번호 팝업 — 창마다 한 번
         self._win_state: dict = {}                    # 창을 되돌릴 때 쓸 원래 상태
         self._win_changed = False                     # 창을 **내가** 바꿨나
         self._token = 0
@@ -666,6 +667,12 @@ class WaferMapDialog(QDialog):
             self.warn_banner.setStyleSheet("")
         self.warn_banner.setText(text)
         self.warn_banner.setVisible(bool(text))
+        n = sum(data.pitch_unchecked_points for _title, data in sides if data is not None)
+        if n and not self._pitch_warned:
+            # 노란 띠만으로는 지나치기 쉽다 — 팝업도 띄운다(사용자 요청 2026-12-08).  창마다 한 번.
+            self._pitch_warned = True
+            call_later(self, 0, lambda: sheets.warn(
+                self, i18n.KO.DEFECT_NUMBER_WARN_LABEL, i18n.KO.WAFER_MAP_WARN_PITCH_UNCHECKED_FMT.format(n=n)))
         self.disclaimer.setVisible(not self._fullscreen)
         self.left.show_map(*left)
         self.left.show()

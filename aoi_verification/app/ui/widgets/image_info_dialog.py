@@ -66,6 +66,7 @@ from .. import motion, theme
 from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker
+from ..deferred import call_later
 from ..detached import start_detached
 from . import photo_menu
 from . import sheet_host as sheets
@@ -660,6 +661,7 @@ class ImageInfoDialog(QDialog):
         self._groups: list = []
         self._scan_gen = 0
         self._info_gen = 0
+        self._pitch_warned: Optional[Path] = None   # ⚠ 정보파일 없이 정한 번호 팝업을 띄운 사진(사진마다 한 번)
         self._scan_crop: QImage | None = None
         self._scan_others: list = []        # 같은 Scan 안 다른 Defect 의 Crop 범위 — 전체화면에 함께 그린다
         self._scan_full: QImage | None = None
@@ -1502,6 +1504,21 @@ class ImageInfoDialog(QDialog):
         self._place_step_bar()
 
     # ------------------------------------------------------------------
+    def _maybe_warn_pitch(self) -> None:
+        """보이는 Defect 번호에 '정보파일 없이 정한 col / row' ⚠ 가 있으면 팝업도 띄운다(사용자 요청 2026-12-08).
+
+        같은 사진(Scan 안 ◀ ▶ 넘기기 포함)에는 한 번만 — 넘길 때마다 뜨면 일을 막는다."""
+        if self._pitch_warned == self._path:
+            return
+        text = i18n.KO.DEFECT_NUMBER_WARN_PITCH_UNCHECKED
+        if any(r.label == i18n.KO.DEFECT_NUMBER_WARN_LABEL and r.value == text
+               for g in self._groups for r in g.rows):
+            self._pitch_warned = self._path
+            call_later(self, 0, self._warn_pitch)
+
+    def _warn_pitch(self) -> None:
+        sheets.warn(self, i18n.KO.DEFECT_NUMBER_WARN_LABEL, i18n.KO.DEFECT_NUMBER_WARN_PITCH_UNCHECKED)
+
     def _render(self) -> None:
         """계측 표를 **통째로 새로 만들어** 갈아끼운다.
 
@@ -1519,6 +1536,7 @@ class ImageInfoDialog(QDialog):
         if self._path is None:
             col.addWidget(self._notice(host, i18n.KO.IMAGE_INFO_NO_FILE))
         else:
+            self._maybe_warn_pitch()
             label_w = self._label_col_w(host)
             for group in self._groups:
                 col.addWidget(self._group_block(host, group, label_w))
