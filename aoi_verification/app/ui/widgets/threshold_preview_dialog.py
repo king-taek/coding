@@ -218,6 +218,7 @@ class WaferData:
     cut: tuple = ()                   # 장비 저장 상한에 닿은 웨이퍼 ((폴더, 상한), …) — Defect 가 일부만 있다
     recipe_id: tuple = ("", ())       # 어느 레시피로 스캔했나(SetupPath · 레시피 이름들) — :func:`rules.recipe_identity`
     optics: dict = field(default_factory=dict)      # Zone 폴더 → 스캔 광학 값 — :func:`rules.read_scan_optics`
+    source: tuple = ("", "")          # (장비, Job) — 차이 표의 '폴더' 줄(:func:`rules.scan_source`)
     scales: dict = field(default_factory=dict)      # Zone 폴더 → (선형, 면적) ini → flt 배율 — :func:`rules.recipe_scale`
     _multi: object = field(default=None, repr=False, compare=False)   # 레시피(Zone 폴더)가 둘 이상인가(캐시)
     _zidx: object = field(default=None, repr=False, compare=False)    # (defects, {Zone 키: [Defect]}) — :meth:`by_zone` 캐시
@@ -270,7 +271,7 @@ def load_wafer(folder: Path, report=lambda msg, done=0, total=0: None, stop=lamb
     t1 = time.perf_counter()
     w = WaferData(folder, defects, goods, note=note, has_scan=(folder / SI.SCAN_LIST_NAME).is_file(),
                   slot=read_active_slot(folder) or "", recipe_id=R.recipe_identity(folder),
-                  optics=R.read_scan_optics(folder))
+                  optics=R.read_scan_optics(folder), source=R.scan_source(folder))
     if note:
         return w
     cap = P.wafer_cap(folder)
@@ -2667,14 +2668,23 @@ class ThresholdPreviewDialog(QDialog):
             out.append((label, rows))
         return out
 
-    def diff_base_name(self) -> str:
-        """표의 '기준' 열 이름 — 기준 값은 **합친 것 전체**에서 모은 것이라(뒤에 합친 LOT 이 가져온 레시피도 있다)
-        합친 칩 이름을 모두 적는다(셋 이상이면 '첫 칩 외 n')."""
+    def diff_folder_rows(self, root: Path) -> tuple:
+        """차이 표 맨 위 '폴더' 줄 — ``((항목, 기준, 이 폴더), …)`` 장비 · Job · LOT(현택님 2026-12-08 C안).
+        기준은 합친 웨이퍼 전부, 이 폴더는 그 칩에서 빠진 웨이퍼들 — 여럿이면 다른 값만 모아 ', ' 로 잇는다."""
         w = self._w
-        roots = list(dict.fromkeys(self._owner.get(f, f) for f in w.folders)) or [w.folder]
-        first = roots[0].name
-        return _KO.OVERKILL_DIFF_MORE_LOTS.format(first=first, n=len(roots) - 1) if len(roots) > 2 \
-            else ", ".join(r.name for r in roots)
+        own = [d for d, _r in self._expand.get(root, ()) if self._owner.get(d) == root and d not in self._off
+               and w.diffs.get(d)]
+
+        def join(vals) -> str:
+            vals = [v for v in dict.fromkeys(vals) if v]
+            return ", ".join(vals) or _KO.OVERKILL_DIFF_UNKNOWN
+
+        def src(fs, i):
+            return join(self._cache[f].source[i] if f in self._cache else "" for f in fs)
+        base_lots = list(dict.fromkeys(self._owner.get(f, f).name for f in w.folders)) or [w.folder.name]
+        return ((_KO.OVERKILL_DIFF_EQUIP, src(w.folders, 0), src(own, 0)),
+                (_KO.OVERKILL_DIFF_JOB, src(w.folders, 1), src(own, 1)),
+                (_KO.OVERKILL_DIFF_LOT, ", ".join(base_lots), root.name))
 
     def show_diff(self, root: Path) -> None:
         """'제외: … 다름' 칩을 눌렀다 — 기준과 다른 값을 표로(현택님 2026-12-08)."""
@@ -2682,7 +2692,7 @@ class ThresholdPreviewDialog(QDialog):
         if not groups:
             return
         from .recipe_diff_dialog import RecipeDiffDialog
-        dlg = RecipeDiffDialog(_KO.OVERKILL_DIFF_TITLE.format(name=root.name), self.diff_base_name(), root.name, groups,
+        dlg = RecipeDiffDialog(_KO.OVERKILL_DIFF_TITLE.format(name=root.name), self.diff_folder_rows(root), groups,
                                parent=self)
         dlg.finished.connect(dlg.deleteLater)
         sheets.run(dlg)

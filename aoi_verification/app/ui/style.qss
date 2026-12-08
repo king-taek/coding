@@ -2039,3 +2039,24 @@ SelectPage QPushButton[role="segment"] {
     border-color: transparent;
     background-color: $ghost_fill;
 }
+
+/* Overkill 튜닝 '기준과 다른 값' 표(recipe_diff_dialog) — 앱 종이색 · 회갈색 선.
+   ::item 에 color 를 두지 마라 — 칸마다 준 글자색(다른 값 주황)을 덮는다. */
+QTableWidget[role="diffTable"] {
+    background-color: $panel;
+    gridline-color: $line2;
+    border: 1px solid $line2;
+    border-radius: $radius_sm;
+}
+QTableWidget[role="diffTable"]::item {
+    padding: 4px 8px;
+}
+QHeaderView[role="diffHead"]::section {
+    background-color: $bg;
+    color: $mute;
+    border: none;
+    border-bottom: 1px solid $line2;
+    border-right: 1px solid $line2;
+    padding: 6px 8px;
+    font-weight: 600;
+}
