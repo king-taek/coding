@@ -178,14 +178,14 @@ def sort_in_groups(items: list, group_of: Callable, value_of: Callable, desc: bo
     return sorted(items, key=key)
 
 
-# 검출 단계 하한(Zone ini [Surface]) — (극성, 종류) → (ini 이름, 화면 이름, Feature 번호).  단위 · 간격은 _FEATURES 와 같다.
+# 검출 단계 하한(Zone ini [Surface]) — (극성, 종류) → (ini 이름, 화면 이름 = 장비 RTP 화면 이름, Feature 번호).  단위 · 간격은 _FEATURES 와 같다.
 # Length 는 길이라 폭(Width)과 같은 단위 · 간격을 쓴다.  끈 조건(9999999) · 하한 없음(0) 칸은 띄우지 않는다.
-_DETECT_ROWS = (("dark", "area", "DarkArea", "Dark Area", R.FEATURE_AREA),
-                ("dark", "width", "DarkDiameter", "Dark Diameter", R.FEATURE_WIDTH),
-                ("dark", "length", "DarkLength", "Dark Length", R.FEATURE_WIDTH),
-                ("bright", "area", "BrightArea", "Bright Area", R.FEATURE_AREA),
-                ("bright", "width", "BrightDiameter", "Bright Diameter", R.FEATURE_WIDTH),
-                ("bright", "length", "BrightLength", "Bright Length", R.FEATURE_WIDTH))
+_DETECT_ROWS = (("dark", "area", "DarkArea", "Min Defect Area - Dark", R.FEATURE_AREA),
+                ("dark", "width", "DarkDiameter", "Min Defect Width - Dark", R.FEATURE_WIDTH),
+                ("dark", "length", "DarkLength", "Min Defect Length - Dark", R.FEATURE_WIDTH),
+                ("bright", "area", "BrightArea", "Min Defect Area - Bright", R.FEATURE_AREA),
+                ("bright", "width", "BrightDiameter", "Min Defect Width - Bright", R.FEATURE_WIDTH),
+                ("bright", "length", "BrightLength", "Min Defect Length - Bright", R.FEATURE_WIDTH))
 
 
 def _shown_limit(z, stage: str, kind: str) -> bool:
@@ -3063,7 +3063,7 @@ class ThresholdPreviewDialog(QDialog):
                 _f, _n, unit, step, dec = next(x for x in _FEATURES if x[0] == feat)
                 vals = [P._detect_value(d, kind) for d in own]
                 cells.append(self._limit_cell((*self._zone, stage, kind), (stage, kind), feat, z.detect[(stage, kind)],
-                                              name, unit, step, dec, vals, vals, False, ("Surface", ini, "detect")))
+                                              name, unit, step, dec, vals, vals, False, ("Surface", name, "detect", ini)))
             out.append((stage, cells, [b for b, _n in Counter(d.bin for d in own).most_common()]))
         return out or None
 
@@ -3139,7 +3139,7 @@ class ThresholdPreviewDialog(QDialog):
             lab.setProperty("role", "sumCap")
             h.addWidget(lab)
         else:
-            sec, ikey, sub = ini
+            sec, ikey, sub, *ini_key = ini         # 큰 글씨 = 장비 이름, ini 이름(있으면)은 작고 연하게
             # 키 크게, 구간 작게, 단계마다 가는 색 띠(파랑 Feature Filter · 주황 검출 단계 [Surface])
             top = QHBoxLayout()
             top.setSpacing(8)
@@ -3150,7 +3150,7 @@ class ThresholdPreviewDialog(QDialog):
             col = QVBoxLayout()
             col.setSpacing(0)
             # 섹션 이름을 위에, 키를 아래 크게(현택님 2026-11-21).  소분류(Classify N)는 줄 머리 '→ 분류 이름' 이 이미 말한다.
-            sl2 = QLabel(f"[{sec}]", cell)
+            sl2 = QLabel(f"[{sec}] {ini_key[0]}" if ini_key else f"[{sec}]", cell)
             sl2.setProperty("role", "muted")
             sl2.setStyleSheet(f"font-family: {mono}; font-size: 10px;")
             col.addWidget(sl2)
@@ -3662,7 +3662,7 @@ class ThresholdPreviewDialog(QDialog):
                 continue
             rec = z.detect[(stage, kind)]
             cut = self._ov.get((d.zone_dir, d.zone, stage, kind), rec)
-            out.append(self._criterion(d.zone_dir, name, feat, P._detect_value(d, kind), cut, rec, "≥", ok,
+            out.append(self._criterion(d.zone_dir, name.removeprefix("Min Defect "), feat, P._detect_value(d, kind), cut, rec, "≥", ok,
                                        px_primary=feat == R.FEATURE_WIDTH))
         return out
 

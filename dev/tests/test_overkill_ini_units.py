@@ -96,3 +96,15 @@ def test_criterion_units_follow_equipment(styled_qapp, tmp_path):
         assert a_cr.alt == "ini 40 px²"
     finally:
         dlg.close()
+
+
+def test_detect_cell_uses_equipment_name_with_ini_name_small(styled_qapp, tmp_path):
+    from PyQt6.QtWidgets import QLabel
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _dlg(T, styled_qapp, tmp_path)
+    try:
+        texts = {lab.text() for lab in dlg.rules.findChildren(QLabel)}
+        assert "Min Defect Width - Dark ≥" in texts and "[Surface] DarkDiameter" in texts   # 큰 글씨 = 장비 이름, 작은 글씨 = ini 이름
+        assert "Min Defect Area - Dark ≥" in texts and "[Surface] DarkArea" in texts
+    finally:
+        dlg.close()
