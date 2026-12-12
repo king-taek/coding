@@ -62,6 +62,7 @@ from PyQt6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QHBoxLayout,
                              QLabel, QSizePolicy, QVBoxLayout, QWidget)
 
 from ..teardown import tolerate_teardown
+from .sheet_host import in_top_sheet as _in_top_sheet
 from ... import i18n
 from ...config import Fonts as _Fonts
 from .. import theme
@@ -464,6 +465,7 @@ class LoadingOverlay(QWidget):
     """부모 위젯 size 를 따라가는 풀-커버 오버레이 (페이드 인/아웃)."""
 
     cancel_requested = pyqtSignal()        # #8 중지 버튼 클릭
+    active_changed = pyqtSignal(bool)      # L13: 새로 뜰 때 True, 완전히 걷힐 때 False
 
     MIN_DISPLAY_MS = 350                   # 초단타 작업의 '깜빡임' 방지 래치
     RISE_IN_PX = 32                        # 등장: 중앙보다 이만큼 아래에서 시작
@@ -887,7 +889,8 @@ class LoadingOverlay(QWidget):
 
     def show_overlay(self, message: str = "", *, cancelable: bool = False,
                      step: tuple[int, int] | None = None,
-                     steps: tuple[str, ...] | None = None) -> None:
+                     steps: tuple[str, ...] | None = None,
+                     cancel_label: str | None = None) -> None:
         """오버레이를 띄운다.
 
         ``step``/``steps`` 는 **선택 인자**다 — 주지 않으면 단계 줄과 여정 행이
@@ -898,16 +901,24 @@ class LoadingOverlay(QWidget):
         #   등장 모션과 최소표시 래치를 처음부터 다시 걸면 덮개가 깜빡인다(M1).
         if (self._active and self.isVisible() and not self._hiding
                 and not self._hide_pending):
+            # L8: 앞 일이 100% 로 끝났다면 '완료' 를 끄고 busy 로 되돌린다(_set_title 보다 먼저).
+            if getattr(self, "_done_state", False):
+                self._set_done_state(False)
+                self._enter_busy()
+                self._cover_parent()
             self._set_title(message)
             self.set_stage(step, steps)
+            self._cancel_btn.setText(cancel_label or i18n.KO.BTN_STOP)
             self._cancel_btn.setVisible(bool(cancelable))
             return
         self._active = True
+        self.active_changed.emit(True)
         self._arming = True              # 아래 `show()` 가 부를 showEvent 의 재무장 억제
         self._set_done_state(False)      # 이전 작업의 '완료' 제목이 새 덮개에 남지 않게
         self._set_title(message)
         self._apply_stage(step, steps)
         self._set_input_lock(True)
+        self._cancel_btn.setText(cancel_label or i18n.KO.BTN_STOP)
         self._cancel_btn.setVisible(bool(cancelable))
         # busy 로 시작한다 — 첫 set_progress(done, total>0) 이 결정형으로 승격시킨다.
         self._enter_busy()
@@ -961,6 +972,10 @@ class LoadingOverlay(QWidget):
         self._rise_anim.setEasingCurve(QEasingCurve.Type.OutQuad)
         self._rise_anim.start()
         self._stagger_bar()
+
+    def set_cancelable(self, on: bool) -> None:
+        """떠 있는 덮개의 [중지] 버튼만 보이거나 감춘다."""
+        self._cancel_btn.setVisible(bool(on))
 
     def set_stage(self, step: tuple[int, int] | None,
                   steps: tuple[str, ...] | None = None) -> None:
@@ -1128,6 +1143,7 @@ class LoadingOverlay(QWidget):
         #   통하는 구간이 생긴다.  그게 바로 고치려던 그 증상이다.
         #   `_finish_hide` 는 모든 퇴장 경로가 지나는 단 하나의 지점이다.
         self._active = False           # 여기가 유일한 '끝' 이다
+        self.active_changed.emit(False)
         self._reveal_timer.stop()
         self._veiled = False
         self._panel.show()             # 다음 표시를 위해(그림 지연 중 숨겨 둔 패널)
@@ -1396,7 +1412,9 @@ class LoadingOverlay(QWidget):
         # 단 오버레이 자신(‘중지’ 버튼)으로 가는 키는 통과시킨다 — 그러지 않으면
         # 취소가 키보드로 불가능해진다.
         if self._input_locked and etype in self._BLOCKED:
-            if not self._is_within_overlay(obj):
+            # 덮개 위로 뜬 질문 시트 안 키는 통과(P1) — 덮개 뒤 화면은 그대로 막힌다.
+            if (not self._is_within_overlay(obj)
+                    and not _in_top_sheet(obj)):
                 return True
         return super().eventFilter(obj, event)
 

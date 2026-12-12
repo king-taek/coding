@@ -926,7 +926,7 @@ def test_warnings_stay_in_the_status_bar_while_the_photo_is_open(styled_qapp):
                          [loader.W_JPEG])
     d = _make(styled_qapp, view=loader.ViewLoad(img, source_path="j.jpg"))
     try:
-        assert d.note.isVisibleTo(d) and GLV._KO.GL_WARN_JPEG in d.note.text()
+        assert d.note.isVisibleTo(d) and GLV._KO.GL_WARN_JPEG in d.note.toolTip()   # 줄에는 짧게, 전체는 툴팁(S21)
         assert d.note.property("role") == "warn" and not hasattr(d, "hint")
         d._toast("x")                                    # 토스트가 사라져도 경고는 남는다
         assert d.note.isVisibleTo(d)
@@ -976,7 +976,7 @@ def test_gl_inspector_segments_share_height_and_threshold_ticks_align(dlg):
     dlg.show()
     _pump()
     heights = {dlg.scope.button(k).height() for k in dlg.scope.keys()} | {dlg.by_roi_btn.height()}
-    assert heights == {32}
+    assert heights == {28}        # 칩 한 벌(S19) 높이 — 세그먼트도 같이
     assert all(dlg.scope.button(k).property("grade") == "gl" for k in dlg.scope.keys())
 
 
@@ -992,7 +992,7 @@ def test_scan_missing_shows_reason_and_toast(styled_qapp):
     v = loader.ViewLoad(loader.GlImage(np.full((H, W), 9, np.uint8), 8, True, "c.jpg", []),
                         scan_missing=True, source_path="c.jpg", scan_status="no_candidate")
     d = _make(styled_qapp, view=v)
-    assert "Defect 위치를 담은 Scan 사진이 목록에 없음" in d.note.text()
+    assert "Defect 위치를 담은 Scan 사진이 목록에 없음" in d.note.toolTip()   # 줄에는 짧게, 전체는 툴팁(S21)
     assert "Scan 사진을 못 찾았습니다" in d.toast.text()
     d.close()
 

@@ -246,7 +246,7 @@ def test_wait_shows_skip_and_busy_progress_until_the_download_ends(main_mod, mon
     assert splash.skip_shown and splash.skip_hidden
     assert splash.on_skip == checks.skip
     assert splash.calls[0] == (0, 0, i18n.KO.SPLASH_UPDATE_DOWNLOADING), "처음엔 busy"
-    assert (30, 100, i18n.KO.SPLASH_UPDATE_DOWNLOADING) in splash.calls
+    assert (30, 100, "p") in splash.calls, "단계 이름을 그대로 보여 준다(L5)"
 
 
 def test_skip_opens_the_window_and_leaves_the_download_running(main_mod, monkeypatch):
@@ -307,7 +307,6 @@ def window(monkeypatch, isolated_cache):
     monkeypatch.setattr(mw.MainWindow, "_check_for_update_async", lambda self: popups.append("async"))
     monkeypatch.setattr(mw.MainWindow, "_maybe_show_whats_new", lambda self: popups.append("whats_new"))
     monkeypatch.setattr(mw.MainWindow, "_maybe_resume", lambda self: popups.append("resume"))
-    monkeypatch.setattr(mw.MainWindow, "_maybe_offer_openvino", lambda self: popups.append("openvino"))
     monkeypatch.setattr(mw.MainWindow, "_warmup_accel_async", lambda self: None)
     monkeypatch.setattr(mw.MainWindow, "_start_backend_import_async", lambda self: None)
     monkeypatch.setattr(mw.MainWindow, "_on_update_found",

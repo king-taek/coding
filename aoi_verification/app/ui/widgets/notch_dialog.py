@@ -86,16 +86,22 @@ class NotchDialog(QDialog):
         from ...workers.notch_auto import NotchAutoWorker
         groups, ref_root, val_root, tol = self._auto_args
         self.auto_btn.setEnabled(False)
+        self.ok_btn.setEnabled(False)          # 감지 중 [확인] 을 누르면 결과가 버려진다
         self.status.setText(i18n.KO.NOTCH_AUTO_BUSY)
         self._worker = NotchAutoWorker(groups, ref_root, val_root, self.dirs[0], tol, None)
+        self._worker.progress.connect(self._on_auto_progress)
         self._worker.done.connect(self._on_auto_done)
         start_detached(self._worker, _LIVE_AUTO)
+
+    def _on_auto_progress(self, done: int, total: int) -> None:
+        self.status.setText(i18n.KO.NOTCH_AUTO_BUSY_FMT.format(done=done, total=total))
 
     def _on_auto_done(self, res) -> None:
         w, self._worker = self._worker, None
         if w is not None:
             w.wait()
         self.auto_btn.setEnabled(True)
+        self.ok_btn.setEnabled(True)
         if res.direction is None:
             self.status.setText(i18n.KO.NOTCH_AUTO_UNSURE)
             return

@@ -290,6 +290,7 @@ class OverkillPickDialog(QDialog):
         self._path_of = path_of           # 사진 경로(우클릭 [Defect 정보 조회] · [GL 히스토그램]) — 모르면 None
         self._picked: dict = dict(picked)
         self._over: dict = dict(overkill)
+        self._start = (dict(picked), dict(overkill))   # P2 — 처음과 달라졌을 때만 닫기 전에 묻는다
         self._history: list = []          # (key, d, 이전 상태, zone_key)
         self._zone = zone
         self._items: list = []
@@ -776,6 +777,22 @@ class OverkillPickDialog(QDialog):
         if self.combo.hasFocus():
             return
         self._apply()
+
+    def reject(self) -> None:
+        """P2 — 고른 것이 바뀐 채 닫으면 한 번 묻는다(Esc·[취소]·✕ 모두 여기로)."""
+        if (self._picked, self._over) != self._start and not getattr(self, "_close_prompted", False):
+            from PyQt6.QtWidgets import QMessageBox
+            from . import sheet_host as sheets
+            SB = QMessageBox.StandardButton
+            self._close_prompted = True
+            K = i18n.KO
+            r = sheets.ask(self, K.OVERKILL_PICK_TITLE, K.OVERKILL_PICK_CLOSE_ASK, SB.Yes | SB.No, SB.Yes,
+                           labels={SB.Yes: K.BTN_APPLY_CHANGES, SB.No: K.BTN_DISCARD_CLOSE})
+            self._close_prompted = False
+            if r == SB.Yes:
+                self._apply()
+                return
+        super().reject()
 
     def _apply(self) -> None:
         self._preview_timer.stop()

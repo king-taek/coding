@@ -19,9 +19,10 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QRectF, Qt
+from PyQt6.QtCore import QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen
-from PyQt6.QtWidgets import QAbstractSpinBox, QDoubleSpinBox, QSlider
+from PyQt6.QtWidgets import (QAbstractSpinBox, QDoubleSpinBox, QHBoxLayout,
+                             QLabel, QSlider, QWidget)
 
 from .. import theme
 
@@ -70,3 +71,49 @@ class InputOnlyDoubleSpinBox(QDoubleSpinBox):
 
     def stepEnabled(self):  # noqa: N802
         return QAbstractSpinBox.StepEnabledFlag.StepNone
+
+
+class SizeRow(QWidget):
+    """'사진 크기' 한 줄 — 이름표 · 휠 안 먹는 슬라이더 · 'N px' 값(점검 S10 1단계).
+
+    선별 · 매칭 · 매치 검토 · 여러 장 고르기가 같은 줄을 따로 만들던 것을 한 벌로 모았다.
+    공유 규약: 스텝 20 · 페이지 80, 누를 때만 포커스(시작부터 포커스 테두리가 뜨지 않게),
+    값 라벨은 모노 보조색 · 폭 64 · 오른쪽 정렬(자릿수가 바뀌어도 숫자 끝이 흔들리지 않게).
+    범위 · 길이는 화면마다 용도가 달라 부르는 쪽이 정한다(``slider_w`` 0 = 남는 폭을 다 씀)."""
+
+    valueChanged = pyqtSignal(int)
+
+    def __init__(self, lo: int, hi: int, value: int, *, label: str = "",
+                 slider_w: int = 0, parent=None) -> None:
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        if not label:
+            from ... import i18n
+            label = i18n.KO.IMAGE_SIZE_LABEL
+        self.label = QLabel(label, self)
+        self.label.setProperty("role", "muted")
+        self.slider = NoWheelSlider(Qt.Orientation.Horizontal, self)
+        self.slider.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.slider.setRange(int(lo), int(hi))
+        self.slider.setValue(int(value))
+        self.slider.setSingleStep(20)
+        self.slider.setPageStep(80)
+        self.value_label = QLabel(f"{self.slider.value()} px", self)
+        self.value_label.setProperty("role", "monoMuted")
+        self.value_label.setFixedWidth(64)
+        self.value_label.setAlignment(Qt.AlignmentFlag.AlignRight
+                                      | Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(self.label)
+        if slider_w > 0:
+            self.slider.setFixedWidth(int(slider_w))
+            lay.addWidget(self.slider)
+        else:
+            lay.addWidget(self.slider, stretch=1)
+        lay.addWidget(self.value_label)
+        self.slider.valueChanged.connect(self._on_value)
+
+    def _on_value(self, value: int) -> None:
+        self.value_label.setText(f"{value} px")
+        self.valueChanged.emit(int(value))

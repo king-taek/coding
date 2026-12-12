@@ -292,7 +292,8 @@ def test_export_writes_summary_and_one_sheet_per_equipment(isolated_cache, tmp_p
     exp = ExcelExporter(aoi4, dst_path=tmp_path / "out.xlsx", template_path=tpl,
                         legs=[aoi4, aoi5])
     seen = []
-    exp.signals.progress.connect(lambda d, t, _m: seen.append((d, t)))
+    # 마지막 파일 쓰기(busy 0/0, L2)는 결정형 구간 계약에서 뺀다.
+    exp.signals.progress.connect(lambda d, t, m: m == ko.EXPORT_WRITING or seen.append((d, t)))
     exp.run()
     wb = openpyxl.load_workbook(tmp_path / "out.xlsx")
     names = wb.sheetnames

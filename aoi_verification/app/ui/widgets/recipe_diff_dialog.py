@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import QAbstractItemView, QDialog, QHeaderView, QTableWidget, QTableWidgetItem, QVBoxLayout
 
@@ -84,6 +84,10 @@ class RecipeDiffDialog(QDialog):
         self.setMinimumWidth(620)
         t.resizeRowsToContents()
         self.resize(680, min(640, 90 + 30 * t.rowCount()))          # 줄 높이는 칸 폭이 정해진 뒤 _fit_rows 가 맞춘다
+        self._want = QSize(680, min(640, 90 + 30 * t.rowCount()))   # P16 — 시트 호스트는 sizeHint 를 본다
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return self._want
 
     def _fit_rows(self, *_a) -> None:
         self.table.resizeRowsToContents()

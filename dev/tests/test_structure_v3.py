@@ -117,7 +117,6 @@ def test_the_count_line_is_the_single_source_of_numbers(overlay):
 @pytest.fixture
 def window(styled_qapp, monkeypatch, isolated_cache):
     monkeypatch.setattr(mw.MainWindow, "_check_for_update_async", lambda self: None)
-    monkeypatch.setattr(mw.MainWindow, "_maybe_offer_openvino", lambda self: None)
     monkeypatch.setattr(mw.MainWindow, "_warmup_accel_async", lambda self: None)
     monkeypatch.setattr(mw.MainWindow, "_start_backend_import_async",
                         lambda self: None)
@@ -181,7 +180,7 @@ def test_review_to_setup_asks_before_discarding_everything(window, monkeypatch):
     reset: list[int] = []
     from PyQt6.QtWidgets import QMessageBox
 
-    def fake_ask(parent, title, body, buttons, default):
+    def fake_ask(parent, title, body, buttons, default, **_kw):
         asked.append((title, default))
         return QMessageBox.StandardButton.No           # 사용자가 취소
 

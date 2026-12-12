@@ -34,7 +34,8 @@ _LIVE_LOADS: set = set()
 
 
 def build(owner: QWidget, path=None,
-          extras: Iterable[tuple[str, Callable[[], None]]] = ()) -> tuple[QMenu, dict]:
+          extras: Iterable[tuple[str, Callable[[], None]]] = (),
+          hide: Iterable[str] = ()) -> tuple[QMenu, dict]:
     """메뉴와 ``{"view"|"info"|"gl"|extra 이름: QAction}`` — 테스트가 항목을 본다."""
     menu = QMenu(owner)
     acts = {"view": menu.addAction(i18n.KO.CTX_VIEW_LARGER),
@@ -43,6 +44,8 @@ def build(owner: QWidget, path=None,
     for key in ("info", "gl"):
         acts[key].setEnabled(path is not None)
     acts["gl"].setVisible(config.GL_HISTOGRAM_READY)     # 준비 전에는 숨긴다(사진 정보 화면의 GL 버튼과 같게)
+    for key in hide:                                     # S12 — 눌러도 같은 화면인 항목은 뺀다
+        acts[key].setVisible(False)
     extras = list(extras)
     if extras:
         menu.addSeparator()
@@ -54,9 +57,10 @@ def build(owner: QWidget, path=None,
 
 
 def ask(owner: QWidget, global_pos, path=None,
-        extras: Iterable[tuple[str, Callable[[], None]]] = ()) -> bool:
+        extras: Iterable[tuple[str, Callable[[], None]]] = (),
+        hide: Iterable[str] = ()) -> bool:
     """메뉴를 띄운다.  [크게 보기] 면 ``True`` — 나머지는 여기서 처리하고 ``False``."""
-    menu, acts = build(owner, path, extras)
+    menu, acts = build(owner, path, extras, hide)
     chosen = menu.exec(global_pos)
     menu.deleteLater()
     if chosen is None:
@@ -72,7 +76,8 @@ def ask(owner: QWidget, global_pos, path=None,
     return False
 
 
-def open_large(owner: QWidget, path, *, scan_at=None, scan=None, find_scan: bool = True) -> None:
+def open_large(owner: QWidget, path, *, scan_at=None, scan=None, find_scan: bool = True,
+               origin: Optional[QWidget] = None) -> None:
     """사진 한 장을 큰 화면(``FullscreenViewer`` — 휠 확대 · 끌어 옮기기)으로 — **모든 화면의 단일 입구**.
 
     Scan 사진이 있으면 어느 화면에서나 [Scan image 보기] 가 생긴다(뒤에서 찾는다 — UI 를 막지 않는다).
@@ -83,6 +88,7 @@ def open_large(owner: QWidget, path, *, scan_at=None, scan=None, find_scan: bool
       있어서, 의도된 차이).  Scan 을 다루는 화면이라 찾는 중 · 없음도 표시한다.
     - ``scan``: 이미 읽어 둔 ``ScanShown``(사진 정보 화면) — 다시 읽지 않는다.
     - ``find_scan=False``: 찾지 않는다(Zone 의 Height · Scan 없는 웨이퍼 — 그 화면이 이미 '없음' 을 안다).
+    - ``origin``: 누른 사진 칸 — 창이 그 자리에서 커져 나온다(S17, 매치 검토 비교 창과 같은 움직임).
     Scan 사진 자체(``.t.``)는 다른 Scan 을 찾지 않고, 그 사진 안 Defect 전부를 노란 상자로 그린다
     (:func:`coords.scan_image.scan_marks` — 그 파일명의 두 수치는 결함 좌표가 아니라 목록 파일 중심을 쓴다)."""
     if path is None:
@@ -94,6 +100,9 @@ def open_large(owner: QWidget, path, *, scan_at=None, scan=None, find_scan: bool
         viewer = FullscreenViewer(path, _host(owner), scan_slot=scan_at is not None)
     except Exception:       # noqa: BLE001 — 사진 하나 못 여는 것이 화면을 죽이지 않게(조용히 삼키지 않고 남긴다)
         _LOG.exception("크게 보기를 열지 못함: %s", path)
+        from PyQt6.QtGui import QCursor
+        from PyQt6.QtWidgets import QToolTip
+        QToolTip.showText(QCursor.pos(), i18n.KO.PHOTO_OPEN_FAILED, owner)   # P21 — 먹은 클릭 대신 이유를 잠깐 보인다
         return
     if scan is not None:
         viewer.set_scan(scan)
@@ -107,6 +116,7 @@ def open_large(owner: QWidget, path, *, scan_at=None, scan=None, find_scan: bool
         th.start()
     elif find_scan:
         _load_into(viewer, ScanLoad(lambda: SI.resolve(path)))
+    sheets.set_origin(viewer, origin)
     _run(viewer)
 
 
@@ -127,7 +137,8 @@ def open_scan(owner: QWidget, shown, fallback=None, fallback_name: str = "") -> 
 
 def _run(viewer) -> None:
     sheets.run(viewer, full_bleed=True)
-    viewer.deleteLater()            # 닫힌 뷰어(원본 사진을 쥔)가 창 아래 쌓이지 않게 — sheets.run 은 닫힐 때까지 기다린다
+    if isinstance(viewer, QObject):
+        viewer.deleteLater()        # 닫힌 창(원본 사진을 쥔)이 창 아래 쌓이지 않게 — sheets.run 은 닫힐 때까지 기다린다
 
 
 def _load_into(viewer, th: "ScanLoad") -> None:
@@ -176,12 +187,15 @@ def _host(owner: QWidget) -> Optional[QWidget]:
     return owner.window() if owner is not None else None
 
 
-def open_info(owner: QWidget, path) -> None:
-    """[Defect 정보] — Defect Map 의 점 더블클릭과 같은 창."""
+def open_info(owner: QWidget, path, *, focus=None) -> None:
+    """[Defect 정보] — 우클릭 메뉴 · Defect Map 점 더블클릭이 같이 쓰는 입구(S12).
+
+    ``focus`` = 그 Scan 사진에서 고를 Defect(Defect Map 이 Scan 에서 펼친 점).  닫은 창은 지운다(P6)."""
     if path is None:
         return
     from .image_info_dialog import ImageInfoDialog
-    sheets.run(ImageInfoDialog(_host(owner), image_path=str(Path(path))), full_bleed=True)
+    kw = {} if focus is None else {"focus": focus}
+    _run(ImageInfoDialog(_host(owner), image_path=str(Path(path)), **kw))
 
 
 def open_gl(owner: QWidget, path) -> None:
@@ -189,4 +203,4 @@ def open_gl(owner: QWidget, path) -> None:
     if path is None:
         return
     from .gl_viewer_dialog import GlViewerDialog
-    sheets.run(GlViewerDialog(_host(owner), image_path=str(Path(path))), full_bleed=True)
+    _run(GlViewerDialog(_host(owner), image_path=str(Path(path))))   # 닫은 창(사진을 쥔)이 쌓이지 않게(P6)

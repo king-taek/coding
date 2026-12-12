@@ -274,6 +274,7 @@ class SetupPage(QWidget):
             "QScrollArea { background: transparent; border: none; }"
             "QScrollArea > QWidget#qt_scrollarea_viewport { background: transparent; }"
         )
+        mh.addWidget(self._build_resume_bar())
         mh.addWidget(scroll)
         self._scroll = scroll
 
@@ -895,7 +896,7 @@ class SetupPage(QWidget):
                             i18n.KO.WARN_PATH_NOT_EXIST.format(path=root))
                 return None
             if root.resolve() in seen:
-                sheets.warn(self, i18n.KO.APP_TITLE,
+                sheets.warn(self, i18n.KO.TITLE_MULTI_VAL_DUPLICATE,
                             i18n.KO.MULTI_VAL_DUPLICATE_FMT.format(path=root))
                 return None
             seen.add(root.resolve())
@@ -996,6 +997,46 @@ class SetupPage(QWidget):
             if w.isVisible() and w.rect().contains(w.mapFrom(self, pos)):
                 return w, e
         return None
+
+    # ── P20 — '이전 설정 복원' 을 막는 질문 대신 화면 위 띠로 권한다 ─────────
+    def _build_resume_bar(self) -> QWidget:
+        bar = QFrame(self)
+        bar.setProperty("role", "actionBar")
+        h = QHBoxLayout(bar)
+        m, gap = theme.PROFILE.page_margin, theme.PROFILE.section_gap
+        h.setContentsMargins(gap, 8, m, 8)
+        h.setSpacing(10)
+        txt = QLabel(i18n.KO.RESUME_BAR_TEXT, bar)
+        txt.setWordWrap(True)
+        h.addWidget(txt, 1)
+        self._resume_load_btn = NeonButton(i18n.KO.RESUME_BAR_LOAD, role="primary", parent=bar)
+        self._resume_clear_btn = NeonButton(i18n.KO.RESUME_BAR_CLEAR, role="ghost", parent=bar)
+        self._resume_load_btn.clicked.connect(lambda: self._resume_pick(True))
+        self._resume_clear_btn.clicked.connect(lambda: self._resume_pick(False))
+        h.addWidget(self._resume_clear_btn)
+        h.addWidget(self._resume_load_btn)
+        bar.hide()
+        self._resume_bar = bar
+        self._resume_cbs = None
+        return bar
+
+    def show_resume_offer(self, on_load, on_clear) -> None:
+        self._resume_cbs = (on_load, on_clear)
+        self._resume_bar.show()
+
+    def hide_resume_offer(self) -> None:
+        self._resume_cbs = None
+        self._resume_bar.hide()
+
+    def _resume_pick(self, load: bool) -> None:
+        cbs = self._resume_cbs
+        self.hide_resume_offer()
+        if cbs is not None:
+            (cbs[0] if load else cbs[1])()
+
+    def flash(self, text: str) -> None:
+        """아래 바의 짧은 알림(P14 — 다른 창이 설정 화면에 알릴 때)."""
+        self._drop_notice(text)
 
     def _drop_notice(self, text: str) -> None:
         """끌어놓기 · 붙여넣기 안내 — 아래 바의 토스트(사진 정보 · GL 과 같은 `motion.flash_text`).
@@ -1117,12 +1158,12 @@ class SetupPage(QWidget):
         text = rec["edit"].text().strip()
         root = Path(text) if text else None
         if root is None or not root.is_dir():
-            sheets.warn(self, i18n.KO.APP_TITLE, i18n.KO.EXTRACT_SLOT_NEED_FOLDER)
+            sheets.warn(self, i18n.KO.TITLE_FOLDER_NEEDED, i18n.KO.EXTRACT_SLOT_NEED_FOLDER)
             return
         dirs = extract_slot_dirs(root)
         names = sorted(dirs)
         if not names:
-            sheets.info(self, i18n.KO.APP_TITLE, i18n.KO.SLOT_SELECT_EMPTY)
+            sheets.info(self, i18n.KO.TITLE_NO_SLOTS, i18n.KO.SLOT_SELECT_EMPTY)
             return
         dlg = SlotSelectDialog(names, preselected=rec["sel"], ref_dirs=dirs,
                                val_root=None, parent=self)
@@ -1584,11 +1625,17 @@ class SetupPage(QWidget):
                              "wafer_map": self.wafer_map_btn, "extract": self.extract_btn,
                              "gl": self.gl_btn, "threshold": self.threshold_btn,
                              "zone_origin": self.zone_origin_btn}
-        for b in self._nav_buttons.values():
-            b.setProperty("grade", "rail")
-            b.setCheckable(True)
-            b.setMinimumHeight(52)
-            col.addWidget(b)
+        # F13 — 매칭·추출 | 사진 도구 | 레시피 도구 세 묶음, 사이 간격 16.
+        for gi, group in enumerate((("match", "extract"), ("image_info", "wafer_map", "gl"),
+                                    ("threshold", "zone_origin"))):
+            if gi:
+                col.addSpacing(16)
+            for k in group:
+                b = self._nav_buttons[k]
+                b.setProperty("grade", "rail")
+                b.setCheckable(True)
+                b.setMinimumHeight(52)
+                col.addWidget(b)
         self.match_btn.setIcon(QIcon(str(paths.logo_path("logo.ico"))))
         for b, icon in ((self.image_info_btn, "camera"), (self.wafer_map_btn, "globe"),
                         (self.extract_btn, "doc"), (self.gl_btn, "bars"),
@@ -2092,6 +2139,13 @@ class SetupPage(QWidget):
             return "missing"
         return "nophoto" if any(x == "nophoto" for x in states) else ""
 
+    @staticmethod
+    def _set_err_role(err: QLabel, role: str) -> None:
+        if (err.property("role") or "") != role:
+            err.setProperty("role", role)
+            err.style().unpolish(err)
+            err.style().polish(err)
+
     def _set_field_state(self, edit: QLineEdit, state: str) -> None:
         """동적 프로퍼티 + repolish(안 하면 QSS 가 다시 그려지지 않는다).
 
@@ -2116,13 +2170,18 @@ class SetupPage(QWidget):
             #   없고, 같은 말은 이미 버튼 옆 `_start_hint`(START_BLOCKED_HINT)가 한다.
             #   도달 불가 분기는 '처리되고 있다'는 착각만 남긴다.
             if state in ("missing", "nophoto"):      # 두 상태가 같은 모양(빨간 테두리 + 짧은 빨간 글)
+                self._set_err_role(err, "error")
                 err.setText(i18n.KO.SETUP_INVALID_FOLDER if state == "missing"
                             else i18n.KO.SETUP_NO_PHOTOS)
                 if changed:
                     motion.rise_in(err, rise_px=motion.TOAST_RISE_PX,
                                    duration=motion.DUR_TOAST_IN)
             else:
-                err.setText("")
+                # F8② — 오류가 없으면 같은 자리에 '어디서 왔나' 한 줄(엑셀 기준).  오류가 먼저다.
+                note = ((edit.property("_okNote") or "")
+                        if edit.text() == (edit.property("_okNoteFor") or "") else "")
+                self._set_err_role(err, "muted" if note else "error")
+                err.setText(note)
                 if err_pm is not None:
                     motion.crossfade_over(err, err_pm, duration=motion.DUR_FADE_OUT,
                                           easing=motion.EASE_EXIT)
@@ -2491,6 +2550,7 @@ class SetupPage(QWidget):
     # ── 이전 결과 엑셀을 기준으로 ─────────────────────────────────────────────
     def _reset_excel_ref_btn(self) -> None:
         self.ref_path_edit.setToolTip("")
+        self.ref_path_edit.setProperty("_okNote", "")
 
     def apply_excel_ref(self, xlsx: str, root: str, machine: str,
                         photos: int, slots: int, coords: int) -> None:
@@ -2502,6 +2562,10 @@ class SetupPage(QWidget):
         tip = i18n.KO.EXCEL_REF_DONE_TIP_FMT.format(
             name=Path(xlsx).name, photos=photos, groups=slots, coords=coords)
         self.ref_path_edit.setToolTip(tip)
+        self.ref_path_edit.setProperty("_okNote", i18n.KO.EXCEL_REF_NOTE_FMT.format(
+            name=Path(xlsx).name, photos=photos, groups=slots))
+        self.ref_path_edit.setProperty("_okNoteFor", root)   # 칸을 고치면 이 줄은 사라진다
+        self._validate()
 
     def _on_folder_picked(self, path: str) -> None:
         self._put_folder(getattr(self, "_browse_target", None), path)
@@ -2587,7 +2651,7 @@ class SetupPage(QWidget):
         ref_root = Path(ref_text) if ref_text else None
         if ref_root is None or not ref_root.is_dir():
             sheets.warn(
-                self, i18n.KO.APP_TITLE, i18n.KO.SLOT_SELECT_NEED_REF,
+                self, i18n.KO.TITLE_FOLDER_NEEDED, i18n.KO.SLOT_SELECT_NEED_REF,
             )
             self._reset_slot_selection()       # 고를 수 없으면 전체 진행으로 복귀
             return
@@ -2595,7 +2659,7 @@ class SetupPage(QWidget):
         slot_names = sorted(ref_dirs.keys())
         if not slot_names:
             sheets.info(
-                self, i18n.KO.APP_TITLE, i18n.KO.SLOT_SELECT_EMPTY,
+                self, i18n.KO.TITLE_NO_SLOTS, i18n.KO.SLOT_SELECT_EMPTY,
             )
             self._reset_slot_selection()
             return
@@ -2677,6 +2741,8 @@ class SetupPage(QWidget):
                 self, i18n.KO.WARN_SAME_PATH_TITLE, i18n.KO.WARN_SAME_PATH_BODY,
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
+                labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_COMPARE_SAME,
+                        QMessageBox.StandardButton.No: i18n.KO.BTN_GO_BACK},
             )
             if r != QMessageBox.StandardButton.Yes:
                 return

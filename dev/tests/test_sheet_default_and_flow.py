@@ -98,12 +98,6 @@ def test_page_transition_overlay_absorbs_clicks(styled_qapp, monkeypatch):
     styled_qapp.processEvents()
 
 
-def test_resume_text_no_longer_promises_to_continue(styled_qapp):
-    """'이어하기' 는 실제로 결정을 복원하지 않는다 — 문구가 사실이어야 한다."""
-    from aoi_verification.app import i18n
-    body = i18n.KO.INFO_RESUME_BODY
-    assert "이어서" not in body, "복원하지 않는 것을 '이어서 한다' 고 말하고 있다"
-    assert "처음부터" in body
 
 
 def test_phase_transition_modal_is_gone(styled_qapp):
@@ -113,9 +107,3 @@ def test_phase_transition_modal_is_gone(styled_qapp):
     src = (repo / "aoi_verification/app/ui/main_window.py").read_text(encoding="utf-8")
     assert "INFO_PHASE_A_TO_MATCH" not in src
 
-
-def test_slot_mismatch_question_is_a_sentence(styled_qapp):
-    """버튼 라벨에 ' ?' 를 붙여 만든 비문("… 열기 ?")을 쓰지 않는다(U-23)."""
-    from aoi_verification.app import i18n
-    assert i18n.KO.SLOT_MAP_ASK.endswith("?")
-    assert " ?" not in i18n.KO.SLOT_MAP_ASK

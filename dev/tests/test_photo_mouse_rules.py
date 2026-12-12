@@ -46,7 +46,7 @@ def menu_calls(monkeypatch):
     from aoi_verification.app.ui.widgets import photo_menu
     calls: list = []
 
-    def fake_ask(owner, gpos, path=None, extras=()):
+    def fake_ask(owner, gpos, path=None, extras=(), **_kw):
         calls.append(None if path is None else Path(path))
         return True
 
@@ -58,7 +58,7 @@ def menu_calls(monkeypatch):
 def opened_large(monkeypatch):
     from aoi_verification.app.ui.widgets import photo_menu
     seen: list = []
-    monkeypatch.setattr(photo_menu, "open_large", lambda owner, path: seen.append(Path(path)))
+    monkeypatch.setattr(photo_menu, "open_large", lambda owner, path, **kw: seen.append(Path(path)))   # origin= (S17)
     return seen
 
 
@@ -329,7 +329,7 @@ def test_defect_map_keeps_its_own_double_click():
     assert "photo_menu" not in src
     assert "self.point_activated.emit(hit.path)" in src
     dsrc = inspect.getsource(wafer_map_dialog.WaferMapDialog._on_point)
-    assert "ImageInfoDialog" in dsrc
+    assert "photo_menu.open_info" in dsrc       # S12 — 공용 길로 Defect 정보를 연다
 
 
 # ── 확대가 아닌 더블클릭은 건드리지 않는다 ──────────────────────────────────

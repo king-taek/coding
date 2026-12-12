@@ -8,12 +8,13 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import (QButtonGroup, QDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+from PyQt6.QtWidgets import (QButtonGroup, QDialog, QGridLayout, QHBoxLayout, QLabel,
                              QScrollArea, QVBoxLayout, QWidget)
 
 from ... import i18n
 from ...threshold import classify as C
-from .neon_button import NeonButton
+from .neon_button import NeonButton, chip_button
+from .popup_layout import dialog_row
 
 _KO = i18n.KO
 _CHOICES = ((C.DEFECT, "OVERKILL_MARK_DEFECT"), (C.OVERKILL, "OVERKILL_MARK_OVERKILL"),
@@ -22,6 +23,7 @@ _CHOICES = ((C.DEFECT, "OVERKILL_MARK_DEFECT"), (C.OVERKILL, "OVERKILL_MARK_OVER
 
 class ClassifyImportDialog(QDialog):
     applied = pyqtSignal(dict, dict)
+    POPUP_SMALL = True      # S14
 
     def __init__(self, rows, key_of, parent=None) -> None:
         super().__init__(parent)
@@ -33,9 +35,6 @@ class ClassifyImportDialog(QDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 20, 24, 20)
         root.setSpacing(14)
-        title = QLabel(_KO.OVERKILL_CLASSIFY_TITLE, self)
-        title.setStyleSheet("font-weight: 700;")
-        root.addWidget(title)
         if not self._rows:
             none = QLabel(_KO.OVERKILL_CLASSIFY_NONE, self)
             none.setProperty("role", "muted")
@@ -57,12 +56,8 @@ class ClassifyImportDialog(QDialog):
                 group = QButtonGroup(self)
                 group.setExclusive(True)
                 for kind, key in _CHOICES:
-                    b = QPushButton(getattr(_KO, key), host)
-                    b.setProperty("role", "ovBoxToggle")
-                    b.setCheckable(True)
-                    b.setAutoDefault(False)
-                    b.setCursor(Qt.CursorShape.PointingHandCursor)
-                    b.setChecked(kind == r.default)
+                    b = chip_button(getattr(_KO, key), host,
+                                    checked=kind == r.default)
                     b.clicked.connect(lambda _c=False, c=r.cls, k=kind: self.set_choice(c, k))
                     group.addButton(b)
                     seg.addWidget(b)
@@ -75,15 +70,13 @@ class ClassifyImportDialog(QDialog):
             area.setWidget(host)
             root.addWidget(area, 1)
         foot = QHBoxLayout()
-        foot.addStretch(1)
-        cancel = NeonButton(_KO.OVERKILL_PICK_BTN_CANCEL, role="ghost")
+        cancel = NeonButton(_KO.BTN_CANCEL, role="ghost")
         cancel.setAutoDefault(False)
         cancel.clicked.connect(self.reject)
-        foot.addWidget(cancel)
         self.apply_btn = NeonButton("", role="primary")
         self.apply_btn.setAutoDefault(False)
         self.apply_btn.clicked.connect(self._apply)
-        foot.addWidget(self.apply_btn)
+        dialog_row(foot, cancels=[cancel], primaries=[self.apply_btn])
         root.addLayout(foot)
         self._sync()
 

@@ -75,7 +75,11 @@ def test_left_marks_overkill_and_undo(styled_qapp):
     assert dlg.current_key() == ("a", 0)
 
 
-def test_keys_left_right_and_z(styled_qapp):
+def test_keys_left_right_and_z(styled_qapp, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+    from aoi_verification.app.ui.widgets import sheet_host
+    asked = []
+    monkeypatch.setattr(sheet_host, "ask", lambda *a, **k: asked.append(a) or QMessageBox.StandardButton.No)
     env = Env()
     dlg = env.make()
     dlg.show()
@@ -87,6 +91,7 @@ def test_keys_left_right_and_z(styled_qapp):
     QTest.keyClick(dlg, Qt.Key.Key_Z)
     assert dlg.overkill() == {}
     dlg.close()
+    assert len(asked) == 1        # 고른 것이 바뀐 채 닫으면 한 번 묻는다(P2) — [바뀐 것 버리고 닫기]
 
 
 def test_click_panel_tile_makes_current_and_redecide_moves(styled_qapp):

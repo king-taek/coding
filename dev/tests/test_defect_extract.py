@@ -390,17 +390,15 @@ def test_end_to_end_select_then_save(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(mw.sheets, "choose", fake_choose)
     summaries: list = []
 
-    class _Dlg:
-        def __init__(self, name, _folder, parent=None, **_kw):
+    class _Dlg:                                   # F16 — 방식 · 이름이 한 시트
+        def __init__(self, name, _folder, parent=None, **kw):
             self.chosen = name
+            summaries.append(kw.get("summary"))
+            self.layout_choice = "single"         # 한 시트로 저장
 
     monkeypatch.setattr(save_name_dialog, "SaveNameDialog", _Dlg)
 
     def fake_run(dlg, **_k):
-        from aoi_verification.app.ui.widgets.extract_save_dialog import ExtractSaveDialog
-        if isinstance(dlg, ExtractSaveDialog):    # 요약 창 — 한 시트로 저장
-            summaries.append(_label_texts(dlg))
-            dlg.rows["single"].click()
         return True
 
     monkeypatch.setattr(mw.sheets, "run", fake_run)
@@ -587,11 +585,10 @@ def _label_texts(w):
 
 
 def test_summary_offers_layouts_as_picture_rows(qapp, tmp_path, monkeypatch):
-    """요약 창(K2 B안): 방식마다 그림 줄 셋, 강조 없음, 설명문 없음, 왼쪽 아래 [돌아가기]."""
+    """저장 시트(K2 B안 + F16): 방식마다 그림 줄 셋, 강조 없음, 이름과 한 시트."""
     from aoi_verification.app import i18n
     from aoi_verification.app.ui import main_window as mw
     from aoi_verification.app.ui.pages.setup_page import SetupInput
-    from aoi_verification.app.ui.widgets import extract_save_dialog as esd
     from aoi_verification.app.ui.widgets import save_name_dialog
     from aoi_verification.app.workers import exporter as ex
 
@@ -599,17 +596,16 @@ def test_summary_offers_layouts_as_picture_rows(qapp, tmp_path, monkeypatch):
                         lambda self: None)
     win = mw.MainWindow()
     seen, started = [], []
-
-    class _Dlg:
-        def __init__(self, name, _folder, parent=None, **_kw):
-            self.chosen = name
-    monkeypatch.setattr(save_name_dialog, "SaveNameDialog", _Dlg)
+    real = save_name_dialog.SaveNameDialog
 
     def fake_run(dlg, **_k):
-        if isinstance(dlg, esd.ExtractSaveDialog):
+        if isinstance(dlg, real):                 # F16 — 방식 · 이름이 한 시트
             seen.append((list(dlg.rows), [r.property("role") for r in dlg.rows.values()],
-                         _label_texts(dlg)))
+                         _label_texts(dlg), dlg.btn_ok.isEnabled()))
             dlg.rows[ex.RECIPE_LAYOUT_COLUMNS].click()
+            assert dlg.btn_ok.isEnabled()
+            dlg.btn_ok.click()
+            return True
         return True
 
     monkeypatch.setattr(mw.sheets, "run", fake_run)
@@ -622,12 +618,12 @@ def test_summary_offers_layouts_as_picture_rows(qapp, tmp_path, monkeypatch):
         win._working_xlsx = tmp_path / "x.xlsx"
         item = mw.ImageItem("S1", _touch_jpeg(tmp_path / "S1" / "a.jpg"), "ref")
         win._finish_extract({"S1": [item]})
-        keys, roles, texts = seen[0]
+        keys, roles, texts, ok_before = seen[0]
         assert keys == [ex.RECIPE_LAYOUT_SINGLE, ex.RECIPE_LAYOUT_SHEETS,
                         ex.RECIPE_LAYOUT_COLUMNS]
         assert set(roles) == {"option"}, "한 줄만 파랗게 강조됐다"
-        assert texts == [i18n.KO.EXTRACT_SUMMARY_TITLE,
-                         i18n.KO.EXTRACT_SUMMARY_FMT.format(wafers=1, n=1)]
+        assert i18n.KO.EXTRACT_SUMMARY_FMT.format(wafers=1, n=1) in texts
+        assert not ok_before, "방식을 고르기 전에 [저장] 이 켜졌다(기본값 없음)"
         assert started == [ex.RECIPE_LAYOUT_COLUMNS]
     finally:
         win.close()
@@ -1117,3 +1113,39 @@ def test_row_probe_does_not_hide_main_probe_result(qapp, tmp_path):
         assert page.start_btn.isEnabled()
     finally:
         page.deleteLater()
+
+
+def test_extract_cancel_after_skipped_select_asks_before_dropping_scan(qapp, tmp_path, monkeypatch):
+    """F16 — 선별을 건너뛴 추출에서 저장 시트를 닫으면 스캔을 버리기 전에 한 번 묻는다."""
+    from aoi_verification.app.ui import main_window as mw
+    from aoi_verification.app.ui.pages.setup_page import SetupInput
+    from aoi_verification.app.ui.widgets import save_name_dialog
+    from PyQt6.QtWidgets import QMessageBox
+
+    monkeypatch.setattr(mw.MainWindow, "_start_backend_import_async", lambda self: None)
+    win = mw.MainWindow()
+    runs, asks, news = [], [], []
+
+    class _Dlg:
+        def __init__(self, name, _folder, parent=None, **kw):
+            self.chosen = None if len(runs) == 0 else name
+            self.layout_choice = "single"
+            runs.append(1)
+
+    monkeypatch.setattr(save_name_dialog, "SaveNameDialog", _Dlg)
+    monkeypatch.setattr(mw.sheets, "run", lambda dlg, **_k: dlg.chosen is not None)
+    monkeypatch.setattr(mw.sheets, "ask", lambda *a, **k: asks.append(a[1]) or QMessageBox.StandardButton.No)
+    started = []
+    monkeypatch.setattr(mw.MainWindow, "_start_extract_export",
+                        lambda self, r, d, layout: started.append(layout))
+    monkeypatch.setattr(mw.MainWindow, "_new_session", lambda self: news.append(1))
+    try:
+        win._input = SetupInput(mode="single", ref_root=tmp_path, val_root=tmp_path,
+                                ref_machine="3", val_machine="", threshold=0.7, extract=True)
+        win._working_xlsx = tmp_path / "x.xlsx"
+        item = mw.ImageItem("S1", _touch_jpeg(tmp_path / "S1" / "a.jpg"), "ref")
+        win._finish_extract({"S1": [item]})
+        assert asks == [mw.i18n.KO.EXTRACT_DISCARD_TITLE]      # 한 번 묻고 [돌아가기] → 시트를 다시 연다
+        assert len(runs) == 2 and started == ["single"] and news == []
+    finally:
+        win.close()

@@ -54,10 +54,10 @@ from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtCore import QObject, Qt, QThread, pyqtSignal
-from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFrame,
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame,
                              QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget)
 
-from ..folder_picker import FolderPicker
+from ..folder_picker import SCAN_FOLDER, FolderPicker, start_for_scan_folder
 from ... import i18n
 from ...config import CONFIG
 from ...coords import resolve_batch
@@ -71,9 +71,10 @@ from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..deferred import call_later
 from ..drop_paths import guess_kinds, install_paste, split_paths
 from . import sheet_host as sheets
+from . import photo_menu
 from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
-from .tool_open_save import EmptyOpen
+from .tool_open_save import EmptyOpen, bind_open_key
 from .no_wheel_slider import NoWheelSlider
 from .wafer_map_view import DOT_R, DOT_R_MAX, DOT_R_MIN, WaferMapView, count_text
 from .window_controls import set_window_fullscreen
@@ -353,7 +354,7 @@ class WaferMapDialog(QDialog):
         self.setWindowTitle(i18n.KO.WAFER_MAP_TITLE)
         self._result = result
         self._folder: Optional[Path] = None
-        self._folder_picker = FolderPicker(self, purpose="wafer_map")
+        self._folder_picker = FolderPicker(self, purpose=SCAN_FOLDER)
         self._folder_picker.picked.connect(self._on_folder_picked)
         self._images: list[Path] = []                 # 끌어놓은 사진만 볼 때
         self._scan_owner: dict = {}                   # 맵 점 키 → (Scan 사진, 고를 Defect) — Scan 에서 펼친 점
@@ -388,10 +389,12 @@ class WaferMapDialog(QDialog):
 
         # ★ 상단줄을 **위젯으로 싼다** — 전체화면에서 줄 하나를 통째로 감추려면
         #   레이아웃이 아니라 위젯이어야 한다(QHBoxLayout 에는 setVisible 이 없다).
-        self._top_host = QWidget(self)
+        self._top_host = QFrame(self)              # S8 — 도구 머리줄 같은 틀
+        self._top_host.setProperty("role", "ovHeader")
+        self._top_host.setFixedHeight(56)
         top = QHBoxLayout(self._top_host)
-        top.setContentsMargins(0, 0, 0, 0)
-        top.setSpacing(12)
+        top.setContentsMargins(16, 0, 16, 0)
+        top.setSpacing(8)
         if self._result is not None:
             cap = QLabel(i18n.KO.WAFER_MAP_SLOT_LABEL, self)
             cap.setProperty("role", "colHead")
@@ -405,8 +408,9 @@ class WaferMapDialog(QDialog):
             top.addWidget(self.slot_combo)
         else:
             self.pick_btn = NeonButton(i18n.KO.WAFER_MAP_PICK_FOLDER, role="ghost")
-            self.pick_btn.setMinimumHeight(theme.PROFILE.control_h_lg)
+            self.pick_btn.setProperty("grade", "panel")
             self.pick_btn.clicked.connect(self._on_pick)
+            bind_open_key(self, self._on_pick, self.pick_btn)  # S7 — 시트 모드엔 고르기 단추가 없어 달지 않는다
             self.pick_btn.setAutoDefault(False)
             top.addWidget(self.pick_btn)
             # LOT 폴더일 때만 보인다 — '일부 슬롯만 진행' 과 같은 팝업.
@@ -475,7 +479,17 @@ class WaferMapDialog(QDialog):
         self.disclaimer.setProperty("role", "warn")
         self.disclaimer.setWordWrap(True)
         self.disclaimer.hide()
-        root.addWidget(self.disclaimer)
+        # 그 옆 한 줄 — 맵의 두 상호작용(끌어다 놓기 · 점 더블클릭)을 맵이 뜬 뒤에도 알린다(점검 F17).
+        #   끌어다 놓기는 폴더 모드에서만 받으므로 결과 화면에서 연 맵은 '점 더블클릭' 만.
+        self.map_hint = QLabel(i18n.KO.WAFER_MAP_HINT_FOLDER if self.acceptDrops()
+                               else i18n.KO.WAFER_MAP_HINT_SHEET, self)
+        self.map_hint.setProperty("role", "muted")
+        self.map_hint.hide()
+        foot = QHBoxLayout()
+        foot.setSpacing(theme.PROFILE.card_pad)
+        foot.addWidget(self.disclaimer, stretch=1)
+        foot.addWidget(self.map_hint, 0, Qt.AlignmentFlag.AlignTop)
+        root.addLayout(foot)
         for panel in (self.left, self.right):
             panel.view.point_activated.connect(self._on_point)
 
@@ -489,6 +503,11 @@ class WaferMapDialog(QDialog):
         self.exit_btn.hide()
         self.resize(1100, 720)
         self._set_view_enabled(False)           # 지도가 생기기 전에는 보기 옵션을 끈다
+
+    def _set_foot_visible(self, on: bool) -> None:
+        """맵 아래 '참고용' 안내와 그 옆 사용법 한 줄을 함께 켜고 끈다."""
+        self.disclaimer.setVisible(on)
+        self.map_hint.setVisible(on)
 
     def _add_view_options(self, top) -> None:
         """보기 옵션 — die 색칠 · 점 크기 · 노치 방향.  두 단계 모두, 두 맵에 **함께** 건다.
@@ -587,7 +606,7 @@ class WaferMapDialog(QDialog):
         self._fullscreen = on
         self._top_host.setVisible(not on)
         # 경고 배너는 전체화면에서도 남긴다 — 맵만 크게 볼 때가 칸을 세는 때다.
-        self.disclaimer.setVisible(not on and self.left.isVisibleTo(self))
+        self._set_foot_visible(not on and self.left.isVisibleTo(self))
         for panel in (self.left, self.right):
             panel.set_chrome_visible(not on)
         m = 0 if on else 16
@@ -644,7 +663,7 @@ class WaferMapDialog(QDialog):
         self.empty.setText(text or i18n.KO.WAFER_MAP_NO_FOLDER)
         self.empty.setVisible(missing is None)
         self.warn_banner.hide()
-        self.disclaimer.hide()
+        self._set_foot_visible(False)
         self.left.hide()
         self.rule.hide()
         self.right.hide()
@@ -673,7 +692,7 @@ class WaferMapDialog(QDialog):
             self._pitch_warned = True
             call_later(self, 0, lambda: sheets.warn(
                 self, i18n.KO.DEFECT_NUMBER_WARN_LABEL, i18n.KO.WAFER_MAP_WARN_PITCH_UNCHECKED_FMT.format(n=n)))
-        self.disclaimer.setVisible(not self._fullscreen)
+        self._set_foot_visible(not self._fullscreen)
         self.left.show_map(*left)
         self.left.show()
         if right is None:
@@ -716,13 +735,6 @@ class WaferMapDialog(QDialog):
         if self._build_thread is not None and self._build_thread.isRunning():
             self._build_thread.requestInterruption()
         self._loading.show_overlay(first_msg)
-        # ★ 워커를 띄우기 **전에** 오버레이를 실제로 한 번 그린다.  `show()` 는 페인트를
-        #   예약만 하는데, 곧바로 시작한 워커가 순수 파이썬 파싱(INI 수천 건)으로 GIL
-        #   을 쥐면 UI 스레드의 그 첫 페인트가 밀려 '폴더를 골랐는데 한참 아무것도
-        #   없다' 가 된다(setup_page `_DieGeometryScan` 과 같은 현상).  여기서 이벤트를
-        #   한 바퀴 돌려 덮개가 눈에 보이는 상태로 워커에 들어간다.
-        self._loading.repaint()
-        QApplication.processEvents()
         th = _MapBuild(token, job)
         th.signals.progress.connect(self._on_progress)
 
@@ -758,7 +770,7 @@ class WaferMapDialog(QDialog):
     # ------------------------------------------------------------------
     def _on_pick(self) -> None:
         # 비동기 OS 브라우저(`ui/folder_picker.py`) — `exec()` 는 UI 스레드를 세운다.
-        start = str(self._folder) if self._folder else ""
+        start = str(self._folder) if self._folder else start_for_scan_folder()   # S18
         self._folder_picker.open(i18n.KO.WAFER_MAP_PICK_FOLDER_TITLE, start)
 
     def _on_folder_picked(self, path: str) -> None:
@@ -886,35 +898,12 @@ class WaferMapDialog(QDialog):
 
     def _ask_add_or_new(self, n: int):
         """``"add"`` · ``"new"`` · ``None``(Esc).  두 선택지는 대등해 타일로, 기본값 없이
-        띄운다 — Enter 로 눌리지 않는다(사용자 규칙 2026-11-24)."""
-        host = sheets.host_for(self)
-        if host is None:                    # 시트를 띄울 곳이 없으면 공용 폴백(OS 창)
-            K = i18n.KO
-            return sheets.choose(
-                self, K.WAFER_MAP_MORE_TITLE_FMT.format(n=n), "",
-                [("add", K.WAFER_MAP_MORE_ADD, "option"),
-                 ("new", K.WAFER_MAP_MORE_NEW, "option")], tiles=True)
-        sheet = self.add_or_new_sheet(n)
-        try:
-            host.run(sheet, chrome=False)
-            return sheet.picked()
-        finally:
-            sheet.deleteLater()
-
-    @staticmethod
-    def add_or_new_sheet(n: int):
-        """묻는 시트 — 공용 선택 타일(:func:`sheet_host.choose` 와 같은 모양)에서 **Enter 만
-        끈다**.  QDialog 안의 버튼은 기본이 autoDefault 라, 그대로 두면 Enter 가 첫 타일
-        ('추가')을 눌렀다(실측)."""
+        띄운다 — 공용 선택 창이 Enter 를 받지 않는다(사용자 규칙 2026-11-24)."""
         K = i18n.KO
-        sheet = sheets._ChoiceSheet(
-            K.WAFER_MAP_MORE_TITLE_FMT.format(n=n), "",
+        return sheets.choose(
+            self, K.WAFER_MAP_MORE_TITLE_FMT.format(n=n), "",
             [("add", K.WAFER_MAP_MORE_ADD, "option"),
              ("new", K.WAFER_MAP_MORE_NEW, "option")], tiles=True)
-        for btn in sheet.findChildren(NeonButton):
-            btn.setAutoDefault(False)
-            btn.setDefault(False)
-        return sheet
 
     def add_images(self, paths: list[Path]) -> None:
         """지금 찍힌 사진에 ``paths`` 를 더해 다시 그린다 — 한꺼번에 놓은 것과 같은 계산."""
@@ -928,8 +917,10 @@ class WaferMapDialog(QDialog):
                      else i18n.KO.DROP_NOTHING_TO_PASTE)
 
     def _notice(self, text: str) -> None:
-        """짧은 안내 — 맵 위 경고 배너를 덮지 않게 시트로 띄운다."""
-        sheets.info(self, i18n.KO.WAFER_MAP_TITLE, text)
+        """짧은 안내 — 맵 위 경고 배너를 덮지 않게, 끌어놓은 자리에 저절로 사라지는 툴팁으로(P13)."""
+        from PyQt6.QtGui import QCursor
+        from PyQt6.QtWidgets import QToolTip
+        QToolTip.showText(QCursor.pos(), text, self)
 
     def _folder_title(self) -> str:
         if len(self._images) == 1:
@@ -1007,7 +998,8 @@ class WaferMapDialog(QDialog):
         """LOT 의 일부 슬롯만 — 진행 범위의 슬롯 선택 팝업을 그대로 쓴다."""
         from .slot_select_dialog import SlotSelectDialog
         names = sorted(self._lot_slots)
-        dlg = SlotSelectDialog(names, preselected=self._selected, parent=self)
+        dlg = SlotSelectDialog(names, preselected=self._selected,
+                               ref_dirs=self._lot_slots, parent=self)
         if not (sheets.run(dlg) and dlg.accepted_ok):
             return
         chosen = dlg.selected
@@ -1051,10 +1043,8 @@ class WaferMapDialog(QDialog):
     def _on_point(self, path) -> None:
         """점 더블클릭 → 그 사진의 Defect 정보.  Color 사진 파일이 없는 Defect(Scan 에서 펼친 것)는 그 Defect 가
         든 Scan 을 그 Defect 로 고른 채 연다."""
-        from .image_info_dialog import ImageInfoDialog
         scan = self._scan_owner.get(Path(path))
         if scan is not None and not Path(path).is_file():
-            dlg = ImageInfoDialog(self, image_path=str(scan[0]), focus=scan[1])
+            photo_menu.open_info(self, scan[0], focus=scan[1])
         else:
-            dlg = ImageInfoDialog(self, image_path=str(path))
-        sheets.run(dlg, full_bleed=True)
+            photo_menu.open_info(self, path)

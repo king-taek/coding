@@ -1,0 +1,157 @@
+"""UI/UX 전수조사에서 고른 항목(2026-12-12) 중 새로 생긴 공용 조각의 회귀 가드.
+
+각 테스트 이름 끝의 기호(F3 · S6 · …)는 점검 보고서의 항목 번호다."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("PyQt6.QtWidgets")
+
+
+# ── S6 — 비교 창 · 크게 보기 창이 같은 확대 계산을 쓴다 ─────────────────────────
+@pytest.mark.parametrize("scale", [0.25, 1.0, 3.5])
+def test_offset_keeping_and_photo_point_are_inverse_S6(scale):
+    from aoi_verification.app.ui.widgets.side_by_side_viewer import offset_keeping, photo_point
+    view, pix, anchor, uv = (800, 600), (1920, 1080), (310.0, 222.0), (700.0, 431.0)
+    off = offset_keeping(anchor, uv, scale, view, pix)
+    back = photo_point(anchor, scale, off, view, pix)
+    assert back == pytest.approx(uv)
+
+
+def test_zoom_window_uses_the_shared_zoom_math_S6():
+    import inspect
+    from aoi_verification.app.ui.widgets import zoom_window
+    src = inspect.getsource(zoom_window)
+    assert "offset_keeping" in src and "photo_point" in src
+    assert 'QShortcut("F"' in src or "QShortcut(QKeySequence(\"F\")" in src
+
+
+# ── S10 — '사진 크기' 줄 한 벌 ─────────────────────────────────────────────────
+def test_size_row_updates_its_label_and_takes_focus_only_on_click_S10(styled_qapp):
+    from PyQt6.QtCore import Qt
+    from aoi_verification.app.ui.widgets.no_wheel_slider import SizeRow
+    row = SizeRow(100, 400, 200)
+    got = []
+    row.valueChanged.connect(got.append)
+    try:
+        assert row.value_label.text() == "200 px"
+        assert row.slider.focusPolicy() == Qt.FocusPolicy.ClickFocus
+        assert (row.slider.singleStep(), row.slider.pageStep()) == (20, 80)
+        row.slider.setValue(260)
+        assert row.value_label.text() == "260 px" and got == [260]
+    finally:
+        row.deleteLater()
+
+
+# ── S19 — 작은 켜고 끄기 단추 한 모양 ───────────────────────────────────────────
+def test_chip_button_is_a_checkable_chip_without_focus_S19(styled_qapp):
+    from PyQt6.QtCore import Qt
+    from aoi_verification.app.ui.widgets.neon_button import chip_button
+    b = chip_button("박스", checked=True)
+    try:
+        assert b.property("role") == "chip"
+        assert b.isCheckable() and b.isChecked()
+        assert b.focusPolicy() == Qt.FocusPolicy.NoFocus
+        assert not b.autoDefault()
+    finally:
+        b.deleteLater()
+
+
+# ── L14 — 일꾼 네 벌을 한 벌로 ──────────────────────────────────────────────────
+def test_bg_call_reports_result_and_failure_L14(styled_qapp):
+    from aoi_verification.app.ui.detached import BgCall
+    got = []
+    ok = BgCall(lambda: 7, gen=3)
+    ok.done.connect(lambda *a: got.append(a))
+    ok.run()                                     # 스레드 없이 본문만 — 신호 내용을 본다
+
+    def boom():
+        raise ValueError("깨짐")
+    bad = BgCall(boom, gen=4, failed="기본값")
+    bad.done.connect(lambda *a: got.append(a))
+    bad.run()
+    assert got == [(3, 7, ""), (4, "기본값", "깨짐")]
+
+
+# ── S7 — 다섯 도구가 같은 Ctrl+O ───────────────────────────────────────────────
+def test_bind_open_key_adds_the_key_to_the_tooltip_S7(styled_qapp):
+    from PyQt6.QtGui import QKeySequence
+    from PyQt6.QtWidgets import QPushButton, QWidget
+    from aoi_verification.app import i18n
+    from aoi_verification.app.ui.widgets.tool_open_save import bind_open_key
+    host = QWidget()
+    btn = QPushButton("열기", host)
+    btn.setToolTip("폴더 고르기")
+    try:
+        sc = bind_open_key(host, lambda: None, btn)
+        assert sc.key() == QKeySequence(QKeySequence.StandardKey.Open)
+        assert btn.toolTip() == f"폴더 고르기\n{i18n.KO.OPEN_SHORTCUT_TIP}"
+    finally:
+        host.deleteLater()
+
+
+# ── P1 — 덮개 위 시트의 키 ─────────────────────────────────────────────────────
+def test_in_top_sheet_is_false_without_a_sheet_P1(styled_qapp):
+    from PyQt6.QtWidgets import QWidget
+    from aoi_verification.app.ui.widgets import sheet_host
+    w = QWidget()
+    try:
+        assert sheet_host.in_top_sheet(None) is False
+        assert sheet_host.in_top_sheet(w) is False
+    finally:
+        w.deleteLater()
+
+
+# ── F15 — 예외 칩만 누를 수 있다 ───────────────────────────────────────────────
+def test_tally_chip_emits_only_when_jumpable_F15(styled_qapp):
+    from PyQt6.QtCore import QPointF, Qt
+    from PyQt6.QtGui import QMouseEvent
+    from aoi_verification.app.ui.pages.match_review_page import _TallyChip
+    chip = _TallyChip()
+    hits = []
+    chip.clicked.connect(lambda: hits.append(1))
+
+    def press():
+        chip.mousePressEvent(QMouseEvent(
+            QMouseEvent.Type.MouseButtonPress, QPointF(2, 2), QPointF(2, 2),
+            Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier))
+    try:
+        press()
+        assert hits == []
+        chip.set_jumpable(True)
+        press()
+        assert hits == [1]
+        assert chip.cursor().shape() == Qt.CursorShape.PointingHandCursor
+    finally:
+        chip.deleteLater()
+
+
+# ── F3 — 진행 중이면 창을 닫기 전에 묻는다 ─────────────────────────────────────
+def _close_stub(mw, *, decided: int):
+    page = SimpleNamespace(_already_decided_count=lambda: decided)
+    return SimpleNamespace(
+        _close_without_asking=False,
+        _stack=SimpleNamespace(currentWidget=lambda: page),
+        _select_page=page, _match_page=None, _match_review_page=None, _result_page=None)
+
+
+@pytest.mark.parametrize("answer,closes", [("keep", False), ("quit", True)])
+def test_close_asks_while_work_is_in_progress_F3(monkeypatch, answer, closes):
+    mw = pytest.importorskip("aoi_verification.app.ui.main_window")
+    asked = []
+    monkeypatch.setattr(mw.sheets, "choose",
+                        lambda *a, **k: asked.append(k.get("default")) or answer)
+    assert mw.MainWindow._confirm_close(_close_stub(mw, decided=3)) is closes
+    assert asked == ["keep"], "기본값은 '닫지 않기' 여야 한다"
+
+
+def test_close_does_not_ask_when_nothing_would_be_lost_F3(monkeypatch):
+    mw = pytest.importorskip("aoi_verification.app.ui.main_window")
+    monkeypatch.setattr(mw.sheets, "choose", lambda *a, **k: pytest.fail("묻지 않아야 한다"))
+    assert mw.MainWindow._confirm_close(_close_stub(mw, decided=0)) is True
+    stub = _close_stub(mw, decided=3)
+    stub._close_without_asking = True           # 업데이트 재시작 등 앱이 스스로 닫을 때
+    assert mw.MainWindow._confirm_close(stub) is True

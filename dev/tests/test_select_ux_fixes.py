@@ -65,7 +65,7 @@ def test_tile_double_click_opens_large_and_keeps_selection(qapp, monkeypatch):
     from aoi_verification.app.ui.widgets import photo_menu
     from aoi_verification.app.ui.widgets.thumb_grid import _ThumbTile, ThumbEntry
     opened: list = []
-    monkeypatch.setattr(photo_menu, "open_large", lambda owner, path: opened.append(path))
+    monkeypatch.setattr(photo_menu, "open_large", lambda owner, path, **_k: opened.append(path))
     tile = _ThumbTile(
         ThumbEntry(item=ImageItem(slot="A1", path=Path("/tmp/c.jpg"), side="ref")),
         inline_select=True,
