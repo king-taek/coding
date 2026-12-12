@@ -12,6 +12,7 @@ from typing import Optional
 __all__ = ["DefectCoord", "DefectGeometry", "CAMTEK_PITCH_X", "CAMTEK_PITCH_Y",
            "NUMBER_WARN_NO_GRID", "NUMBER_WARN_NO_TABLE", "NUMBER_WARN_KLA_GUESS",
            "NUMBER_WARN_TABLE_EDGE", "NUMBER_WARN_SHIFT_UNKNOWN", "NUMBER_WARN_SHIFT_DOUBT",
+           "NUMBER_WARN_PITCH_UNCHECKED",
            "CAMTEK_COL_OFFSET", "DEFAULT_WAFER_DIAMETER",
            "KLA_ZERO_X", "KLA_ZERO_Y",
            "SURFACE_AREA_FACTOR", "SURFACE_LEN_FACTOR",
@@ -29,6 +30,8 @@ NUMBER_WARN_TABLE_EDGE = "table_edge"  # 번호표 범위가 웨이퍼 원보다
 # Conder LIVE 파일명 — 화면 번호 시프트를 LOT 맵으로 확인하지 못함(camtek_live.resolve).  번호는 그대로다.
 NUMBER_WARN_SHIFT_UNKNOWN = "shift_unknown"  # 시프트를 쓴 적 있는 Job 인데 맵으로 확인 못 함 — 한 칸 다를 수 있음
 NUMBER_WARN_SHIFT_DOUBT = "shift_doubt"      # 시프트를 못 정했고 0 으로도 맵 불량 칸에 안 맞음 — 몇 칸 어긋났을 수 있음
+# 정보파일(ColorImageGrabingInfo.ini)이 없어 파일 pitch 를 검산 없이 쓴 Surface.flt Defect(wafer_geometry.unchecked_geometry).
+NUMBER_WARN_PITCH_UNCHECKED = "pitch_unchecked"
 
 
 @dataclass(frozen=True)

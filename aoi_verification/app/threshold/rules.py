@@ -372,6 +372,22 @@ def read_scan_optics(folder: Path) -> dict:
     return out
 
 
+def optic_key_names(folder: Path) -> dict:
+    """``*OpticPreset.ini`` 키의 파일 철자 → ``{소문자: 파일 철자}`` — :func:`read_scan_optics` 는 소문자로 비교하므로
+    차이 표에 ``LightSrcRef_NominalGL`` 처럼 파일에 적힌 대로 보이려고 쓴다(표시 전용)."""
+    out: dict = {}
+    try:
+        files = [p for p in Path(folder).iterdir() if p.name.lower().endswith("opticpreset.ini")]
+    except OSError:
+        return out
+    for p in files:
+        for line in (read_ini_text(p) or "").splitlines():
+            if "=" in line and not _SECTION.match(line):
+                k = line.split("=", 1)[0].strip()
+                out.setdefault(k.lower(), k)
+    return out
+
+
 def same_recipe(a: tuple, b: tuple) -> bool:
     """:func:`recipe_identity` 둘이 같은 레시피인가 — 한쪽이라도 모르는 칸(빈 값)은 비교하지 않는다(증거가 아니다).
 

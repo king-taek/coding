@@ -40,7 +40,7 @@ from . import abs_coord, camtek_ini, pixel_size
 from .ini_text import decode_ini_bytes
 
 __all__ = ["SCAN_LIST_NAME", "CROP_SIDE_UM", "Candidate", "ScanMatch", "ScanHit", "ScanDefects",
-           "is_scan_name", "defects_in", "load_image",
+           "Spot", "is_scan_name", "defects_in", "folder_spots", "scan_marks", "load_image",
            "parse_manifest", "scan_uv", "crop_box", "rank_candidates", "resolve", "resolve_xy", "resolve_xy_many",
            "cut", "load_crop", "crops_from", "load_full", "ScanView", "view_of", "clear_caches"]
 
@@ -329,13 +329,26 @@ def is_scan_name(name: str) -> bool:
 
 
 @dataclass(frozen=True)
+class Spot:
+    """웨이퍼 폴더의 Defect 하나 — :func:`folder_spots` 가 만든다.
+
+    둘 중 하나다: 정보파일(``ColorImageGrabingInfo.ini``)에 있는 Defect 면 ``path`` = 그 Color 사진 경로
+    (파일이 없어도 된다 — 정보 조회 키), Surface.flt 에만 있는 Defect 면 ``flt`` = 그 레코드 번호(0부터)."""
+    xy: tuple[float, float]        # 절대 X/Y(µm) — INI X/Y 또는 Surface.flt ActualX/Y(같은 틀)
+    recipe: int                    # 그 Defect 를 찍은 레시피(없으면 0)
+    path: Optional[Path] = None
+    flt: Optional[int] = None
+
+
+@dataclass(frozen=True)
 class ScanHit:
-    """Scan 사진 안에 든 Defect 하나."""
-    path: Path                     # 그 Defect 의 Color 사진 경로 — 정보 조회 키(파일이 없어도 된다)
-    xy: tuple[float, float]        # 절대 X/Y(µm) — ColorImageGrabingInfo.ini
+    """Scan 사진 안에 든 Defect 하나.  ``path`` 와 ``flt`` 는 :class:`Spot` 과 같다(둘 중 하나만 있다)."""
+    path: Optional[Path]           # 그 Defect 의 Color 사진 경로 — Surface.flt 에만 있으면 None
+    xy: tuple[float, float]        # 절대 X/Y(µm)
     recipe: int                    # 그 Defect 를 찍은 레시피(``RecipeNumber``, 없으면 0)
     uv: tuple[float, float]        # Scan 원본 픽셀
     box: tuple[int, int, int, int]  # 300 µm Crop 범위
+    flt: Optional[int] = None      # Surface.flt 레코드 번호 — Color 사진 항목이 없는 Defect
 
 
 @dataclass(frozen=True)
@@ -355,67 +368,160 @@ class ScanDefects:
 def _hit_order(scan_recipe: Optional[int]):
     """같은 레시피 Defect 먼저, 그다음 위→아래 · 왼쪽→오른쪽(사진을 읽는 순서)."""
     same = scan_recipe if scan_recipe is not None else 1
-    return lambda h: (h.recipe not in (same, 0), h.uv[1], h.uv[0], h.path.name.casefold())
+    return lambda h: (h.recipe not in (same, 0), h.uv[1], h.uv[0],
+                      h.path.name.casefold() if h.path is not None else "", -1 if h.flt is None else h.flt)
+
+
+# ---------------------------------------------------------------------------
+# 폴더의 Defect 전부 — 정보파일 + Surface.flt (사용자 요청 2026-12-08 'Scan 을 켜면 그 안 Defect 가 다 체크')
+# ---------------------------------------------------------------------------
+# 같은 Defect 판정 — 사진 ↔ Surface.flt 를 잇는 :data:`geometry.GEOMETRY_MATCH_TOL` 과 같은 값을 쓴다(import 로).
+_spots_lock = threading.Lock()
+_SPOTS: "OrderedDict[tuple, tuple]" = OrderedDict()
+_SPOTS_MAX = 32
+
+
+def folder_spots(folder) -> tuple[Spot, ...]:
+    """웨이퍼 폴더의 Defect 전부 — 절대 X 순.  Scan 안 Defect 찾기(:func:`defects_in`)와 Scan 만 있는 폴더의
+    Defect Map 이 이 하나를 쓴다.
+
+    - 정보파일(``ColorImageGrabingInfo.ini``)의 Defect — 예전 :func:`defects_in` 과 같다(정렬 사진 · Scan 이름 제외).
+    - ``Surface.flt`` 의 Defect 중 정보파일 Surface Defect 와 5 µm 안에 겹치지 않는 것 — Color 사진을 찍지 않은
+      Defect 다.  예전엔 이것을 못 봐서 Color 사진이 없거나 일부만 찍힌 웨이퍼의 Scan 에서 Defect 가 0~1개로 나왔다.
+      Height 사진(정보파일 ``Type=2``)은 다른 검사라 Surface Defect 를 지우지 않는다.  Height.flt 는 넣지 않는다.
+    값은 전부 그 폴더 파일이다.  폴더 · 정보파일 · Surface.flt 가 바뀌면(mtime) 이 목록은 다시 만들지만, 밑의 파일
+    읽기(``camtek_ini`` · ``surface_flt``)는 폴더 단위 캐시라 :func:`coords.clear_caches` 까지 그대로다.  파일이 있는데
+    빈 결과면 이 목록은 기억하지 않는다.  같은 자리에 레시피가 다른 Surface.flt 레코드가 겹치면 둘 다 남는다 —
+    장비 기록에 따로 있는 Defect 다.  EDC Good(첫 분류 Good) 레코드도 거르지 않는다.  예외를 낼 수 있다 — 부르는 쪽(:func:`defects_in`)이 '못 읽음' 으로 바꾼다."""
+    return _spot_index(folder)[0]
+
+
+def _spot_index(folder) -> tuple[tuple[Spot, ...], list]:
+    """``(Defect 들(X 순), 그 X 목록)`` — X 목록은 Scan 마다 범위를 좁히는 데 쓴다(폴더당 한 번 만든다)."""
+    from . import surface_flt
+    folder = Path(folder)
+    ini = camtek_ini._find_ini(folder)
+    flt = surface_flt._find_flt(folder)
+    key = (str(folder), _mtime(folder), _mtime(ini) if ini else -1, _mtime(flt) if flt else -1)
+    with _spots_lock:
+        hit = _SPOTS.get(key)
+        if hit is not None:
+            _SPOTS.move_to_end(key)
+            return hit
+    spots, sure = _build_spots(folder, ini is not None, flt is not None)
+    out = (spots, [sp.xy[0] for sp in spots])
+    if sure:
+        with _spots_lock:
+            _SPOTS[key] = out
+            while len(_SPOTS) > _SPOTS_MAX:
+                _SPOTS.popitem(last=False)
+    return out
+
+
+def _clear_spots() -> None:
+    with _spots_lock:
+        _SPOTS.clear()
+
+
+folder_spots.cache_clear = _clear_spots        # :func:`coords.clear_caches` 가 함께 비운다
+
+
+def _build_spots(folder: Path, has_ini: bool, has_flt: bool) -> tuple[tuple[Spot, ...], bool]:
+    """``(Defect 들, 믿고 기억해도 되나)`` — 파일이 있는데 빈 결과면 NAS 순단일 수 있어 기억하지 않는다."""
+    from bisect import bisect_left, bisect_right
+    from . import height_flt, surface_flt
+    from .geometry import GEOMETRY_MATCH_TOL
+    from .wafer_geometry import is_alignment_photo
+    abs_xy = camtek_ini.load_abs_folder(folder)
+    names = camtek_ini.load_name_folder(folder)
+    recipes = camtek_ini.load_recipe_folder(folder)
+    types = camtek_ini.load_type_folder(folder)
+    try:
+        with os.scandir(folder) as it:
+            real = {Path(e.name).stem.lower(): e.path for e in it
+                    if e.is_file() and Path(e.name).suffix.lower() in (".jpeg", ".jpg")}
+    except OSError:
+        real = {}
+    spots: list[Spot] = []
+    surface: list[tuple[float, float]] = []
+    for stem, xy in abs_xy.items():
+        name = names.get(stem, stem)
+        if is_alignment_photo(name) or is_scan_name(name):
+            continue
+        # 사진이 폴더에 있으면 그 실제 경로, 없으면 INI 섹션 이름 그대로(어느 쪽이든 stem 이 INI 키와 같다).
+        path = Path(real[stem]) if stem in real else folder / name
+        if path.stem.lower() != stem:
+            path = folder / (name + ".jpeg")      # 섹션 이름에 확장자가 없을 때 — stem 이 잘리지 않게
+        spots.append(Spot(xy, int(recipes.get(stem, 0) or 0), path=path))
+        if types.get(stem) != height_flt.HEIGHT_PHOTO_TYPE:
+            surface.append(xy)
+    recs = surface_flt.load_folder(folder)
+    surface.sort()
+    sx = [p[0] for p in surface]
+    tol = GEOMETRY_MATCH_TOL
+    for i, r in enumerate(recs):
+        x, y = r.actual_x, r.actual_y
+        if not (math.isfinite(x) and math.isfinite(y)):
+            continue
+        lo, hi = bisect_left(sx, x - tol), bisect_right(sx, x + tol)
+        if any(math.hypot(px - x, py - y) <= tol for px, py in surface[lo:hi]):
+            continue                    # 정보파일에 있는 같은 Defect — 그쪽(Color 사진 경로)을 쓴다
+        spots.append(Spot((float(x), float(y)), 0 if r.recipe is None else int(r.recipe), flt=i))
+    spots.sort(key=lambda s: s.xy[0])
+    sure = (bool(abs_xy) or not has_ini) and (bool(recs) or not has_flt)
+    return tuple(spots), sure
 
 
 def defects_in(scan_path, side_um: float = CROP_SIDE_UM) -> ScanDefects:
     """Scan 사진 한 장 → 그 안에 든 Defect 들.  :func:`rank_candidates` 의 역방향이다 —
     같은 :func:`scan_uv` · 같은 포함 조건(``0 ≤ u < W``, ``0 ≤ v < H``) · 같은 :func:`crop_box`.
-    그래서 INI 에 좌표가 있는 Color 사진에서 이 Scan 을 찾았다면, 이 Scan 에서도 그 Defect 가 같은 자리에 나온다.
-    (정방향은 INI 항목이 없으면 Color 파일명의 점표기로 물러서지만, 거꾸로는 INI 에 적힌 Defect 만 셀 수 있다.)
+    그래서 Color 사진(또는 Surface.flt 좌표)에서 이 Scan 을 찾았다면, 이 Scan 에서도 그 Defect 가 같은 자리에 나온다.
 
     값은 전부 그 폴더 파일에서 읽는다: 중심 = ``ScanResultImageList.txt``(Scan 파일명의 두 수치는
     절대좌표가 아니라 쓰지 않는다), 크기 = 실제 JPEG, 픽셀 = 그 Scan 레시피의 값(못 읽으면 실패),
-    Defect = ``ColorImageGrabingInfo.ini`` 의 X/Y.  레시피는 거르지 않는다(정방향도 거르지 않는다) —
-    같은 레시피를 먼저 늘어놓는다.  정렬 사진(``.wlup``)·Scan 이름은 Defect 가 아니라 뺀다.
-    Color 사진 항목이 없는 Defect(Surface.flt 에만 있는 것)는 아직 보이지 않는다.
-    예외를 밖으로 내지 않는다."""
+    Defect = :func:`folder_spots`(정보파일 + Surface.flt).  레시피는 거르지 않는다(정방향도 거르지 않는다) —
+    같은 레시피를 먼저 늘어놓는다.  예외를 밖으로 내지 않는다."""
     scan = Path(scan_path)
     folder = scan.parent
     try:
         lst = folder / SCAN_LIST_NAME
         if not lst.exists():
             return ScanDefects(NO_MANIFEST, scan)
-        status, rows = parse_manifest(decode_ini_bytes(lst.read_bytes()))
+        # 폴더 단위 색인(목록 · 크기 · 레시피 픽셀, :func:`resolve` 와 같은 캐시) — Scan 을 여러 장 훑을 때
+        # (Scan 만 있는 폴더의 Defect Map) 장마다 목록을 다시 읽고 머리를 하나씩 열지 않게.
+        status, rows = _index(str(folder), _mtime(lst), _mtime(folder))
         if status != OK:
             return ScanDefects(status, scan)
-        center = next(((x, y) for n, x, y in rows if n.casefold() == scan.name.casefold()), None)
-        if center is None:
-            return ScanDefects(NOT_LISTED, scan)
-        wh = _image_size(str(scan))
+        row = next((r for r in rows if r[0].name.casefold() == scan.name.casefold()), None)
+        recipe_n = tile_recipe(scan.name)
+        if row is not None:
+            _p, center, wh, px = row
+        else:                                   # 색인에 없다 — 목록에 없거나 머리를 못 읽었다(이유를 가린다)
+            status, listed = parse_manifest(decode_ini_bytes(lst.read_bytes()))
+            if status != OK:
+                return ScanDefects(status, scan)
+            center = next(((x, y) for n, x, y in listed if n.casefold() == scan.name.casefold()), None)
+            if center is None:
+                return ScanDefects(NOT_LISTED, scan)
+            wh = _image_size(str(scan))
+            px = pixel_size.scan_pixel_size_xy_recipe(folder, recipe_n)
         if wh is None or wh[0] <= 0 or wh[1] <= 0:
             return ScanDefects(UNREADABLE, scan)
-        recipe_n = tile_recipe(scan.name)
-        px = pixel_size.scan_pixel_size_xy_recipe(folder, recipe_n)
         if px is None:
             return ScanDefects(NO_PIXEL_SIZE, scan, wh)
-        from .wafer_geometry import is_alignment_photo
-        abs_xy = camtek_ini.load_abs_folder(folder)
-        if not abs_xy:
+        spots, xs = _spot_index(folder)
+        if not spots:
             return ScanDefects(NO_COORDINATES, scan, wh, px)
-        names = camtek_ini.load_name_folder(folder)
-        recipes = camtek_ini.load_recipe_folder(folder)
-        try:
-            with os.scandir(folder) as it:
-                real = {Path(e.name).stem.lower(): e.path for e in it
-                        if e.is_file() and Path(e.name).suffix.lower() in (".jpeg", ".jpg")}
-        except OSError:
-            real = {}
         hits = []
         w, h = wh
-        for stem, xy in abs_xy.items():
-            name = names.get(stem, stem)
-            if is_alignment_photo(name) or is_scan_name(name):
-                continue
-            u, v = scan_uv(xy, center, wh, px)
+        # 절대 X 로 먼저 좁힌다(Surface.flt 는 웨이퍼당 수만 개일 수 있다) — 포함 조건은 아래 u · v 가 정한다.
+        from bisect import bisect_left, bisect_right
+        reach = (w / 2.0 + 1.0) * abs(px[0])
+        for s in spots[bisect_left(xs, center[0] - reach): bisect_right(xs, center[0] + reach)]:
+            u, v = scan_uv(s.xy, center, wh, px)
             if not (0.0 <= u < w and 0.0 <= v < h):
                 continue
-            # 사진이 폴더에 있으면 그 실제 경로, 없으면 INI 섹션 이름 그대로(어느 쪽이든 stem 이 INI 키와 같다).
-            path = Path(real[stem]) if stem in real else folder / name
-            if path.stem.lower() != stem:
-                path = folder / (name + ".jpeg")      # 섹션 이름에 확장자가 없을 때 — stem 이 잘리지 않게
-            hits.append(ScanHit(path, xy, int(recipes.get(stem, 0) or 0), (u, v),
-                                crop_box((u, v), px, side_um)))
+            hits.append(ScanHit(s.path, s.xy, s.recipe, (u, v), crop_box((u, v), px, side_um), flt=s.flt))
         hits.sort(key=_hit_order(recipe_n))
         return ScanDefects(OK, scan, wh, px, tuple(hits))
     except Exception:
@@ -621,10 +727,11 @@ def load_full(cand: Candidate):
 @dataclass(frozen=True)
 class ScanView:
     """Scan 크게 보기 한 벌 — 전체 Scan 원본(raw) + 고른 Defect 의 Crop 범위 + 같은 Scan 의 다른 Defect 범위들.
-    범위는 원본 픽셀 (left, top, w, h) 이고, 화면은 :func:`mark_box` 로 줄여 그린다."""
+    범위는 원본 픽셀 (left, top, w, h) 이고, 화면은 :func:`mark_box` 로 줄여 그린다.
+    ``box`` 가 None 이면 고른 Defect 가 없다(Scan 사진 자체를 열었을 때 — :func:`scan_marks`)."""
     path: Path
     image: object
-    box: tuple[int, int, int, int]
+    box: Optional[tuple[int, int, int, int]]
     others: tuple[tuple[int, int, int, int], ...] = ()
 
 
@@ -633,7 +740,7 @@ def view_of(match: ScanMatch, prefer=None) -> Optional[ScanView]:
 
     사진 정보 · Overkill · Zone · 모든 화면의 크게 보기가 이 하나를 쓴다(B2 · R1, 2026-12-05 — 예전엔
     화면마다 따로 읽어 어떤 곳은 Crop 만, 어떤 곳은 전체 + 상자를 보였다).  다른 Defect 는
-    :func:`defects_in` 이고 실패하면 고른 것 하나만 그린다.  Scan 이 없거나 못 읽으면 None.
+    :func:`defects_in`(정보파일 + Surface.flt)이고 실패하면 고른 것 하나만 그린다.  Scan 이 없거나 못 읽으면 None.
     파일 I/O 라 UI 스레드에서 부르지 않는다.  예외를 밖으로 내지 않는다."""
     if not match.ok:
         return None
@@ -646,7 +753,29 @@ def view_of(match: ScanMatch, prefer=None) -> Optional[ScanView]:
     return ScanView(cand.path, im, tuple(cand.box), others)
 
 
+def scan_marks(scan_path, pick: Optional[int] = None) -> Optional[ScanView]:
+    """Scan 사진 **자체**를 크게 볼 때 — 전체 원본 + 그 안 Defect 전부(:func:`defects_in`).
+
+    ``pick`` = 고른 Defect 의 순번(``defects_in`` 순서) — 있으면 그것이 ``box``(빨강), 없으면 ``box`` 는 None 이고
+    전부 ``others``(노랑)다.  Defect 를 못 찾으면 상자 없이 원본만.  못 읽으면 None.
+    Scan 파일명의 두 수치는 결함 좌표가 아니다 — 위치는 목록 파일 중심으로만 낸다(:func:`defects_in`).
+    파일 I/O 라 UI 스레드에서 부르지 않는다.  예외를 밖으로 내지 않는다."""
+    try:
+        path = Path(scan_path)
+        im = load_image(path)
+        if im is None:
+            return None
+        d = defects_in(path)
+        boxes = tuple(tuple(h.box) for h in d.hits) if d.ok else ()
+        box = boxes[pick] if pick is not None and 0 <= pick < len(boxes) else None
+        return ScanView(path, im, box, boxes)
+    except Exception:
+        _LOG.exception("Scan 사진 크게 보기 읽기 실패: %s", scan_path)
+        return None
+
+
 def clear_caches() -> None:
     _index_cached.cache_clear()
+    _clear_spots()
     with _decoded_lock:
         _decoded.clear()

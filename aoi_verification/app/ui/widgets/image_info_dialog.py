@@ -66,6 +66,7 @@ from .. import motion, theme
 from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker
+from ..deferred import call_later
 from ..detached import start_detached
 from . import photo_menu
 from . import sheet_host as sheets
@@ -165,6 +166,9 @@ class _ScanLoader(QThread):
             tuple(cand.box), str(cand.path))
 
 
+_CROP_AHEAD = 200          # Scan 사진 모드 — 워커가 미리 자르는 Defect 수(그 뒤는 넘길 때 자른다)
+
+
 class _ScanFullLoader(QThread):
     """흑백 Scan 사진 → 원본 디코드 + 각 Defect 의 Color 사진 캐시 준비.  둘 다 NAS 를 읽어 느리다.
 
@@ -186,7 +190,7 @@ class _ScanFullLoader(QThread):
         p = self._colors[i]
         ok = False
         try:
-            if p.is_file():
+            if p is not None and p.is_file():       # None = Color 사진이 없는 Defect(Surface.flt 에만 있음)
                 _io.get_mid_path(p)
                 ok = True
         except Exception:
@@ -198,7 +202,8 @@ class _ScanFullLoader(QThread):
             if self._colors:
                 self._one_color(0)          # 처음 보이는 Defect 의 Color 를 먼저
             im = scan_image.load_image(self._path)
-            crops = ([pil_to_qimage(scan_image.cut(im, b)) for b in self._boxes]
+            # 미리 자르는 것은 앞 _CROP_AHEAD 개만 — Surface.flt 까지 세면 한 Scan 에 수백 개일 수 있다(나머지는 넘길 때 자른다).
+            crops = ([pil_to_qimage(scan_image.cut(im, b)) for b in self._boxes[:_CROP_AHEAD]]
                      if im is not None else None)        # 자르기도 워커에서 — UI 스레드는 그리기만
             self.signals.full.emit(self._gen, pil_to_qimage(im) if im is not None else None, crops)
             for i in range(1, len(self._colors)):
@@ -399,6 +404,17 @@ def _stack_count(path) -> int:
         return 0
 
 
+def focus_index(hits, focus) -> int:
+    """``hits`` 중 ``focus``(Color 사진 경로 또는 Surface.flt 번호)인 Defect 의 순번 — 없으면 0.  순수."""
+    if focus is None:
+        return 0
+    for i, h in enumerate(hits):
+        if (isinstance(focus, int) and h.flt == focus) or \
+                (not isinstance(focus, int) and h.path is not None and str(h.path) == str(focus)):
+            return i
+    return 0
+
+
 def _describe(path: Path) -> list:
     """정보 덩이 + 미리보기 캐시 예열(실패해도 메인 스레드가 폴백을 그린다)."""
     groups = single_info.describe(path)
@@ -435,11 +451,18 @@ class _ScanSheet:
         return self._full_pix
 
     def crop_pix(self, i: int) -> Optional[QPixmap]:
-        """Defect ``i`` 의 Crop 픽스맵(없으면 None).  메인 스레드에서 한 번만 만든다."""
-        if not self.crops or not 0 <= i < len(self.crops) or self.crops[i] is None:
+        """Defect ``i`` 의 Crop 픽스맵(없으면 None).  메인 스레드에서 한 번만 만든다.
+        워커가 미리 자르지 않은 뒤쪽 Defect(:data:`_CROP_AHEAD` 넘음)는 읽어 둔 전체 Scan 에서 이때 자른다."""
+        if i in self._crop_pix:
+            return self._crop_pix[i]
+        img = self.crops[i] if self.crops and 0 <= i < len(self.crops) else None
+        if img is None and self.crops is not None and self.full is not None and 0 <= i < len(self.hits) \
+                and i >= len(self.crops):
+            left, top, w, h = self.hits[i].box
+            img = self.full.copy(left, top, w, h)
+        if img is None or img.isNull():
             return None
-        if i not in self._crop_pix:
-            self._crop_pix[i] = QPixmap.fromImage(self.crops[i])
+        self._crop_pix[i] = QPixmap.fromImage(img)
         return self._crop_pix[i]
 
 
@@ -458,7 +481,8 @@ def _describe_scan(path: Path) -> _ScanSheet:
     if not m.ok:
         return sheet
     sheet.hits = m.hits
-    sheet.groups = [single_info.describe_in_scan(path, h.path) for h in m.hits]
+    sheet.groups = [single_info.describe_in_scan(path, h.path) if h.path is not None
+                    else single_info.describe_flt_in_scan(path, h.flt) for h in m.hits]
     if not m.hits:                      # Defect 가 없으면 원본을 따로 읽지 않는다 — 중간 크기 캐시로 보인다
         try:
             _io.get_mid_path(path)
@@ -615,9 +639,12 @@ class _ElidingValue(QLabel):
 class ImageInfoDialog(QDialog):
     """사진 1장 → 결함 계측 시트.  파일 선택 버튼과 드래그&드롭 둘 다 받는다."""
 
-    def __init__(self, parent=None, *, image_path: str = "") -> None:
+    def __init__(self, parent=None, *, image_path: str = "", focus=None) -> None:
+        """``focus`` = Scan 사진을 열 때 처음 고를 Defect — 그 Color 사진 경로(Path) 또는 Surface.flt 번호(int).
+        Defect Map 의 점을 누르면 그 점이 든 Scan 을 그 Defect 로 연다(Scan 만 있는 폴더)."""
         super().__init__(parent)
         self.setWindowTitle(i18n.KO.IMAGE_INFO_TITLE)
+        self._focus = focus
         self.setAcceptDrops(True)
         install_paste(self, self._on_paste_paths, self._on_paste_no_path)
         self._path: Path | None = None
@@ -634,6 +661,7 @@ class ImageInfoDialog(QDialog):
         self._groups: list = []
         self._scan_gen = 0
         self._info_gen = 0
+        self._pitch_warned: Optional[Path] = None   # ⚠ 정보파일 없이 정한 번호 팝업을 띄운 사진(사진마다 한 번)
         self._scan_crop: QImage | None = None
         self._scan_others: list = []        # 같은 Scan 안 다른 Defect 의 Crop 범위 — 전체화면에 함께 그린다
         self._scan_full: QImage | None = None
@@ -1126,10 +1154,11 @@ class ImageInfoDialog(QDialog):
         if gen != self._info_gen:
             return
         self._loading.hide_overlay()    # 정보는 다 왔다 — Scan 은 자기 칸에서 기다린다
+        focus, self._focus = self._focus, None          # 처음 연 사진에만
         if isinstance(groups, _ScanSheet):
             self._sheet = groups
             self.gl_btn.setEnabled(groups.gl_ok)
-            self._show_hit(0)
+            self._show_hit(focus_index(groups.hits, focus))
             self._start_scan_full()
             return
         self._groups = groups
@@ -1475,6 +1504,21 @@ class ImageInfoDialog(QDialog):
         self._place_step_bar()
 
     # ------------------------------------------------------------------
+    def _maybe_warn_pitch(self) -> None:
+        """보이는 Defect 번호에 '정보파일 없이 정한 col / row' ⚠ 가 있으면 팝업도 띄운다(사용자 요청 2026-12-08).
+
+        같은 사진(Scan 안 ◀ ▶ 넘기기 포함)에는 한 번만 — 넘길 때마다 뜨면 일을 막는다."""
+        if self._pitch_warned == self._path:
+            return
+        text = i18n.KO.DEFECT_NUMBER_WARN_PITCH_UNCHECKED
+        if any(r.label == i18n.KO.DEFECT_NUMBER_WARN_LABEL and r.value == text
+               for g in self._groups for r in g.rows):
+            self._pitch_warned = self._path
+            call_later(self, 0, self._warn_pitch)
+
+    def _warn_pitch(self) -> None:
+        sheets.warn(self, i18n.KO.DEFECT_NUMBER_WARN_LABEL, i18n.KO.DEFECT_NUMBER_WARN_PITCH_UNCHECKED)
+
     def _render(self) -> None:
         """계측 표를 **통째로 새로 만들어** 갈아끼운다.
 
@@ -1492,6 +1536,7 @@ class ImageInfoDialog(QDialog):
         if self._path is None:
             col.addWidget(self._notice(host, i18n.KO.IMAGE_INFO_NO_FILE))
         else:
+            self._maybe_warn_pitch()
             label_w = self._label_col_w(host)
             for group in self._groups:
                 col.addWidget(self._group_block(host, group, label_w))

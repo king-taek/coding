@@ -151,7 +151,7 @@ def test_dialog_shows_detect_group_and_raised_dark_area_drops_type8(styled_qapp,
         out = tmp_path / "r.html"
         dlg.set_value("dark", "area", 50.0)
         dlg.export_html(out)
-        assert "Dark Area" in out.read_text(encoding="utf-8")
+        assert "Min Defect Area - Dark" in out.read_text(encoding="utf-8")
     finally:
         dlg.deleteLater()
 

@@ -364,6 +364,13 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
   `AlignmentDieCol/Row`). 두 조건이 다 맞을 때만 쓴다 — ① 두 파일의 `DieTopLeft` 가 반 칸 안 ② DieLut 레시피 N 범위가
   정확히 그 차이만큼 옮겨짐. 차이를 상수(`+1` 등)로 넣지 마라 — T256 ROTATION 은 정렬 die 번호만 달라 ② 가 막는다.
   골든: `test_multi_recipe_labels.py`(장비 화면 5/5).
+- **정보파일(`ColorImageGrabingInfo.ini`)이 아예 없는 폴더의 Surface.flt Defect 만** 검산 없이 자기 폴더 pitch 로 번호를 낸다
+  (`wafer_geometry.unchecked_geometry` → `camtek_ini.coord_at`, Defect 정보 조회 · Defect Map 전용, 매칭에는 쓰지 않음, 사용자 확인 2026-12-08:
+  Scan 만 든 폴더엔 정보파일이 없다). 조건: 정보파일 없음 · 자기 폴더 `ProductInfo.ini` 있음 · `ColsInBlock/RowsInBlock` 1 ·
+  자기 폴더 `DieStep` · `XDieIndex` 중 있는 값이 하나로 같음(부모 · 상수 금지). 번호엔 늘 ⚠(`NUMBER_WARN_PITCH_UNCHECKED`, 맵은 노란 띠, 두 화면 다 팝업 — 정보는 사진마다 · 맵은 창마다 한 번,
+  번호 기준 경고가 있으면 그것). 근거: 정보파일을 가린 916 폴더 중 검산값이 있는 899 에서 같음 882 · 다름 0 · 거절 17(블록형 등),
+  장비 `Defects.csv` 660/660 · 1974/1974(관측). 블록형은 `XDieIndex` 가 칸 간격이라 7 폴더가 틀렸다 — 조건을 풀지 마라.
+  골든: `test_scan_all_defects.py`(실물 `dev/좌표 확인/정보파일 없음(Defects.csv)`).
 - **Camtek 레시피의 화면 번호 시프트(`Recipe.ini [Display] DisplayColShift/RowShift`)는 표시에만 쓴다**
   (`camtek_ini.display_shift` → `DefectCoord.col_shift/row_shift`, 사용자 결정 2026-10-25).
   `col`/`row` 는 실제 die — 매칭·Wafer map 위치·KLA·LOT 맵 txt 와 같은 번호다. 장비 화면·LIVE 파일명은

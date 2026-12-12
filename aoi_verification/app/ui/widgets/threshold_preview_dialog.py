@@ -125,6 +125,13 @@ _FEATURES = ((R.FEATURE_WIDTH, "Width", "µm", 0.05, 2),
              (R.FEATURE_CONTRAST, "Contrast", "", 1.0, 1))
 
 # 사진 칸 정렬 줄 — (키, 이름, 단위, 소수 자리).  '기본' 은 정렬하지 않은 원래 순서(새로 빠짐 = 기준에 가까운 순).
+# ini 단위(px · px²) — (단위, 간격, 소수 자리).  검출 단계 폭 슬라이더가 쓰고, 다른 칸은 옆 글자로만 보인다.  µm 환산은 INI_UM_DEC 자리.
+INI_PX_META = {R.FEATURE_AREA: ("px²", 1.0, 1), R.FEATURE_WIDTH: ("px", 0.1, 2), R.FEATURE_LENGTH: ("px", 0.1, 2)}
+INI_UM_DEC = 2
+# 기준 줄 머리에 적는 장비 알고리즘 이름 — RTP 화면 소제목 · ini 섹션 이름과 같은 철자
+ALG_SURFACE = "Surface"
+ALG_FEATURE_FILTER = "Surface Feature Filter"
+
 SORT_KEYS = (("area", "Area", "µm²", 1), ("width", "Width", "µm", 2),
              ("length", _KO.OVERKILL_SORT_LENGTH, "µm", 2), ("contrast", "Contrast", "", 1))
 CAPTION_H = 18              # 정렬 중 사진 아래 값 띠 높이
@@ -171,14 +178,14 @@ def sort_in_groups(items: list, group_of: Callable, value_of: Callable, desc: bo
     return sorted(items, key=key)
 
 
-# 검출 단계 하한(Zone ini [Surface]) — (극성, 종류) → (ini 이름, 화면 이름, Feature 번호).  단위 · 간격은 _FEATURES 와 같다.
+# 검출 단계 하한(Zone ini [Surface]) — (극성, 종류) → (ini 이름, 화면 이름 = 장비 RTP 화면 이름, Feature 번호).  단위 · 간격은 _FEATURES 와 같다.
 # Length 는 길이라 폭(Width)과 같은 단위 · 간격을 쓴다.  끈 조건(9999999) · 하한 없음(0) 칸은 띄우지 않는다.
-_DETECT_ROWS = (("dark", "area", "DarkArea", "Dark Area", R.FEATURE_AREA),
-                ("dark", "width", "DarkDiameter", "Dark Diameter", R.FEATURE_WIDTH),
-                ("dark", "length", "DarkLength", "Dark Length", R.FEATURE_WIDTH),
-                ("bright", "area", "BrightArea", "Bright Area", R.FEATURE_AREA),
-                ("bright", "width", "BrightDiameter", "Bright Diameter", R.FEATURE_WIDTH),
-                ("bright", "length", "BrightLength", "Bright Length", R.FEATURE_WIDTH))
+_DETECT_ROWS = (("dark", "area", "DarkArea", "Min Defect Area - Dark", R.FEATURE_AREA),
+                ("dark", "width", "DarkDiameter", "Min Defect Width - Dark", R.FEATURE_WIDTH),
+                ("dark", "length", "DarkLength", "Min Defect Length - Dark", R.FEATURE_WIDTH),
+                ("bright", "area", "BrightArea", "Min Defect Area - Bright", R.FEATURE_AREA),
+                ("bright", "width", "BrightDiameter", "Min Defect Width - Bright", R.FEATURE_WIDTH),
+                ("bright", "length", "BrightLength", "Min Defect Length - Bright", R.FEATURE_WIDTH))
 
 
 def _shown_limit(z, stage: str, kind: str) -> bool:
@@ -205,6 +212,7 @@ class WaferData:
     folders: tuple = ()               # 합친 웨이퍼 폴더들(하나면 folder 하나)
     skipped: tuple = ()               # 못 합친 웨이퍼 폴더 — 못 읽었거나 레시피(:func:`same_base`)가 기준 웨이퍼와 다름
     reasons: dict = field(default_factory=dict)     # 못 합친 웨이퍼 폴더 → 까닭(칩에 적는 글자) — :func:`_misfit`
+    diffs: dict = field(default_factory=dict)       # 못 합친 웨이퍼 폴더 → 기준과 다른 값 — :func:`misfit_rows`
     has_scan: bool = False            # 폴더에 Scan 목록이 있다 — 칩의 [스캔] 을 켤 수 있다
     slot: str = ""                    # 카세트 슬롯 번호(WaferInfo.ini ActiveSlot) — 모르면 빈 글자
     cut: tuple = ()                   # 장비 저장 상한에 닿은 웨이퍼 ((폴더, 상한), …) — Defect 가 일부만 있다
@@ -485,6 +493,92 @@ def _misfit(acc_zones: dict, acc_optics: dict, acc_id: tuple, w: WaferData) -> s
     return ""
 
 
+def _diff_text(v) -> str:
+    """차이 표의 값 한 칸 — 없음은 '없음', 정수 실수는 소수점 없이, 나머지 실수는 끝자리까지(반올림하면 다른 값이 같아 보인다)."""
+    if v is None:
+        return _KO.OVERKILL_DIFF_NONE
+    if isinstance(v, float):
+        return str(int(v)) if v.is_integer() else repr(v)
+    return str(v)
+
+
+def _filter_text(f) -> str:
+    """Zone 기준 한 칸 — '≥ 12' · 범위(1 · 2)는 '3 ~ 9'."""
+    if f is None:
+        return _KO.OVERKILL_DIFF_NONE
+    if f.ftype in (1, 2):
+        return f"{_diff_text(f.low)} ~ {_diff_text(f.high)}"
+    return f"{filter_op(f.ftype)} {_diff_text(f.low)}"
+
+
+def _filter_name(f) -> str:
+    return f.name or next((x[1] for x in _FEATURES if x[0] == f.feature), f"FeatureType {f.feature}")
+
+
+def misfit_rows(acc_zones: dict, acc_optics: dict, acc_id: tuple, w: WaferData, classes: dict | None = None) -> tuple:
+    """기준(모은 것)과 ``w`` 가 **무엇이** 다른가 → ``((묶음, 항목, 기준 값, w 값), …)`` — 칩의 '제외: … 다름' 을 누르면
+    보이는 표(현택님 2026-12-08: '레시피 다를 때 뭐가 다른지 보여주도록').  :func:`_misfit` 이 보는 것과 같은 것만,
+    같은 규칙(모르는 칸 · 한쪽만 아는 레시피는 비교하지 않음 · 반올림 차이는 같음)으로 적는다 — 레시피 → 조명 → Zone 순."""
+    rows: list = []
+    na, nb = dict(acc_id[1]), dict(w.recipe_id[1])
+    names = {**nb, **na}
+    dirs = {k[0] for k in acc_zones} | {k[0] for k in w.zones} | set(acc_optics) | set(w.optics)
+    multi = len(dirs) > 1
+
+    def head(sec: str, zone_dir: str) -> str:
+        if zone_dir == "Zones" and not multi:
+            return sec
+        plain = _KO.THRESH_PREVIEW_RECIPE.format(n=recipe_no(zone_dir))
+        return f"{sec} · {recipe_head(zone_dir, names.get(recipe_no(zone_dir)) or plain)}"
+
+    sec = _KO.OVERKILL_DIFF_SEC_RECIPE
+    if acc_id[0] and w.recipe_id[0] and acc_id[0] != w.recipe_id[0]:
+        rows.append((sec, "SetupPath", acc_id[0], w.recipe_id[0]))
+    for n in sorted(na.keys() & nb.keys()):
+        if na[n] != nb[n]:
+            rows.append((sec, _KO.OVERKILL_DIFF_RECIPE_NAME.format(n=n), na[n], nb[n]))
+
+    for zd in sorted(acc_optics.keys() & w.optics.keys(), key=recipe_no):
+        a, b = dict(acc_optics[zd]), dict(w.optics[zd])
+        for k in sorted(a.keys() | b.keys()):
+            if a.get(k) != b.get(k):
+                rows.append((head(_KO.OVERKILL_DIFF_SEC_OPTICS, zd), k, _diff_text(a.get(k)), _diff_text(b.get(k))))
+
+    da, db = _by_dir(acc_zones), _by_dir(w.zones)
+    shared = da.keys() & db.keys()
+    if (da or db) and not shared:
+        rows.append((_KO.OVERKILL_DIFF_SEC_ZONE, _KO.OVERKILL_DIFF_ZONE_DIRS, ", ".join(sorted(da)) or
+                     _KO.OVERKILL_DIFF_NONE, ", ".join(sorted(db)) or _KO.OVERKILL_DIFF_NONE))
+    cls = classes or {}
+    for zd in sorted(shared, key=recipe_no):
+        sec = head(_KO.OVERKILL_DIFF_SEC_ZONE, zd)
+        for zid in sorted(da[zd].keys() | db[zd].keys()):
+            za, zb = da[zd].get(zid), db[zd].get(zid)
+            zname = (za or zb).name or f"Zone {zid}"
+            if za is None or zb is None:
+                rows.append((sec, zname, _KO.OVERKILL_DIFF_HAS if za else _KO.OVERKILL_DIFF_NONE,
+                             _KO.OVERKILL_DIFF_HAS if zb else _KO.OVERKILL_DIFF_NONE))
+                continue
+            if _zone_same(za, zb):
+                continue
+            if za.name != zb.name:
+                rows.append((sec, f"Zone {zid}", za.name, zb.name))
+            for c in sorted(za.bundles.keys() | zb.bundles.keys()):
+                fa, fb = za.bundles.get(c, ()), zb.bundles.get(c, ())
+                cname = cls[c].name if c in cls else f"class {c}"
+                for i in range(max(len(fa), len(fb))):
+                    x, y = (fa[i] if i < len(fa) else None), (fb[i] if i < len(fb) else None)
+                    if x is not None and y is not None and (x.feature, x.ftype) == (y.feature, y.ftype) \
+                            and _close(x.low, y.low) and _close(x.high, y.high):
+                        continue
+                    rows.append((sec, f"{zname} · {cname} · {_filter_name(x or y)}", _filter_text(x), _filter_text(y)))
+            for pol, kind, ini, *_r in _DETECT_ROWS:
+                x, y = za.detect.get((pol, kind)), zb.detect.get((pol, kind))
+                if (x is None) != (y is None) or (x is not None and not _close(x, y)):
+                    rows.append((sec, f"{zname} · {ini}", _diff_text(x), _diff_text(y)))
+    return tuple(rows)
+
+
 def _fits(acc_zones: dict, acc_optics: dict, acc_id: tuple, w: WaferData) -> bool:
     """(base 픽셀로 바꾼) ``w`` 를 모은 것과 합칠 수 있나 — Zone 기준 · 스캔 광학 · 레시피 정보."""
     return not _misfit(acc_zones, acc_optics, acc_id, w)
@@ -533,11 +627,13 @@ def merge_wafers(ws: list) -> WaferData:
     zones, optics, rid, same = dict(base.zones), dict(base.optics), base.recipe_id, [base]
     scales = dict(base.scales)
     reasons = {w.folder: w.note for w in ws if w.note}
+    diffs: dict = {}
     for w in good[1:]:
         w = _in_frame(w, scales)
         why = _misfit(zones, optics, rid, w)
         if why:
             reasons[w.folder] = why
+            diffs[w.folder] = misfit_rows(zones, optics, rid, w, base.classes)
         else:
             same.append(w)
             zones.update({k: z for k, z in w.zones.items() if k not in zones})
@@ -548,7 +644,7 @@ def merge_wafers(ws: list) -> WaferData:
                     optics=optics, scales=scales,
                     folders=tuple(w.folder for w in same),
                     skipped=tuple(w.folder for w in ws if not any(w.folder == x.folder for x in same)),
-                    reasons=reasons, rich=base.rich if len(same) == 1 else {})
+                    reasons=reasons, diffs=diffs, rich=base.rich if len(same) == 1 else {})
     defects, goods = [], []
     for i, w in enumerate(same):
         ds = {d.index: _with_wafer(d, i) for d in w.defects + w.goods}
@@ -1193,6 +1289,7 @@ class Criterion:
     op: str = "≥"
     ok: bool = True
     unit: str = ""
+    alt: str = ""                     # 칩 옆에 덧붙일 다른 단위 글자(≈ 4.62 µm · ini 118 px²) — 단위 없는 Contrast 는 빈 글자
 
     @property
     def adjusted(self) -> bool:
@@ -1217,6 +1314,7 @@ class _ChipInfo:
     partial: int = 0              # LOT 안에서 못 합친 웨이퍼 수
     progress: str = ""            # loading — '읽는 중 i/n'
     reason: str = ""              # excluded — '제외: …'
+    diff: bool = False            # excluded — 누르면 기준과 다른 값을 보인다(:meth:`ThresholdPreviewDialog.show_diff`)
     can_color: bool = False
     can_scan: bool = False
     view: str = "color"
@@ -1262,6 +1360,7 @@ class _FolderRow(QFrame):
     remove = pyqtSignal()
     view = pyqtSignal(str)
     toggle_open = pyqtSignal()
+    diff = pyqtSignal()                 # '제외: … 다름' 을 눌렀다 — 기준과 다른 값
 
     ROW_H = 32
 
@@ -1314,9 +1413,12 @@ class _FolderRow(QFrame):
         if info.state != "ok":                          # 읽는 중 · 제외 — 상태 한 줄
             self.side.setProperty("role", "ovRowNote")
             self.side.setProperty("warn", info.state == "excluded")
-            self.side.setText(info.progress if info.state == "loading" else info.reason)
+            self.side.setText(info.progress if info.state == "loading"
+                              else info.reason + (_KO.OVERKILL_DIFF_OPEN if info.diff else ""))
             self.side.setContentsMargins(0, 0, 0, 6)
             col.addWidget(self.side)
+            if info.diff:
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
         else:
             seg = QHBoxLayout()
             seg.setContentsMargins(0, 0, 0, 6)
@@ -1348,6 +1450,8 @@ class _FolderRow(QFrame):
     def mousePressEvent(self, e):   # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton and self.info.state == "ok":
             self.select.emit()
+        elif e.button() == Qt.MouseButton.LeftButton and self.info.diff:
+            self.diff.emit()
         super().mousePressEvent(e)
 
 
@@ -2502,6 +2606,7 @@ class ThresholdPreviewDialog(QDialog):
         if not ok and active:
             info.state = "excluded"
             info.reason = why(out[0]) if out else _KO.OVERKILL_CHIP_EX_UNREAD
+            info.diff = not pending and self._w is not None and any(self._w.diffs.get(d) for d in out)
             return info
         info.count = sum(len(data[d].defects) for d in ok)
         info.wafers, info.partial = len(ok), 0 if pending else len(active) - len(ok)
@@ -2515,6 +2620,7 @@ class ThresholdPreviewDialog(QDialog):
         c.select.connect(lambda r=info.root: self.select_folder(r))
         c.remove.connect(lambda r=info.root: self.remove_folder(r))
         c.view.connect(lambda m, r=info.root: self.set_view(r, m))
+        c.diff.connect(lambda r=info.root: self.show_diff(r))
         if info.rows:
             c.toggle_open.connect(lambda r=info.root: self.toggle_lot_open(r))
         return c
@@ -2536,6 +2642,50 @@ class ThresholdPreviewDialog(QDialog):
             self._folder_lay.addWidget(self._make_chip(info, self))
             if info.open and len(info.rows) >= 2:
                 self._folder_lay.addWidget(self._make_wafer_list(info))
+
+    def diff_groups(self, root: Path) -> list:
+        """칩 ``root`` 에서 기준과 못 합친 웨이퍼의 다른 값 → :class:`RecipeDiffDialog` 의 ``groups``.
+        같은 차이를 가진 웨이퍼는 한 묶음(LOT 이면 '첫 웨이퍼 외 n장'), 조명 키는 파일 철자로."""
+        w = self._w
+        if w is None or w.note:
+            return []
+        owned = [d for d, _r in self._expand.get(root, ()) if self._owner.get(d) == root and d not in self._off]
+        by_rows: dict = {}
+        for d in owned:
+            if w.diffs.get(d):
+                by_rows.setdefault(w.diffs[d], []).append(d)
+        lot = not (len(self._expand.get(root, ())) == 1 and self._expand[root][0][0] == root)
+        out = []
+        for rows, ds in by_rows.items():
+            names = R.optic_key_names(w.folder)
+            for d in ds[:1]:
+                names = {**R.optic_key_names(d), **names}
+            rows = tuple((s, names.get(item, item) if s.startswith(_KO.OVERKILL_DIFF_SEC_OPTICS) else item, a, b)
+                         for s, item, a, b in rows)
+            first = _wafer_label(ds[0], self._cache[ds[0]]) if ds[0] in self._cache else ds[0].name
+            label = (_KO.OVERKILL_DIFF_MORE.format(first=first, n=len(ds) - 1) if len(ds) > 1 else first) if lot else ""
+            out.append((label, rows))
+        return out
+
+    def diff_base_name(self) -> str:
+        """표의 '기준' 열 이름 — 기준 값은 **합친 것 전체**에서 모은 것이라(뒤에 합친 LOT 이 가져온 레시피도 있다)
+        합친 칩 이름을 모두 적는다(셋 이상이면 '첫 칩 외 n')."""
+        w = self._w
+        roots = list(dict.fromkeys(self._owner.get(f, f) for f in w.folders)) or [w.folder]
+        first = roots[0].name
+        return _KO.OVERKILL_DIFF_MORE_LOTS.format(first=first, n=len(roots) - 1) if len(roots) > 2 \
+            else ", ".join(r.name for r in roots)
+
+    def show_diff(self, root: Path) -> None:
+        """'제외: … 다름' 칩을 눌렀다 — 기준과 다른 값을 표로(현택님 2026-12-08)."""
+        groups = self.diff_groups(root)
+        if not groups:
+            return
+        from .recipe_diff_dialog import RecipeDiffDialog
+        dlg = RecipeDiffDialog(_KO.OVERKILL_DIFF_TITLE.format(name=root.name), self.diff_base_name(), root.name, groups,
+                               parent=self)
+        dlg.finished.connect(dlg.deleteLater)
+        sheets.run(dlg)
 
     # ------------------------------------------------------------------ LOT 안 웨이퍼 고르기
     def toggle_lot_open(self, root: Path) -> None:
@@ -2991,12 +3141,12 @@ class ThresholdPreviewDialog(QDialog):
                         continue                   # BlobLength 가 없는 옛 기록이 섞임 — 그 Defect 는 Length 로 안 빠져 숫자가 틀린다
                     cells.append(self._feature_cell(cls, f, name, unit, step, dec))
                 rows.append((_KO.THRESH_PREVIEW_RULE_N.format(n=i) if many else _KO.THRESH_PREVIEW_RULE,
-                             f"→ {self._class_name(cls)}", cells))
+                             f"→ {self._class_name(cls)}", cells, ALG_FEATURE_FILTER))
         for stage, cells, bins in self._detect_cells(z) or ():
             rows.append((_KO.THRESH_PREVIEW_DETECT_STAGE_HEAD.format(pol=stage.capitalize()),
-                         "→ " + " · ".join(self._class_name(b) for b in bins), cells))
+                         "→ " + " · ".join(self._class_name(b) for b in bins), cells, ALG_SURFACE))
         ncol = max((len(r[2]) for r in rows), default=0)     # 줄마다 칸 수가 달라도 세로 줄이 맞게 빈 칸으로 채운다
-        for i, (title, sub, cells) in enumerate(rows):
+        for i, (title, sub, cells, alg) in enumerate(rows):
             if i:
                 rule = QFrame(self.rules)
                 rule.setFrameShape(QFrame.Shape.HLine)
@@ -3004,15 +3154,15 @@ class ThresholdPreviewDialog(QDialog):
                 self._rules_lay.addWidget(rule)
             row = QHBoxLayout()
             row.setSpacing(RULE_GAP)
-            row.addWidget(self._rule_head(title, sub), 0, Qt.AlignmentFlag.AlignTop)
+            row.addWidget(self._rule_head(title, sub, alg), 0, Qt.AlignmentFlag.AlignTop)
             for c in cells:
                 row.addWidget(c, 1)
             for _ in range(ncol - len(cells)):
                 row.addWidget(QWidget(self.rules), 1)
             self._rules_lay.addLayout(row)
 
-    def _rule_head(self, title: str, sub: str) -> QWidget:
-        """줄 머리(왼쪽 고정 폭 열) — 제목과 그 아래 한 줄.  길면 줄을 바꿔 잘리지 않게 한다."""
+    def _rule_head(self, title: str, sub: str, alg: str = "") -> QWidget:
+        """줄 머리(왼쪽 고정 폭 열) — 제목 · 그 아래 한 줄 · (있으면) 장비 RTP 화면의 알고리즘 이름.  길면 줄을 바꿔 잘리지 않게 한다."""
         hw = QWidget(self.rules)
         hw.setFixedWidth(RULE_HEAD_W)
         head = QVBoxLayout(hw)
@@ -3027,6 +3177,10 @@ class ThresholdPreviewDialog(QDialog):
             s.setProperty("role", "muted")
             s.setWordWrap(True)
             head.addWidget(s)
+        if alg:                                        # 장비 RTP 화면 소제목과 같은 철자(현택님 2026-12-08, 1안)
+            a = QLabel(alg, hw)
+            a.setStyleSheet(f"font-family: {theme.FONT_MONO}; font-size: 10px; color: {theme.MUTE};")
+            head.addWidget(a)
         return hw
 
     def _detect_cells(self, z):
@@ -3049,16 +3203,27 @@ class ThresholdPreviewDialog(QDialog):
             cells = []
             for _st, kind, ini, name, feat in rows:
                 _f, _n, unit, step, dec = next(x for x in _FEATURES if x[0] == feat)
-                vals = [w.to_um(feat, P._detect_value(d, kind)) for d in own]
+                vals = [P._detect_value(d, kind) for d in own]
                 cells.append(self._limit_cell((*self._zone, stage, kind), (stage, kind), feat, z.detect[(stage, kind)],
-                                              name, unit, step, dec, vals, vals, False, ("Surface", ini, "detect")))
+                                              name, unit, step, dec, vals, vals, False, ("Surface", name, "detect", ini)))
             out.append((stage, cells, [b for b, _n in Counter(d.bin for d in own).most_common()]))
         return out or None
 
+    def _ini_k(self, feature: int, zone_dir: str | None = None) -> float:
+        """이 Zone 의 flt 픽셀 → ini(레시피 자기 픽셀) 배율의 역수 — ini 값 × k = flt 값(면적은 면적 배율, 폭 · 길이는 선형)."""
+        zd = zone_dir if zone_dir is not None else self._zone[0]
+        lin, area = self._w.scales.get(zd) or R.recipe_scale(self._w.folder, zd)
+        return {R.FEATURE_AREA: area, R.FEATURE_WIDTH: lin, R.FEATURE_LENGTH: lin}.get(feature, 1.0)
+
+    @staticmethod
+    def _px_txt(v: float, feature: int) -> str:
+        """ini 단위 글자 — ``118 px²`` · ``2.5 px``(끝의 0 은 뗀다)."""
+        return f"{v:.4f}".rstrip("0").rstrip(".") + " " + INI_PX_META[feature][0]
+
     def _feature_cell(self, cls: int, f: R.Filter, name: str, unit: str, step: float, dec: int) -> QWidget:
         w = self._w
-        zone_vals = [w.to_um(f.feature, v) for v in (P._value(d, f.feature) for d in self._in_zone()) if v is not None]
-        vals = [w.to_um(f.feature, v) for v in (P._value(d, f.feature) for d in self._in_zone() if d.bin == cls)
+        zone_vals = [v for v in (P._value(d, f.feature) for d in self._in_zone()) if v is not None]
+        vals = [v for v in (P._value(d, f.feature) for d in self._in_zone() if d.bin == cls)
                 if v is not None]
         if f.feature == R.FEATURE_CONTRAST:
             vals = [v for v in vals if v != 0]
@@ -3071,7 +3236,25 @@ class ThresholdPreviewDialog(QDialog):
                     step: float, dec: int, zone_vals: list, vals: list, can_down: bool, ini: tuple | None = None) -> QWidget:
         """슬라이더 칸 하나 — Feature Filter 기준과 검출 단계 하한이 함께 쓴다(``key`` 만 다르다)."""
         w = self._w
-        rec = w.to_um(feature, low_px)
+        # 장비 RTP 화면과 같은 단위(현택님 2026-12-07): 검출 단계의 폭(Diameter)만 ini px 그대로(단위 표시 없음),
+        # Area · Length · Feature Filter 는 µ 로 바꾼 값 — 다른 쪽 단위는 옆에 덧붙인다.  k = 화면 값 1 당 flt 값.
+        ik = self._ini_k(feature)
+        um_per = w.to_um(feature, 1.0)
+        px_primary = bool(ini) and ini[2] == "detect" and feature == R.FEATURE_WIDTH
+        alt_txt = None                          # 화면 값 → 옆에 붙일 글자
+        if feature in INI_PX_META and px_primary:
+            k = ik
+            unit, step, dec = INI_PX_META[feature]
+            um_unit_ = {R.FEATURE_AREA: "µm²", R.FEATURE_WIDTH: "µm", R.FEATURE_LENGTH: "µm"}[feature]
+            alt_txt = lambda v: f"≈ {v * k * um_per:.{INI_UM_DEC}f} {um_unit_}"
+        elif feature in INI_PX_META:
+            k = 1.0 / um_per
+            alt_txt = lambda v: f"ini {self._px_txt(v * k / ik, feature)}"
+        else:
+            k = 1.0
+        zone_vals = [v / k for v in zone_vals]
+        vals = [v / k for v in vals]
+        rec = low_px / k
         # 끝 = 이 Zone 에서 가장 큰 값(그 위로 올리면 전부 빠져 더 볼 게 없다) — 레시피의 2배보다 작으면 2배.
         hi = max(rec * 2 if rec > 0 else rec + 10 * step, max(zone_vals, default=rec))
         steps = max(1, math.ceil((hi - rec) / step))
@@ -3080,7 +3263,7 @@ class ThresholdPreviewDialog(QDialog):
         down = 0
         cand = self._rich_cand() if can_down else None
         if cand is not None:
-            floor = w.to_um(feature, float(cand[feature].min())) if len(cand[feature]) else rec
+            floor = float(cand[feature].min()) / k if len(cand[feature]) else rec
             down = max(0, min(math.ceil((rec - max(floor, 0.0)) / step), math.floor(rec / step)))
         lo = rec - down * step
         axis = _Axis(lo, hi, rec, step, dec, down, steps,
@@ -3092,19 +3275,13 @@ class ThresholdPreviewDialog(QDialog):
         h = QHBoxLayout()                      # 열 머리 한 줄 — 이름 + 값 칸 + 단위 + 변화량
         h.setSpacing(8)
         mono = theme.FONT_MONO
-        px_unit = {R.FEATURE_AREA: " px²", R.FEATURE_WIDTH: " px", R.FEATURE_LENGTH: " px"}.get(feature, "")
-        # ini 에 적힌 숫자 = 레시피 자기 픽셀(화면 값은 flt 픽셀로 바꾼 것이라 되돌린다, rules.zones_in_flt_px)
-        # 합친 웨이퍼면 그 Zone 값의 픽셀 기준(_in_frame) — 기준 웨이퍼에 그 레시피 파일이 없어도 맞는 배율
-        lin, area = w.scales.get(self._zone[0]) or R.recipe_scale(w.folder, self._zone[0])
-        ini_px = low_px / {R.FEATURE_AREA: area, R.FEATURE_WIDTH: lin, R.FEATURE_LENGTH: lin}.get(feature, 1.0)
-        px_txt = f"{ini_px:.4f}".rstrip("0").rstrip(".") + px_unit
-        ini_lab = None
+        # 합친 웨이퍼면 그 Zone 값의 픽셀 기준(_in_frame) — 기준 웨이퍼에 그 레시피 파일이 없어도 맞는 배율(_ini_k)
         if ini is None:
             lab = QLabel(f"{name} ≥", cell)
             lab.setProperty("role", "sumCap")
             h.addWidget(lab)
         else:
-            sec, ikey, sub = ini
+            sec, ikey, sub, *ini_key = ini         # 큰 글씨 = 장비 이름, ini 이름(있으면)은 작고 연하게
             # 키 크게, 구간 작게, 단계마다 가는 색 띠(파랑 Feature Filter · 주황 검출 단계 [Surface])
             top = QHBoxLayout()
             top.setSpacing(8)
@@ -3115,7 +3292,7 @@ class ThresholdPreviewDialog(QDialog):
             col = QVBoxLayout()
             col.setSpacing(0)
             # 섹션 이름을 위에, 키를 아래 크게(현택님 2026-11-21).  소분류(Classify N)는 줄 머리 '→ 분류 이름' 이 이미 말한다.
-            sl2 = QLabel(f"[{sec}]", cell)
+            sl2 = QLabel(f"[{sec}] {ini_key[0]}" if ini_key else f"[{sec}]", cell)
             sl2.setProperty("role", "muted")
             sl2.setStyleSheet(f"font-family: {mono}; font-size: 10px;")
             col.addWidget(sl2)
@@ -3124,9 +3301,6 @@ class ThresholdPreviewDialog(QDialog):
             col.addWidget(lab)
             top.addLayout(col, 1)
             lay.addLayout(top)
-            ini_lab = QLabel(f"ini {px_txt}", cell)
-            ini_lab.setProperty("role", "muted")
-            ini_lab.setStyleSheet(f"font-family: {mono}; font-size: 10px;")
         spin = QLineEdit(cell)                 # 위·아래 버튼 없이 숫자만 친다 — 조금씩은 슬라이더로
         val = QDoubleValidator(0.0, 1e9, dec, spin)   # 범위 밖 값도 받아서 apply 가 끝으로 맞춘다
         val.setNotation(QDoubleValidator.Notation.StandardNotation)
@@ -3140,8 +3314,12 @@ class ThresholdPreviewDialog(QDialog):
             u = QLabel(unit, cell)
             u.setProperty("role", "muted")
             h.addWidget(u)
-        if ini_lab is not None:
-            h.addWidget(ini_lab)
+        um_lab = None
+        if alt_txt is not None:                # 화면 숫자 옆에 다른 단위 값
+            um_lab = QLabel("", cell)
+            um_lab.setProperty("role", "muted")
+            um_lab.setStyleSheet(f"font-family: {mono}; font-size: 11px;")
+            h.addWidget(um_lab)
         delta = QLabel("", cell)
         delta.setProperty("role", "axisDelta")
         h.addSpacing(4)
@@ -3162,7 +3340,7 @@ class ThresholdPreviewDialog(QDialog):
         lay.addWidget(foot)
         lay.addStretch(1)                      # 로그 축 칸만 눈금 글자 줄이 더 길다 — 위로 붙여 옆 칸과 머리·분포 높이를 맞춘다
 
-        cur = w.to_um(feature, self._ov[key]) if key in self._ov else rec
+        cur = self._ov[key] / k if key in self._ov else rec
 
         def show(v: float) -> None:
             spin.setText(f"{v:.{dec}f}")
@@ -3171,6 +3349,8 @@ class ThresholdPreviewDialog(QDialog):
                 sl.setValue(axis.index_of(v))
                 sl.blockSignals(False)
             hist.set_cut(v)
+            if um_lab is not None:
+                um_lab.setText(alt_txt(v))
             d = v - rec
             delta.setText(f"+{d:.{dec}f}" if d > 1e-9 else f"−{-d:.{dec}f}" if d < -1e-9 else "")
             delta.setProperty("tone", "over" if d > 0 else "ok")
@@ -3182,7 +3362,7 @@ class ThresholdPreviewDialog(QDialog):
             if abs(v - rec) <= 1e-9:
                 self._ov.pop(key, None)
             else:
-                self._ov[key] = w.to_px(feature, v)
+                self._ov[key] = v * k
             show(v)
             self._changed(final)
 
@@ -3191,7 +3371,7 @@ class ThresholdPreviewDialog(QDialog):
         def typed() -> None:
             # 커서만 넣었다 빼도 editingFinished 가 온다 — 화면에 적힌 글자 그대로면 바꾼 게 아니다.
             # (적힌 글자는 화면 자리로 반올림돼 레시피 값 37.96 이 38.0 으로 박혀 그 사이 Defect 가 빠졌다.)
-            now = w.to_um(feature, self._ov[key]) if key in self._ov else rec
+            now = self._ov[key] / k if key in self._ov else rec
             if spin.text().strip() == f"{now:.{dec}f}":
                 return
             try:
@@ -3624,10 +3804,24 @@ class ThresholdPreviewDialog(QDialog):
                 continue
             rec = z.detect[(stage, kind)]
             cut = self._ov.get((d.zone_dir, d.zone, stage, kind), rec)
-            _f, _n, unit, _s, dec = next(x for x in _FEATURES if x[0] == feat)
-            out.append(Criterion(name, w.to_um(feat, P._detect_value(d, kind)), w.to_um(feat, cut),
-                                 w.to_um(feat, rec), dec, "≥", ok, unit))
+            out.append(self._criterion(d.zone_dir, name.removeprefix("Min Defect "), feat, P._detect_value(d, kind), cut, rec, "≥", ok,
+                                       px_primary=feat == R.FEATURE_WIDTH))
         return out
+
+    def _criterion(self, zone_dir: str, name: str, feat: int, value: float, cut: float, rec: float,
+                   op: str, ok: bool, px_primary: bool = False) -> "Criterion":
+        """flt 값 → 칩 하나.  장비 RTP 화면과 같은 단위(검출 단계 폭만 ini px, 나머지는 µm)에 다른 단위를 옆에 붙인다."""
+        ik = self._ini_k(feat, zone_dir)
+        um_per = self._w.to_um(feat, 1.0)
+        _f, _n, um_unit, _s, um_dec = next(x for x in _FEATURES if x[0] == feat)
+        if feat not in INI_PX_META:
+            return Criterion(name, value, cut, rec, um_dec, op, ok, um_unit)
+        if px_primary:
+            unit, _step, dec = INI_PX_META[feat]
+            return Criterion(name, value / ik, cut / ik, rec / ik, dec, op, ok, unit,
+                             f"≈ {value * um_per:.{INI_UM_DEC}f} {um_unit}")
+        return Criterion(name, value * um_per, cut * um_per, rec * um_per, um_dec, op, ok, um_unit,
+                         f"ini {self._px_txt(value / ik, feat)}")
 
     def _criteria(self, d: P.Defect, why) -> list:
         """이 Defect 의 판정이 걸린 묶음의 기준들 — 빠졌으면 빠뜨린 묶음, 남았으면 전부 통과한 묶음(자기 분류 먼저).
@@ -3660,9 +3854,8 @@ class ThresholdPreviewDialog(QDialog):
                 return []
         crits = []
         for f, v, low, ok in active(cls):
-            fname, unit, dec = next(((x[1], x[2], x[4]) for x in _FEATURES if x[0] == f.feature), ("", "", 1))
-            crits.append(Criterion(fname, w.to_um(f.feature, v), w.to_um(f.feature, low), w.to_um(f.feature, f.low), dec,
-                                   filter_op(f.ftype), ok, unit))
+            fname = next((x[1] for x in _FEATURES if x[0] == f.feature), "")
+            crits.append(self._criterion(d.zone_dir, fname, f.feature, v, low, f.low, filter_op(f.ftype), ok))
         return crits
 
     def _add_verdict(self, right: QVBoxLayout, box: QWidget, d: P.Defect, why) -> None:
@@ -3681,6 +3874,7 @@ class ThresholdPreviewDialog(QDialog):
             cl.setSpacing(10)
             for text, role in ((cr.name, "ovChipName"), (f"{cr.value:.{cr.dec}f}", "ovChipValue"),
                                *(((cr.unit, "ovChipName"),) if cr.unit else ()),
+                               *(((cr.alt, "ovChipRef"),) if cr.alt else ()),
                                (_KO.THRESH_PREVIEW_RECIPE_VALUE.format(v=f"{cr.op} {cr.recipe:.{cr.dec}f}"), "ovChipRef"),
                                *(((_KO.OVERKILL_CHIP_ADJUSTED.format(v=f"{cr.op} {cr.cut:.{cr.dec}f}"), "ovChipRef"),)
                                  if cr.adjusted else ())):

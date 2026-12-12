@@ -29,14 +29,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import i18n
-from . import abs_coord, geometry
+from . import abs_coord, camtek_ini, geometry, surface_flt
 from ..models import lot_info
 from . import resolve as _resolve_coord
-from .models import (KIND_HEIGHT, NUMBER_WARN_KLA_GUESS, NUMBER_WARN_NO_TABLE, NUMBER_WARN_SHIFT_DOUBT,
-                     NUMBER_WARN_SHIFT_UNKNOWN, NUMBER_WARN_TABLE_EDGE)
+from .models import (KIND_HEIGHT, NUMBER_WARN_KLA_GUESS, NUMBER_WARN_NO_TABLE, NUMBER_WARN_PITCH_UNCHECKED,
+                     NUMBER_WARN_SHIFT_DOUBT, NUMBER_WARN_SHIFT_UNKNOWN, NUMBER_WARN_TABLE_EDGE)
 
 __all__ = ["Measure", "InfoRow", "InfoGroup", "measures", "geometry_lines",
-           "coord_lines", "defect_lines", "describe", "describe_in_scan",
+           "coord_lines", "defect_lines", "describe", "describe_in_scan", "describe_flt_in_scan",
            "scan_file_group", "has_measurements"]
 
 
@@ -95,7 +95,15 @@ def geometry_measures(image_path: Path) -> tuple[str, list[Measure]]:
         res = geometry.resolve(Path(image_path))
         if res.status != "ok" or res.geometry is None:
             return res.status, []
-        g = res.geometry
+        return _geometry_measures_of(res.geometry)
+    except Exception:
+        return "no_data", []
+
+
+def _geometry_measures_of(g) -> tuple[str, list[Measure]]:
+    """DefectGeometry → ``("ok", 계측 목록)`` — 사진(:func:`geometry_measures`)과 Surface.flt 레코드
+    (:func:`describe_flt_in_scan`)가 같은 표기를 쓴다."""
+    try:
         # 이름만 표기(코드 숫자 없이). 이름을 못 찾은 자재만 코드로 폴백(빈칸 방지).
         recipe_disp = (i18n.KO.DEFECT_RECIPE_NONE_VALUE if g.recipe is None
                        else g.recipe_name or str(g.recipe))
@@ -153,6 +161,7 @@ _NUMBER_WARN_TEXT = {
     NUMBER_WARN_TABLE_EDGE: "DEFECT_NUMBER_WARN_TABLE_EDGE",
     NUMBER_WARN_SHIFT_UNKNOWN: "DEFECT_NUMBER_WARN_SHIFT_UNKNOWN",
     NUMBER_WARN_SHIFT_DOUBT: "DEFECT_NUMBER_WARN_SHIFT_DOUBT",
+    NUMBER_WARN_PITCH_UNCHECKED: "DEFECT_NUMBER_WARN_PITCH_UNCHECKED",
 }
 
 
@@ -164,8 +173,14 @@ def coord_measures(image_path: Path) -> list[Measure]:
     """
     try:
         c = _resolve_coord(Path(image_path))
-        if c is None:
-            return []
+        return [] if c is None else _coord_measures_of(c)
+    except Exception:
+        return []
+
+
+def _coord_measures_of(c) -> list[Measure]:
+    """DefectCoord → 위치 계측 — 사진(:func:`coord_measures`)과 Surface.flt 레코드가 같은 표기를 쓴다."""
+    try:
         if c.source == "camtek_abs":
             # die pitch 를 몰라 die 로 못 쪼갠 경우 — 있는 사실만 적는다.
             # col 도 상수 오프셋이라 첫 열이 2 가 아닌 제품(RDL4 1 · QORVO 5)에서 틀린다 —
@@ -362,6 +377,45 @@ def describe_in_scan(scan_path: Path, defect_path: Path) -> list[InfoGroup]:
             g = InfoGroup(g.title, tuple(rows))
         out.append(g)
     return out
+
+
+def describe_flt_in_scan(scan_path: Path, index: int) -> list[InfoGroup]:
+    """흑백 Scan 사진 안에서 찾은 Defect 중 **Color 사진 항목이 없는 것**(Surface.flt 에만 있는 것) 하나.
+
+    사진이 없으니 :func:`describe` 대신 그 레코드에서 직접 만든다 — 위치는
+    :func:`camtek_ini.coord_at`(사진 INI 경로와 같은 계산, Zone 화면 · Defect Map 과 같은 번호), 측정값은
+    :func:`geometry.from_record`(사진의 측정값과 같은 계산).  가까운 레코드를 다시 찾지 않는다(같은 자리에
+    레시피가 다른 레코드가 겹칠 수 있다).  die 격자를 못 정한 폴더는 col / row 없이 절대 X / Y 만 적는다
+    (사진 INI 의 폴백처럼 ``Col`` 을 쓸 수 없다 — 번호를 지어내지 않는다)."""
+    scan = Path(scan_path)
+    folder = scan.parent
+    rows = [InfoRow(i18n.KO.IMAGE_INFO_ROW_SCAN, scan.name, mono=True, cluster=CLUSTER_FILE),
+            InfoRow(i18n.KO.IMAGE_INFO_ROW_FLT_DEFECT, i18n.KO.IMAGE_INFO_FLT_DEFECT_FMT.format(n=index + 1),
+                    mono=True, cluster=CLUSTER_FILE),
+            *_id_rows(folder),
+            InfoRow(i18n.KO.IMAGE_INFO_ROW_FOLDER, str(folder), mono=True, cluster=CLUSTER_FILE)]
+    groups = [InfoGroup(i18n.KO.IMAGE_INFO_GROUP_FILE, tuple(rows))]
+    recs = _safe(lambda: surface_flt.load_folder(folder)) or ()
+    if not 0 <= index < len(recs):
+        return groups
+    rec = recs[index]
+    defect_rows = []
+    c = _safe(lambda: camtek_ini.coord_at(folder, rec.actual_x, rec.actual_y))
+    if c is not None and c.source != "camtek_abs":
+        defect_rows += [InfoRow(m.label, m.value, mono=True, cluster=m.cluster)
+                        for m in _coord_measures_of(c)]
+    defect_rows.append(InfoRow(i18n.KO.IMAGE_INFO_ROW_ABS_XY,
+                               i18n.KO.IMAGE_INFO_ABS_XY_FMT.format(x=rec.actual_x, y=rec.actual_y),
+                               mono=True, cluster=CLUSTER_WHERE))
+    g = _safe(lambda: geometry.from_record(folder, rec))
+    if g is not None:
+        _status, ms = _geometry_measures_of(g)
+        defect_rows += [InfoRow(m.label, m.value, mono=True, cluster=m.cluster) for m in ms]
+        defect_rows.append(InfoRow(i18n.KO.IMAGE_INFO_ROW_PIXEL,
+                                   i18n.KO.IMAGE_INFO_PIXEL_FMT.format(v=g.pixel_um),
+                                   mono=True, cluster=CLUSTER_SIZE))
+    groups.append(InfoGroup(i18n.KO.IMAGE_INFO_GROUP_DEFECT, tuple(defect_rows)))
+    return groups
 
 
 def _id_rows(folder: Path) -> list[InfoRow]:

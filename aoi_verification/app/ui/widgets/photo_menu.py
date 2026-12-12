@@ -83,7 +83,8 @@ def open_large(owner: QWidget, path, *, scan_at=None, scan=None, find_scan: bool
       있어서, 의도된 차이).  Scan 을 다루는 화면이라 찾는 중 · 없음도 표시한다.
     - ``scan``: 이미 읽어 둔 ``ScanShown``(사진 정보 화면) — 다시 읽지 않는다.
     - ``find_scan=False``: 찾지 않는다(Zone 의 Height · Scan 없는 웨이퍼 — 그 화면이 이미 '없음' 을 안다).
-    Scan 사진 자체(``.t.``)에서는 찾지 않는다 — 그 파일명의 두 수치는 결함 좌표가 아니다."""
+    Scan 사진 자체(``.t.``)는 다른 Scan 을 찾지 않고, 그 사진 안 Defect 전부를 노란 상자로 그린다
+    (:func:`coords.scan_image.scan_marks` — 그 파일명의 두 수치는 결함 좌표가 아니라 목록 파일 중심을 쓴다)."""
     if path is None:
         return
     from ...coords import scan_image as SI
@@ -99,7 +100,12 @@ def open_large(owner: QWidget, path, *, scan_at=None, scan=None, find_scan: bool
     elif scan_at is not None:
         folder, xy = scan_at
         _load_into(viewer, ScanLoad(lambda: SI.resolve_xy(folder, xy)))
-    elif find_scan and not SI.is_scan_name(path.name):
+    elif SI.is_scan_name(path.name):
+        # Scan 사진 자체 — 그 안 Defect 전부를 상자로(사용자 요청 2026-12-08).  위치는 목록 파일 중심으로만 낸다.
+        th = ScanLoad(view=lambda: SI.scan_marks(path))
+        th.signals.done.connect(viewer.set_marks)
+        th.start()
+    elif find_scan:
         _load_into(viewer, ScanLoad(lambda: SI.resolve(path)))
     _run(viewer)
 
@@ -138,9 +144,11 @@ class ScanLoad(QThread):
     class _Signals(QObject):
         done = pyqtSignal(object)
 
-    def __init__(self, find: Callable, prefer=None) -> None:
+    def __init__(self, find: Optional[Callable] = None, prefer=None, *,
+                 view: Optional[Callable] = None) -> None:
+        """``view`` 를 주면 ``find`` 대신 그것이 :class:`coords.scan_image.ScanView` 를 바로 낸다(Scan 사진 자체)."""
         super().__init__()
-        self._find, self._prefer = find, prefer
+        self._find, self._prefer, self._view = find, prefer, view
         self.signals = self._Signals()
         _LIVE_LOADS.add(self)
         self.finished.connect(self._forget)
@@ -154,9 +162,10 @@ class ScanLoad(QThread):
             from ...coords import scan_image as SI
             from ...utils.image_io import pil_to_qimage
             from .zoom_window import ScanShown
-            v = SI.view_of(self._find(), self._prefer)
+            v = self._view() if self._view is not None else SI.view_of(self._find(), self._prefer)
             if v is not None:
-                shown = ScanShown(pil_to_qimage(v.image), tuple(v.box), tuple(v.others), str(v.path))
+                shown = ScanShown(pil_to_qimage(v.image), None if v.box is None else tuple(v.box),
+                                  tuple(v.others), str(v.path))
         except Exception:       # noqa: BLE001 — 못 읽으면 'Scan 없음' 과 같게(사진 보기는 그대로)
             _LOG.exception("Scan 크게 보기 읽기 실패")
         self.signals.done.emit(shown)

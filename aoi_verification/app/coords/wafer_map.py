@@ -32,7 +32,8 @@ from pathlib import Path
 from typing import Optional
 
 from . import kla_info, wafer_geometry as wg, wafer_txt
-from .models import NUMBER_WARN_SHIFT_DOUBT, NUMBER_WARN_SHIFT_UNKNOWN, DefectCoord
+from .models import (NUMBER_WARN_PITCH_UNCHECKED, NUMBER_WARN_SHIFT_DOUBT, NUMBER_WARN_SHIFT_UNKNOWN,
+                     DefectCoord)
 from ..models.result import EXTRACT_MODE
 
 __all__ = ["WaferFrame", "MapPoint", "MapData", "frame_for_folder", "to_plane",
@@ -45,6 +46,8 @@ __all__ = ["WaferFrame", "MapPoint", "MapData", "frame_for_folder", "to_plane",
 _LOG = logging.getLogger("aoi.coords.wafer_map")
 # Conder 시프트 경고 — 노란 띠(WARN_SHIFT_UNKNOWN · WARN_MAP_MISMATCH)로 따로 알리니 빨간 번호 경고에서는 뺀다.
 _SHIFT_WARNS = (NUMBER_WARN_SHIFT_UNKNOWN, NUMBER_WARN_SHIFT_DOUBT)
+# 정보파일 없이 파일 pitch 로 정한 번호(camtek_ini.coord_at) — 노란 띠로 따로 알린다(빨간 번호 경고 아님).
+_YELLOW_WARNS = _SHIFT_WARNS + (NUMBER_WARN_PITCH_UNCHECKED,)
 
 SOURCE_OBSERVED = "관측"
 SOURCE_ASSUMED = "가정"
@@ -116,6 +119,8 @@ class MapData:
     # Conder 맵으로 시프트를 못 정했는데 0 으로도 사진이 맵에 안 맞는 점 수 — 몇 칸 어긋났을 수 있다
     # (:func:`camtek_live.lot_shift_doubtful`, 사용자 결정 2026-11-15).  번호는 그대로다.
     map_mismatch_points: int = 0
+    # 정보파일 없이 정한 col / row 의 점 수(NUMBER_WARN_PITCH_UNCHECKED) — 노란 띠.
+    pitch_unchecked_points: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -531,6 +536,7 @@ def build_map(coords: dict, matched=None) -> MapData:
     notch_up = 0
     shift_unknown = 0
     map_mismatch = 0
+    pitch_unchecked = 0
     frame: Optional[WaferFrame] = None
     folder_frames: dict = {}
     for path, coord in coords.items():
@@ -552,7 +558,8 @@ def build_map(coords: dict, matched=None) -> MapData:
             frame = folder_frames[key]
         xy = _align_phase(xy, folder_frames[key], frame)
         die_known = coord.source != "camtek_abs"
-        guessed += bool(coord.number_warn) and die_known and coord.number_warn not in _SHIFT_WARNS   # 노란 띠가 따로 있다
+        guessed += bool(coord.number_warn) and die_known and coord.number_warn not in _YELLOW_WARNS   # 노란 띠가 따로 있다
+        pitch_unchecked += die_known and coord.number_warn == NUMBER_WARN_PITCH_UNCHECKED
         if coord.source == "camtek_live":
             wt = wafer_txt.load(path.parent)
             notch_up += wt is not None and wt.fnloc == "0"
@@ -584,7 +591,7 @@ def build_map(coords: dict, matched=None) -> MapData:
                    mixed_frames=mixed, mixed_kinds=mixed_kinds,
                    guessed_points=guessed,
                    notch_up_points=notch_up, shift_unknown_points=shift_unknown,
-                   map_mismatch_points=map_mismatch)
+                   map_mismatch_points=map_mismatch, pitch_unchecked_points=pitch_unchecked)
 
 
 # ---------------------------------------------------------------------------
@@ -599,6 +606,7 @@ WARN_NUMBER_GUESS = "number_guess"      # col/row 를 장비 번호표 없이 �
 WARN_NOTCH_UP = "notch_up"              # 노치가 위(FNLOC=0)인 Conder 맵으로 칸을 정했다
 WARN_SHIFT_UNKNOWN = "shift_unknown"    # 시프트를 쓴 적 있는 Job 인데 Conder 맵으로 확인 못 함
 WARN_MAP_MISMATCH = "map_mismatch"      # Conder 맵으로 시프트를 못 정했고 0 으로도 사진이 안 맞음
+WARN_PITCH_UNCHECKED = "pitch_unchecked"  # 정보파일 없이 파일 pitch 로 col / row 를 정한 Defect 가 있다
 
 
 def _cell_drawn(frame: WaferFrame, cell: tuple[int, int]) -> bool:
@@ -643,6 +651,8 @@ def map_warnings(data: Optional[MapData]) -> list[tuple[str, int]]:
         out.append((WARN_SHIFT_UNKNOWN, data.shift_unknown_points))
     if data.map_mismatch_points:
         out.append((WARN_MAP_MISMATCH, data.map_mismatch_points))
+    if data.pitch_unchecked_points:
+        out.append((WARN_PITCH_UNCHECKED, data.pitch_unchecked_points))
     return out
 
 
@@ -674,6 +684,7 @@ def warning_reasons(data: Optional[MapData]) -> str:
         WARN_NOTCH_UP: lambda n: i18n.KO.WAFER_MAP_WARN_NOTCH_UP_FMT.format(n=n),
         WARN_SHIFT_UNKNOWN: lambda n: i18n.KO.WAFER_MAP_WARN_SHIFT_UNKNOWN_FMT.format(n=n),
         WARN_MAP_MISMATCH: lambda n: i18n.KO.WAFER_MAP_WARN_MAP_MISMATCH_FMT.format(n=n),
+        WARN_PITCH_UNCHECKED: lambda n: i18n.KO.WAFER_MAP_WARN_PITCH_UNCHECKED_FMT.format(n=n),
     }
     return " · ".join(fmt[code](n) for code, n in map_warnings(data))
 

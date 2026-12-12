@@ -45,7 +45,8 @@ __all__ = ["CamtekGeometry", "KlaGeometry", "camtek_geometry", "kla_geometry",
            "has_camtek_entries", "peek_die_pitch", "live_geometry", "FALLBACK_CAMTEK",
            "FALLBACK_KLA", "EXPORT_SOURCE_TAG", "DIELUT_SOURCE_TAG", "AGREE_SOURCE_TAG",
            "SMALL_MAP_SOURCE_TAG", "EXPORT_EDGE_SOURCE_TAG", "is_alignment_photo",
-           "is_trusted_source", "dielut_cells", "KLA_CENTER_SOURCE"]
+           "is_trusted_source", "dielut_cells", "KLA_CENTER_SOURCE", "unchecked_geometry",
+           "UNCHECKED_SOURCE_TAG"]
 
 _LOG = logging.getLogger("aoi.coords")
 
@@ -1075,6 +1076,60 @@ def live_geometry(folder: Path) -> Optional[CamtekGeometry]:
         got = peek_die_pitch(folder)
         return None if got is None else _with_origins(folder, *got)
     except Exception:
+        return None
+
+
+# 정보파일 없이 정한 기하의 출처 꼬리표 — :func:`unchecked_geometry`.
+UNCHECKED_SOURCE_TAG = "검산 없음(정보파일 없음)"
+_BLOCK_KEY = re.compile(r"(?im)^\s*(ColsInBlock|RowsInBlock)\s*=\s*(\S*)\s*$")
+
+
+@lru_cache(maxsize=256)
+def unchecked_geometry(folder: Path) -> Optional[CamtekGeometry]:
+    """**정보파일(``ColorImageGrabingInfo.ini``)이 아예 없는** 폴더의 die 기하 — Surface.flt Defect 번호 전용.
+
+    :func:`camtek_geometry` 는 정보파일의 ``Col`` 로 pitch 를 검산하므로 그 파일이 없으면 늘 None 이다.  Color
+    사진 없이 Scan 사진만 찍은 폴더(사용자 확인 2026-12-08: 정보파일 없음)의 Defect 에 col / row 를 주려고, **자기
+    폴더 파일**에 적힌 pitch 를 검산 없이 쓰고 번호 기준은 같은 :func:`_with_origins` 로 붙인다.
+
+    근거(관측 2026-12-08, 모은 자료): 정보파일이 있는 916 폴더에서 정보파일을 가리고 이 값을 내면 블록형이 아닌
+    888 폴더 전부 검산한 기하와 같았다(다른 것 0).  정보파일이 없는 두 폴더는 장비 ``Defects.csv`` 와 col / row 가
+    전부 같았다(T254 GX57526745 660/660 · TB500 PI4 35174144EWF6 1974/1974).  블록형 제품(19 폴더)은 7 폴더가
+    틀렸다 — ``XDieIndex`` 가 칸 간격이라서다.  그래서 **하나라도 어긋나면 None** 이다(절대좌표만):
+
+    * 정보파일이 있다(읽을 수 없거나 항목이 0 이어도) — 그건 검산 쪽 문제라 여기서 덮지 않는다.
+    * 자기 폴더 ``ProductInfo.ini`` 가 없다(블록형인지 모른다), ``ColsInBlock`` / ``RowsInBlock`` 이 1 이 아니다.
+    * 자기 폴더의 ``DieStep`` · ``XDieIndex`` 가 둘 다 없거나, 둘 다 있는데 다르다(어느 쪽이 맞는지 가를 재료가 없다).
+      상수(TB500)와 부모 폴더 값은 쓰지 않는다.
+
+    매칭(:func:`..coords.resolve`)에는 쓰지 않는다 — 이 값은 검산을 받지 않았다(R3 등급 '파일').  전 구간 fail-safe."""
+    from . import camtek_ini      # 순환 import 회피
+    try:
+        folder = Path(folder)
+        if any((folder / n).exists() for n in camtek_ini._INI_CANDIDATES):
+            return None
+        pi = folder / _EXPORT_FILE
+        txt = _ini_text(pi)
+        if not txt:
+            return None
+        for _k, v in _BLOCK_KEY.findall(txt):
+            try:
+                if float(v) != 1:
+                    return None
+            except ValueError:
+                return None
+        got = {}
+        for rel, kx, ky in _CAMTEK_SOURCES[:2]:
+            px = _read_key(folder / rel, kx)
+            py = _read_key(folder / rel, ky)
+            if px is not None and py is not None:
+                got[(px, py)] = f"{rel}:{kx}/{ky}"
+        if len(got) != 1:
+            return None
+        (px, py), src = next(iter(got.items()))
+        return _with_origins(folder, px, py, f"{src}+{UNCHECKED_SOURCE_TAG}")
+    except Exception:
+        _LOG.warning("정보파일 없는 폴더의 die 격자를 읽지 못함: %s", folder, exc_info=True)
         return None
 
 

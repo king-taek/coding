@@ -28,7 +28,7 @@ from . import abs_coord, camtek_ini, class_names, height_flt, pixel_size, recipe
 from .models import DefectGeometry, KIND_HEIGHT, SURFACE_LEN_FACTOR
 from .surface_flt import RawRecord
 
-__all__ = ["resolve", "GeometryResult", "GEOMETRY_MATCH_TOL"]
+__all__ = ["resolve", "from_record", "GeometryResult", "GEOMETRY_MATCH_TOL"]
 
 _LOG = logging.getLogger("aoi.coords")
 
@@ -122,6 +122,38 @@ def _resolve_height(image_path: Path, folder: Path) -> GeometryResult:
     ))
 
 
+def from_record(folder: Path, rec: RawRecord, photo_type: Optional[int] = _SURFACE_PHOTO_TYPE) -> DefectGeometry:
+    """Surface.flt 레코드 하나 → DefectGeometry(µm 환산 · 이름).  :func:`resolve` 와 Color 사진이 없는 Defect
+    (:func:`coords.single_info.describe_flt_in_scan`)가 같은 계산을 쓴다.  ``photo_type`` = 사진 정보 ``Type``
+    (Color 사진이 없으면 Surface 로 본다 — Surface.flt 레코드다)."""
+    # 2D 스캔 픽셀 크기를 결과 폴더에서 읽는다(자재/웨이퍼별로 다름). 없으면 0.77.
+    # 면적은 px_x × px_y(이방성)로 환산해야 정확하다(실측: PI3-KMY 는 X≠Y 미세차로
+    # 단일 px² 면 0.02~0.03 ㎛² 어긋난다). 선형(width/length)은 px_x 를 쓴다.
+    xy = pixel_size.scan_pixel_size_xy(folder)
+    if xy is None:
+        px_x = px_y = SURFACE_LEN_FACTOR
+    else:
+        px_x, px_y = xy
+    # 구형 장비 레이아웃엔 recipe 칸이 없다(surface_flt) — 지어내지 않고 None.
+    recipe = None if rec.recipe is None else int(rec.recipe)
+    return DefectGeometry(
+        area_um2=rec.area * px_x * px_y,
+        width_um=rec.blob_breadth * px_x,
+        length_um=rec.blob_feret_max * px_x,
+        contrast=rec.contrast,
+        zone=int(rec.zone),
+        recipe=recipe,
+        pixel_um=px_x,
+        zone_name=zone_name.name_for(folder, int(rec.zone), recipe) or "",
+        recipe_name=("" if recipe is None
+                     else recipe_name.name_for(folder, recipe) or ""),
+        # 종류 이름은 Surface 사진(Type 0)만 — 다른 검사(예: Type 1 Solder)의 사전으로 Surface 비트를 읽지 않는다.
+        type_name=(class_names.type_name(folder, _SURFACE_PHOTO_TYPE, rec.type)
+                   if photo_type == _SURFACE_PHOTO_TYPE else ""),
+        class_name=class_names.class_name(folder, rec.reclassify),
+    )
+
+
 def resolve(image_path: Path) -> GeometryResult:
     """이미지 → GeometryResult.  실패 사유를 status 로 구분.
 
@@ -141,33 +173,7 @@ def resolve(image_path: Path) -> GeometryResult:
         rec = _nearest(records, xy, GEOMETRY_MATCH_TOL) if (records and xy) else None
         if rec is None:
             return GeometryResult("no_data", None)
-        # 2D 스캔 픽셀 크기를 결과 폴더에서 읽는다(자재/웨이퍼별로 다름). 없으면 0.77.
-        # 면적은 px_x × px_y(이방성)로 환산해야 정확하다(실측: PI3-KMY 는 X≠Y 미세차로
-        # 단일 px² 면 0.02~0.03 ㎛² 어긋난다). 선형(width/length)은 px_x 를 쓴다.
-        xy = pixel_size.scan_pixel_size_xy(folder)
-        if xy is None:
-            px_x = px_y = SURFACE_LEN_FACTOR
-        else:
-            px_x, px_y = xy
-        # 구형 장비 레이아웃엔 recipe 칸이 없다(surface_flt) — 지어내지 않고 None.
-        recipe = None if rec.recipe is None else int(rec.recipe)
-        geom = DefectGeometry(
-            area_um2=rec.area * px_x * px_y,
-            width_um=rec.blob_breadth * px_x,
-            length_um=rec.blob_feret_max * px_x,
-            contrast=rec.contrast,
-            zone=int(rec.zone),
-            recipe=recipe,
-            pixel_um=px_x,
-            zone_name=zone_name.name_for(folder, int(rec.zone), recipe) or "",
-            recipe_name=("" if recipe is None
-                         else recipe_name.name_for(folder, recipe) or ""),
-            # 종류 이름은 Surface 사진(Type 0)만 — 다른 검사(예: Type 1 Solder)의 사전으로 Surface 비트를 읽지 않는다.
-            type_name=(class_names.type_name(folder, _SURFACE_PHOTO_TYPE, rec.type)
-                       if photo_type == _SURFACE_PHOTO_TYPE else ""),
-            class_name=class_names.class_name(folder, rec.reclassify),
-        )
-        return GeometryResult("ok", geom)
+        return GeometryResult("ok", from_record(folder, rec, photo_type))
     except Exception:
         _LOG.warning("결함 형상 계산 실패 — no_data 로 처리: %s", image_path, exc_info=True)
         return GeometryResult("no_data", None)
