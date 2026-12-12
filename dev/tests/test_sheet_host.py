@@ -647,3 +647,27 @@ def test_the_open_sheet_keeps_its_own_shortcuts(qapp, host):
     _later(30, inside)
     sheet_host.run(dlg, full_bleed=True)
     assert seen["mine"] == ["←"], "시트 자신의 단축키까지 막혔다"
+
+
+def test_choice_tiles_ignore_enter(qapp):
+    """대등한 선택 타일(Defect Map '현재 map 에 추가 / 새로 그리기' 등) — 기본값이 없으면
+    Enter 로 눌리지 않고 Esc 는 None.  예전에는 Defect Map 이 이 시트를 베껴 Enter 를 따로
+    껐다(P17) — 이제 공용 `choose(..., tiles=True)` 를 그대로 쓰므로 여기서 지킨다."""
+    from PyQt6.QtTest import QTest
+    from aoi_verification.app.ui.widgets.neon_button import NeonButton
+    sheet = sheet_host._ChoiceSheet(
+        "사진 2장을 어떻게 할까요?", "",
+        [("add", "현재 map 에 추가", "option"), ("new", "새로 그리기", "option")],
+        tiles=True)
+    try:
+        sheet.show()
+        for target in [sheet, *sheet.findChildren(NeonButton)]:   # 타일에 포커스가 가도
+            target.setFocus()
+            QTest.keyClick(target, Qt.Key.Key_Return)
+            QTest.keyClick(target, Qt.Key.Key_Enter)
+        assert sheet.picked() is None and sheet.isVisible()
+        assert len(sheet.findChildren(NeonButton)) == 2
+        QTest.keyClick(sheet, Qt.Key.Key_Escape)
+        assert sheet.picked() is None and not sheet.isVisible()
+    finally:
+        sheet.deleteLater()

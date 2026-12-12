@@ -39,7 +39,7 @@ from ..widgets.app_logo import build_logo_label
 from ..widgets.loading_overlay import LoadingOverlay
 from ..widgets.match_expand_view import MatchExpandView
 from ..widgets.neon_button import NeonButton
-from ..widgets.no_wheel_slider import NoWheelSlider
+from ..widgets.no_wheel_slider import SizeRow
 from ..widgets.neon_card import NeonCard
 from ..widgets.scalable_image import ScalableImage
 from ..widgets.slot_section import SlotSection
@@ -263,11 +263,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         self.btn_view_skipped.clicked.connect(self._open_skipped_dialog)
         self.btn_view_skipped.setVisible(False)        # (#3) — 기본 숨김
         top.addWidget(self.btn_view_skipped)
-        # [보류 재시도] 버튼은 보류 사진이 있을 때만 표시 (#3).
-        self.retry_btn = NeonButton(i18n.KO.BTN_RETRY_SKIP, role="warn")
-        self.retry_btn.setVisible(False)
-        self.retry_btn.clicked.connect(self._retry_skipped)
-        top.addWidget(self.retry_btn)
+        # ※ [보류 재시도] 는 뺐다(점검 F5 — 보류를 만드는 곳이 0건이라 뜬 적이 없다).
         root.addLayout(top)
 
         # 제목 줄 바로 아래 폭 전체 진행 눈금 — 표시 전용(텍스트 없음, 채움 스냅).
@@ -311,26 +307,13 @@ class MatchPage(ProgressRowMixin, QWidget):
         #   축(슬롯 → 사진 → 판단)을 가로지르고 사진 시작점이 내려간다.
         size_row = QHBoxLayout()
         size_row.setSpacing(8)
-        size_label = QLabel(i18n.KO.IMAGE_SIZE_LABEL, center)
-        size_label.setProperty("role", "muted")
-        self.size_slider = NoWheelSlider(Qt.Orientation.Horizontal, center)
-        # 시작부터 포커스 테두리가 뜨지 않게 — 눌러 만질 때만 포커스를 받는다.
-        self.size_slider.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self.size_slider.setRange(ScalableImage.MIN_LONG_EDGE,
-                                   ScalableImage.MAX_LONG_EDGE)
         # 모니터 크기에 맞춰 자동 시작값 — 세션 한정 (재시작 시 다시 자동맞춤).
-        self.size_slider.setValue(ScalableImage.auto_fit_long_edge())
-        self.size_slider.setSingleStep(20)
-        self.size_slider.setPageStep(80)
-        self.size_value = QLabel(f"{self.size_slider.value()} px", center)
-        self.size_value.setProperty("role", "monoMuted")
-        self.size_value.setFixedWidth(64)
-        self.size_value.setAlignment(Qt.AlignmentFlag.AlignRight
-                                     | Qt.AlignmentFlag.AlignVCenter)
+        size_box = SizeRow(ScalableImage.MIN_LONG_EDGE, ScalableImage.MAX_LONG_EDGE,
+                           ScalableImage.auto_fit_long_edge(), parent=center)
+        self.size_slider, self.size_value = size_box.slider, size_box.value_label
         self.size_slider.valueChanged.connect(self._on_size_changed)
-        size_row.addWidget(size_label)
-        size_row.addWidget(self.size_slider, stretch=1)
-        size_row.addWidget(self.size_value)
+        size_row.addWidget(size_box, stretch=1)
+        self._size_row_widgets = (size_box,)
 
         # 이미지 (스크롤 영역) -----------------------------------------
         self.center_img = ScalableImage(center)
@@ -355,6 +338,12 @@ class MatchPage(ProgressRowMixin, QWidget):
         self.undo_btn.clicked.connect(self._undo_match)
         self.undo_btn.setEnabled(False)
         bar.addWidget(self.undo_btn)
+        # F4 — 자동일 때 누를 것이 없다는 것을 한 줄로 알린다.
+        self._auto_note = QLabel(i18n.KO.MATCH_AUTO_NOTE, center)
+        self._auto_note.setProperty("role", "muted")
+        self._auto_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._auto_note.hide()
+        bar.addWidget(self._auto_note, stretch=1)
         # ★ ‘매칭 없음’ 버튼을 두지 않는다 — 이 화면에 **사용자가 누를 것이 없다.**
         #
         #   `AutomationLevel.AUTO_MODES` 는 `{USER_SELECT, AUTO_ALL}` 이라 `is_auto()`
@@ -513,6 +502,9 @@ class MatchPage(ProgressRowMixin, QWidget):
         #   남아 화면 절반이 '고장난 칸' 처럼 보였다.  수동 폴백(`_populate_right`)이
         #   실제로 돌면 그때 되살린다.
         self._set_candidate_pane_visible(not self._auto_mode)
+        for w in self._size_row_widgets + (self.undo_btn,):
+            w.setVisible(not self._auto_mode)
+        self._auto_note.setVisible(self._auto_mode)
         self._aborted = False              # 새 세션 — 중지 표식 해제
         self._engine_cfg = engine_cfg or config.DEFAULT_SIM_CONFIG
         self._fast_results.clear()
@@ -801,7 +793,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         # 좌표 매칭 모드에서 좌표 없음 오류 — 사용자에게 안내 후 설정 화면 복귀.
         # 좌표 모드는 어떤 실패든(Notch · 예외 포함) 멈춘다 — 사진 유사도로 몰래 넘어가지 않는다.
         if self._coord_mode:
-            sheets.warn(self, i18n.KO.APP_TITLE,
+            sheets.warn(self, i18n.KO.TITLE_COORD_MATCH_STOPPED,
                         msg or i18n.KO.COORD_MISSING)
             self.cancelled.emit()
             return
@@ -940,6 +932,11 @@ class MatchPage(ProgressRowMixin, QWidget):
         """#8 중지 — 진행 중인 사전계산/매칭 워커를 안전하게 멈추고 세션 중단."""
         if not self._confirm_cancel():
             return
+        self.discard_run()
+        self.cancelled.emit()
+
+    def discard_run(self) -> None:
+        """계산·워커를 전부 버린다(묻지 않음) — 중지와 '선별로 돌아가기'(F2)가 같이 쓴다."""
         # ★ 표식을 **워커를 멈추기 전에** 세운다 — 아래 정리 도중에도 예약된
         #   `_on_pick` 이 배달될 수 있고, 그것까지 막아야 사슬이 진짜로 선다.
         self._aborted = True
@@ -958,7 +955,6 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._coord_failed_set = set()
         self._coord_classical_refs = set()
         self._loading.hide_overlay()
-        self.cancelled.emit()
 
     def _confirm_cancel(self) -> bool:
         """진행 중이면 한 번 묻는다 — 중단은 '잠깐 멈춤' 이 아니라 계산 전부 폐기다.
@@ -980,6 +976,8 @@ class MatchPage(ProgressRowMixin, QWidget):
             i18n.KO.MATCH_CANCEL_CONFIRM_FMT.format(done=done, total=total),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
+            labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_STOP_MATCHING,
+                    QMessageBox.StandardButton.No: i18n.KO.BTN_KEEP_MATCHING},
         )
         if r == QMessageBox.StandardButton.Yes:
             return True
@@ -1444,7 +1442,11 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._on_pick(ThumbEntry(item=item, extra={"score": score}))
 
     def _on_zoom_candidates_action(self, action: str, items: list[ImageItem]) -> None:
-        """줌-뷰에서 ‘이 사진을 매칭으로 확정’ 을 누른 경우 → _on_pick 흐름 재사용."""
+        """줌-뷰에서 ‘이 사진을 매칭으로 확정’ 을 누른 경우 → _on_pick 흐름 재사용.
+
+        ⚠ 지금은 화면에 뜨지 않는 수동 경로다(자동화 수준이 둘 다 자동이라 후보 칸이 늘
+        숨는다, 점검 F5 — 남기기로 정함).  되살릴 때 고칠 것: +N 창에서 여러 장을 켜 두면
+        **처음 고른 한 장**으로 매치된다 — 창이 한 장만 켜지게 바꾸고 쓴다."""
         if action != "pick" or not items:
             return
         picked = items[0]
@@ -1566,10 +1568,10 @@ class MatchPage(ProgressRowMixin, QWidget):
 
     # ------------------------------------------------------------------
     def _refresh_skipped_panel(self) -> None:
-        """상단 [보류된 사진 보기 (n)] / [보류 재시도] 버튼 활성/카운트 갱신.
+        """상단 [보류된 사진 보기 (n)] 버튼 활성/카운트 갱신.
 
         ‘잠시 보류’ 버튼 제거 (#3) 이후로는 새로 보류가 만들어지지 않지만,
-        과거 autosave 의 보류 항목이 있을 수 있어 두 버튼 자체는 유지하고
+        과거 autosave 의 보류 항목이 있을 수 있어 보기 버튼은 유지하고
         해당 항목 수가 0 이면 ‘완전히 숨김’ 처리 — 화면이 깔끔하게 보임.
         """
         if self._state is None:
@@ -1577,7 +1579,6 @@ class MatchPage(ProgressRowMixin, QWidget):
                 i18n.KO.BTN_VIEW_SKIPPED_FMT.format(n=0)
             )
             self.btn_view_skipped.setVisible(False)
-            self.retry_btn.setVisible(False)
             return
         n_defer = sum(len(v) for v in self._state.skipped.values())
         n_none = sum(len(v) for v in self._state.no_match.values())
@@ -1587,8 +1588,6 @@ class MatchPage(ProgressRowMixin, QWidget):
         )
         # 0 이면 숨김 — ‘잠시 보류’ 자체가 사라졌으므로.
         self.btn_view_skipped.setVisible(total > 0)
-        # ‘보류 재시도’ 는 defer 만 활성 — none 은 영구 미탐
-        self.retry_btn.setVisible(n_defer > 0)
 
     def _open_skipped_dialog(self) -> None:
         """[보류된 사진 보기] 클릭 → 보류/매칭없음 사진을 큰 팝업에 모아 표시."""
@@ -1663,23 +1662,8 @@ class MatchPage(ProgressRowMixin, QWidget):
 
         bar = QHBoxLayout()
         bar.addStretch(1)
-        close = NeonButton(i18n.KO.BTN_OK, role="ghost")
+        close = NeonButton(i18n.KO.MSG_BTN_CLOSE, role="ghost")      # S14 — 닫기만 한다
         close.clicked.connect(dlg.accept)
         bar.addWidget(close)
         layout.addLayout(bar)
         sheets.run(dlg, full_bleed=True)
-
-    def _retry_skipped(self) -> None:
-        """Skip 된 항목들을 큐 앞으로 다시 밀어넣고, 임계치를 낮춰 재시도."""
-        if self._state is None:
-            return
-        flat: list[ImageItem] = []
-        for slot, items in self._state.skipped.items():
-            flat.extend(items)
-        self._state.skipped.clear()
-        # 임계치 70% → 55% 로 한 단계 완화 (한 번에 0.15 씩)
-        self._threshold = max(0.0, self._threshold - 0.15)
-        # 큐 앞에 삽입
-        self._state.queue = flat + self._state.queue
-        self._refresh_skipped_panel()
-        self._advance()

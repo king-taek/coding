@@ -31,7 +31,7 @@ def qapp():
 # 1) 시작 부수효과 — conftest 의 autouse 가드
 # ---------------------------------------------------------------------------
 def test_startup_side_effects_are_blocked_for_every_test(qapp, monkeypatch):
-    """네트워크 업데이트 확인·GPU 워밍업·OpenVINO 안내가 테스트에서 돌지 않는다.
+    """네트워크 업데이트 확인·GPU 워밍업이 테스트에서 돌지 않는다.
 
     ★ 이것이 없으면 이벤트 루프를 400ms 넘게 도는 테스트가 **영구히 멈춘다** —
     업데이트 응답이 `sheets.ask` 중첩 루프를 열고 아무도 닫지 않는다(실측 375ms).
@@ -43,11 +43,10 @@ def test_startup_side_effects_are_blocked_for_every_test(qapp, monkeypatch):
         # conftest 가 바꿔치기한 메서드는 부르면 기록만 남긴다.
         win._check_for_update_async()
         win._warmup_accel_async()
-        win._maybe_offer_openvino()
         assert win._suppressed_startup_calls == [
             "_check_for_update_async", "_warmup_accel_async",
-            "_maybe_offer_openvino",
         ]
+        assert not hasattr(win, "_maybe_offer_openvino")   # P20 — 켤 때 설치 안내는 없앴다
     finally:
         win.close()
 

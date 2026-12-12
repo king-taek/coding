@@ -41,19 +41,19 @@ from ...utils import image_io, paths
 from .. import motion, theme
 from ..drop_overlay import add_folder_judge, drag_paths, drop_clear, dropped_paths
 from ..drop_paths import folders_of, install_paste
-from ..folder_picker import FolderPicker
+from ..folder_picker import SCAN_FOLDER, FolderPicker, SavePicker, start_for_scan_folder
 from ..thread_pools import thread_pool
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
-from .tool_open_save import EmptyOpen, SavedLine
+from .notice_bar import NoticeBar
+from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
 from ..deferred import call_later
 from ..detached import start_detached
 from ..teardown import tolerate_teardown
-from ..undo_keys import bind_undo
 from .threshold_preview_dialog import (_CountBar, _OnMark, _ThumbBus, _Tile, _clear_folder_caches, _mid_key,
-                                       _tile_key, expand_root, next_sort, no_flt_dirs, notice_tint, scan_crops)
+                                       _tile_key, expand_root, next_sort, no_flt_dirs, scan_crops)
 
 _LOG = logging.getLogger("aoi.zone_origin")
 _KO = i18n.KO
@@ -193,6 +193,17 @@ class _FacetRow(QFrame):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(8, 4, 8, 4)
         lay.setSpacing(8)
+        self.disc = None
+        if disc is not None:                          # LOT 줄 — 맨 앞 ▾/▸ 로 웨이퍼 목록을 펴고 접는다(Overkill 과 같은 자리, S9)
+            lay.setContentsMargins(0, 4, 8, 4)
+            self.disc = _nf(QPushButton("▾" if disc else "▸", self))
+            self.disc.setProperty("role", "ovRowDisc")
+            self.disc.setFixedSize(22, 24)
+            self.disc.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.disc.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self.disc.setToolTip(_KO.ZO_LOT_TOGGLE_TIP)
+            self.disc.clicked.connect(self.disc_clicked.emit)
+            lay.addWidget(self.disc)
         lay.addWidget(_OnMark(on, self))
         self.name = QLabel(name, self)
         self.name.setProperty("role", "ovRowName")
@@ -208,41 +219,14 @@ class _FacetRow(QFrame):
         self.num.setProperty("role", "ovRowCount")
         lay.addWidget(self.num)
         self.x_btn = None
-        if removable:                                 # 마우스가 줄 위에 있을 때만 보이는 ✕ — 자리는 늘 잡아 둬 이름이 안 튄다
+        if removable:                                 # 늘 보이는 ✕ — Overkill 과 같은 크기 · 같은 보임(S9: 마우스를 올려야 찾던 것)
             self.x_btn = _nf(NeonButton("✕", role="ovRowX"))
             self.x_btn.setFixedSize(22, 22)
             self.x_btn.setToolTip(_KO.ZO_CHIP_REMOVE_TIP)
-            sp = self.x_btn.sizePolicy()
-            sp.setRetainSizeWhenHidden(True)
-            self.x_btn.setSizePolicy(sp)
-            self.x_btn.setVisible(False)
             self.x_btn.clicked.connect(self.remove_clicked.emit)
             lay.addWidget(self.x_btn)
-        self.disc = None
-        if disc is not None:                          # LOT 줄 — 맨 끝 ▾/▸ 로 웨이퍼 목록을 펴고 접는다
-            lay.setContentsMargins(8, 4, 0, 4)
-            self.disc = _nf(QPushButton("▾" if disc else "▸", self))
-            self.disc.setProperty("role", "ovRowDisc")
-            self.disc.setFixedSize(22, 24)
-            self.disc.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.disc.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            self.disc.setToolTip(_KO.ZO_LOT_TOGGLE_TIP)
-            self.disc.clicked.connect(self.disc_clicked.emit)
-            lay.addWidget(self.disc)
         if count == 0 and not on:
             self.setProperty("excluded", "true")      # 눌러도 0 개 — 옅게
-
-    def set_hover(self, on: bool) -> None:
-        if self.x_btn is not None:
-            self.x_btn.setVisible(on)
-
-    def enterEvent(self, e):    # noqa: N802
-        self.set_hover(True)
-        super().enterEvent(e)
-
-    def leaveEvent(self, e):    # noqa: N802
-        self.set_hover(False)
-        super().leaveEvent(e)
 
     def mousePressEvent(self, e):   # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton:
@@ -384,6 +368,7 @@ class ZoneOriginDialog(QDialog):
         self._token = 0
         self._thread: Optional[_Load] = None
         self._overlay_on = False
+        self._reading_more = False          # L7: 덮개 없이 폴더를 더 읽는 중(알림 줄에 진행)
         self._exporter = None
         self._thumb_bus = _ThumbBus(self)
         self._thumb_bus.ready.connect(self._on_thumb)
@@ -410,7 +395,11 @@ class ZoneOriginDialog(QDialog):
         self._scan_timer.setInterval(SCAN_WAIT_MS)
         self._scan_timer.timeout.connect(self._scan_current)
         self._pending: set = set()
-        self._picker = FolderPicker(self, purpose="zone_origin")
+        self._picker = FolderPicker(self, purpose=SCAN_FOLDER)
+        # 엑셀 저장은 GL · Overkill 과 같은 OS 저장 창(P5) — 폴더까지 고른다.  비동기라 고른 뒤 이어 간다.
+        self._xlsx_picker = SavePicker(self, purpose="zone_save")
+        self._xlsx_picker.picked.connect(self._on_xlsx_picked)
+        self._pending_excel = None           # 저장 창이 떠 있는 동안 (저장 방식, 고른 사진, 슬롯 번호)
         self._picker.picked.connect(lambda p: p and self.add_folders([Path(p)]))
         self._build()
         for b in self.findChildren(QPushButton):
@@ -429,13 +418,15 @@ class ZoneOriginDialog(QDialog):
 
         head = QFrame(self)
         head.setProperty("role", "ovHeader")
+        head.setFixedHeight(56)                   # S8 — 도구 머리줄 같은 틀
         hl = QHBoxLayout(head)
-        hl.setContentsMargins(16, 10, 16, 10)
+        hl.setContentsMargins(16, 0, 16, 0)
         hl.setSpacing(8)
         # 위 왼쪽 회색 [폴더 선택] · 오른쪽 위 파랑 [엑셀로 저장](현택님 2026-11-24)
         self.pick_btn = _nf(NeonButton(_KO.ZO_ADD_FOLDER, role="ghost"))
         self.pick_btn.setToolTip(_KO.ZO_ADD_FOLDER_TIP)
         self.pick_btn.clicked.connect(self._on_pick)
+        bind_open_key(self, self._on_pick, self.pick_btn)      # S7
         hl.addWidget(self.pick_btn)
         self.loaded_label = QLabel("", head)         # 불러온 폴더 · 웨이퍼 · 수 — 폴더별 칩 대신 한 줄(2026-11-25)
         self.loaded_label.setProperty("role", "muted")
@@ -453,24 +444,13 @@ class ZoneOriginDialog(QDialog):
         hl.addWidget(self.excel_btn)
         root.addWidget(head)
 
-        self.notice = QFrame(self)
-        self.notice.setObjectName("notice")
         # 알림·경고 줄은 Overkill 튜닝과 같은 '둥근 안쪽 줄'(E2a) — 창 가장자리에 붙지 않게 좌우 12 를 띄운다.
-        self.notice.setStyleSheet(f"QFrame#notice {{ background: {notice_tint('info')}; {_INNER_BAR} }}")
-        nl = QHBoxLayout(self.notice)
-        nl.setContentsMargins(16, 4, 8, 4)
-        self.notice_label = QLabel("", self.notice)
-        self.notice_label.setStyleSheet("font-weight: 600; background: transparent;")
-        nl.addWidget(self.notice_label, 1)
-        self.undo_btn = _nf(NeonButton(_KO.OVERKILL_UNDO, role="ghost"))
-        self.undo_btn.clicked.connect(self._undo)
-        bind_undo(self.undo_btn, self._undo)         # Z — 버튼이 보일 때(되돌릴 것이 있을 때)만 산다
-        nl.addWidget(self.undo_btn)
-        self.notice.setVisible(False)
+        self.notice = NoticeBar(self, on_undo=self._undo, ms=NOTICE_MS, margins=(16, 4, 8, 4),
+                                frame_css=_INNER_BAR,
+                                undo_btn=_nf(NeonButton(_KO.OVERKILL_UNDO, role="ghost")))
+        self.notice_label, self.undo_btn = self.notice.label, self.notice.undo_btn
+        self._notice_timer = self.notice.timer
         root.addWidget(self.notice)
-        self._notice_timer = QTimer(self)
-        self._notice_timer.setSingleShot(True)
-        self._notice_timer.timeout.connect(self._fade_notice)
 
         self.alert = QFrame(self)
         self.alert.setObjectName("alert")
@@ -523,6 +503,7 @@ class ZoneOriginDialog(QDialog):
         self.sort_btns: dict = {}
         for key, name, _dec in SORTS:
             b = _nf(NeonButton(name, role="ovView"))
+            b.setFixedHeight(24)            # Overkill 보기 단추와 같은 높이(점검 S19 — 공통 버튼 높이가 더 컸다)
             b.setProperty("sort", "true")
             b.setCheckable(True)
             b.clicked.connect(lambda _c=False, k=key: self.set_sort(k))
@@ -532,6 +513,7 @@ class ZoneOriginDialog(QDialog):
         self.view_btns: dict = {}
         for key, name in (("tiles", _KO.ZO_VIEW_TILES), ("table", _KO.ZO_VIEW_TABLE)):
             b = _nf(NeonButton(name, role="ovView"))
+            b.setFixedHeight(24)            # Overkill 보기 단추와 같은 높이(점검 S19 — 공통 버튼 높이가 더 컸다)
             b.setCheckable(True)
             b.clicked.connect(lambda _c=False, k=key: self.set_view(k))
             bl.addWidget(b)
@@ -637,7 +619,8 @@ class ZoneOriginDialog(QDialog):
 
     # ------------------------------------------------------------------ 폴더
     def _on_pick(self) -> None:
-        self._picker.open(_KO.ZO_ADD_FOLDER_TIP, str(self._roots[-1]) if self._roots else "")
+        self._picker.open(_KO.SCAN_FOLDER_PICK_TITLE,                       # Overkill 과 같은 제목(S18)
+                          str(self._roots[-1]) if self._roots else start_for_scan_folder())
 
     def add_folders(self, folders) -> None:
         new = [f for f in dict.fromkeys(map(Path, folders)) if f not in self._roots]
@@ -718,23 +701,25 @@ class ZoneOriginDialog(QDialog):
 
     def _show_notice(self, text: str, undo: bool = False, kind: str = "info") -> None:
         """알림 줄 — 경고(``warn``)는 노랑, 그 밖은 파랑(Overkill 과 같은 `notice_tint`)."""
-        self.notice.setStyleSheet(f"QFrame#notice {{ background: {notice_tint(kind)}; {_INNER_BAR} }}")
-        self.notice_label.setText(text)
-        self.undo_btn.setVisible(undo)
-        motion.banner_in(self.notice)
-        self._notice_timer.start(NOTICE_MS)
+        self.notice.show_notice(text, kind=kind, undo=undo)
 
     def _fade_notice(self) -> None:
-        motion.banner_out(self.notice)
+        self.notice.fade()
 
     # ------------------------------------------------------------------ 읽기
     def _start_load(self) -> None:
         self._token += 1
         if self._thread is not None and self._thread.isRunning():
             self._thread.requestInterruption()
-        self._loading.show_overlay(_KO.ZO_LOADING, cancelable=True)
-        self._loading.set_progress(0, 0, _KO.ZO_LOADING)
-        self._overlay_on = True
+        if not self._data:                   # 보여 줄 게 아직 없을 때만 화면을 덮는다(L7 — Overkill 과 같게)
+            self._loading.show_overlay(_KO.ZO_LOADING, cancelable=True,
+                                       cancel_label=_KO.BTN_KEEP_READ)
+            self._loading.set_progress(0, 0, _KO.ZO_LOADING)
+            self._overlay_on = True
+        elif not self._overlay_on:           # 더 넣는 폴더 — 보던 화면은 그대로, 알림 줄에 진행만
+            self._reading_more = True
+            self._show_notice(_KO.ZO_READING_MORE)
+            self._notice_timer.stop()        # 다 읽을 때까지 남긴다
         _clear_folder_caches()               # 장비가 다시 쓴 파일 · NAS 오류로 캐시된 빈 값을 버린다
         th = _Load(self._token, self._roots, self._expand, self._ids)
         th.signals.progress.connect(self._on_progress)
@@ -748,6 +733,9 @@ class ZoneOriginDialog(QDialog):
     def _cancel_load(self) -> None:
         """[중지] — 아직 다 읽지 못한 폴더는 빼고, 다 읽은 폴더로 화면을 그린다."""
         if not self._overlay_on:
+            # L6: 읽기 덮개가 아니면 엑셀 저장 덮개의 [중지] — 저장만 멈추고 덮개를 걷는다.
+            self._stop_excel()
+            self._loading.hide_overlay()
             return
         self._token += 1
         if self._thread is not None:
@@ -762,8 +750,13 @@ class ZoneOriginDialog(QDialog):
             self._overlay_on = False
 
     def _on_progress(self, token: int, done: int, total: int, msg: str) -> None:
-        if token == self._token and self._overlay_on:
+        if token != self._token:
+            return
+        if self._overlay_on:
             self._loading.set_progress(done, total, msg)
+        elif self._reading_more:
+            self.notice_label.setText(_KO.ZO_READING_MORE_FMT.format(done=done, total=total)
+                                      if total > 0 else _KO.ZO_READING_MORE)
 
     def _on_expanded(self, _token: int, root, folders) -> None:
         self._expand[root] = list(folders)
@@ -784,6 +777,9 @@ class ZoneOriginDialog(QDialog):
         if token != self._token:
             return
         self._hide_overlay()
+        if self._reading_more:
+            self._reading_more = False
+            self._fade_notice()
         if not ok:
             self._show_notice(_KO.ZO_READ_FAIL.format(err="—"), kind="warn")
         self._after_roots()
@@ -1115,6 +1111,7 @@ class ZoneOriginDialog(QDialog):
                 chips.append((f"{name} ≥ {_num_text(getattr(f, key))}", lambda key=key: self.set_flag(key, 0.0)))
         for text, fn in chips:
             b = _nf(NeonButton(f"{text}  ✕", role="ovView"))
+            b.setFixedHeight(24)            # Overkill 보기 단추와 같은 높이(점검 S19 — 공통 버튼 높이가 더 컸다)
             b.setCheckable(True)
             b.setChecked(True)
             b.clicked.connect(lambda _c=False, fn=fn: fn())
@@ -1726,7 +1723,6 @@ class ZoneOriginDialog(QDialog):
         return picked, numbers
 
     def save_excel(self) -> None:
-        from ...models.result import extract_result
         from ...workers import exporter as ex
         picked, numbers = self.excel_picks()
         n = sum(len(v) for v in picked.values())
@@ -1735,25 +1731,39 @@ class ZoneOriginDialog(QDialog):
             return
         layouts = [(ex.RECIPE_LAYOUT_SINGLE, _KO.EXTRACT_SAVE_SINGLE), (ex.RECIPE_LAYOUT_SHEETS, _KO.EXTRACT_SAVE_SHEETS),
                    (ex.RECIPE_LAYOUT_COLUMNS, _KO.EXTRACT_SAVE_COLUMNS)]
-        choice = sheets.choose(self, _KO.ZO_BTN_EXCEL, _KO.ZO_EXCEL_BODY_FMT.format(n=f"{n:,}", w=len(picked)),
-                               [(k, label, "primary" if k == ex.RECIPE_LAYOUT_SINGLE else "ghost") for k, label in layouts]
-                               + [("cancel", _KO.MSG_BTN_CLOSE, "ghost")], default=ex.RECIPE_LAYOUT_SINGLE)
+        from .extract_save_dialog import ExtractSaveDialog
+        pick = ExtractSaveDialog(layouts, len(picked), n, parent=self, title=_KO.ZO_BTN_EXCEL,
+                                 summary=_KO.ZO_EXCEL_BODY_FMT.format(n=f"{n:,}", w=len(picked)))
+        sheets.run(pick)
+        choice = pick.choice
+        pick.deleteLater()
         if choice not in dict(layouts):
             return
-        from .save_name_dialog import SaveNameDialog
         lot = self._roots[0].name if self._roots else "Defect"
         name = _KO.ZO_EXCEL_NAME_FMT.format(lot=lot, ts=datetime.now().strftime("%Y%m%d_%H%M"))
-        dlg = SaveNameDialog(name, paths.results_dir(), parent=self)
-        if not sheets.run(dlg) or dlg.chosen is None:
+        self._pending_excel = (choice, picked, numbers)
+        # 처음 여는 폴더는 다른 저장과 같은 결과 폴더(현택님 2026-11-25 Q3 A안).
+        self._xlsx_picker.open(_KO.ZO_SAVE_XLSX_TITLE, str(paths.results_dir() / name),
+                               "Excel (*.xlsx)", "xlsx")
+
+    def _on_xlsx_picked(self, path: str) -> None:
+        pending, self._pending_excel = self._pending_excel, None
+        if not path or pending is None:
             return
-        dst = paths.results_dir() / dlg.chosen
+        self._start_excel(Path(path), *pending)
+
+    def _start_excel(self, dst, choice, picked, numbers) -> None:
+        """P3 — 저장을 시작한다([다시 시도] 가 같은 인자로 다시 부른다)."""
+        from ...models.result import extract_result
+        from ...workers import exporter as ex
+        self._last_excel = (dst, choice, picked, numbers)
         template = paths.template_path()
         result = extract_result("", picked, slot_numbers=numbers)
         from .wafer_map_view import render_map_png
         exporter = ex.ExcelExporter(result, dst, template_path=template if template.exists() else None,
                                     map_renderer=render_map_png, recipe_layout=choice)
         self._exporter = exporter
-        self._loading.show_overlay(_KO.LOAD_EXPORT)
+        self._loading.show_overlay(_KO.LOAD_EXPORT, cancelable=True)
         exporter.signals.progress.connect(self._on_excel_progress)
         exporter.signals.done.connect(self._on_excel_done)
         exporter.signals.failed.connect(self._on_excel_failed)
@@ -1797,7 +1807,8 @@ class ZoneOriginDialog(QDialog):
     def _on_excel_failed(self, msg: str) -> None:
         if not self._overlay_on:
             self._loading.hide_overlay()
-        sheets.info(self, _KO.SAVE_FAIL_TITLE, _KO.SAVE_FAIL_FMT.format(error=msg))
+        if sheets.save_failed(self, msg) and getattr(self, "_last_excel", None):
+            self._start_excel(*self._last_excel)
 
     # ------------------------------------------------------------------ 끌어다 놓기
     def hideEvent(self, event):         # noqa: N802

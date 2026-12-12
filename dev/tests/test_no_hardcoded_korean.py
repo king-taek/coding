@@ -89,7 +89,7 @@ def _korean_literals(path: pathlib.Path) -> list[tuple[int, str]]:
 _ALSO_CLEAN = (
     "utils/updater.py",              # 로딩 오버레이 단계 문구 + 실패 사유
     "utils/bootstrap.py",            # 첫 실행 콘솔(온라인/lite 배포)
-    "learning/openvino_installer.py",  # 설치 결과 사유(OPENVINO_INSTALL_FAILED_FMT)
+    "learning/openvino_installer.py",  # 설치 결과 사유
 )
 
 

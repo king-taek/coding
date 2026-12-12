@@ -1044,7 +1044,8 @@ def test_detail_opens_right_under_its_row_as_hairline_band(styled_qapp, tmp_path
         styled_qapp.processEvents()
         box = next(f for f in dlg.grid_host.findChildren(QFrame) if f.property("role") == "ovDetail" and f.isVisibleTo(dlg))
         assert [b.text() for b in box.findChildren(QPushButton)] == [   # 바로 가르기 두 개 + 닫기(현택님 2026-11-24 안 D)
-            T._KO.OVERKILL_MARK_DEFECT, T._KO.OVERKILL_MARK_OVERKILL, T._KO.OVERKILL_DETAIL_CLOSE]
+            T._KO.OVERKILL_MARK_DEFECT, T._KO.OVERKILL_MARK_OVERKILL, T._KO.OVERKILL_DETAIL_CLOSE,
+            T._KO.BTN_VIEW_LARGER, T._KO.IMAGE_INFO_BUTTON]              # + Zone 상세와 같은 두 단추(점검 S13)
         assert dlg._picked == {} and dlg._open == k0                       # 펼치기만으로는 고르지 않는다
     finally:
         dlg.deleteLater()
@@ -1900,7 +1901,7 @@ def test_picks_are_saved_on_apply_and_loadable_later(styled_qapp, tmp_path, monk
     dlg.set_mode("auto")
     try:
         dlg.set_wafer(_two_zone_wafer(T, tmp_path))
-        assert not dlg.saved_btn.isEnabled()
+        assert not dlg.saved_act.isEnabled()
         z1 = ("Zones", 1)
         ds = [d for d in dlg._w.defects if (d.zone_dir, d.zone) == z1]
         dlg.open_pick_dialog()
@@ -1908,14 +1909,14 @@ def test_picks_are_saved_on_apply_and_loadable_later(styled_qapp, tmp_path, monk
         _wait_apply(dlg, styled_qapp)
         want_ov, want_picked = dict(dlg._ov), set(dlg._picked)
         assert want_ov and SP.load(tmp_path, 6) == {z1: ({ds[1].index}, {ds[0].index})}
-        assert dlg.saved_btn.isEnabled()
+        assert dlg.saved_act.isEnabled()
     finally:
         dlg.deleteLater()
     dlg2 = T.ThresholdPreviewDialog()
     dlg2.set_mode("auto")
     try:
         dlg2.set_wafer(_two_zone_wafer(T, tmp_path))
-        assert dlg2._picked == {} and dlg2.saved_btn.isEnabled()
+        assert dlg2._picked == {} and dlg2.saved_act.isEnabled()
         dlg2.load_saved_picks()
         assert dlg2._picked == {} and dlg2.apply_btn.isEnabled()        # 고르기만 — [적용] 해야 반영
         dlg2.apply_pending()
@@ -1923,7 +1924,7 @@ def test_picks_are_saved_on_apply_and_loadable_later(styled_qapp, tmp_path, monk
         assert set(dlg2._picked) == want_picked and dlg2._ov == want_ov
         assert [T.key_of(d) for d in dlg2._overkill.values()] == [T.key_of(ds[0])]
         dlg2.reset()                                                   # 그 Zone 을 되돌리면 저장분도 비운다
-        assert SP.load(tmp_path, 6) == {} and not dlg2.saved_btn.isEnabled()
+        assert SP.load(tmp_path, 6) == {} and not dlg2.saved_act.isEnabled()
     finally:
         dlg2.deleteLater()
 
@@ -2237,9 +2238,10 @@ def test_classify_import_stages_then_apply_and_z_undoes(styled_qapp, tmp_path, m
     dlg = _shown_dlg(T, styled_qapp, tmp_path)
     try:
         assert dlg._mode == "manual"                                     # 직접 조정에서도 보인다(현택님 2026-11-30)
-        assert dlg.classify_btn.isVisibleTo(dlg) and dlg.classify_btn.isEnabled()
-        assert dlg.classify_btn.text() == T._KO.OVERKILL_CLASSIFY_OPEN
-        dlg.classify_btn.click()
+        assert dlg.load_btn.isVisibleTo(dlg) and dlg.classify_act.isEnabled()      # F14 — [불러오기 ▾] 안
+        assert dlg.classify_act.text() == T._KO.OVERKILL_CLASSIFY_OPEN
+        assert not dlg.saved_act.isVisible() and not dlg.list_open_act.isVisible()   # 직접 조정에선 리뷰 결과만
+        dlg.classify_act.trigger()
         assert dlg._mode == "auto" and len(shown) == 1                    # 자동 추천으로 넘어가고 리뷰 결과 창만 연다
         pop = shown[-1]
         assert pop.apply_btn.text() == T._KO.OVERKILL_CLASSIFY_APPLY_FMT.format(d="3", o="11")
@@ -2273,8 +2275,8 @@ def test_classify_button_off_without_changed_classes(styled_qapp, tmp_path, monk
     try:
         dlg.set_wafer(w)
         dlg.set_mode("auto")
-        assert dlg.classify_btn.isVisibleTo(dlg) and not dlg.classify_btn.isEnabled()
-        assert dlg.classify_btn.text() == T._KO.OVERKILL_CLASSIFY_NONE_BTN == "리뷰 결과 없음"
+        assert dlg.load_btn.isVisibleTo(dlg) and not dlg.classify_act.isEnabled()
+        assert dlg.classify_act.text() == T._KO.OVERKILL_CLASSIFY_NONE_BTN
     finally:
         dlg.deleteLater()
 
@@ -2288,13 +2290,14 @@ def test_pick_list_csv_round_trip_reselects_same_defects(styled_qapp, tmp_path, 
     dlg = _shown_dlg(T, styled_qapp, tmp_path, mode="auto")
     out = tmp_path / "list.csv"
     try:
-        assert dlg.list_btn.isVisibleTo(dlg) and not dlg.list_save_act.isEnabled() and dlg.list_open_act.isEnabled()
+        assert dlg.list_btn.isVisibleTo(dlg) and not dlg.list_btn.isEnabled() and dlg.list_open_act.isEnabled()
+        assert dlg.list_open_act.isVisible() and dlg.saved_act.isVisible()      # 자동 추천 — 불러오기 셋 모두
         ds = dlg._in_zone()
         dlg.mark(T.key_of(ds[0]), "defect")
         dlg.mark(T.key_of(ds[1]), "overkill")
         dlg.apply_pending()
         _wait_apply(dlg, styled_qapp)
-        assert dlg.list_save_act.isEnabled()
+        assert dlg.list_btn.isEnabled()
         dlg.save_list(str(out))
         rows = list(csv.reader(out.open(encoding="utf-8-sig")))
         assert tuple(rows[0]) == PL.HEAD and [r[0] for r in rows[1:]] == [PL.DEFECT, PL.OVERKILL]

@@ -73,7 +73,9 @@ class _Row(QPushButton):
 class ExtractSaveDialog(QDialog):
     """``layouts`` = ``[(key, 이름), …]`` — 위에서부터 한 줄씩."""
 
-    def __init__(self, layouts, wafers: int, n: int, parent=None) -> None:
+    POPUP_SMALL = True      # S14
+
+    def __init__(self, layouts, wafers: int, n: int, parent=None, *, title=None, summary=None) -> None:
         super().__init__(parent)
         K = i18n.KO
         self.setProperty("role", "sheet")
@@ -81,10 +83,10 @@ class ExtractSaveDialog(QDialog):
         v = QVBoxLayout(self)
         v.setContentsMargins(24, 20, 24, 20)
         v.setSpacing(8)
-        head = QLabel(K.EXTRACT_SUMMARY_TITLE, self)
+        head = QLabel(title or K.EXTRACT_SUMMARY_TITLE, self)
         head.setProperty("role", "sheetTitle")
         v.addWidget(head)
-        fact = QLabel(K.EXTRACT_SUMMARY_FMT.format(wafers=wafers, n=n), self)
+        fact = QLabel(summary or K.EXTRACT_SUMMARY_FMT.format(wafers=wafers, n=n), self)
         fact.setProperty("role", "sheetBody")
         v.addWidget(fact)
         v.addSpacing(6)

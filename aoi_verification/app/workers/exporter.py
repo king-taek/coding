@@ -462,9 +462,8 @@ class ExcelExporter(QThread):
         # ★ 결과 파일에 곧장 쓰지 않는다 — openpyxl 은 대상을 먼저 비우고 쓰므로, 저장 도중
         #   실패·취소·앱 종료가 나면 **이전 결과가 사라진다**.  같은 폴더의 임시 파일에 완성한 뒤
         #   `os.replace` 로 바꾼다(실패하면 이전 파일이 그대로 남는다).
-        # 마지막 실제 파일 쓰기 — 숫자는 그대로(단조 증가 계약)·문구만 바꿔 알린다.
-        self.signals.progress.emit(self._prog_done, self._prog_total,
-                                   i18n.KO.EXPORT_WRITING)
+        # 마지막 실제 파일 쓰기 — 양을 모르므로 busy(0, 0) 로 알린다(L2: 100% '완료' 에 가려지지 않게).
+        self.signals.progress.emit(0, 0, i18n.KO.EXPORT_WRITING)
         t0 = time.perf_counter()
 
         def _check_cancel() -> None:

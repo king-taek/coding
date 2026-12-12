@@ -479,6 +479,8 @@ class UnmatchedReviewDialog(QDialog):
         # 후보 풀이 작아(<300) 캐시 miss 를 그 자리에서 CPU 재계산할 때 띄우는 로딩 오버레이.
         # 다이얼로그 전체를 덮어 '계산 중'을 알린다(부모 위젯 size 추적).
         self._loading = LoadingOverlay(self)
+        self._loading.cancel_requested.connect(self._on_scoring_cancel)
+        self._scoring_ctx = None
         # ★ 첫 렌더를 여기서 부르지 **않는다.**  `_render_current` 는 원본 풀 디코드 +
         #   후보 점수 계산(캐시 miss 면 최대 299쌍의 extract+score)을 GUI 스레드에서
         #   동기로 수행하는데, 이 생성자는 `sheets.run(dlg)` 이 위젯을 show() 하기
@@ -581,7 +583,7 @@ class UnmatchedReviewDialog(QDialog):
         self.ref_img.setProperty("role", "photoFrame")
         # 더블클릭 · 우클릭 ‘크게 보기’ — 후보와 동일한 좌우 비교 창을 열되, 기준 사진은 가장
         # 유사도가 높은 후보부터(start=0) 보여준다 (#13).
-        self.ref_img.double_clicked.connect(lambda: self._open_compare(0))
+        self.ref_img.double_clicked.connect(lambda: self._open_compare(0, self.ref_img))
         self.ref_img.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.ref_img.customContextMenuRequested.connect(self._on_ref_context_menu)
         ll.addWidget(self.ref_img, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -835,8 +837,9 @@ class UnmatchedReviewDialog(QDialog):
             if need > 0 and not self._sync_scoring:
                 # 무거운 쪽 — 워커에 넘기고 그리기는 결과가 올 때 이어서 한다 (P-03).
                 # (이 경로는 allow_compute=True 뿐이라 점수는 항상 유사도다.)
-                self._loading.show_overlay(i18n.KO.PHASE_SCORING)
-                self._loading.set_progress(0, need, i18n.KO.PHASE_SCORING)
+                self._loading.show_overlay(i18n.KO.LOAD_SCORING, cancelable=True)
+                self._loading.set_progress(0, need, i18n.KO.LOAD_SCORING)
+                self._scoring_ctx = (cur, cand_key, candidates)
                 self._start_scoring(token, cur, candidates, allow_compute,
                                     need, cand_key)
                 return
@@ -861,6 +864,20 @@ class UnmatchedReviewDialog(QDialog):
                 self._on_scoring_done(tk, c, k, scored))
         self._scoring = worker
         start_detached(worker, _LIVE_SCORINGS)
+
+    def _on_scoring_cancel(self) -> None:
+        """L11 [중지] — 계산을 버리고 아는 점수만으로 후보 목록을 그린다(못 매긴 후보는 점수 없음)."""
+        ctx, self._scoring_ctx = self._scoring_ctx, None
+        if self._scoring is None or ctx is None:
+            return
+        cur, cand_key, candidates = ctx
+        self._score_token += 1
+        self._scoring = None
+        self._loading.hide_overlay()
+        self._pair_memo = {}
+        scored = [(self._known_score(cur.slot, Path(cur.path), Path(v.path)), v)
+                  for v in candidates]
+        self._apply_scored(self._score_token, cur, cand_key, scored)
 
     def _on_scoring_progress(self, token: int, done: int, need: int) -> None:
         if token != self._score_token:
@@ -1132,7 +1149,7 @@ class UnmatchedReviewDialog(QDialog):
                           if t.item.path == sel.path), 0)
         self._open_compare(start)
 
-    def _open_compare(self, start_index: int) -> None:
+    def _open_compare(self, start_index: int, origin=None) -> None:
         """좌(기준)·우(후보) 비교 크게보기 — 후보 우클릭 및 기준 우클릭
         공용.  ``self._cand_tiles`` 는 이미 유사도 내림차순이므로 start_index=0
         이면 가장 유사한 후보부터 보인다 (기준 우클릭용)."""
@@ -1149,6 +1166,10 @@ class UnmatchedReviewDialog(QDialog):
             parent=self,
         )
         viewer.action_requested.connect(self._on_tile_selected)
+        # 누른 칸 자리에서 커져 나온다 — 매치 검토 비교 창과 같은 움직임(S17).
+        if origin is None and 0 <= start < len(self._cand_tiles):
+            origin = self._cand_tiles[start]
+        sheets.set_origin(viewer, origin)
         sheets.run(viewer, full_bleed=True)
 
     def _on_tile_view(self, val_item: ImageItem) -> None:
@@ -1162,7 +1183,7 @@ class UnmatchedReviewDialog(QDialog):
         cur = self._current()
         path = Path(cur.path) if cur is not None else None
         if photo_menu.ask(self.ref_img, self.ref_img.mapToGlobal(pos), path):
-            self._open_compare(0)
+            self._open_compare(0, self.ref_img)
 
     def _make_match(self, ref_entry: MissEntry, val_item: ImageItem) -> None:
         """선택된 (ref, 후보) 한 쌍을 MatchResult 로 확정 (side 별 ref/val 교환)."""
@@ -1255,6 +1276,8 @@ class UnmatchedReviewDialog(QDialog):
             self, i18n.KO.UNMATCHED_SHEET_TITLE, i18n.KO.UNMATCHED_CONFIRM_ON_CLOSE,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes,
+            labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_CONFIRM_MATCHES,
+                    QMessageBox.StandardButton.No: i18n.KO.BTN_CLOSE_WITHOUT},
         )
         if r == QMessageBox.StandardButton.Yes:
             self._finalize_pending()

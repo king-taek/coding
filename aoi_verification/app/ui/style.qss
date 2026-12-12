@@ -91,6 +91,13 @@ QLabel[role="sheetBody"] {
     font-size: $font_base_sz;
     color: $ink2;
 }
+/* 메시지 시트 종류는 제목 글자색으로만 — 본문은 늘 보통 글자(긴 경고가 주황 덩어리가 되지 않게). */
+QLabel[role="sheetTitle"][kind="warn"] {
+    color: $warn;
+}
+QLabel[role="sheetTitle"][kind="error"] {
+    color: $danger;
+}
 
 QLabel {
     color: $ink;
@@ -1600,31 +1607,30 @@ QPushButton[role="textAction"]:disabled,
 QPushButton[role="textAccent"]:disabled {
     color: $disabled_ink;
 }
-/* 히스토그램 제목 줄의 'ROI 별로 보기' — 외곽선 32px 토글(켜면 남색 옅은 면). */
-QPushButton[role="histToggle"] {
+/* 켜고 끄는 작은 칩 한 벌(점검 S19, `neon_button.chip_button`) — 보고서 사진 크기 · Overkill 표시 ·
+   분류 가져오기 · GL 'ROI 별로 보기'.  꺼짐은 조용한 외곽선, 켜짐은 강조색 테두리 + 옅은 면 + 강조색 글자.
+   예전엔 'histToggle'(30 px) 과 'ovBoxToggle'(22 px) 두 벌이라 켜짐 테두리 색 · 높이가 화면마다 달랐다. */
+QPushButton[role="chip"] {
     background: transparent;
     font-size: $font_caption_sz;
     font-weight: 600;
     color: $ink2;
     border: 1px solid $line_strong;
     border-radius: $radius_sm;
-    padding: 0px 12px;
-    min-height: 30px;
-    max-height: 30px;
+    padding: 0px 10px;
+    min-height: 26px;
+    max-height: 26px;
 }
-QPushButton[role="histToggle"]:hover {
+QPushButton[role="chip"]:hover {
     color: $ink;
     border-color: $accent;
 }
-QPushButton[role="histToggle"]:checked {
+QPushButton[role="chip"]:checked {
     background-color: $accent_tint;
     color: $accent;
     border-color: $accent;
 }
-QPushButton[role="histToggle"]:focus {
-    border: $focus_w solid $focus;
-}
-QPushButton[role="histToggle"]:disabled {
+QPushButton[role="chip"]:disabled {
     color: $disabled_ink;
     border: 1px solid $line2;
     background: transparent;
@@ -1748,10 +1754,10 @@ QPushButton[role="ovView"]:checked {
 QPushButton[role="ovView"]:disabled {
     color: $disabled_ink;
 }
-/* GL 인스펙터 안 세그먼트 — 'ROI 별로 보기'(histToggle)와 같은 32 px · 같은 글자 크기, 비활성은 옅은 실선. */
+/* GL 인스펙터 안 세그먼트 — 'ROI 별로 보기'(칩)와 같은 높이 · 같은 글자 크기, 비활성은 옅은 실선. */
 QPushButton[role="segment"][grade="gl"] {
-    min-height: 30px;
-    max-height: 30px;
+    min-height: 26px;
+    max-height: 26px;
     padding: 0px 14px;
 }
 QPushButton[role="segment"][grade="gl"]:focus {
@@ -1898,28 +1904,6 @@ QLabel[role="ovChipRef"] {
     background: transparent;
     color: $ink2;
     font-family: $font_mono;
-}
-/* 'Defect 표시' — 켜짐/꺼짐을 색으로만: 꺼짐은 조용한 외곽선, 켜짐은 강조색 옅은 면 + 강조색 글자. */
-QPushButton[role="ovBoxToggle"] {
-    background: transparent;
-    border: 1px solid $line_strong;
-    border-radius: $radius_sm;
-    color: $mute;
-    font-size: $font_caption_sz;
-    padding: 2px 10px;
-    min-height: 22px;
-    max-height: 22px;
-}
-QPushButton[role="ovBoxToggle"]:hover {
-    color: $ink2;
-}
-QPushButton[role="ovBoxToggle"]:checked {
-    background-color: $accent_tint;
-    border-color: $accent_tint;
-    color: $accent;
-}
-QPushButton[role="ovBoxToggle"]:focus {
-    border-color: $focus;
 }
 QLabel[role="ovFile"] {
     font-size: $font_caption_sz;

@@ -60,7 +60,7 @@ from PyQt6.QtWidgets import QApplication, QFileDialog, QWidget
 from ..utils import prefs as _prefs
 from .deferred import call_later
 
-__all__ = ["FolderPicker", "FilePicker", "SavePicker", "last_dir"]
+__all__ = ["FolderPicker", "FilePicker", "SavePicker", "last_dir", "SCAN_FOLDER", "start_for_scan_folder"]
 
 _LOG = logging.getLogger("aoi.ui")
 
@@ -77,6 +77,20 @@ def last_dir(purpose: str) -> str:
         return ""
     got = _prefs.load().last_dirs.get(purpose, "")
     return got if isinstance(got, str) else ""
+
+
+#: Defect Map · Overkill · Zone 이 같이 쓰는 폴더 기억(S18) — 한 도구에서 연 LOT 옆에서 다른 도구의 창이 열린다.
+SCAN_FOLDER = "scan_folder"
+
+
+def start_for_scan_folder() -> str:
+    """세 도구의 폴더 창 시작 위치 — 나눠 쓰는 기억, 없으면 마지막 [검증 시작] 기준 폴더의 상위
+    (설정 화면 폴더 창과 같은 물러섬)."""
+    got = last_dir(SCAN_FOLDER)
+    if got:
+        return got
+    prev = _prefs.load().last_ref_root
+    return os.path.dirname(os.path.normpath(prev)) if prev else ""
 
 
 def _remember(purpose: str, folder: str) -> None:

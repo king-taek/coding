@@ -512,7 +512,7 @@ def _wait_update_download(app, splash, checks) -> bool:
         splash.show_skip(checks.skip)
     while not checks.download_done.is_set() and not checks.skipped:
         done, total, _phase = checks.progress
-        splash.set_progress(done, total, i18n.KO.SPLASH_UPDATE_DOWNLOADING)
+        splash.set_progress(done, total, _phase or i18n.KO.SPLASH_UPDATE_DOWNLOADING)
         app.processEvents()
         checks.download_done.wait(0.03)
     splash.hide_skip()

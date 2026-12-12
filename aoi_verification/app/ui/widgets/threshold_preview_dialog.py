@@ -55,7 +55,7 @@ from PyQt6.QtCore import (QBuffer, QCoreApplication, QEvent, QIODevice, QLocale,
                           QThread, QTimer, QUrl, pyqtProperty, pyqtSignal)
 from PyQt6.QtGui import (QColor, QDesktopServices, QDoubleValidator, QFont, QFontMetrics, QImage, QPainter, QPainterPath,
                          QPen, QPixmap, QPolygonF)
-from PyQt6.QtWidgets import (QAbstractButton, QAbstractSlider, QApplication, QButtonGroup, QDialog, QFrame, QHBoxLayout,
+from PyQt6.QtWidgets import (QAbstractButton, QAbstractSlider, QButtonGroup, QDialog, QFrame, QHBoxLayout,
                              QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from ... import i18n
@@ -83,13 +83,13 @@ from .. import motion
 from ..deferred import call_later
 from ..drop_overlay import add_folder_judge, drag_paths, drop_clear, dropped_paths
 from ..drop_paths import folders_of, install_paste
-from ..folder_picker import FilePicker, FolderPicker, SavePicker
-from ..undo_keys import bind_undo
+from ..folder_picker import SCAN_FOLDER, FilePicker, FolderPicker, SavePicker, start_for_scan_folder
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
-from .neon_button import NeonButton
-from .tool_open_save import EmptyOpen, SavedLine
+from .neon_button import NeonButton, chip_button
+from .notice_bar import NoticeBar, notice_tint  # noqa: F401  (notice_tint: 예전 자리 — 테스트가 여기서 가져간다)
+from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
 from .overkill_pick_dialog import OverkillPickDialog
 from .no_wheel_slider import NoWheelSlider
 
@@ -146,13 +146,6 @@ def sort_value(w: "WaferData", d: P.Defect, key: str) -> Optional[float]:
     if key == "length":
         return w.to_um(R.FEATURE_WIDTH, d.length)      # Length 는 길이 — Width 와 같은 단위(_DETECT_ROWS)
     return d.contrast or None
-
-
-def notice_tint(kind: str) -> str:
-    """알림 줄 바탕 — ``info`` 파랑 · ``ok`` 초록 · ``warn`` 노랑.  Overkill · Zone 이 같이 쓴다
-    (예전엔 Zone 만 경고도 파란 줄이었다 — B5 · R5②, 사용자 결정 2026-12-05).  테마가 바뀔 수
-    있어 부를 때마다 읽는다."""
-    return {"info": theme.ACCENT_TINT, "ok": theme.PASS_TINT, "warn": theme.WARN_TINT}[kind]
 
 
 def next_sort(cur: Optional[tuple[str, bool]], key: str) -> Optional[tuple[str, bool]]:
@@ -1405,7 +1398,7 @@ class _FolderRow(QFrame):
         self.x_btn.setProperty("role", "ovRowX")
         self.x_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.x_btn.setToolTip(_KO.OVERKILL_CHIP_REMOVE_TIP)
-        self.x_btn.setFixedSize(28, 28)
+        self.x_btn.setFixedSize(22, 22)                 # Zone 과 같은 크기(S9)
         self.x_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.x_btn.clicked.connect(self.remove)
         line.addWidget(self.x_btn)
@@ -1949,7 +1942,7 @@ class ThresholdPreviewDialog(QDialog):
         self._rich_token = 0
         self._rich_thread: Optional[_RichLoad] = None
         self._rich_folder: Optional[Path] = None
-        self._picker = FolderPicker(self, purpose="threshold_folder")
+        self._picker = FolderPicker(self, purpose=SCAN_FOLDER)
         self._picker.picked.connect(lambda p: p and self.add_folders([Path(p)]))
         self._save_picker = SavePicker(self, purpose="threshold_export")
         self._save_picker.picked.connect(self._export_to)
@@ -1979,11 +1972,12 @@ class ThresholdPreviewDialog(QDialog):
         head.setFixedHeight(56)
         top = QHBoxLayout(head)
         top.setContentsMargins(16, 0, 16, 0)
-        top.setSpacing(16)
+        top.setSpacing(8)                         # S8 — 도구 머리줄 같은 간격
         self.pick_btn = NeonButton(_KO.OVERKILL_ADD_FOLDER, role="ghost")
         self.pick_btn.setProperty("grade", "panel")
         self.pick_btn.setToolTip(_KO.OVERKILL_ADD_FOLDER_TIP)
         self.pick_btn.clicked.connect(self._on_pick)
+        bind_open_key(self, self._on_pick, self.pick_btn)      # S7
         top.addWidget(self.pick_btn)
         self.check_label = QLabel("", self)          # 제목은 창 맨 위 단계 줄이 이미 보인다 — 여기엔 두지 않는다
         self.check_label.setProperty("role", "muted")
@@ -2065,19 +2059,10 @@ class ThresholdPreviewDialog(QDialog):
         main = self._main = QVBoxLayout()
         main.setContentsMargins(12, 16, 12, 12)       # 왼쪽 열 244 + 좌우 12 + 기준 패널 최소 772 = 창 최소 폭 1040
         main.setSpacing(12)
-        self.notice = QFrame(self)                   # 뺐다 · 더했다 · 이미 있다 — 5초 동안 뜨는 알림(빼기는 [되돌리기] 가 붙는다)
-        self.notice.setObjectName("notice")
-        nl = QHBoxLayout(self.notice)
-        nl.setContentsMargins(12, 4, 4, 4)
-        nl.setSpacing(8)
-        self.notice_label = QLabel("", self.notice)
-        self.notice_label.setStyleSheet("font-weight: 600; background: transparent;")
-        nl.addWidget(self.notice_label, 1)
-        self.undo_btn = NeonButton(_KO.OVERKILL_UNDO, role="ghost")
-        self.undo_btn.clicked.connect(self._undo)
-        bind_undo(self.undo_btn, self._undo)         # Z — 버튼이 보일 때(되돌릴 것이 있을 때)만 산다
-        nl.addWidget(self.undo_btn)
-        self.notice.setVisible(False)
+        # 뺐다 · 더했다 · 이미 있다 — 5초 동안 뜨는 알림(빼기는 [되돌리기] 가 붙는다)
+        self.notice = NoticeBar(self, on_undo=self._undo, ms=NOTICE_MS, on_timeout=self._hide_notice)
+        self.notice_label, self.undo_btn = self.notice.label, self.notice.undo_btn
+        self._notice_timer = self.notice.timer
         main.addWidget(self.notice)
         self.alert = QFrame(self)                    # 빠진 웨이퍼 · 상한에서 잘린 웨이퍼 — 폴더가 있는 동안 늘 보인다
         self.alert.setObjectName("alert")
@@ -2092,9 +2077,6 @@ class ThresholdPreviewDialog(QDialog):
         # 폴더가 없을 때 본문 자리를 채우는 빈 칸 — 화면은 가운데 큰 [폴더 선택](``EmptyOpen``)이 덮는다.
         self.empty_state = QWidget(self)
         main.addWidget(self.empty_state, 1)
-        self._notice_timer = QTimer(self)
-        self._notice_timer.setSingleShot(True)
-        self._notice_timer.timeout.connect(self._hide_notice)
         self._flash_timer = QTimer(self)
         self._flash_timer.setSingleShot(True)
         self._flash_timer.timeout.connect(self._clear_flash)
@@ -2155,20 +2137,23 @@ class ThresholdPreviewDialog(QDialog):
         self.cancel_btn.setVisible(False)
         srow.addWidget(self.cancel_btn)
         # 두 모드 모두(현택님 2026-11-30) — 직접 조정에서 누르면 자동 추천으로 넘어가서 연다.  켜짐 = 사람이 바꾼 분류가 있을 때
-        self.classify_btn = NeonButton(_KO.OVERKILL_CLASSIFY_OPEN, role="ghost")
-        self.classify_btn.clicked.connect(self.open_classify_dialog)
-        self.classify_btn.setEnabled(False)
-        srow.addWidget(self.classify_btn)
-        self.saved_btn = NeonButton(_KO.OVERKILL_SAVED_LOAD, role="textAction")   # 자동 추천 모드에서만 — 저장해 둔 선택
-        self.saved_btn.clicked.connect(self.load_saved_picks)
-        self.saved_btn.setVisible(self._mode == "auto")
-        self.saved_btn.setEnabled(False)
-        srow.addWidget(self.saved_btn)
-        self.list_btn = NeonButton(_KO.OVERKILL_LIST, role="textAction")   # 고른 것 ↔ CSV(현택님 2026-11-24 안 B) — 줄이 넘치지 않게 메뉴 하나
-        list_menu = QMenu(self.list_btn)            # 사진 메뉴 아님 — 선택 목록 저장 · 열기
-        self.list_save_act = list_menu.addAction(_KO.OVERKILL_LIST_SAVE, self._on_list_save)
-        self.list_open_act = list_menu.addAction(_KO.OVERKILL_LIST_OPEN, self._on_list_open)
-        self.list_btn.clicked.connect(lambda: list_menu.popup(self.list_btn.mapToGlobal(QPoint(0, self.list_btn.height()))))
+        # F14 — 고른 것을 다시 가져오는 세 길을 [불러오기 ▾] 하나로(설명 한 줄씩), 저장은 [목록 저장] 하나.
+        #   리뷰 결과는 두 모드 모두(현택님 2026-11-30) — 직접 조정에서 고르면 자동 추천으로 넘어가서 연다.
+        self.load_btn = NeonButton(_KO.OVERKILL_LOAD_MENU, role="ghost")
+        load_menu = QMenu(self.load_btn)            # 사진 메뉴 아님 — 고른 것 불러오기
+        self.load_menu = load_menu
+        self.classify_act = load_menu.addAction(_KO.OVERKILL_CLASSIFY_OPEN, self.open_classify_dialog)
+        self.classify_act.setEnabled(False)
+        self.saved_act = load_menu.addAction(_KO.OVERKILL_SAVED_LOAD, self.load_saved_picks)   # 자동 추천 모드에서만 — 저장해 둔 선택
+        self.saved_act.setVisible(self._mode == "auto")
+        self.saved_act.setEnabled(False)
+        self.list_open_act = load_menu.addAction(_KO.OVERKILL_LIST_OPEN, self._on_list_open)   # 고른 것 ↔ CSV(현택님 2026-11-24 안 B)
+        self.list_open_act.setVisible(self._mode == "auto")
+        self.load_btn.clicked.connect(lambda: load_menu.popup(self.load_btn.mapToGlobal(QPoint(0, self.load_btn.height()))))
+        self.load_btn.setEnabled(False)
+        srow.addWidget(self.load_btn)
+        self.list_btn = NeonButton(_KO.OVERKILL_LIST_SAVE_BTN, role="textAction")   # 자동 추천 모드에서만 — 고른 것을 CSV 로
+        self.list_btn.clicked.connect(self._on_list_save)
         self.list_btn.setVisible(self._mode == "auto")
         self.list_btn.setEnabled(False)
         srow.addWidget(self.list_btn)
@@ -2255,7 +2240,8 @@ class ThresholdPreviewDialog(QDialog):
 
     # ------------------------------------------------------------------ 폴더
     def _on_pick(self) -> None:
-        self._picker.open(_KO.THRESH_PREVIEW_PICK_TITLE, str(self._roots[-1]) if self._roots else "")
+        self._picker.open(_KO.SCAN_FOLDER_PICK_TITLE,
+                          str(self._roots[-1]) if self._roots else start_for_scan_folder())   # S18
 
     def _ready(self, root: Path) -> bool:
         """그 폴더의 웨이퍼 목록과 웨이퍼 데이터를 이미 메모리에 갖고 있다(읽을 게 없다)."""
@@ -2393,10 +2379,9 @@ class ThresholdPreviewDialog(QDialog):
     def _start_load(self) -> None:
         self._stop_load()
         if self._w is None or self._w.note:         # 보여 줄 게 아직 없을 때만 화면을 덮는다
-            self._loading.show_overlay(_KO.THRESH_PREVIEW_LOADING, cancelable=True)
+            self._loading.show_overlay(_KO.THRESH_PREVIEW_LOADING, cancelable=True,
+                                       cancel_label=_KO.BTN_KEEP_READ)
             self._overlay_on = True
-            self._loading.repaint()
-            QApplication.processEvents()
         _clear_folder_caches()               # 장비가 다시 쓴 파일 · NAS 오류로 캐시된 빈 값을 버린다
         th = _Load(self._token, self._roots, self._expand, set(self._cache))
         th.signals.progress.connect(self._on_progress)
@@ -2765,15 +2750,11 @@ class ThresholdPreviewDialog(QDialog):
         self._render_chips()
 
     def _show_notice(self, text: str, kind: str = "info", undo: Optional[dict] = None) -> None:
-        self.notice.setStyleSheet(f"QFrame#notice {{ background: {notice_tint(kind)}; border-radius: 6px; }}")
-        self.notice_label.setText(text)
         self._undo_snap = undo
-        self.undo_btn.setVisible(undo is not None)
-        motion.banner_in(self.notice)
-        self._notice_timer.start(NOTICE_MS)
+        self.notice.show_notice(text, kind=kind, undo=undo is not None)
 
     def _hide_notice(self) -> None:
-        motion.banner_out(self.notice)
+        self.notice.fade()
         self._undo_snap = None
 
     def hideEvent(self, event):         # noqa: N802
@@ -3426,7 +3407,7 @@ class ThresholdPreviewDialog(QDialog):
             self.pick_open_btn.setEnabled(False)
             self.apply_btn.setEnabled(False)
             self.cancel_btn.setVisible(False)
-            self.classify_btn.setEnabled(False)
+            self.load_btn.setEnabled(False)
             self.list_btn.setEnabled(False)
             return 0
         self.summary.setVisible(True)
@@ -3471,13 +3452,13 @@ class ThresholdPreviewDialog(QDialog):
         self.apply_btn.setEnabled(bool(pend))
         self.apply_btn.setText(_KO.OVERKILL_APPLY_FMT.format(n=pend) if pend else _KO.OVERKILL_APPLY)
         self.cancel_btn.setVisible(auto and bool(pend))
-        self.classify_btn.setVisible(True)
-        self.classify_btn.setEnabled(self._has_classify)
-        self.classify_btn.setText(_KO.OVERKILL_CLASSIFY_OPEN if self._has_classify else _KO.OVERKILL_CLASSIFY_NONE_BTN)
+        self.load_btn.setEnabled(True)
+        self.classify_act.setEnabled(self._has_classify)
+        self.classify_act.setText(_KO.OVERKILL_CLASSIFY_OPEN if self._has_classify else _KO.OVERKILL_CLASSIFY_NONE_BTN)
         self.list_btn.setVisible(auto)
-        self.list_btn.setEnabled(True)
-        self.list_save_act.setEnabled(bool(self._picked or self._overkill))
-        self.saved_btn.setVisible(auto)
+        self.list_btn.setEnabled(bool(self._picked or self._overkill))
+        self.list_open_act.setVisible(auto)
+        self.saved_act.setVisible(auto)
         marks = self._marks_by_zone().get(self._zone, ())
         if not (self._dragging and len(marks) > LIVE_MARKS_MAX):         # 많으면 손을 뗄 때 센다 — 그 사이는 앞 값 그대로
             self.ov_label.setText(f"{self._gone_in(self._zone, self._ov):,}/{len(marks):,}" if marks else "")
@@ -3729,12 +3710,7 @@ class ThresholdPreviewDialog(QDialog):
         self.mark_btns = {}
         for kind, text, mine in (("defect", _KO.OVERKILL_MARK_DEFECT, self._stage_picked),
                                  ("overkill", _KO.OVERKILL_MARK_OVERKILL, self._stage_over)):
-            b = QPushButton(text, box)              # 바로 가른다(현택님 2026-11-24 안 D) — 켜짐은 색으로만
-            b.setProperty("role", "ovBoxToggle")
-            b.setCheckable(True)
-            b.setChecked(k in mine)
-            b.setAutoDefault(False)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b = chip_button(text, box, checked=k in mine)   # 바로 가른다(현택님 2026-11-24 안 D) — 켜짐은 색으로만
             b.clicked.connect(lambda _c=False, i=k, kd=kind: self.mark(i, kd))
             top.addWidget(b)
             self.mark_btns[kind] = b
@@ -3762,16 +3738,24 @@ class ThresholdPreviewDialog(QDialog):
         foot = QHBoxLayout()
         foot.setSpacing(12)
         if is_scan:                                     # 빨간 상자는 Scan Crop 에만 있다
-            tog = QPushButton(_KO.OVERKILL_DEFECT_BOX, box)
-            tog.setProperty("role", "ovBoxToggle")
-            tog.setCheckable(True)
-            tog.setChecked(self._show_box)
-            tog.setCursor(Qt.CursorShape.PointingHandCursor)
+            tog = chip_button(_KO.OVERKILL_DEFECT_BOX, box, checked=self._show_box)
             tog.setToolTip(_KO.OVERKILL_DEFECT_BOX_TIP)
             tog.toggled.connect(lambda on, p=pic, im=photo, dd=d: self._set_box(on, p, im, dd))
             foot.addWidget(tog)
             self.detail_box_btn = tog
         foot.addWidget(fn, 1)
+        if photo is not None:                           # Zone 상세와 같은 두 단추(S13) — 누르기 · 우클릭과 같은 일
+            big = NeonButton(_KO.BTN_VIEW_LARGER, role="ghost")
+            big.setAutoDefault(False)
+            big.clicked.connect(lambda _c=False, i=k: self._enlarge_tile(i))
+            foot.addWidget(big)
+            info = NeonButton(_KO.IMAGE_INFO_BUTTON, role="ghost")
+            info.setAutoDefault(False)
+            info.setEnabled(not is_scan)                # Scan Crop 은 Color 사진 경로가 없다(우클릭 메뉴와 같게 끈다)
+            if not is_scan:
+                info.clicked.connect(lambda _c=False, ph=photo: photo_menu.open_info(self, ph))
+            foot.addWidget(info)
+            self.detail_view_btn, self.detail_info_btn = big, info
         right.addLayout(foot)
         lay.addLayout(right, 1)
         return wrap
@@ -4332,7 +4316,7 @@ class ThresholdPreviewDialog(QDialog):
         start = paths.results_dir()             # 저장 기본 폴더는 결과 폴더 하나(현택님 Q3 A안)
         base = self._roots[0].name if len(self._roots) == 1 else self._w.folder.name
         name = _KO.OVERKILL_LIST_FILE_FMT.format(base=base, stamp=f"{datetime.now():%Y%m%d_%H%M}")
-        self._list_save_picker.open(_KO.OVERKILL_LIST_SAVE, str(start / name), _KO.OVERKILL_LIST_FILTER, "csv")
+        self._list_save_picker.open(_KO.OVERKILL_LIST_SAVE_BTN, str(start / name), _KO.OVERKILL_LIST_FILTER, "csv")
 
     def save_list(self, path: str) -> None:
         if not path or self._w is None:
@@ -4421,7 +4405,7 @@ class ThresholdPreviewDialog(QDialog):
 
     def _refresh_saved_btn(self) -> None:
         picked, over = self._saved_picks()
-        self.saved_btn.setEnabled(bool(picked or over))
+        self.saved_act.setEnabled(bool(picked or over))
 
     def load_saved_picks(self) -> None:
         """[저장한 선택 불러오기] — 저장해 둔 꼭 잡기 · Overkill 을 고르는 중에 더한다([적용] 해야 추천값이 계산된다)."""
@@ -4585,7 +4569,6 @@ class ThresholdPreviewDialog(QDialog):
         self._loading.show_overlay(_KO.THRESH_PREVIEW_APPLYING)
         self._loading.set_progress(0, 0, _KO.THRESH_PREVIEW_APPLYING)     # 양을 모르니 busy — 0 에 멈추지 않는다
         self._overlay_on = True
-        self._loading.repaint()
         zones, snap, chosen = self._w.zones, self._snap, list(self._picked.values())
 
         def work() -> None:

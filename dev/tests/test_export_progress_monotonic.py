@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from aoi_verification.app import i18n
+
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -40,8 +42,12 @@ def _run_and_collect(tmp_path: Path, **kw) -> list[tuple[int, int]]:
     exp = ExcelExporter(_result(tmp_path), dst_path=tmp_path / "out.xlsx",
                         template_path=tmp_path / "no_template.xlsx", **kw)
     seen: list[tuple[int, int]] = []
-    exp.signals.progress.connect(lambda d, t, _m: seen.append((d, t)))
+    writes: list[tuple[int, int]] = []
+    # 마지막 파일 쓰기는 양을 몰라 busy(0, 0) 로 따로 알린다(L2) — 결정형 구간 계약에서 뺀다.
+    exp.signals.progress.connect(
+        lambda d, t, m: (writes if m == i18n.KO.EXPORT_WRITING else seen).append((d, t)))
     exp.run()                        # QThread.run() 을 동기 실행
+    assert writes == [(0, 0)], f"파일 쓰기는 busy 한 번이어야 한다: {writes}"
     return seen
 
 

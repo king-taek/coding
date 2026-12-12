@@ -32,7 +32,6 @@ from aoi_verification.app.ui import main_window as mw        # noqa: E402
 def window(qapp, monkeypatch, isolated_cache):
     """백엔드 로딩을 **수동으로** 굴리는 창 — 타이밍에 기대지 않는다."""
     monkeypatch.setattr(mw.MainWindow, "_check_for_update_async", lambda self: None)
-    monkeypatch.setattr(mw.MainWindow, "_maybe_offer_openvino", lambda self: None)
     monkeypatch.setattr(mw.MainWindow, "_warmup_accel_async", lambda self: None)
     # 스레드를 띄우지 않는다 — 테스트가 `_on_backend_loaded` 를 직접 부른다.
     monkeypatch.setattr(mw.MainWindow, "_start_backend_import_async",

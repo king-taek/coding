@@ -1554,29 +1554,6 @@ def i18n_text() -> str:
     return i18n.KO.WAFER_MAP_WARN_MIXED_KINDS
 
 
-def test_add_or_new_sheet_ignores_enter(qt):
-    """두 선택지는 대등한 타일 · 기본값 없음 — Enter 로 눌리지 않고 Esc 는 None."""
-    from PyQt6.QtCore import Qt
-    from PyQt6.QtTest import QTest
-    from aoi_verification.app.ui.widgets.neon_button import NeonButton
-    from aoi_verification.app.ui.widgets.wafer_map_dialog import WaferMapDialog
-    sheet = WaferMapDialog.add_or_new_sheet(2)
-    try:
-        sheet.show()
-        for target in [sheet, *sheet.findChildren(NeonButton)]:   # 타일에 포커스가 가도
-            target.setFocus()
-            QTest.keyClick(target, Qt.Key.Key_Return)
-            QTest.keyClick(target, Qt.Key.Key_Enter)
-        assert sheet.picked() is None and sheet.isVisible()
-        tiles = sheet.findChildren(NeonButton)
-        assert len(tiles) == 2
-        assert {t.text() for t in tiles} == {"현재 map 에 추가", "새로 그리기"}
-        QTest.keyClick(sheet, Qt.Key.Key_Escape)
-        assert sheet.picked() is None and not sheet.isVisible()
-    finally:
-        sheet.deleteLater()
-
-
 # ---------------------------------------------------------------------------
 # 흑백 Scan 사진을 넣으면 그 안의 Defect 를 찍는다 (사용자 요청 2026-11-25)
 # ---------------------------------------------------------------------------

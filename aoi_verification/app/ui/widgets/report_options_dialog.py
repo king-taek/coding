@@ -8,10 +8,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PyQt6.QtWidgets import QButtonGroup, QCheckBox, QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PyQt6.QtWidgets import QButtonGroup, QCheckBox, QDialog, QHBoxLayout, QLabel, QVBoxLayout
 
 from ... import i18n
-from .neon_button import NeonButton
+from .neon_button import NeonButton, chip_button
+from .popup_layout import dialog_row
 
 _KO = i18n.KO
 SIZES = (200, 400, 800)
@@ -27,6 +28,8 @@ class ReportOptions:
 
 
 class ReportOptionsDialog(QDialog):
+    POPUP_SMALL = True      # S14
+
     def __init__(self, opts: ReportOptions, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle(_KO.REPORT_OPTIONS_TITLE)
@@ -34,9 +37,6 @@ class ReportOptionsDialog(QDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 20, 24, 20)
         root.setSpacing(10)
-        title = QLabel(_KO.REPORT_OPTIONS_TITLE, self)
-        title.setStyleSheet("font-weight: 700;")
-        root.addWidget(title)
         self.checks = {}
         for key, text in (("drop_samples", _KO.REPORT_OPT_DROP), ("keep_samples", _KO.REPORT_OPT_KEEP),
                           ("scan", _KO.REPORT_OPT_SCAN), ("map", _KO.REPORT_OPT_MAP)):
@@ -51,26 +51,21 @@ class ReportOptionsDialog(QDialog):
         self.size_btns = {}
         group = QButtonGroup(self)
         for n in SIZES:
-            b = QPushButton(_KO.REPORT_OPT_SIZE_FMT.format(n=n), self)
-            b.setProperty("role", "ovBoxToggle")
-            b.setCheckable(True)
-            b.setAutoDefault(False)
-            b.setChecked(n == opts.px)
+            b = chip_button(_KO.REPORT_OPT_SIZE_FMT.format(n=n), self,
+                            checked=n == opts.px)
             group.addButton(b)
             row.addWidget(b)
             self.size_btns[n] = b
         row.addStretch(1)
         root.addLayout(row)
         foot = QHBoxLayout()
-        foot.addStretch(1)
-        cancel = NeonButton(_KO.OVERKILL_PICK_BTN_CANCEL, role="ghost")
+        cancel = NeonButton(_KO.BTN_CANCEL, role="ghost")
         cancel.setAutoDefault(False)
         cancel.clicked.connect(self.reject)
-        foot.addWidget(cancel)
         self.save_btn = NeonButton(_KO.REPORT_OPT_SAVE, role="primary")
         self.save_btn.setAutoDefault(False)
         self.save_btn.clicked.connect(self._ok)
-        foot.addWidget(self.save_btn)
+        dialog_row(foot, cancels=[cancel], primaries=[self.save_btn])
         root.addSpacing(6)
         root.addLayout(foot)
 

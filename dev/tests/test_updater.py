@@ -516,7 +516,8 @@ def test_download_and_apply_mirrors_needed_and_skips_dev_data(tmp_path, monkeypa
     ver = _json.loads((app / "VERSION").read_text())
     assert ver["sha"] == "SHA123"
     phases = {p for _, _, p in seen}
-    assert any("다운로드" in p for p in phases)
+    from aoi_verification.app.i18n import ko as _ko
+    assert _ko.UPDATE_PHASE_DOWNLOAD in phases            # 받는 단계(문구는 '새 버전 받는 중' 으로 통일)
     assert any("적용" in p for p in phases)
     assert updater.deps_changed() is False               # requirements 동일
     assert not (app / ".update.part").exists()           # 스테이징 흔적을 남기지 않는다

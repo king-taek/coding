@@ -209,7 +209,7 @@ class _ThumbTile(QFrame):
     def open_large(self) -> None:
         """사진 한 장을 큰 화면(``FullscreenViewer``)으로 — 휠 확대 · 끌어 옮기기."""
         from . import photo_menu
-        photo_menu.open_large(self, self.entry.item.path)
+        photo_menu.open_large(self, self.entry.item.path, origin=self)
 
 
 class _PlusTile(QFrame):

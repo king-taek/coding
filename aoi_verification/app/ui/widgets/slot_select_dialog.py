@@ -262,6 +262,7 @@ class SlotSelectDialog(QDialog):
         #   ★ 크기는 **내용만큼**이다(아래 `_size_to_content`).  짧은 이름 24개를 고르는
         #   창이 27인치를 채우면 여백만 늘고 눈이 멀리 이동한다.  사진을 다루는 시트
         #   (일괄 선택·실패 검토)만 창 전체를 쓴다(`full_bleed=True`).
+        self._one_side = val_root is None          # S11 — 기준·검증이 없는 곳은 '사진 n장'
         self._counts: dict[str, tuple[int, int]] = {}
         self._count_token = 0
         self._count_scan: Optional[_SlotCountScan] = None
@@ -312,6 +313,9 @@ class SlotSelectDialog(QDialog):
             tile.set_count_text(i18n.KO.SLOT_SELECT_TILE_COUNT_PENDING)
             return
         ref_n, val_n = got
+        if self._one_side:
+            tile.set_count_text(i18n.KO.SLOT_SELECT_TILE_COUNT_ONE_FMT.format(n=f"{ref_n:,}"))
+            return
         # 음수는 '검증 폴더에 그 슬롯이 없다' — 0 장과 구분해서 보여 준다.
         val_txt = (i18n.KO.SLOT_SELECT_TILE_COUNT_NONE if val_n < 0
                    else f"{val_n:,}")
