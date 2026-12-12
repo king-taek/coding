@@ -901,9 +901,7 @@ def test_lot_group_first_and_collapsed(dlg):
 def test_wafer_root_x_only_for_roots_and_does_not_select(dlg25):
     dlg25.toggle_lot("FLU-1122N")
     row = dlg25.facet_rows[("wafer", 2)]
-    assert row.x_btn is not None and not row.x_btn.isVisibleTo(row)
-    row.set_hover(True)
-    assert row.x_btn.isVisibleTo(row)
+    assert row.x_btn is not None and row.x_btn.isVisibleTo(row)      # S9 — 늘 보인다(Overkill 과 같게)
     row.x_btn.click()
     assert Path("/tmp/L2/GX2") not in dlg25._roots and len(dlg25._roots) == 24
     assert dlg25._sel["wafer"] == set()
@@ -924,7 +922,6 @@ def test_lot_x_removes_its_roots_and_one_undo_restores(dlg25):
     lot = "FLU-1122N"                                      # 25 폴더가 모두 같은 LOT(샘플 복제)
     before = list(dlg25._roots)
     row = dlg25.facet_rows[("lot", lot)]
-    row.set_hover(True)
     row.x_btn.click()
     assert dlg25._roots == [] and dlg25.notice.isVisibleTo(dlg25)
     dlg25._undo()

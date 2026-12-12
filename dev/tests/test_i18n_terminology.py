@@ -62,7 +62,8 @@ def test_one_action_has_one_button_name() -> None:
     갈려 있었다.  이름을 코드에서 읽어 대조한다(문자열을 손으로 굳히지 않는다)."""
     names = {i18n.KO.BTN_CONFIRM_AS_MATCH,
              i18n.KO.BTN_MATCH_THIS,
-             i18n.KO.ZOOM_BTN_PICK_MATCH}
+             i18n.KO.ZOOM_BTN_PICK_MATCH,
+             i18n.KO.BTN_UNMATCHED_CONFIRM}       # 매치 없음 검토 단추도 같은 동작(S20)
     assert len(names) == 1, f"같은 동작인데 버튼 이름이 갈렸다: {sorted(names)}"
 
 
@@ -70,8 +71,8 @@ def test_screen_says_slot_in_korean() -> None:
     """화면 문구는 '슬롯' 이다 — 엑셀 표기(SLOT_MISMATCH_SHEET)만 'Slot' 을 남긴다."""
     # `{slot}` 은 포맷 자리표시자(코드 식별자)이지 화면에 보이는 낱말이 아니다.
     # 예외: 직접 짝짓는 기능의 이름은 사용자 결정(2026-11-24)으로 'Slot 매핑' 하나다.
-    mapping = {"SLOT_MAP_TITLE", "SLOT_MAP_HINT", "SLOT_MAP_ASK",
-               "SLOT_MAP_PAIRS_LABEL", "SLOT_MAP_UNREAD_LINE", "WARN_SLOT_MISMATCH_FMT"}
+    mapping = {"SLOT_MAP_TITLE", "SLOT_MAP_HINT",
+               "SLOT_MAP_PAIRS_LABEL", "SLOT_MAP_UNREAD_LINE"}
     offenders = [f"{k}: {v[:40]}" for k, v in _screen_strings().items()
                  if k not in mapping
                  and ("Slot" in v or "slot" in v.replace("{slot}", ""))]

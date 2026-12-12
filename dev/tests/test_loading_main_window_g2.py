@@ -148,7 +148,7 @@ def test_exporter_reports_file_write_before_saving(tmp_path):
     import aoi_verification.app.workers.exporter as E
     E._strip_corporate_metadata = lambda p: None
     ex._save_workbook(_Wb(), 0.0)
-    assert msgs[0] == (7, 7, i18n.KO.EXPORT_WRITING) and msgs[1] == "save"
+    assert msgs[0] == (0, 0, i18n.KO.EXPORT_WRITING) and msgs[1] == "save"   # 쓰기는 양을 몰라 busy(L2)
     assert not (tmp_path / "out.xlsx.part").exists()
 
 
@@ -203,9 +203,7 @@ def test_wording():
     k = i18n.KO
     assert k.LOAD_KLA_INFO == "KLA 정보파일 읽는 중"
     assert k.LOAD_KLA_OCR == "KLA 웨이퍼 번호 읽는 중"
-    assert k.SIZE_TIER_NOTICE_FMT.format(thumb=1, q=2) == "사진이 많아 미리보기 화질을 낮췄습니다"
     assert "pip" not in k.UPDATE_DEPS_CHANGED and "git" not in k.UPDATE_DEPS_CHANGED
     assert "관리자에게 새 배포본을 요청하세요" in k.UPDATE_DEPS_CHANGED
     assert k.UPDATE_CONNECT_FAILED == "업데이트 서버에 연결하지 못했습니다. 인터넷·프록시를 확인하세요."
     assert k.WHATS_NEW_OK == "확인" and k.WHATS_NEW_KICKER_FMT.startswith("업데이트 · ")
-    assert k.OPENVINO_INSTALL_PROGRESS == "OpenVINO 설치 중"

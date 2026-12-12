@@ -85,8 +85,10 @@ class SlotMappingDialog(QDialog):
                  *,
                  ref_meta: Optional[dict] = None,
                  val_meta: Optional[dict] = None,
+                 notes: Iterable[str] = (),
                  parent=None) -> None:
         super().__init__(parent)
+        self._notes = [n for n in notes if n]
         self.setWindowTitle(i18n.KO.SLOT_MAP_TITLE)
         self.resize(900, 640)
         self._ref_only = sorted(set(ref_only))
@@ -208,6 +210,13 @@ class SlotMappingDialog(QDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 16, 16, 16)
         root.setSpacing(10)
+        # P11 — 스캔 뒤 [확인] 만 누르던 안내(KLA 정보파일 비어 있음 · WaferID 오타)를 목록 위 알림 줄로.
+        if self._notes:
+            note = QLabel("\n\n".join(self._notes), self)
+            note.setProperty("role", "warn")
+            note.setWordWrap(True)
+            note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            root.addWidget(note)
 
         lists_row = QHBoxLayout()
         lists_row.setSpacing(10)
@@ -264,6 +273,23 @@ class SlotMappingDialog(QDialog):
             QHBoxLayout(), cancels=[cancel], primaries=[ok]))
 
         self._auto_suggest()
+
+    def reject(self) -> None:  # noqa: D401
+        """P2 — 짝(자동 짝 포함)이 있는 채 닫으면 한 번 묻는다(Esc·[취소]·✕ 모두 여기로)."""
+        if self._pairs and not getattr(self, "_close_prompted", False):
+            from PyQt6.QtWidgets import QMessageBox
+            from . import sheet_host as sheets
+            SB = QMessageBox.StandardButton
+            self._close_prompted = True
+            r = sheets.ask(self, i18n.KO.SLOT_MAP_TITLE,
+                           i18n.KO.SLOT_MAP_CLOSE_ASK_FMT.format(n=len(self._pairs)),
+                           SB.Yes | SB.No, SB.Yes,
+                           labels={SB.Yes: i18n.KO.BTN_APPLY_CHANGES, SB.No: i18n.KO.BTN_DISCARD_CLOSE})
+            self._close_prompted = False
+            if r == SB.Yes:
+                self.accept()
+                return
+        super().reject()
 
     # ------------------------------------------------------------------
     # 선택(클릭) — 단일 선택 + 재클릭 시 해제

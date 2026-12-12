@@ -67,7 +67,7 @@ from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker
 from ..deferred import call_later
-from ..detached import start_detached
+from ..detached import BgCall, start_detached
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
@@ -214,29 +214,6 @@ class _ScanFullLoader(QThread):
             self.signals.full.emit(self._gen, None, None)
 
 
-class _InfoLoader(QThread):
-    """사진 정보 읽기(`single_info.describe`) + 미리보기 캐시 준비 — 둘 다 NAS 를 읽는다.
-
-    QPixmap 은 만들지 않는다(GUI 전용) — 미리보기는 캐시 파일만 만들어 두고, 메인 스레드가
-    그 캐시를 읽어 그린다."""
-
-    class _Signals(QObject):
-        done = pyqtSignal(int, object)                   # (세대, 정보 덩이 목록)
-
-    def __init__(self, path: Path, gen: int, fn=None) -> None:
-        super().__init__()                  # 부모 없음(위 주석)
-        self._path, self._gen = path, gen
-        self._fn = fn or _describe
-        self.signals = self._Signals()
-
-    def run(self) -> None:      # type: ignore[override]
-        try:
-            groups = self._fn(self._path)
-        except Exception:                   # 빈 표로라도 이어가야 덮개가 걷힌다
-            groups = _ScanSheet(self._path) if self._fn is _describe_scan else []
-        self.signals.done.emit(self._gen, groups)
-
-
 class _PhotoGroup(NamedTuple):
     """폴더 한 곳의 사진들 — 위 '폴더 고르기' 의 한 줄."""
     folder: Path
@@ -345,25 +322,6 @@ def group_label(g: _PhotoGroup) -> str:
     if g.slot:
         return i18n.KO.IMAGE_INFO_GROUP_SLOT_FMT.format(slot=g.slot, name=g.folder.name, n=n)
     return i18n.KO.IMAGE_INFO_GROUP_FMT.format(name=g.folder.name, n=n)
-
-
-class _ListLoader(QThread):
-    """:func:`list_groups_with_slots` 를 워커에서 — 폴더 목록은 NAS 왕복이라 UI 를 세우지 않는다."""
-
-    class _Signals(QObject):
-        done = pyqtSignal(int, object)                   # (세대, 폴더 묶음 목록)
-
-    def __init__(self, paths: list, gen: int) -> None:
-        super().__init__()                  # 부모 없음(_LIVE_SCAN_LOADS 주석)
-        self._paths, self._gen = list(paths), gen
-        self.signals = self._Signals()
-
-    def run(self) -> None:      # type: ignore[override]
-        try:
-            got = list_groups_with_slots(self._paths)
-        except Exception:
-            got = []
-        self.signals.done.emit(self._gen, got)
 
 
 class _ThumbLoader(QThread):
@@ -513,9 +471,10 @@ class _ClickLabel(QLabel):
 
     clicked = pyqtSignal()
 
-    def __init__(self, parent=None, path_of=None) -> None:
+    def __init__(self, parent=None, path_of=None, menu_hide=()) -> None:
         super().__init__(parent)
         self._path_of = path_of or (lambda: None)
+        self._menu_hide = tuple(menu_hide)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._on_context_menu)
 
@@ -528,7 +487,7 @@ class _ClickLabel(QLabel):
         pm = self.pixmap()
         if pm is None or pm.isNull():               # 사진이 없으면(빈 칸 · '불러오는 중') 메뉴도 없다
             return
-        if photo_menu.ask(self, self.mapToGlobal(pos), self._path_of()):
+        if photo_menu.ask(self, self.mapToGlobal(pos), self._path_of(), hide=self._menu_hide):
             self.clicked.emit()
 
 
@@ -747,7 +706,7 @@ class ImageInfoDialog(QDialog):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(8)
 
-        self.preview = _ClickLabel(host, path_of=lambda: self._path)
+        self.preview = _ClickLabel(host, path_of=lambda: self._path, menu_hide=("info",))
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.clicked.connect(self._open_full_color)
         self.preview.setFixedSize(_PREVIEW_MIN_W, _PREVIEW_MIN_W)
@@ -946,8 +905,7 @@ class ImageInfoDialog(QDialog):
     def _on_open_gl(self) -> None:
         if self._path is None:
             return
-        from .gl_viewer_dialog import GlViewerDialog
-        sheets.run(GlViewerDialog(self, image_path=str(self._path)), full_bleed=True)
+        photo_menu.open_gl(self, self._path)       # 우클릭 [GL 히스토그램] 과 같은 입구(S12)
 
     def open_many(self, paths) -> None:
         """사진 · 폴더 여러 개 → 넘겨 볼 목록을 만들고 첫 사진을 연다(현택님 2026-11-24 안 A).
@@ -963,11 +921,11 @@ class ImageInfoDialog(QDialog):
             return
         self._loading.show_overlay(i18n.KO.IMAGE_INFO_LISTING)
         self._loading.set_progress(0, 0, i18n.KO.IMAGE_INFO_LISTING)   # 양을 모른다 — busy
-        ld = _ListLoader(paths, self._list_gen)
-        ld.signals.done.connect(self._on_listed)
+        ld = BgCall(lambda: list_groups_with_slots(paths), gen=self._list_gen, failed=[])
+        ld.done.connect(self._on_listed)
         start_detached(ld, _LIVE_SCAN_LOADS)
 
-    def _on_listed(self, gen: int, groups) -> None:
+    def _on_listed(self, gen: int, groups, _err: str = "") -> None:
         if gen != self._list_gen:
             return
         photos = [p for g in groups for p in g.photos]
@@ -1146,11 +1104,13 @@ class ImageInfoDialog(QDialog):
             return
         self._loading.show_overlay(i18n.KO.IMAGE_INFO_LOADING)
         self._loading.set_progress(0, 0, i18n.KO.IMAGE_INFO_LOADING)   # busy — 0 에 멈추지 않는다
-        ld = _InfoLoader(self._path, self._info_gen, fn)
-        ld.signals.done.connect(self._on_info_done)
+        path = self._path
+        failed = _ScanSheet(path) if fn is _describe_scan else []   # 빈 표로라도 이어가야 덮개가 걷힌다
+        ld = BgCall(lambda: fn(path), gen=self._info_gen, failed=failed)
+        ld.done.connect(self._on_info_done)
         start_detached(ld, _LIVE_SCAN_LOADS)
 
-    def _on_info_done(self, gen: int, groups) -> None:
+    def _on_info_done(self, gen: int, groups, _err: str = "") -> None:
         if gen != self._info_gen:
             return
         self._loading.hide_overlay()    # 정보는 다 왔다 — Scan 은 자기 칸에서 기다린다

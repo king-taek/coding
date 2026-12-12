@@ -413,7 +413,8 @@ class CoordCalibrationDialog(QDialog):
         for t in self._src_tiles.values():
             t.set_badge("")
         if not self._pairs:
-            lbl = QLabel(i18n.KO.COORD_CAL_PAIRS_NONE, self)
+            lbl = QLabel(i18n.KO.COORD_CAL_PAIRS_NONE.format(tol=self._tol), self)
+            lbl.setWordWrap(True)
             lbl.setProperty("role", "muted")
             self._pairs_host.addWidget(lbl)
         for i, (skey, (vkey, (dx, dy))) in enumerate(self._pairs.items(), start=1):

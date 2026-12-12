@@ -62,6 +62,24 @@ def fit_scale(pix_w: int, pix_h: int, box_w: int, box_h: int) -> float:
     return min(box_w / float(pix_w), box_h / float(pix_h))
 
 
+def offset_keeping(anchor_xy, uv, scale: float, view_wh, pix_wh) -> tuple[float, float]:
+    """배율 ``scale`` 에서 사진 점 ``uv``(원본 픽셀)가 화면 점 ``anchor_xy`` 에 오는 이동량.
+
+    사진은 칸 가운데 + 이동량에 놓인다.  비교 창 패널과 크게 보기 창이 함께 쓴다(점검 S6 — 예전엔 두 벌)."""
+    (ax, ay), (u, v) = anchor_xy, uv
+    (cw, ch), (pw, ph) = view_wh, pix_wh
+    return (ax - u * scale - (cw - pw * scale) / 2,
+            ay - v * scale - (ch - ph * scale) / 2)
+
+
+def photo_point(anchor_xy, scale: float, off_xy, view_wh, pix_wh) -> tuple[float, float]:
+    """화면 점 ``anchor_xy`` 아래의 사진 점(원본 픽셀) — :func:`offset_keeping` 의 역."""
+    (ax, ay), (ox, oy) = anchor_xy, off_xy
+    (cw, ch), (pw, ph) = view_wh, pix_wh
+    return ((ax - ((cw - pw * scale) / 2 + ox)) / scale,
+            (ay - ((ch - ph * scale) / 2 + oy)) / scale)
+
+
 _TITLE_H = 24          # 좌우 패널 제목 줄 높이(px)
 _ZOOM_STEP = 1.1
 _SCALE_MIN = 0.02
@@ -146,11 +164,10 @@ class _Pane(QWidget):
             return 1.0, 0, 0, None
         if anchor is None:
             return zoom, self._off_x, self._off_y, None
-        cw, ch = max(1, self._img.width()), max(1, self._img.height())
-        pw, ph = self._pix.width(), self._pix.height()
-        s0 = base * self._zoom
-        u = (anchor.x() - ((cw - pw * s0) / 2 + self._off_x)) / s0
-        v = (anchor.y() - ((ch - ph * s0) / 2 + self._off_y)) / s0
+        view = (max(1, self._img.width()), max(1, self._img.height()))
+        u, v = photo_point((anchor.x(), anchor.y()), base * self._zoom,
+                           (self._off_x, self._off_y), view,
+                           (self._pix.width(), self._pix.height()))
         return zoom, *self._offset_for(zoom, anchor, u, v), (u, v)
 
     def _offset_for(self, zoom: float, anchor: QPoint, u: float, v: float):
@@ -158,10 +175,10 @@ class _Pane(QWidget):
         target = self._target_box()
         base = fit_scale(self._pix.width(), self._pix.height(),
                          target.width(), target.height())
-        cw, ch = max(1, self._img.width()), max(1, self._img.height())
-        s = base * zoom
-        return (int(round(anchor.x() - u * s - (cw - self._pix.width() * s) / 2)),
-                int(round(anchor.y() - v * s - (ch - self._pix.height() * s) / 2)))
+        ox, oy = offset_keeping((anchor.x(), anchor.y()), (u, v), base * zoom,
+                                (max(1, self._img.width()), max(1, self._img.height())),
+                                (self._pix.width(), self._pix.height()))
+        return int(round(ox)), int(round(oy))
 
     def zoom_by(self, factor: float, anchor: Optional[QPoint] = None) -> None:
         """맞춤 배율 대비 배수를 곱한다.  **유효 배율**(맞춤×배수)로 클램프한다.
@@ -173,6 +190,12 @@ class _Pane(QWidget):
         if plan is None:
             return
         self._zoom, self._off_x, self._off_y, _uv = plan
+        self._redraw()
+
+    def fit(self) -> None:
+        """처음 크기(박스에 꽉 맞춤)로 — 이동도 푼다."""
+        self._stop_zoom_anim()
+        self._zoom, self._off_x, self._off_y = 1.0, 0, 0
         self._redraw()
 
     def wheelEvent(self, e):  # noqa: N802
@@ -369,6 +392,8 @@ class SideBySideViewer(QDialog):
         #   최대화·전체화면은 메인 창이 담당한다.
         self._build(action_label)
         QShortcut(QKeySequence("Esc"), self, activated=self.close)
+        # F = 처음 크기(맞춤) — GL 과 같은 키(점검 S6).  두 패널을 함께 되돌린다.
+        QShortcut(QKeySequence("F"), self, activated=self.fit_all)
         QShortcut(QKeySequence(Qt.Key.Key_Left), self, activated=self._prev)
         QShortcut(QKeySequence(Qt.Key.Key_Right), self, activated=self._next)
         # ★ 액션이 있을 때만 Enter 를 단다.  Stage 2 확대 보기(match_expand_view)가
@@ -425,6 +450,20 @@ class SideBySideViewer(QDialog):
         body.addWidget(self._ref_pane, stretch=1)
         body.addWidget(self._cand_pane, stretch=1)
         root.addLayout(body, stretch=1)
+        # S5 — 두 칸 우클릭 = 다른 화면과 같은 사진 메뉴, [크게 보기] = 단일 크게 보기 창.
+        for pane, path_of in ((self._ref_pane, lambda: self._ref_path),
+                              (self._cand_pane, lambda: (self._current_item().path
+                                                         if self._current_item() else None))):
+            pane.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            pane.customContextMenuRequested.connect(
+                lambda pos, pn=pane, po=path_of: self._on_pane_menu(pn, pos, po()))
+
+    def _on_pane_menu(self, pane, pos, path) -> None:
+        from . import photo_menu
+        if path is None:
+            return
+        if photo_menu.ask(self, pane.mapToGlobal(pos), path):
+            photo_menu.open_large(self, path)
 
     # ------------------------------------------------------------------
     def _sync_panes(self) -> None:
@@ -537,6 +576,11 @@ class SideBySideViewer(QDialog):
                 pass
         self._loaders.clear()
         super().closeEvent(event)
+
+    def fit_all(self) -> None:
+        """F — 두 패널을 처음 크기로."""
+        for pane in (self._ref_pane, self._cand_pane):
+            pane.fit()
 
     def _prev(self) -> None:
         if self._idx > 0:

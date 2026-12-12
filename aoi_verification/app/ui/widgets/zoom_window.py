@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
-from PyQt6.QtCore import QObject, QPoint, QRect, QRectF, QThread, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import (QObject, QPoint, QRect, QRectF, QThread, Qt, QTimer,
+                          QVariantAnimation, pyqtSignal)
 from PyQt6.QtGui import (QColor, QImage, QPainter, QPen, QPixmap, QShortcut,
                          QKeySequence)
 from PyQt6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout,
@@ -26,7 +27,9 @@ from ...utils import image_io
 from ..detached import start_detached
 from .neon_button import NeonButton
 from .option_group import columns_for_width
-from .side_by_side_viewer import fit_scale      # 두 뷰어가 한 벌을 쓴다(B3) — 확대 · 이동 감각은 뷰어마다 그대로
+# 두 뷰어가 한 벌을 쓴다(B3 맞춤 · S6 커서 자리 확대) — 휠 한 칸 배율도 비교 창과 같은 1.1
+from .side_by_side_viewer import (_SCALE_MAX, _SCALE_MIN, _ZOOM_STEP, fit_scale,
+                                  offset_keeping, photo_point)
 from . import photo_menu
 
 _BOX_PX = 3     # Scan 범위 박스 선 두께(화면 픽셀) — 고른 Defect.  다른 Defect 는 1 가늘다
@@ -270,8 +273,15 @@ class FullscreenViewer(QDialog):
         self._crop_b: Optional[QPoint] = None
 
         # 풀 사이즈 이미지는 디코드가 느릴 수 있어 우선 mid 로 즉시 그린다.
-        self._pix = (QPixmap.fromImage(image) if image is not None
-                     else QPixmap(str(image_io.get_mid_path(image_path))))
+        try:
+            self._pix = (QPixmap.fromImage(image) if image is not None
+                         else QPixmap(str(image_io.get_mid_path(image_path))))
+        except Exception:
+            # 못 열면(NAS 사진이 사라짐 등) 반쯤 만든 창이 부모 아래 남아 resizeEvent →
+            # _redraw 에서 `_label` 이 없다며 터졌다 — 부모에서 떼고 지운 뒤 다시 던진다.
+            self.setParent(None)
+            self.deleteLater()
+            raise
         if self._pix.isNull():
             self._pix = QPixmap(800, 600)
             self._pix.fill(QColor(theme.VIEWER_BG))
@@ -309,6 +319,8 @@ class FullscreenViewer(QDialog):
         self._btn_box.setStyleSheet(btn_css)
         self._btn_box.clicked.connect(self._toggle_box)
         QShortcut(QKeySequence("B"), self, activated=self._toggle_box)
+        # F = 처음 크기(맞춤) — 비교 창 · GL 과 같은 키(점검 S6).
+        QShortcut(QKeySequence("F"), self, activated=self.fit_now)
         self._scan: Optional[ScanShown] = None      # 이 Defect 의 Scan(전체 + 상자) — 있으면 [Scan image 보기]
         self._scan_on = False                       # 지금 Scan 을 보는 중
         self._late_orig: Optional[QImage] = None    # Scan 을 보는 사이 도착한 Color 원본
@@ -353,6 +365,7 @@ class FullscreenViewer(QDialog):
         """Color 사진 ↔ 전체 Scan(고른 Defect 빨강 · 다른 Defect 노랑) 을 이 자리에서 바꾼다(뷰어를 또 열지 않는다)."""
         if self._scan is None:
             return
+        self._stop_zoom_anim()                      # 사진이 바뀐다 — 굴리던 확대는 옛 사진 기준이다
         if self._wait_orig is not None:             # 원본을 기다리던 복사·자르기는 그 사진 것 — 화면을 바꾸면 그만둔다
             self._wait_orig = None                  # (두면 Color 로 돌아올 때 늦게 실행돼 그사이 한 복사를 덮는다)
             self._hint.setText(i18n.KO.VIEWER_HINT)
@@ -391,6 +404,7 @@ class FullscreenViewer(QDialog):
                 ld.signals.failed.disconnect(self._on_original_failed)
             except (TypeError, RuntimeError):
                 pass
+        self._stop_zoom_anim()                  # 굴리던 확대를 옛 그림 기준으로 끝낸 뒤 배율을 옮긴다
         if self._pix.width() > 0:
             self._scale *= self._pix.width() / float(pix.width())   # 화면 크기가 튀지 않게
         self._pix, self._orig = pix, shown.image
@@ -553,6 +567,7 @@ class FullscreenViewer(QDialog):
         pix = QPixmap.fromImage(img)
         if pix.isNull() or self._pix.width() <= 0:
             return
+        self._stop_zoom_anim()
         self._scale *= self._pix.width() / float(pix.width())
         self._pix = pix
         self._redraw()
@@ -591,23 +606,85 @@ class FullscreenViewer(QDialog):
         self._redraw()
         super().resizeEvent(e)
 
-    def wheelEvent(self, e):  # noqa: N802
-        step = 1.1 if e.angleDelta().y() > 0 else (1.0 / 1.1)
+    def fit_now(self) -> None:
+        """F — 처음 크기(창에 꽉 맞춤)로 되돌리고 이동도 푼다."""
+        self._stop_zoom_anim()
+        self._fit_to_view()
+        self._redraw()
+
+    def _zoom_plan(self, factor: float, anchor: QPoint):
+        """(새 배율, 사진 점 u·v) — 커서 아래 사진 점이 제자리에 머문다.  바뀌지 않으면 None."""
         old = self._scale
-        new = max(0.02, min(8.0, old * step))
+        new = max(_SCALE_MIN, min(_SCALE_MAX, old * factor))
         if new == old:
-            return
+            return None
+        uv = photo_point((anchor.x(), anchor.y()), old, (self._offset_x, self._offset_y),
+                         self._view_size(), (self._pix.width(), self._pix.height()))
+        return new, uv
+
+    def _apply_zoom(self, scale: float, anchor: QPoint, uv) -> None:
+        self._offset_x, self._offset_y = offset_keeping(
+            (anchor.x(), anchor.y()), uv, scale, self._view_size(),
+            (self._pix.width(), self._pix.height()))
+        self._scale = scale
+
+    def wheelEvent(self, e):  # noqa: N802
         # ★ 커서 아래의 사진 점이 제자리에 머물도록 오프셋을 보정한다 — 사진 중앙 기준이
         #   아니라 마우스 기준 확대/축소.  캔버스 = 라벨 크기라 라벨 좌표가 곧 캔버스 좌표다.
-        cw, ch = self._view_size()
-        m = self._label.mapFrom(self, e.position().toPoint())
-        pw, ph = self._pix.width(), self._pix.height()
-        # 사진 점(소수 픽셀) = (커서 − 사진 좌상단) / 배율
-        u = (m.x() - ((cw - pw * old) / 2 + self._offset_x)) / old
-        v = (m.y() - ((ch - ph * old) / 2 + self._offset_y)) / old
-        self._offset_x = m.x() - u * new - (cw - pw * new) / 2
-        self._offset_y = m.y() - v * new - (ch - ph * new) / 2
-        self._scale = new
+        # 휠 한 칸은 비교 창처럼 ``DUR_ZOOM_STEP`` 에 걸쳐 부드럽게 넘긴다(점검 S6).  크롭 중에는
+        # 끌던 구역이 움직이는 사진 위에서 어긋나지 않게 바로 바꾼다.
+        from .. import motion
+        factor = _ZOOM_STEP if e.angleDelta().y() > 0 else 1.0 / _ZOOM_STEP
+        anchor = self._label.mapFrom(self, e.position().toPoint())
+        e.accept()
+        if self._crop_mode or not motion.enabled():
+            self._stop_zoom_anim()
+            plan = self._zoom_plan(factor, anchor)
+            if plan is not None:
+                self._apply_zoom(plan[0], anchor, plan[1])
+                self._redraw()
+            return
+        self._animate_zoom(factor, anchor)
+
+    def _stop_zoom_anim(self) -> None:
+        anim = getattr(self, "_zoom_anim", None)
+        if anim is not None and anim.state() == anim.State.Running:
+            anim.stop()
+            self._apply_zoom(self._zoom_goal, *self._zoom_anchor)
+            self._redraw()
+
+    def _animate_zoom(self, factor: float, anchor: QPoint) -> None:
+        """연속으로 굴리면 **목표에서** 다음 칸을 계산한다(비교 창 ``_Pane._animate_zoom`` 과 같은 규칙)."""
+        from .. import motion
+        anim = getattr(self, "_zoom_anim", None)
+        shown = (self._scale, self._offset_x, self._offset_y)
+        if anim is not None and anim.state() == anim.State.Running:
+            anim.stop()
+            self._apply_zoom(self._zoom_goal, *self._zoom_anchor)
+            shown = (self._scale, self._offset_x, self._offset_y)
+        plan = self._zoom_plan(factor, anchor)
+        if plan is None:
+            return
+        self._zoom_from = shown[0]
+        self._zoom_goal, uv = plan
+        self._zoom_anchor = (anchor, uv)
+        if anim is None:
+            # tick 이 건드리는 것은 부모(이 뷰어)뿐 — 모듈 수명 규약.
+            anim = QVariantAnimation(self)
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.setEasingCurve(motion.EASE_PRIMARY)
+            anim.valueChanged.connect(self._zoom_tick)
+            self._zoom_anim = anim
+        anim.setDuration(motion.DUR_ZOOM_STEP)
+        anim.start()
+
+    def _zoom_tick(self, t) -> None:
+        t = float(t)
+        z = self._zoom_from + (self._zoom_goal - self._zoom_from) * t
+        if t >= 1.0:
+            z = self._zoom_goal
+        self._apply_zoom(z, *self._zoom_anchor)
         self._redraw()
 
     def _label_pos(self, e) -> QPoint:
@@ -642,6 +719,8 @@ class FullscreenViewer(QDialog):
         self._last_drag = None
 
     def _redraw(self) -> None:
+        if not hasattr(self, "_label"):     # 만들다 실패한 창(위 __init__) — 그릴 것이 없다
+            return
         # ★ 맞춤은 **그리기 직전에, 딱 한 번** 한다.  showEvent/resizeEvent 어느
         #   쪽이 먼저 오는지는 이 뷰어가 어떻게 띄워지느냐에 달려 있고(시트 호스트는
         #   setGeometry 로 자식에 동기 리사이즈를, 독립 창은 표시 후 리사이즈를 준다),
@@ -750,8 +829,11 @@ class ZoomWindow(QDialog):
                  *,
                  already_matched_items: Iterable[ImageItem] = (),
                  view_only: bool = False,
+                 actions=None,
+                 title: Optional[str] = None,
                  parent=None) -> None:
         super().__init__(parent)
+        self._custom_actions = list(actions) if actions else None
         # 닫는 즉시 C++ 위젯 해제 — 매번 열 때마다 부모에 누적되지 않도록.
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self._view_only = bool(view_only)
@@ -767,6 +849,8 @@ class ZoomWindow(QDialog):
             SOURCE_EXCLUDED: i18n.KO.ZOOM_TITLE_EXCLUDED,
             SOURCE_CANDIDATES: i18n.KO.ZOOM_TITLE_CANDIDATES,
         }[source]
+        if title:
+            title_fmt = title
         self.setWindowTitle(title_fmt.format(slot=slot_name))
         self._resize_within_screen(1280, 800)
 
@@ -807,6 +891,15 @@ class ZoomWindow(QDialog):
         if self._view_only:
             # 액션 없음 — 단순 확대 뷰어.
             self._btn_a = self._btn_b = None  # type: ignore[assignment]
+        elif self._custom_actions:
+            # S2 — 같은 패널의 [여러 장 고르기] 와 같은 단추 한 벌(이름 · 색).
+            btns = []
+            for aid, label, role in self._custom_actions[:2]:
+                b = NeonButton(label, role=role)
+                b.clicked.connect(lambda _=False, a=aid: self._emit(a))
+                btns.append(b)
+            self._btn_a = btns[0]
+            self._btn_b = btns[1] if len(btns) > 1 else None  # type: ignore[assignment]
         elif self._source == SOURCE_TARGET:
             self._btn_a = NeonButton(i18n.KO.ZOOM_BTN_EXCLUDE, role="danger")
             self._btn_b = NeonButton(i18n.KO.ZOOM_BTN_TO_CENTER, role="warn")

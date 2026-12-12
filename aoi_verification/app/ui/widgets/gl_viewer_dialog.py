@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
-from PyQt6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (QComboBox, QDialog,
                              QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
@@ -32,7 +32,7 @@ from ...gl import roi as R
 from ...gl.export import build_workbook, save_workbook
 from .. import motion, theme
 from ..deferred import call_later
-from ..detached import start_detached
+from ..detached import BgCall, start_detached
 from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker, SavePicker
@@ -40,9 +40,9 @@ from . import sheet_host as sheets
 from .gl_canvas import TOOLS, GlCanvas
 from .gl_charts import ALL_ROW, HistogramChart
 from .loading_overlay import LoadingOverlay
-from .neon_button import NeonButton
+from .neon_button import NeonButton, chip_button
 from . import popup_layout
-from .tool_open_save import EmptyOpen, SavedLine
+from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
 from .option_group import OptionGroup
 
 _LOG = logging.getLogger("aoi.gl")
@@ -51,6 +51,9 @@ _KO = i18n.KO
 _TOOL_LABEL = {"move": _KO.GL_TOOL_MOVE, R.RECT: _KO.GL_TOOL_RECT, R.CIRCLE: _KO.GL_TOOL_CIRCLE}
 _WARN_TEXT = {loader.W_COLOR: _KO.GL_WARN_COLOR, loader.W_JPEG: _KO.GL_WARN_JPEG,
               loader.W_HUGE: _KO.GL_WARN_HUGE}
+# S21 — 상태줄은 짧게, 전문은 툴팁.
+_WARN_SHORT = {loader.W_COLOR: _KO.GL_WARN_COLOR_SHORT, loader.W_JPEG: _KO.GL_WARN_JPEG_SHORT,
+               loader.W_HUGE: _KO.GL_WARN_HUGE}
 
 # 열려 있는 읽기 스레드 — 창이 먼저 닫혀도 QThread 가 도는 채로 지워지지 않게 붙들어 둔다.
 _LIVE_WORKERS: set = set()
@@ -142,30 +145,6 @@ def _delta_row(a: dict, b: dict) -> dict:
 
 
 DEFECT_MARK_UM = 50.0     # 'Defect' ROI 한 변(µm) — Scan 상자(CROP_SIDE_UM=300)에 대한 비율로 환산한다
-
-
-class _Worker(QThread):
-    class _Signals(QObject):
-        done = pyqtSignal(int, object, str)        # (세대, 결과, 오류 문구)
-
-    def __init__(self, gen: int, fn: Callable[[], object]) -> None:
-        super().__init__()
-        self._gen, self._fn = gen, fn
-        self.signals = self._Signals()
-        _LIVE_WORKERS.add(self)
-        self.finished.connect(self._forget)
-
-    def _forget(self) -> None:
-        _LIVE_WORKERS.discard(self)
-
-    def run(self) -> None:      # type: ignore[override]
-        try:
-            self.signals.done.emit(self._gen, self._fn(), "")
-        except loader.GlLoadError as exc:
-            self.signals.done.emit(self._gen, None, str(exc))
-        except Exception as exc:                    # 예상 밖의 실패도 화면에 알린다
-            _LOG.exception("GL 사진 읽기 실패")
-            self.signals.done.emit(self._gen, None, str(exc) or exc.__class__.__name__)
 
 
 class _RawDialog(QDialog):
@@ -264,7 +243,11 @@ class GlViewerDialog(QDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        root.addLayout(self._build_head())
+        _head = QFrame(self)                      # S8 — 도구 머리줄 같은 틀
+        _head.setProperty("role", "ovHeader")
+        _head.setFixedHeight(56)
+        _head.setLayout(self._build_head())
+        root.addWidget(_head)
         body = QHBoxLayout()
         body.setSpacing(0)
         body.addWidget(self._build_left(), 1)
@@ -278,11 +261,12 @@ class GlViewerDialog(QDialog):
     def _build_head(self) -> QHBoxLayout:
         """머리줄 — 위 왼쪽 회색 [사진 선택] · 오른쪽 위 파랑 [그림으로 저장] [엑셀로 저장](현택님 2026-11-24)."""
         bar = QHBoxLayout()
-        bar.setContentsMargins(16, 12, 16, 12)
+        bar.setContentsMargins(16, 0, 16, 0)
         bar.setSpacing(8)
         self.file_label = QLabel("", self)
         self.open_btn = NeonButton(_KO.GL_OPEN, role="ghost")
         self.open_btn.clicked.connect(self._on_pick)
+        bind_open_key(self, self._on_pick, self.open_btn)      # S7
         self.xlsx_btn = NeonButton(_KO.GL_SAVE_XLSX, role="primary")
         self.xlsx_btn.clicked.connect(self._on_save_xlsx)
         self.png_btn = NeonButton(_KO.GL_SAVE_PNG_SHORT, role="primary")
@@ -318,10 +302,10 @@ class GlViewerDialog(QDialog):
     def _cap_html(tag: str, color: str, name: str) -> str:
         return f'<span style="color:{color}">■</span> {tag} · {html.escape(name)}'
 
-    def _set_note(self, notes: list, *, warn: bool = False) -> None:
+    def _set_note(self, notes: list, *, warn: bool = False, short=None) -> None:
         """사진 안내를 상태줄 오른쪽에 한 줄로 둔다(열린 동안 유지).  경고가 있으면 경고색."""
         text = " · ".join(notes)
-        self.note.setText(text)
+        self.note.setText(" · ".join(short) if short is not None else text)
         self.note.setToolTip(text)
         self.note.setProperty("role", "warn" if warn else "mutedSmall")
         self.note.style().unpolish(self.note)
@@ -535,10 +519,7 @@ class GlViewerDialog(QDialog):
         self.hist_name.setProperty("role", "muted")
         self.hist_name.setMinimumWidth(0)
         head.addWidget(self.hist_name, 1)
-        self.by_roi_btn = QPushButton(_KO.GL_HIST_BY_ROI, self)
-        self.by_roi_btn.setProperty("role", "histToggle")
-        self.by_roi_btn.setCheckable(True)
-        self.by_roi_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.by_roi_btn = chip_button(_KO.GL_HIST_BY_ROI, self)
         self.by_roi_btn.setEnabled(False)
         self.by_roi_btn.setToolTip(_KO.GL_HIST_BY_ROI_NEED)
         self.by_roi_btn.toggled.connect(lambda _c: self._on_by_roi_toggled())
@@ -668,11 +649,11 @@ class GlViewerDialog(QDialog):
         else:
             fn = lambda: loader.load_for_view(path)  # noqa: E731
         self._gen += 1
-        w = _Worker(self._gen, fn)
-        w.signals.done.connect(self._on_loaded)
+        w = BgCall(fn, gen=self._gen)
+        w.done.connect(self._on_loaded)
         self._loading.show_overlay(_KO.GL_LOADING)
         self._loading.set_progress(0, 0, _KO.GL_LOADING)           # busy — 0 에 멈추지 않는다
-        w.start()
+        start_detached(w, _LIVE_WORKERS)
 
     def _on_loaded(self, gen: int, result, err: str) -> None:
         if gen != self._gen:
@@ -710,15 +691,22 @@ class GlViewerDialog(QDialog):
         name = Path(v.source_path or self._gl.path).name
         self.file_label.setText(f"{name} · {self._gl.shape[1]}×{self._gl.shape[0]} · {self._bits} bit")
         notes = []
+        short = []
         if v.scan_name:
             notes.append(_KO.GL_SCAN_FOUND_FMT.format(name=v.scan_name))
+            short.append(notes[-1])
         elif v.scan_missing:
             why = _KO.GL_SCAN_WHY.get(v.scan_status, _KO.GL_SCAN_WHY_UNKNOWN)
             notes.append(_KO.GL_SCAN_MISSING_FMT.format(why=why))
+            short.append(_KO.GL_NOTE_SCAN_MISSING_SHORT)
             self._toast(notes[-1], error=True)
-        notes += [_WARN_TEXT[w] for w in self._gl.warnings
-                  if w in _WARN_TEXT and not (v.scan_name and w == loader.W_COLOR)]
-        self._set_note(notes, warn=bool(notes) and not (v.scan_name and len(notes) == 1))
+        ws = [w for w in self._gl.warnings
+              if w in _WARN_TEXT and not (v.scan_name and w == loader.W_COLOR)]
+        notes += [_WARN_TEXT[w] for w in ws]
+        short += [_WARN_SHORT[w] for w in ws
+                  if not (v.scan_missing and w == loader.W_COLOR)]
+        self._set_note(notes, warn=bool(notes) and not (v.scan_name and len(notes) == 1),
+                       short=short)
         self.defect_btn.setEnabled(bool(v.target_box))
         self.defect_btn.setToolTip("" if v.target_box else _KO.GL_DEFECT_GO_OFF_TIP)
         self._sync_empty_state()
@@ -752,11 +740,11 @@ class GlViewerDialog(QDialog):
         """B 사진을 연다(백그라운드).  A 와 같은 크기·같은 비트여야 ROI 를 그대로 겹칠 수 있다."""
         path = Path(path)
         self._gen_b += 1
-        w = _Worker(self._gen_b, lambda: loader.load_for_view(path))
-        w.signals.done.connect(self._on_loaded_b)
+        w = BgCall(lambda: loader.load_for_view(path), gen=self._gen_b)
+        w.done.connect(self._on_loaded_b)
         self._loading.show_overlay(_KO.GL_LOADING)
         self._loading.set_progress(0, 0, _KO.GL_LOADING)
-        w.start()
+        start_detached(w, _LIVE_WORKERS)
 
     def _on_loaded_b(self, gen: int, result, err: str) -> None:
         if gen != self._gen_b:
@@ -1086,8 +1074,8 @@ class GlViewerDialog(QDialog):
             return None
         key = max(self._saving, default=0) + 1
         self._saving[key] = path
-        w = _Worker(key, _run)
-        w.signals.done.connect(self._on_saved)        # 바운드 메서드 — 창이 먼저 닫히면 Qt 가 끊는다
+        w = BgCall(_run, gen=key)
+        w.done.connect(self._on_saved)        # 바운드 메서드 — 창이 먼저 닫히면 Qt 가 끊는다
         self._loading.show_overlay(_KO.GL_SAVING)
         self._loading.set_progress(0, 0, _KO.GL_SAVING)            # busy — 0 에 멈추지 않는다
         start_detached(w, _LIVE_SAVES)                # 앱을 닫을 때 끝나길 기다린다(`wait_for_saves`)

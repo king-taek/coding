@@ -87,7 +87,6 @@ def test_splash_determinate_advances(splash):
 def window(qapp, monkeypatch, isolated_cache):
     # 시작 시 뜨는 업데이트 확인 모달을 막는다(헤드리스에서 루프가 멈춘다).
     monkeypatch.setattr(mw.MainWindow, "_check_for_update_async", lambda self: None)
-    monkeypatch.setattr(mw.MainWindow, "_maybe_offer_openvino", lambda self: None)
     monkeypatch.setattr(mw.MainWindow, "_warmup_accel_async", lambda self: None)
     # 백엔드 로딩은 테스트가 직접 굴린다 — 스레드 타이밍에 기대지 않는다.
     monkeypatch.setattr(mw.MainWindow, "_start_backend_import_async",
@@ -175,7 +174,6 @@ def test_build_pages_reports_progress_for_the_splash(qapp, monkeypatch,
                                                      isolated_cache):
     """창 생성은 메인 스레드를 막는다 — 페이지마다 진행을 보고해야 바가 움직인다."""
     monkeypatch.setattr(mw.MainWindow, "_check_for_update_async", lambda self: None)
-    monkeypatch.setattr(mw.MainWindow, "_maybe_offer_openvino", lambda self: None)
     monkeypatch.setattr(mw.MainWindow, "_warmup_accel_async", lambda self: None)
     monkeypatch.setattr(mw.MainWindow, "_start_backend_import_async",
                         lambda self: None)

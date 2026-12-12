@@ -29,7 +29,7 @@ from ...models.slot import ImageItem
 from ...utils import image_io
 from .neon_button import NeonButton
 from . import popup_layout
-from .no_wheel_slider import NoWheelSlider
+from .no_wheel_slider import SizeRow
 from .option_group import columns_for_width
 from . import photo_menu
 
@@ -277,25 +277,13 @@ class BulkSelectDialog(QDialog):
         self._summary_label.setStyleSheet(f"color: {theme.ACCENT}; font-weight: 700;")
         top.addWidget(self._summary_label)
         top.addStretch(1)
-        size_label = QLabel(i18n.KO.BULK_SIZE_LABEL, self)
-        size_label.setProperty("role", "muted")
-        top.addWidget(size_label)
-        self._size_slider = NoWheelSlider(Qt.Orientation.Horizontal, self)
-        self._size_slider.setRange(_TILE_MIN, _TILE_MAX)
-        self._size_slider.setValue(self._tile_px)
-        # 스텝/페이지는 '사진 크기' 슬라이더 공통 규약(20/80) — 범위는 화면마다
-        # 용도가 달라(타일 vs 원본) 유지하지만, 손맛이 화면마다 달라질 이유는 없다.
-        self._size_slider.setSingleStep(20)
-        self._size_slider.setPageStep(80)
-        self._size_slider.setFixedWidth(200)
+        # 줄 규약(스텝 20/80 · 값 라벨)은 '사진 크기' 공용 줄 SizeRow 한 벌(점검 S10) — 범위는
+        # 화면마다 용도가 달라(타일 vs 원본) 유지한다.
+        size_box = SizeRow(_TILE_MIN, _TILE_MAX, self._tile_px,
+                           label=i18n.KO.BULK_SIZE_LABEL, slider_w=200, parent=self)
+        self._size_slider, self._size_value = size_box.slider, size_box.value_label
         self._size_slider.valueChanged.connect(self._on_size_changed)
-        top.addWidget(self._size_slider)
-        self._size_value = QLabel(f"{self._tile_px} px", self)
-        self._size_value.setProperty("role", "monoMuted")
-        self._size_value.setFixedWidth(64)
-        self._size_value.setAlignment(Qt.AlignmentFlag.AlignRight
-                                      | Qt.AlignmentFlag.AlignVCenter)
-        top.addWidget(self._size_value)
+        top.addWidget(size_box)
         root.addLayout(top)
 
         # 슬롯별 섹션 (스크롤) — 가로 스크롤 절대 발생하지 않게 AlwaysOff.

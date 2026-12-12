@@ -208,7 +208,6 @@ class ResultPage(QWidget):
         target_row.addWidget(self._saved_label)
 
         bar = QHBoxLayout()
-        bar.addStretch(1)
         self.new_btn = NeonButton(i18n.KO.BTN_NEW_SESSION, role="ghost")
         self.new_btn.clicked.connect(self._on_new_session)
         bar.addWidget(self.new_btn)
@@ -219,7 +218,9 @@ class ResultPage(QWidget):
         #   화면으로 갈렸다).  다이얼로그를 없애고 **그 검토 화면으로 되돌아간다**.
         self.review_btn = NeonButton(i18n.KO.BTN_BACK_TO_REVIEW, role="ghost")
         self.review_btn.clicked.connect(self.back_to_review_requested.emit)
+        bar.addSpacing(24)
         bar.addWidget(self.review_btn)
+        bar.addStretch(1)      # F10 — 왼쪽 '돌아가기·끝내기' | 오른쪽 '이 결과로 할 일'
 
         # Wafer map — 슬롯별/LOT 합산 결함 분포(매치됨/미매치).  엑셀에도 같은 그림이 간다.
         self.wafer_map_btn = NeonButton(i18n.KO.WAFER_MAP_BUTTON, role="ghost")
@@ -494,6 +495,8 @@ class ResultPage(QWidget):
                 i18n.KO.NEW_SESSION_CONFIRM_BODY,
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
+                labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_START_NEW,
+                        QMessageBox.StandardButton.No: i18n.KO.BTN_GO_BACK},
             )
             if r != QMessageBox.StandardButton.Yes:
                 return
@@ -714,15 +717,6 @@ class ResultPage(QWidget):
         # ★ 가장 흔한 실패는 '결과 파일이 엑셀에서 열려 있음'(PermissionError) 이다.
         #   OS 원문("[Errno 13] Permission denied: C:\…")만 보여 주면 무엇을 해야
         #   할지 알 수 없다 — 다음 행동을 먼저 말하고, 바로 다시 시도할 수 있게 한다.
-        locked = "permission" in msg.lower() or "errno 13" in msg.lower()
-        body = (i18n.KO.SAVE_FAIL_LOCKED_FMT.format(error=msg) if locked
-                else i18n.KO.SAVE_FAIL_FMT.format(error=msg))
-        choice = sheets.choose(
-            self, i18n.KO.SAVE_FAIL_TITLE, body,
-            [("retry", i18n.KO.BTN_RETRY_SAVE, "primary"),
-             ("close", i18n.KO.MSG_BTN_CLOSE, "ghost")],
-            default="retry",
-        )
-        if choice == "retry":
+        if sheets.save_failed(self, msg):
             self._on_export()
 

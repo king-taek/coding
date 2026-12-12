@@ -111,3 +111,18 @@ class NeonButton(QPushButton):
         self.setProperty("role", role)
         self.style().unpolish(self)
         self.style().polish(self)
+
+
+def chip_button(text: str = "", parent=None, *, checked: bool = False) -> NeonButton:
+    """켜고 끄는 작은 칩 한 벌(점검 S19) — 켜짐 = 강조색 테두리 · 옅은 면 · 강조색 글자.
+
+    보고서 사진 크기 · Overkill 'Defect/Overkill' · 'Defect 표시' · 분류 가져오기 · GL 'ROI 별로 보기'
+    가 화면마다 다른 이름표 · 높이로 따로 그리던 것을 모았다.  칩은 마우스로만 누른다(포커스 없음) —
+    키보드 순서에 작은 칩이 끼어 시트 기본 단추로 가는 길을 늘리지 않게.  높이는 QSS ``chip`` 이 정한다."""
+    b = NeonButton(text, role="chip", parent=parent)
+    b.setMinimumHeight(0)               # 공통 버튼 높이(control_h) 대신 QSS 의 칩 높이
+    b.setCheckable(True)
+    b.setChecked(checked)
+    b.setAutoDefault(False)
+    b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    return b

@@ -39,7 +39,7 @@ from ...utils import prefs as _prefs
 from .progress_row import ProgressRowMixin
 from ..widgets.app_logo import build_logo_label
 from ..widgets.neon_button import NeonButton
-from ..widgets.no_wheel_slider import NoWheelSlider
+from ..widgets.no_wheel_slider import SizeRow
 from ..widgets.neon_card import NeonCard
 from ..widgets.option_group import OptionGroup
 from ..widgets.scalable_image import ScalableImage
@@ -497,25 +497,13 @@ class SelectPage(ProgressRowMixin, QWidget):
         #   ~34px 내려간다.  검토 화면이 이미 '크기 조절은 가장자리' 선례를 세웠다.
         size_row = QHBoxLayout()
         size_row.setSpacing(8)
-        size_label = QLabel(i18n.KO.IMAGE_SIZE_LABEL, center_card)
-        size_label.setProperty("role", "muted")
-        self.size_slider = NoWheelSlider(Qt.Orientation.Horizontal, center_card)
-        self.size_slider.setRange(ScalableImage.MIN_LONG_EDGE,
-                                   ScalableImage.MAX_LONG_EDGE)
         # 모니터 크기에 맞춰 자동 시작값. 사용자가 바꾸면 세션 동안만 유지되고
         # 프로그램 재시작 시 다시 자동 맞춤으로 초기화 (prefs 저장 안 함).
-        self.size_slider.setValue(ScalableImage.auto_fit_long_edge())
-        self.size_slider.setSingleStep(20)
-        self.size_slider.setPageStep(80)
-        self.size_value = QLabel(f"{self.size_slider.value()} px", center_card)
-        self.size_value.setProperty("role", "monoMuted")
-        self.size_value.setFixedWidth(64)
-        self.size_value.setAlignment(Qt.AlignmentFlag.AlignRight
-                                     | Qt.AlignmentFlag.AlignVCenter)
+        size_box = SizeRow(ScalableImage.MIN_LONG_EDGE, ScalableImage.MAX_LONG_EDGE,
+                           ScalableImage.auto_fit_long_edge(), parent=center_card)
+        self.size_slider, self.size_value = size_box.slider, size_box.value_label
         self.size_slider.valueChanged.connect(self._on_size_changed)
-        size_row.addWidget(size_label)
-        size_row.addWidget(self.size_slider, stretch=1)
-        size_row.addWidget(self.size_value)
+        size_row.addWidget(size_box, stretch=1)
         # 가운데 확대 — 결함은 사진 정중앙에 있다.  가운데 50%·30% 만 잘라 크게 본다.
         size_row.addSpacing(12)
         crop_label = QLabel(i18n.KO.CENTER_CROP_LABEL, center_card)
@@ -1082,6 +1070,8 @@ class SelectPage(ProgressRowMixin, QWidget):
                 i18n.KO.SELECT_BACK_CONFIRM_FMT.format(n=decided),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
+                labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_BACK_TO_SETUP,
+                        QMessageBox.StandardButton.No: i18n.KO.BTN_KEEP_SELECTING},
             )
             if r != QMessageBox.StandardButton.Yes:
                 return
@@ -1340,18 +1330,30 @@ class SelectPage(ProgressRowMixin, QWidget):
             already = []
         else:
             # Stage 1 의 검증 후보 — 단순 확대 뷰어로만 동작 (액션 없음).
+            # ⚠ 지금은 열리지 않는다(왼쪽 패널은 누르기를 선택에만 쓴다, 점검 F5 — 남기기로
+            #   정함).  되살릴 때 고칠 것: view_only 창에는 '고른' 표시가 뜨지 않게 한다.
             items = [it for it in self._state.queue if it.slot == slot]
             source = SOURCE_CANDIDATES
             already = []
             view_only = True
         if not items and not already:
             return
-        win = ZoomWindow(slot, items, source,
-                         already_matched_items=already,
-                         view_only=view_only, parent=self)
-        win.action_requested.connect(
-            lambda act, sel: self._apply_zoom_action(panel, act, sel)
-        )
+        if panel == self.PANEL_RIGHT:
+            win = ZoomWindow(slot, items, source,
+                             already_matched_items=already,
+                             view_only=view_only,
+                             actions=self.right_panel._actions,
+                             title=self._tx("ZOOM_TITLE_TARGETS"), parent=self)
+            win.action_requested.connect(
+                lambda act, sel: self._on_batch_action(panel, act, sel)
+            )
+        else:
+            win = ZoomWindow(slot, items, source,
+                             already_matched_items=already,
+                             view_only=view_only, parent=self)
+            win.action_requested.connect(
+                lambda act, sel: self._apply_zoom_action(panel, act, sel)
+            )
         sheets.run(win, full_bleed=True)
 
     def _apply_zoom_action(self, panel: str, action: str,
@@ -1396,6 +1398,8 @@ class SelectPage(ProgressRowMixin, QWidget):
             #   조회 버튼을 노리다 한 칸 옆을 누른 손이 Enter 습관으로 그대로
             #   통과해서는 안 된다.  SELECT_BACK·NEW_SESSION 확인과 같은 규약.
             QMessageBox.StandardButton.No,
+            labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_EXCLUDE_REST,
+                    QMessageBox.StandardButton.No: i18n.KO.BTN_KEEP_SELECTING},
         )
         if ret != QMessageBox.StandardButton.Yes:
             return

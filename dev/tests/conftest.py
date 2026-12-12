@@ -90,8 +90,7 @@ def _no_startup_side_effects(monkeypatch):
             calls.append(name)
         return _blocked
 
-    for name in ("_check_for_update_async", "_maybe_offer_openvino",
-                 "_warmup_accel_async"):
+    for name in ("_check_for_update_async", "_warmup_accel_async"):
         monkeypatch.setattr(mw.MainWindow, name, _record(name), raising=True)
     yield
 
@@ -159,6 +158,20 @@ def _flush_deferred_deletes():
     from PyQt6.QtCore import QCoreApplication, QEvent
     if QCoreApplication.instance() is not None:
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+
+
+@pytest.fixture(autouse=True)
+def _main_window_closes_quietly(monkeypatch):
+    """테스트가 끝에서 ``MainWindow.close()`` 를 부를 때 F3 '닫을까요?' 시트가 뜨지 않게 한다.
+
+    ★ 그 시트는 중첩 이벤트 루프라 아무도 누르지 않는 테스트에서 워커가 영원히 멈춘다.
+      닫기 확인 자체를 시험하는 테스트는 인스턴스에 ``_close_without_asking = False`` 를 준다.
+      main_window 를 이미 불러온 프로세스에서만 건다(순수 로직 테스트에 Qt 를 끌어들이지 않는다 —
+      테스트 파일은 모듈 맨 위에서 불러오므로 수집 때 이미 올라와 있다)."""
+    mod = sys.modules.get("aoi_verification.app.ui.main_window")
+    if mod is not None:
+        monkeypatch.setattr(mod.MainWindow, "_close_without_asking", True, raising=False)
+    yield
 
 
 @pytest.fixture(scope="session")

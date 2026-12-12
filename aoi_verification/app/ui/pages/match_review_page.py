@@ -36,7 +36,7 @@ from ...utils import image_io
 from ..widgets.neon_button import NeonButton
 from ..widgets.app_logo import build_logo_label
 from ..widgets.loading_overlay import LoadingOverlay
-from ..widgets.no_wheel_slider import NoWheelSlider
+from ..widgets.no_wheel_slider import SizeRow
 from ..widgets import photo_menu
 from ..widgets import sheet_host as sheets
 from ... import config as _config
@@ -761,47 +761,27 @@ class _MatchRow(QFrame):
         tile.swap_requested.connect(
             lambda it, s: self.swap_requested.emit(self.match, it, s)
         )
-        tile.view_requested.connect(self._open_candidate_viewer)
+        tile.view_requested.connect(
+            lambda it, t=tile: self._open_compare(1 + self._runner_index(it), origin=t))
         return tile
 
-    def _open_candidate_viewer(self, item: ImageItem) -> None:
-        """차순위 후보 크게보기 — 좌(기준)·우(후보) + 이전/다음 + 매치 버튼 (#4)."""
-        from ..widgets.side_by_side_viewer import SideBySideViewer
-        candidates = [(it, self._format_score(s))
-                      for it, s in self._runners_up]
-        start = 0
+    def _runner_index(self, item: ImageItem) -> int:
         for i, (it, _s) in enumerate(self._runners_up):
             if it.path == item.path:
-                start = i
-                break
-        viewer = SideBySideViewer(
-            self.match.ref_path, candidates, start,
-            ref_caption=self._ref_caption_fmt.format(
-                name=self.match.ref_path.name),
-            action_label=i18n.KO.BTN_MATCH_THIS,
-            parent=self.window(),
-        )
-        viewer.action_requested.connect(
-            lambda it: self.swap_requested.emit(
-                self.match, it, self._score_for(it))
-        )
-        tile = next((t for t in self._runner_tiles if t.item.path == item.path), None)
-        if tile is not None:
-            self._set_view_origin(viewer, tile)
-        sheets.run(viewer, full_bleed=True)
+                return i
+        return 0
 
     @staticmethod
     def _set_view_origin(viewer, src: QWidget) -> None:
-        """뷰어가 ``src``(행의 사진) 자리에서 커져 나오게 알린다(11안)."""
-        viewer.setProperty(sheets.SheetHost.ORIGIN_RECT_PROP,
-                           QRect(src.mapToGlobal(QPoint(0, 0)), src.size()))
+        """뷰어가 ``src``(행의 사진) 자리에서 커져 나오게 알린다(11안 — 공용 ``sheets.set_origin``)."""
+        sheets.set_origin(viewer, src)
 
     def _primary_val_item(self) -> ImageItem:
         """현재 1위 매치 val 의 ImageItem — runners_up 엔 없으므로 즉석 생성 (#5)."""
         return ImageItem(slot=self.match.slot, path=self.match.val_path,
                          side="val")
 
-    def _open_compare(self, start: int = 0) -> None:
+    def _open_compare(self, start: int = 0, origin: QWidget | None = None) -> None:
         """slot 아래 ‘크게 보기’ 버튼 / 기준·1위 썸네일 우클릭 — 좌(기준)·우(후보)
         비교 뷰어. 1위 매치를 후보 맨 앞에 포함해 실제 비교가 되도록 한다 (#2/#5)."""
         from ..widgets.side_by_side_viewer import SideBySideViewer
@@ -820,7 +800,7 @@ class _MatchRow(QFrame):
             lambda it: self.swap_requested.emit(
                 self.match, it, self._score_for(it))
         )
-        self._set_view_origin(viewer, self._ref_img)
+        self._set_view_origin(viewer, origin or self._ref_img)
         sheets.run(viewer, full_bleed=True)
 
     def _score_for(self, item: ImageItem) -> float:
@@ -1052,6 +1032,30 @@ class _MatchRow(QFrame):
                                duration=motion.DUR_TILE_IN)
 
 
+class _TallyChip(QLabel):
+    """통계 칩 — 숫자를 보여 주고, 예외 칩(허용 초과 · 매치 없음)은 누르면 그 줄로 간다(점검 F15).
+
+    키보드는 일부러 붙이지 않는다 — 이 화면의 키는 실수로 검토를 끝내던 일 때문에 뺐다."""
+
+    clicked = pyqtSignal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.jumpable = False
+
+    def set_jumpable(self, on: bool) -> None:
+        self.jumpable = bool(on)
+        self.setCursor(Qt.CursorShape.PointingHandCursor if on
+                       else Qt.CursorShape.ArrowCursor)
+
+    def mousePressEvent(self, event):  # noqa: N802
+        if self.jumpable and event.button() == Qt.MouseButton.LeftButton:
+            event.accept()
+            self.clicked.emit()
+            return
+        super().mousePressEvent(event)
+
+
 class MatchReviewPage(QWidget):
     """자동 매치 결과 검토 — 잘못된 매치를 ‘매치 없음’ 으로 표시."""
 
@@ -1128,38 +1132,24 @@ class MatchReviewPage(QWidget):
 
         bar = QHBoxLayout()
         bar.setSpacing(12)
-        # 통계는 왼쪽 칩(표시만, 누르는 기능 없음).  낱말만 봐서는 '매치 없음' 과
+        # 통계는 왼쪽 칩.  예외 칩(허용 초과 · 매치 없음)은 누르면 그 종류의 다음 줄로 간다(F15).  낱말만 봐서는 '매치 없음' 과
         # '매치 실패' 가 같은 말로 읽히므로 칩마다 차이를 설명하는 툴팁을 단다 (U-13).
         self._chip_host = QWidget(self)
         self._chip_lay = QHBoxLayout(self._chip_host)
         self._chip_lay.setContentsMargins(0, 0, 0, 0)
         self._chip_lay.setSpacing(8)
-        self._chips: dict[str, QLabel] = {}
+        self._chips: dict[str, _TallyChip] = {}
         bar.addWidget(self._chip_host)
         bar.addStretch(1)
         # ※ '확인 필요만' 필터는 제거했다 — 상단 탤리(일치·허용 초과·매치 없음)가 이미
         #   '무엇을 확인해야 하는지'를 말한다.  행을 숨기는 필터는 그 위에 상태를 하나
         #   더 얹고, '지금 보이는 게 전부인가'를 매번 되묻게 만들었다.
-        size_label = QLabel(i18n.KO.IMAGE_SIZE_LABEL, self)
-        size_label.setProperty("role", "muted")
-        bar.addWidget(size_label)
-        # 마우스 휠로는 조절 불가 (NoWheelSlider).
-        self.size_slider = NoWheelSlider(Qt.Orientation.Horizontal, self)
-        self.size_slider.setRange(_SIZE_MIN_PX, _SIZE_MAX_PX)
-        self.size_slider.setValue(self._thumb_px)
-        self.size_slider.setSingleStep(20)
-        self.size_slider.setPageStep(80)
-        self.size_slider.setFixedWidth(150)
+        # 마우스 휠로는 조절 불가 (NoWheelSlider) — 줄 규약은 SizeRow 한 벌(점검 S10).
+        size_box = SizeRow(_SIZE_MIN_PX, _SIZE_MAX_PX, self._thumb_px,
+                           slider_w=150, parent=self)
+        self.size_slider, self.size_value = size_box.slider, size_box.value_label
         self.size_slider.valueChanged.connect(self._on_size_changed)
-        bar.addWidget(self.size_slider)
-        # 값 라벨 규약은 '사진 크기' 슬라이더 네 곳이 공유한다 — 모노 보조색 ·
-        # 폭 64 · 우측 정렬(자릿수가 바뀌어도 숫자 끝이 흔들리지 않게).
-        self.size_value = QLabel(f"{self._thumb_px} px", self)
-        self.size_value.setProperty("role", "monoMuted")
-        self.size_value.setFixedWidth(64)
-        self.size_value.setAlignment(Qt.AlignmentFlag.AlignRight
-                                     | Qt.AlignmentFlag.AlignVCenter)
-        bar.addWidget(self.size_value)
+        bar.addWidget(size_box)
         # [검토 완료] — 하단에서 상단 바로 이동 (동작 동일, 유지 카운트 표시).
         self.btn_done = NeonButton(i18n.KO.BTN_FINISH_REVIEW, role="primary")
         self.btn_done.setMinimumHeight(38)
@@ -1851,12 +1841,19 @@ class MatchReviewPage(QWidget):
             [("kept", kept), ("ok", ok), ("over", over), ("none", none),
              ("fail", self._coord_failed_count)])
 
+    # 누르면 그 줄로 가는 칩 → 그 줄의 상태(``_MatchRow.state``).  유지 · 일치는 대부분이라 뺐다.
+    _CHIP_JUMP_STATE = {"over": "over", "none": "unmatched"}
+
     def _set_chips(self, specs) -> None:
-        """통계 칩 — 표시만(누르는 기능 없음).  0 인 예외 칩은 숨긴다."""
+        """통계 칩.  0 인 예외 칩은 숨긴다.  허용 초과 · 매치 없음 칩은 누르면 그 줄로 간다(F15)."""
         for key, fmt, n, color, shown in specs:
             chip = self._chips.get(key)
             if chip is None:
-                chip = self._chips[key] = QLabel(self._chip_host)
+                chip = self._chips[key] = _TallyChip(self._chip_host)
+                if key in self._CHIP_JUMP_STATE:
+                    chip.set_jumpable(True)
+                    chip.clicked.connect(
+                        lambda k=key: self.jump_to_state(self._CHIP_JUMP_STATE[k]))
                 chip.setObjectName("tallyChip_" + key)
                 c = QColor(color)
                 chip.setStyleSheet(
@@ -1864,10 +1861,30 @@ class MatchReviewPage(QWidget):
                     f" background: rgba({c.red()},{c.green()},{c.blue()},36);"
                     " border-radius: 11px; padding: 3px 12px;"
                     " font-weight: 600; }")
-                chip.setToolTip(i18n.KO.TALLY_TOOLTIP)
+                chip.setToolTip(i18n.KO.TALLY_TOOLTIP
+                                + ("\n\n" + i18n.KO.TALLY_JUMP_TIP
+                                   if key in self._CHIP_JUMP_STATE else ""))
                 self._chip_lay.addWidget(chip)
             chip.setText(fmt.format(n=n))
             chip.setVisible(shown)
+
+    def jump_to_state(self, state: str) -> "_MatchRow | None":
+        """지금 줄 **다음**의 ``state`` 줄로 가서 잠깐 반짝인다(끝이면 처음부터).  줄은 숨기지 않는다."""
+        rows = [r for r in self._visible_rows() if r.state() == state]
+        if not rows:
+            return None
+        cur = self._current_row
+        nxt = rows[0]
+        if cur is not None and cur in rows:
+            nxt = rows[(rows.index(cur) + 1) % len(rows)]
+        elif cur is not None:
+            order = self._visible_rows()
+            if cur in order:
+                at = order.index(cur)
+                nxt = next((r for r in rows if order.index(r) > at), rows[0])
+        self._set_current(nxt)
+        motion.flash_outline(nxt, theme.ACCENT)
+        return nxt
 
     def _pulse_changed_tally(self, counts) -> None:
         """P14B — 바뀐 칩 뒤에만 연한 강조색이 한 번 지나간다.  숫자는 즉시 바뀐다(보간 없음).

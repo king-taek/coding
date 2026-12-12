@@ -22,8 +22,7 @@ from typing import Optional
 
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
-# 사용자 노출 문구는 i18n 에만 — 아래 사유들은 OPENVINO_INSTALL_FAILED_FMT 의 {error}
-# 자리로 그대로 화면에 나간다(로그가 아니다).
+# 사용자 노출 문구는 i18n 에만 — 아래 사유들은 설치 결과 사유로 그대로 쓰인다.
 from .. import i18n
 
 

@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, QUrl
-from PyQt6.QtGui import (QBrush, QColor, QDesktopServices, QIcon, QPainter,
-                         QPixmap, QRadialGradient)
+from PyQt6.QtGui import (QBrush, QColor, QDesktopServices, QIcon, QKeySequence,
+                         QPainter, QPixmap, QRadialGradient, QShortcut)
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ... import i18n
@@ -36,6 +36,20 @@ HALO_MAX = 0.90
 #: 후광 반지름 = 그림+버튼+안내 덩어리 크기 × 배율 + 여유(px).
 HALO_RX = (1.1, 60)
 HALO_RY = (0.8, 40)      # 덩어리에 그림이 들어가 키가 커졌다 — 배경이 너무 지워지지 않게
+
+
+def bind_open_key(owner: QWidget, fn: Callable[[], None],
+                  btn: Optional[QWidget] = None) -> QShortcut:
+    """Ctrl+O 로 다시 열기(S7) — Defect 정보만 되던 키를 다섯 도구가 같이 쓴다.
+
+    도구 화면은 설정 화면 스택에 끼워져 같은 창에 이 키가 여럿 걸리지만, Qt 는 숨은 위젯의
+    단축키를 고르지 않아 보이는 도구 하나만 받는다.  ``btn`` 이 있으면 툴팁 끝에 키를 적는다."""
+    sc = QShortcut(QKeySequence.StandardKey.Open, owner, fn)
+    if btn is not None:
+        tip = btn.toolTip()
+        key = i18n.KO.OPEN_SHORTCUT_TIP
+        btn.setToolTip(f"{tip}\n{key}" if tip else key)
+    return sc
 
 
 class EmptyOpen(QWidget):

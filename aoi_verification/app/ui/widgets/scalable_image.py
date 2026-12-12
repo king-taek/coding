@@ -82,14 +82,14 @@ class ScalableImage(QLabel):
             return
         from . import photo_menu
         if photo_menu.ask(self, self.mapToGlobal(pos), self._path):
-            photo_menu.open_large(self, self._path)
+            photo_menu.open_large(self, self._path, origin=self)
 
     def mouseDoubleClickEvent(self, e):  # noqa: N802
         if (getattr(self, "_photo_mouse", False) and self._path is not None
                 and e.button() == Qt.MouseButton.LeftButton):
             from . import photo_menu
             e.accept()
-            photo_menu.open_large(self, self._path)
+            photo_menu.open_large(self, self._path, origin=self)
             return
         super().mouseDoubleClickEvent(e)
 

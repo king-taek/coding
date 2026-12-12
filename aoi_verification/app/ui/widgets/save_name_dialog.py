@@ -109,10 +109,17 @@ class SaveNameDialog(QDialog):
     POPUP_SMALL = True
 
     def __init__(self, suggested: str, folder: Path, parent=None,
-                 *, fields: dict[str, str] | None = None) -> None:
+                 *, fields: dict[str, str] | None = None,
+                 layouts=None, summary: str = "") -> None:
         super().__init__(parent)
         self.setWindowTitle(i18n.KO.SAVE_NAME_TITLE)
         self._chosen: str | None = None
+        # F16 — Defect 추출은 저장 방식(Recipe 나누기)도 이 창 위쪽에서 고른다(시트 한 장).
+        #   줄은 모두 같은 등급 — 기본값 없이 하나를 골라야 [저장] 이 켜진다(K2 B안 그대로).
+        self._layouts = list(layouts or [])
+        self._summary = summary
+        self.layout_choice: str | None = None
+        self.rows: dict = {}
         self._confirm_overwrite: str | None = None
         self._folder = Path(folder)
         self._fields: dict[str, QLineEdit] = {}
@@ -132,6 +139,22 @@ class SaveNameDialog(QDialog):
         root.setContentsMargins(m, m, m, m)
         root.setSpacing(10)
 
+        if self._layouts:
+            from .extract_save_dialog import _Row
+            if self._summary:
+                fact = QLabel(self._summary, self)
+                fact.setProperty("role", "sheetBody")
+                root.addWidget(fact)
+            head = QLabel(i18n.KO.EXTRACT_SAVE_HOW, self)
+            head.setProperty("role", "muted")
+            root.addWidget(head)
+            for key, label in self._layouts:
+                row = _Row(key, label, self)
+                row.setCheckable(True)
+                row.clicked.connect(lambda _c=False, k=key: self._pick_layout(k))
+                root.addWidget(row)
+                self.rows[key] = row
+            root.addSpacing(4)
         # 제목은 시트 제목줄에 있다 — 본문에 또 크게 쓰지 않고, 설명 문장도 두지 않는다
         # (현택님 2026-11-24).  남는 글은 저장 폴더 한 줄뿐이다.
         self.edit = QLineEdit(suggested, self)
@@ -202,15 +225,23 @@ class SaveNameDialog(QDialog):
             name = name[:-len(_EXT)] + f"_{ts}" + _EXT
         self.edit.setText(name)
 
+    def _pick_layout(self, key: str) -> None:
+        self.layout_choice = key
+        for k, row in self.rows.items():
+            row.setChecked(k == key)
+        self._revalidate()
+
     def _revalidate(self) -> None:
         """쓸 수 없는 이름이면 **누르기 전에** 이유를 말하고 [확인] 을 잠근다."""
         _name, err = sanitize_name(self.edit.text())
         self._err.setText(err)
-        self.btn_ok.setEnabled(not err)
+        self.btn_ok.setEnabled(not err and (not self._layouts or self.layout_choice is not None))
         self._confirm_overwrite = None      # 이름을 고치면 덮어쓰기 확인을 다시 받는다
         self.btn_ok.setText(i18n.KO.SAVE_NAME_OK)
 
     def _on_ok(self) -> None:
+        if self._layouts and self.layout_choice is None:
+            return
         name, err = sanitize_name(self.edit.text())
         if err:
             self._err.setText(err)

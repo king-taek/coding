@@ -15,7 +15,7 @@ from .. import theme
 
 __all__ = ["CANCEL_KEYS", "sheet_row", "dialog_row"]
 
-# choose() 선택지 중 '물러나기' 인 키 — 시트에서 맨 오른쪽에 놓는다.
+# choose() 선택지 중 '물러나기' 인 키 — 시트에서 맨 왼쪽(취소 자리)에 놓는다.
 CANCEL_KEYS = frozenset({"close", "back", "cancel", "later"})
 
 

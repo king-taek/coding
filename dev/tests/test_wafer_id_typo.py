@@ -157,10 +157,12 @@ class TestMainWindowHook:
             _kla_folders={"27125629EWA5": "2026-12-04-10-20_5"},
             _loading=SimpleNamespace(hide_overlay=lambda: None))
         # 검증 폴더의 ActiveSlot 은 없는 폴더라 None — 이름만 1글자라 2글자 규칙으로 묶인다.
-        mw.MainWindow._merge_wafer_id_typos(fake, sr)
+        note = mw.MainWindow._merge_wafer_id_typos(fake, sr)
         assert "27125628EWA5" in sr.slots and sr.slots["27125628EWA5"].has_both
         assert fake._kla_folders == {"27125628EWA5": "2026-12-04-10-20_5"}
-        assert len(shown) == 1 and "27125629EWA5" in shown[0] and "1글자" in shown[0]
+        # P11 — 시트를 따로 띄우지 않고 안내 글을 돌려준다('스캔 확인' 한 장에 모인다).
+        assert shown == []
+        assert "27125629EWA5" in note and "1글자" in note
 
     def test_multi_lot_names_are_left_alone(self, monkeypatch):
         """여러 LOT 은 slot명에 LOT 접두가 붙는다 — 묶으면 접두가 빠지므로 손대지 않는다."""

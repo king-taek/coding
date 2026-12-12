@@ -91,6 +91,8 @@ class _Card(QPushButton):
 class KlaSideDialog(QDialog):
     """KLA 장비가 어느 쪽인지 묻는다.  결과는 :attr:`answer`."""
 
+    POPUP_SMALL = True      # S14 — 자기 [취소] 가 있어 제목줄 ✕ 를 뺀다
+
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         K = i18n.KO

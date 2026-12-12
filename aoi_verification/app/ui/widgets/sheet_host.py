@@ -3,7 +3,7 @@
 사용자 요청: "켜지는 모든 팝업은 새로운 창이 아니라 프로그램 내에서 켜지는 창으로".
 바꾼 것과 남긴 것:
 
-- 바꿈: ``QMessageBox`` 정적 호출(확인·경고·오류·질문) 39곳, ``QDialog.exec()`` 20곳.
+- 바꿈: ``QMessageBox`` 정적 호출(확인·경고·오류·질문)과 ``QDialog.exec()``.
 - **남김**: ``QFileDialog``.  폴더/파일 선택은 앱의 팝업이 아니라 **OS 파일 브라우저**다.
   앱 안에 다시 만들면 네트워크 경로·경로 직접 입력·최근 위치를 잃는다(사용자 결정).
 
@@ -11,7 +11,7 @@
 
 1. **동기 의미를 유지한다.**  호출부는 ``if dlg.exec() == Accepted:`` 처럼 결과를 그
    자리에서 쓴다.  그래서 :func:`run` 은 중첩 ``QEventLoop`` 를 돌려 ``exec()`` 과 같은
-   의미를 준다 — 호출부를 콜백으로 뒤집지 않는다(뒤집으면 59곳이 전부 위험한 변경이 된다).
+   의미를 준다 — 호출부를 콜백으로 뒤집지 않는다(뒤집으면 모든 호출부가 위험한 변경이 된다).
 2. **폴백을 반드시 남긴다.**  호스트(메인 창)를 못 찾으면 네이티브 ``QMessageBox``/
    ``exec()`` 로 돌아간다.  초기화 중 팝업·단위 테스트·창 밖 컨텍스트에서도 앱이 계속
    동작해야 한다.  구조 변경이 '아무것도 안 뜨는' 경로를 만들면 안 된다.
@@ -29,14 +29,14 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PyQt6.QtCore import (QEvent, QEventLoop, QPoint, QPointF,
+from PyQt6.QtCore import (QEvent, QEventLoop, QObject, QPoint, QPointF,
                           QPropertyAnimation, QRect, QSize, Qt,
                           QVariantAnimation, pyqtSignal)
 from PyQt6.QtGui import QColor, QCursor, QPainter, QPen
-from PyQt6.QtWidgets import (QAbstractButton, QApplication, QDialog,
+from PyQt6.QtWidgets import (QAbstractButton, QApplication, QDialog, QFrame,
                              QGraphicsOpacityEffect, QGridLayout, QHBoxLayout,
-                             QLabel, QMessageBox, QSizePolicy, QVBoxLayout,
-                             QWidget)
+                             QLabel, QMessageBox, QScrollArea, QSizePolicy,
+                             QVBoxLayout, QWidget)
 
 from ..teardown import tolerate_teardown
 from ... import i18n
@@ -693,6 +693,37 @@ class SheetHost(QWidget):
 # ---------------------------------------------------------------------------
 # 호스트 찾기 / 폴백
 # ---------------------------------------------------------------------------
+def set_origin(widget: QWidget, src: Optional[QWidget]) -> None:
+    """``widget`` 시트가 ``src``(누른 사진) 자리에서 커져 나오게 알린다(S17 — 매치 검토의 11안을 공용으로)."""
+    if src is None or not isinstance(widget, QObject):
+        return
+    try:
+        widget.setProperty(SheetHost.ORIGIN_RECT_PROP,
+                           QRect(src.mapToGlobal(QPoint(0, 0)), src.size()))
+    except RuntimeError:        # 누른 칸이 그사이 지워졌으면 가운데서 뜬다
+        pass
+
+
+def in_top_sheet(obj) -> bool:
+    """``obj`` 가 그 창의 **맨 위 시트 안**이면 True (P1).
+
+    작업 중 덮개(LoadingOverlay)는 덮개 밖 키를 앱 전체에서 버린다 — 덮개를 걷지 않고
+    띄운 질문 시트도 그 '밖' 이라 Esc·Tab·Space 가 안 먹었다.  덮개 필터가 이 함수로
+    맨 위 시트 안 키만 통과시킨다.  상태를 바꾸지 않는다(열 때 풀고 닫을 때 잠그는
+    짝은 시트가 겹치면 어긋난다).  파괴 중에도 불리므로 어떤 예외도 False 다."""
+    try:
+        owner = SheetHost._owner_widget(obj)
+        if owner is None:
+            return False
+        host = host_for(owner)
+        stack = getattr(host, "_stack", None) if host is not None else None
+        if not stack:
+            return False
+        return SheetHost._is_within(owner, stack[-1]["root"])
+    except (RuntimeError, AttributeError, TypeError, KeyError):
+        return False
+
+
 def host_for(widget: Optional[QWidget]) -> Optional[SheetHost]:
     """``widget`` 이 속한 창의 시트 호스트.  없으면 ``None``(→ 네이티브 폴백)."""
     if widget is None:
@@ -736,7 +767,7 @@ def run(dialog, *, full_bleed: bool = False) -> int:
     """``dialog.exec()`` 대체 — 앱 안 시트로 띄운다.
 
     ★ 호스팅할 수 없는 것(호스트를 못 찾음, 애초에 위젯이 아님)은 **그대로 ``exec()``**
-    한다.  이 함수는 59개 호출부의 유일한 통로이므로, 예상 밖의 입력에 예외를 던지면
+    한다.  이 함수는 모든 호출부의 유일한 통로이므로, 예상 밖의 입력에 예외를 던지면
     그 기능이 통째로 죽는다 — 폴백이 곧 안전판이다."""
     if not isinstance(dialog, QWidget):
         return dialog.exec() if hasattr(dialog, "exec") else 0
@@ -759,8 +790,8 @@ _BUTTON_SPEC = {
     _SB.No: ("MSG_BTN_NO", "ghost"),
     _SB.Close: ("MSG_BTN_CLOSE", "ghost"),
 }
-# ★ Windows 순서 — 확인·예가 먼저, 아니오·취소·닫기가 맨 오른쪽(현택님 2026-11-24, P1·P2 B안).
-#   대화상자(저장 이름 등)는 반대로 [취소][확인] 이다 — `popup_layout` 주석 참조.
+# 표에 적는 순서일 뿐이다.  화면에는 `popup_layout.sheet_row` 가 [취소·닫기][그 밖][확인·예]
+#   (확인이 맨 오른쪽)로 놓는다 — 모든 팝업이 같다(현택님 2026-11-25 Q1 B안).
 _BUTTON_ORDER = (_SB.Ok, _SB.Yes, _SB.No, _SB.Close, _SB.Cancel)
 _NEGATIVE = (_SB.No, _SB.Cancel, _SB.Close)
 
@@ -781,17 +812,31 @@ class _MessageSheet(QDialog):
 
         head = QLabel(title, self)
         head.setProperty("role", "sheetTitle")
+        head.setProperty("kind", kind)          # 경고=주황 · 오류=빨강 제목(style.qss) — 본문은 늘 보통 글자
         head.setWordWrap(True)
         v.addWidget(head)
 
         body = QLabel(text, self)
-        body.setProperty("role", "sheetBody" if kind != "warn" else "warn")
+        body.setProperty("role", "sheetBody")
         body.setWordWrap(True)
         body.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse)
         body.setMinimumWidth(_MSG_MIN_W)
         body.setMaximumWidth(_MSG_MAX_W)
-        v.addWidget(body, 1)
+        # 본문이 길면 본문만 스크롤 — [확인] 은 늘 아래에 보인다(긴 오타 목록이 잘리던 문제).
+        scroll = QScrollArea(self)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(body)
+        scroll.viewport().setAutoFillBackground(False)
+        body.setAutoFillBackground(False)
+        scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            "QScrollArea > QWidget#qt_scrollarea_viewport,"
+            " QScrollArea > QWidget > QWidget { background: transparent; }")
+        self._scroll, self._body = scroll, body
+        v.addWidget(scroll, 1)
 
         self._buttons: dict = {}
         for sb in _BUTTON_ORDER:
@@ -829,6 +874,17 @@ class _MessageSheet(QDialog):
             self._buttons[default].setDefault(True)
             self._buttons[default].setFocus()
         self.setMaximumWidth(_MSG_MAX_W + 48)
+
+    def showEvent(self, e):  # noqa: N802
+        """본문 높이에 맞춰 스크롤 영역을 키우되, 창 높이 − 머리·버튼 몫을 넘지 않게."""
+        win = self.window()
+        top = win.window() if win is not None else None
+        h_win = top.height() if top is not None else 800
+        cap = max(120, h_win - 260)
+        want = self._body.heightForWidth(_MSG_MAX_W) if self._body.hasHeightForWidth() else self._body.sizeHint().height()
+        self._scroll.setMinimumHeight(min(want + 4, cap))
+        self._scroll.setMaximumHeight(cap)
+        super().showEvent(e)
 
     def _answer_with(self, sb) -> None:
         self._answer = sb
@@ -872,6 +928,25 @@ def _message(parent: Optional[QWidget], title: str, text: str, *,
         return sheet.answer()
     finally:
         sheet.deleteLater()
+
+
+def is_locked_error(err) -> bool:
+    """저장 실패가 '파일이 엑셀에서 열려 있음'(PermissionError)인가."""
+    if isinstance(err, PermissionError):
+        return True
+    low = str(err).lower()
+    return "permission" in low or "errno 13" in low
+
+
+def save_failed(parent, err) -> bool:
+    """공용 '저장 실패' 창 — 엑셀 열림이면 할 일을 먼저.  True = [다시 시도]."""
+    msg = str(err)
+    body = (i18n.KO.SAVE_FAIL_LOCKED_FMT.format(error=msg) if is_locked_error(err)
+            else i18n.KO.SAVE_FAIL_FMT.format(error=msg))
+    return choose(parent, i18n.KO.SAVE_FAIL_TITLE, body,
+                  [("retry", i18n.KO.BTN_RETRY_SAVE, "primary"),
+                   ("close", i18n.KO.MSG_BTN_CLOSE, "ghost")],
+                  default="retry") == "retry"
 
 
 def info(parent, title: str, text: str, buttons=_SB.Ok, default=_SB.NoButton):
@@ -940,7 +1015,20 @@ class _ChoiceSheet(QDialog):
         body.setWordWrap(True)
         body.setMinimumWidth(_MSG_MIN_W)
         body.setMaximumWidth(_MSG_MAX_W)
-        v.addWidget(body, 1)
+        # 본문이 길면 본문만 스크롤 — [확인] 은 늘 아래에 보인다(긴 오타 목록이 잘리던 문제).
+        scroll = QScrollArea(self)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(body)
+        scroll.viewport().setAutoFillBackground(False)
+        body.setAutoFillBackground(False)
+        scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            "QScrollArea > QWidget#qt_scrollarea_viewport,"
+            " QScrollArea > QWidget > QWidget { background: transparent; }")
+        self._scroll, self._body = scroll, body
+        v.addWidget(scroll, 1)
 
         self._buttons: dict = {}
         if self._tiles:
