@@ -1765,6 +1765,8 @@ class SetupPage(QWidget):
             self._rail_anim.stop()
         if not folded:
             self._rail_show_labels(True)       # 52px 칸에선 가려져 있다가 서랍이 열리며 드러난다
+        else:
+            self._rail_hide_group_titles()     # 제목이 서랍에 잘린 채 끝까지 남다 툭 사라지지 않게
         # 크레딧은 서랍이 움직이는 동안 감춰 두고 멈춘 뒤 자리를 정한다(_rail_settle) — 그때
         # 창이 상태줄을 켜고 끈다.  시작에 바꾸면 상태줄이 서랍보다 먼저 튀어 화면이 밀린다.
         self._rail_credit.setVisible(False)
@@ -1853,6 +1855,13 @@ class SetupPage(QWidget):
         head.setProperty("_line", line)
         head.setProperty("_title", title)
         return head
+
+    def _rail_hide_group_titles(self) -> None:
+        """접기 시작과 동시에 묶음 제목(과 첫 묶음 선)을 감춘다 — 높이는 받침이 지킨다."""
+        for head in self._rail_group_heads:
+            head.property("_title").setVisible(False)
+            if head.property("_first"):
+                head.property("_line").setVisible(False)
 
     def _rail_show_labels(self, on: bool) -> None:
         """이름 ↔ 아이콘만.  접힌 동안 이름은 툴팁으로 옮긴다(아이콘만으로는 뜻을 모른다)."""
