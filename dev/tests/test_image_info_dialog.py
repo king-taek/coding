@@ -440,15 +440,15 @@ def test_lot_folder_opens_and_group_chooser_picks_a_folder(qapp, isolated_cache,
             label=i18n.KO.IMAGE_INFO_GROUP_ALL_FMT.format(n=5))
         g = dlg._photo_groups
         assert [x.slot for x in g] == ["3", "5"] and all(x.lot == lot for x in g)
-        assert i18n.KO.IMAGE_INFO_GROUP_SLOT_FMT.format(slot="5", name="W_b", n=2) in \
-            [i18n.KO.IMAGE_INFO_GROUP_SLOT_FMT.format(slot=x.slot, name=x.folder.name,
-                                                      n=len(x.photos)) for x in g]
+        assert i18n.KO.IMAGE_INFO_GROUP_FMT.format(name="W_b · 슬롯 #5", n=2) in \
+            [i18n.KO.IMAGE_INFO_GROUP_FMT.format(name=f"{x.folder.name} · 슬롯 #{x.slot}",
+                                                 n=len(x.photos)) for x in g]
         dlg.choose_group(1)
         assert [p.name for p in dlg._paths] == ["W_b_0.jpg", "W_b_1.jpg"]
         assert dlg._pos == 0 and shown[-1] == "W_b_0.jpg"
         assert len(dlg._strip_map) == 2
         assert dlg.group_btn.text() == i18n.KO.IMAGE_INFO_GROUP_BTN_FMT.format(
-            label=i18n.KO.IMAGE_INFO_GROUP_SLOT_FMT.format(slot="5", name="W_b", n=2))
+            label=i18n.KO.IMAGE_INFO_GROUP_FMT.format(name="W_b · 슬롯 #5", n=2))
         dlg.choose_group(-1)
         assert len(dlg._paths) == 5
         # 메뉴 — 전체 · LOT 머리줄(누를 수 없음) · 폴더마다 한 줄, 현재 것에 체크

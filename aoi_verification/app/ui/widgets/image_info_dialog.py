@@ -61,6 +61,7 @@ from ...config import CONFIG
 from ...coords import scan_image, single_info
 from ...gl import loader as gl_loader
 from ...models import lot_info
+from ...models.slot import wafer_title
 from ...utils import image_io as _io
 from .. import motion, theme
 from ..drop_overlay import drag_paths, drop_clear, dropped_paths
@@ -317,11 +318,9 @@ def list_groups_with_slots(paths) -> list[_PhotoGroup]:
 
 
 def group_label(g: _PhotoGroup) -> str:
-    """고르기 목록 · 버튼의 한 줄 — ``#슬롯 · 폴더 이름 · N장`` (슬롯을 모르면 번호 없이)."""
-    n = len(g.photos)
-    if g.slot:
-        return i18n.KO.IMAGE_INFO_GROUP_SLOT_FMT.format(slot=g.slot, name=g.folder.name, n=n)
-    return i18n.KO.IMAGE_INFO_GROUP_FMT.format(name=g.folder.name, n=n)
+    """고르기 목록 · 버튼의 한 줄 — ``폴더 이름 · 슬롯 #N · N장`` (슬롯을 모르면 번호 없이)."""
+    return i18n.KO.IMAGE_INFO_GROUP_FMT.format(name=wafer_title(g.folder.name, g.slot),
+                                               n=len(g.photos))
 
 
 class _ThumbLoader(QThread):

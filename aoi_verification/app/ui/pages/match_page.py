@@ -24,7 +24,7 @@ from .. import theme
 from ..deferred import call_later
 from ..undo_keys import bind_undo
 from ...models.result import MatchResult
-from ...models.slot import ImageItem
+from ...models.slot import ImageItem, wafer_title
 from ...utils import prefs as _prefs
 from ...similarity.slot_features import (SlotFeatureCache, SlotPrecomputeWorker,
                                             SlotScoreCache)
@@ -153,6 +153,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         super().__init__(parent)
         self._state: Stage2State | None = None
         self._current: Optional[ImageItem] = None
+        self._slot_numbers: dict = {}
         self._threshold = config.CONFIG.default_threshold
         # 되돌리기 히스토리 (#C1) — 세션 직렬화에 영향 없도록 인메모리 전용.
         # 각 항목: (action, ref_item, match_or_None), action ∈ {match,no_match,skip}.
@@ -487,7 +488,9 @@ class MatchPage(ProgressRowMixin, QWidget):
                    skipped: dict[str, list[ImageItem]] | None = None,
                    session_id: str = "",
                    auto_mode: bool = False,
-                   engine_cfg=None) -> None:
+                   engine_cfg=None,
+                   slot_numbers: dict | None = None) -> None:
+        self._slot_numbers = dict(slot_numbers or {})
         self._state = Stage2State(
             queue=list(queue),
             matches=list(matches or []),
@@ -1330,7 +1333,7 @@ class MatchPage(ProgressRowMixin, QWidget):
     def _show_center(self, item: ImageItem) -> None:
         self.center_img.set_image(item.path)
         # Stage 2 도 파일명은 미표시, Slot 만 노출 (요청 사항).
-        self.slot_label.setText(i18n.KO.SLOT_LABEL_FMT.format(slot=item.slot))
+        self.slot_label.setText(wafer_title(item.slot, self._slot_numbers.get(item.slot)))
 
     def _on_size_changed(self, value: int) -> None:
         self.size_value.setText(f"{value} px")
@@ -1422,6 +1425,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._expand_view.load_candidates(
             self._current.slot, items, start,
             default_long_edge=self.size_slider.value(),
+            slot_no=self._slot_numbers.get(self._current.slot),
         )
         self._right_stack.setCurrentIndex(1)
         # 단축키가 동작하도록 포커스 이동.

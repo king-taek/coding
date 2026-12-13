@@ -328,7 +328,7 @@ def test_dialog_cap_and_conder_alert(styled_qapp, tmp_path):
         d.set_wafers([tmp_path / "LOT"], {tmp_path / "LOT": [w]})
         text = d.alert_label.text()
         assert "600" in text and "C1" in text
-        assert d.wafer_label(0) == "#3 · W1"
+        assert d.wafer_label(0) == "W1 · 슬롯 #3"
     finally:
         d.close()
         d.deleteLater()
@@ -835,13 +835,13 @@ def test_notice_and_alert_bars_are_rounded_inner_bars(dlg):
 
 
 def test_unknown_slot_reads_dash_not_question_mark(styled_qapp, tmp_path):
-    """슬롯 번호를 모르면 '#?' 가 아니라 엑셀과 같은 '—'(SM-E2f)."""
+    """슬롯 번호를 모르면 '#?' 도 '—' 도 아닌 이름만(거짓 번호 금지)."""
     from aoi_verification.app.ui.widgets.zone_origin_dialog import ZoneOriginDialog
     d = ZoneOriginDialog()
     try:
         w = B.WaferItems(tmp_path / "W1", (_item(),), slot="")
         d.set_wafers([tmp_path / "LOT"], {tmp_path / "LOT": [w]})
-        assert d.wafer_label(0) == "— · W1"
+        assert d.wafer_label(0) == "W1"
         assert d.wafer_label(99) == "—"
         assert "?" not in d.wafer_label(0)
     finally:
