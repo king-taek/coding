@@ -516,3 +516,9 @@ def test_icons_never_move_vertically_while_folding(styled_qapp, monkeypatch):
         assert page.is_rail_folded() and icon_ys() == start
     finally:
         page.close()
+
+
+def test_rail_cell_sizes_stay_one_equation():
+    """펼친 줄 + 줄 간격 = 접힌 칸 — 한쪽만 바꾸면 접고 펼칠 때 아이콘 위치가 어긋난다(2026-12-13)."""
+    from aoi_verification.app.ui.pages.setup_page import SetupPage
+    assert SetupPage._RAIL_ROW_H + SetupPage._RAIL_GAP == SetupPage._RAIL_FOLDED_H

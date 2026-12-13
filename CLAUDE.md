@@ -492,6 +492,16 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
   손가락 커서를 준다. 참조 패턴: `widgets/bulk_select_dialog.py`(`_SelectTile`/`_relayout_grids`),
   `widgets/slot_select_dialog.py`(`_SlotTile`). 그리드는 viewport 폭 기반으로 열 수를 동적
   계산해 **가로 스크롤이 생기지 않게** 한다.
+- **왼쪽 메뉴(`setup_page._build_tool_rail`)는 접어도 펼쳐도 아이콘 세로 위치가 같다**(사용자 요청 2026-11-16 · 11-25 · 12-13, 세 번 깨졌다).
+  규격은 `_RAIL_ROW_H`(40) + `_RAIL_GAP`(8) = `_RAIL_FOLDED_H`(48) 한 식이다 — 한쪽만 바꾸지 마라. 줄 높이·간격·묶음 머리를 바꾸면
+  이 식과 `test_rail_style_fields` · `test_left_menu_nav`(정적 + **애니메이션 프레임별** `test_icons_never_move_vertically_while_folding`)를 돌린다.
+  - **불변식 테스트가 실패하면 기대값을 바꾸지 말고 구조를 고친다.** 사용자가 요청한 불변식이면 더더욱 — 테스트를 새 구조에 맞춰 고쳐 통과시키는 건
+    사용자에게 묻고 정한 뒤에만 한다(좌표 골든과 같은 취급).
+  - 접기 애니메이션은 폭만 움직인다. **크기·간격·여백은 접기 시작 때 한 번에, 글자 ↔ 짧은 이름만 끝(`_rail_settle`)에** 바꾼다 —
+    끝에서 크기까지 바꾸면 아이콘이 흔들린다. 정적(`animate=False`) 검사는 처음과 끝만 봐서 이걸 못 잡는다.
+  - QSS `min-height` 는 **내용 높이**라 패딩·테두리(14)가 더해진다 — 줄 높이를 코드 숫자로만 믿지 말고 `widget.height()` 로 재라.
+- **UI 시안은 실제 위젯에서 잰 값으로 그린다.** HTML 로 따로 그린 시안은 실제 줄 높이·간격과 달랐다(시안 40 · 실제 54). 시안을 만들기 전에
+  offscreen 으로 실제 화면을 캡처하고 `widget.height()` · `mapTo` 로 숫자를 뽑아 쓴다.
 - 공통 버튼은 `widgets/neon_button.py`(`NeonButton`, role=primary/ghost) 를 쓴다.
 - 사용자 노출 문자열은 `app/i18n/ko.py` 에 모은다(한국어). 위젯에 직접 하드코딩하지 않는다.
 
