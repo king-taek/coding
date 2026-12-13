@@ -50,18 +50,19 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtCore import QObject, Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame,
-                             QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget)
+                             QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from ..folder_picker import SCAN_FOLDER, FolderPicker, start_for_scan_folder
 from ... import i18n
 from ...config import CONFIG
 from ...coords import resolve_batch
-from ...coords.wafer_map import (ALL_SLOTS_KEY, MapData, SOURCE_ASSUMED,
+from ...coords.wafer_map import (ALL_SLOTS_KEY, FLT_KEY_PREFIX, MapData, SOURCE_ASSUMED,
                                  build_map, is_high_risk, slot_maps, warning_reasons)
 from ...models.result import FinalResult
 from ...models.slot import _enum_slot_dirs, _list_images, _looks_like_lot, list_slot_dirs
@@ -163,6 +164,19 @@ class _MapPanel(QWidget):
         # 숫자가 박힌다(사용자 결정).  엑셀 그림만 그림 안에 찍는다(render_map_image).
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
+        # 'Grab defect / All defect' 칩 — Surface.flt 에만 있는 Defect 가 맵에 있을 때만 보인다.
+        self._full: Optional[MapData] = None
+        self._chrome = True              # 전체화면에서 범례줄을 감췄나(감추면 칩도 숨는다)
+        self._chips = QWidget(self)
+        chips = QHBoxLayout(self._chips)
+        chips.setContentsMargins(0, 0, 0, 0)
+        chips.setSpacing(6)
+        self.chip_grab = self._make_chip("grab")
+        self.chip_all = self._make_chip("all")
+        chips.addWidget(self.chip_grab)
+        chips.addWidget(self.chip_all)
+        self._chips.hide()
+        row.addWidget(self._chips)
         self.legend = QLabel("", self)
         self.legend.setProperty("role", "mono")
         self.legend.setWordWrap(True)
@@ -174,27 +188,70 @@ class _MapPanel(QWidget):
         row.addWidget(self.count)
         lay.addLayout(row)
 
+    def _make_chip(self, mode: str) -> QPushButton:
+        b = QPushButton(self)
+        b.setCheckable(True)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setAutoDefault(False)
+        b.setStyleSheet(
+            f"QPushButton{{border:1px solid {theme.LINE_STRONG};border-radius:14px;padding:5px 12px;"
+            f"color:{theme.INK};background:transparent;}}"
+            f"QPushButton:hover{{border-color:{theme.ACCENT};}}"
+            f"QPushButton:checked{{border-color:{theme.ACCENT};background:{theme.ACCENT_TINT_SOFT};}}")
+        b.clicked.connect(lambda _=False, m=mode: self._set_mode(m))
+        return b
+
     def set_chrome_visible(self, visible: bool) -> None:
         """제목·범례를 감춘다/되돌린다 — 맵 전체화면에서 맵만 남기려고."""
         self.title.setVisible(visible)
         self.legend.setVisible(visible)
         self.count.setVisible(visible)
+        self._chrome = visible
+        self._chips.setVisible(visible and self._full is not None)
 
     def show_map(self, title: str, data: Optional[MapData]) -> None:
         self.title.setText(title)
-        self.view.set_data(data)
-        self.legend.setText(self.legend_text(data))
-        self.count.setText(count_text(data) if data is not None else "")
+        # 사진 없이 위치만 있는 Defect(Surface.flt)가 있을 때만 Grab / All 로 가른다 — 없으면 예전 그대로.
+        extra = data is not None and any(not p.has_photo for p in data.points)
+        self._full = data if extra else None
+        self._chips.setVisible(extra and self._chrome)
+        if extra:
+            self._set_mode("all")           # 처음엔 전부
+        else:
+            self.view.set_all_mode(False)
+            self.view.set_data(data)
+            self.legend.setText(self.legend_text(data))
+            self.count.setText(count_text(data) if data is not None else "")
+
+    def _set_mode(self, mode: str) -> None:
+        """'grab' = 사진(정보파일) 있는 Defect 만 · 'all' = Surface.flt Defect 전부(한 색)."""
+        full = self._full
+        if full is None:
+            return
+        n_all = len(full.points)
+        grab = replace(full, points=tuple(p for p in full.points if p.has_photo))
+        self.chip_grab.setText(i18n.KO.WAFER_MAP_CHIP_FMT.format(
+            label=i18n.KO.WAFER_MAP_LEGEND_GRAB, n=len(grab.points)))
+        self.chip_all.setText(i18n.KO.WAFER_MAP_CHIP_FMT.format(
+            label=i18n.KO.WAFER_MAP_LEGEND_ALL, n=n_all))
+        self.chip_grab.setChecked(mode == "grab")
+        self.chip_all.setChecked(mode == "all")
+        shown = grab if mode == "grab" else full
+        self.view.set_all_mode(mode == "all")
+        self.view.set_data(shown)
+        self.legend.setText(self.legend_text(shown, chips=True))
+        self.count.setText(count_text(shown))
 
     @staticmethod
-    def legend_text(data: Optional[MapData]) -> str:
+    def legend_text(data: Optional[MapData], chips: bool = False) -> str:
+        """``chips`` = Grab / All 칩이 따로 있다 — 점 종류·개수 칩은 거기 있으니 빼고 경고 문구만 남긴다."""
         if data is None:
             return ""
         if data.frame is None:
             return i18n.KO.WAFER_MAP_NO_FRAME if data.unplaced else ""
         parts = []
         pts = data.points
-        if any(p.matched is None for p in pts):
+        if not chips and any(p.matched is None for p in pts):
             parts.append(_chip(theme.ACCENT, i18n.KO.WAFER_MAP_LEGEND_DEFECT,
                                sum(p.matched is None for p in pts)))
         if any(p.matched is not None for p in pts):
@@ -220,7 +277,7 @@ def _chip(color: str, label: str, n: int) -> str:
 
 # Color 사진이 없는 Defect 의 맵 점 키(파일 아님 — 좌표는 :func:`map_coords` 가 낸다).  번호는 정보 화면의
 # 'Surface.flt N번' 과 같은 1부터다.
-FLT_KEY_FMT = "Surface.flt#{n}"
+FLT_KEY_FMT = FLT_KEY_PREFIX + "{n}"
 
 
 def _flt_key(folder: Path, index: int) -> Path:
@@ -238,6 +295,8 @@ def _expand(paths: list[Path], whole_folder: bool = False):
     owner: dict = {}
     folders: list[Path] = []
     for p in paths:
+        if whole_folder:
+            folders.append(p.parent)        # Color 사진 폴더도 — Surface.flt 에만 있는 Defect 를 'All defect' 로 올린다
         if scan_image.is_scan_name(p.name):
             folders.append(p.parent)
             found = scan_image.defects_in(p)
