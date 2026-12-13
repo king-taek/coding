@@ -489,3 +489,30 @@ def test_rail_names_fit_the_rail(styled_qapp):
                 f"'{b.text()}' 가 메뉴 폭({b.width()}px)보다 넓다({b.sizeHint().width()}px)"
     finally:
         page.close()
+
+
+def test_icons_never_move_vertically_while_folding(styled_qapp, monkeypatch):
+    """접는 **애니메이션 중 모든 프레임**에서 아이콘 세로 위치가 같다(2026-12-13 — 끝에서 흔들림).
+
+    정적 검사(`animate=False`)는 처음과 끝만 봐서, 끝에 한꺼번에 바뀌는 높이·간격 변화를 놓쳤다."""
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtTest import QTest
+    from aoi_verification.app.ui import motion
+    monkeypatch.setattr(motion, "enabled", lambda: True)
+    page = _page(styled_qapp)
+    try:
+        btns = [*page._tool_buttons, page.update_btn]
+
+        def icon_ys():
+            # 아이콘 가운데 = 칸 위 + 20 (펼친 칸 40 의 가운데 = 접힌 칸 48 의 위 20)
+            return [b.mapTo(page, QPoint(0, 0)).y() + 20 for b in btns]
+
+        start = icon_ys()
+        page.rail_fold_btn.click()
+        for _ in range(30):
+            QTest.qWait(16)
+            assert icon_ys() == start
+        QTest.qWait(400)
+        assert page.is_rail_folded() and icon_ys() == start
+    finally:
+        page.close()
