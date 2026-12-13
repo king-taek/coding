@@ -1767,6 +1767,7 @@ class SetupPage(QWidget):
             self._rail_show_labels(True)       # 52px 칸에선 가려져 있다가 서랍이 열리며 드러난다
         else:
             self._rail_hide_group_titles()     # 제목이 서랍에 잘린 채 끝까지 남다 툭 사라지지 않게
+            self._rail_geometry(False)         # 줄 높이·간격도 시작에 바꿔 끝에서 아이콘이 흔들리지 않게
         # 크레딧은 서랍이 움직이는 동안 감춰 두고 멈춘 뒤 자리를 정한다(_rail_settle) — 그때
         # 창이 상태줄을 켜고 끈다.  시작에 바꾸면 상태줄이 서랍보다 먼저 튀어 화면이 밀린다.
         self._rail_credit.setVisible(False)
@@ -1873,6 +1874,15 @@ class SetupPage(QWidget):
                 lb.setVisible(not on)
             b.setToolTip(tip if on else (f"{text}\n{tip}" if tip else text))
             self._rail_set_compact(b, not on)
+        self._rail_geometry(on)
+        for head in self._rail_group_heads:
+            m = head.layout().contentsMargins()
+            head.layout().setContentsMargins(16 if on else 0, m.top(), 0, m.bottom())
+
+    def _rail_geometry(self, on: bool) -> None:
+        """줄 높이·간격·묶음 머리 여백 — 접기는 시작에, 펴기도 시작에 한 번에 바꾼다(끝에서 아이콘이 흔들리지 않게)."""
+        for b in (*self._nav_buttons.values(), self.update_btn):
+            self._rail_set_compact(b, not on)
         # 묶음 제목은 접히면 숨고(첫 묶음은 선도), 다음 묶음의 선만 남는다.  줄 간격(8)이 접히면 0 이 되므로
         # 그만큼을 머리줄 아래 여백에 얹어 아래 줄들의 세로 위치를 지킨다.
         self._rail_lay.setSpacing(self._RAIL_GAP if on else 0)
@@ -1882,7 +1892,8 @@ class SetupPage(QWidget):
             first = bool(head.property("_first"))
             head.property("_title").setVisible(on)
             head.property("_line").setVisible(on or not first)
-            head.layout().setContentsMargins(16 if on else 0, (0 if first else 12), 0, 3 + extra)
+            left = head.layout().contentsMargins().left()      # 가로 여백은 접기가 끝날 때(_rail_show_labels) 바꾼다
+            head.layout().setContentsMargins(16 if on else left, (0 if first else 12), 0, 3 + extra)
 
     def _rail_set_compact(self, b: QPushButton, on: bool) -> None:
         """접힌 칸 높이 48 · 아이콘 위로 8 — 펼치면 원래 높이 제한으로 되돌린다."""
