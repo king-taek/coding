@@ -1379,7 +1379,6 @@ WAFER_MAP_LOT_ALL_FMT = "{lot} · 전체 슬롯 {total}개 합산"
 WAFER_MAP_LOT_SUBSET_FMT = "{lot} · 슬롯 {n}/{total} 합산"
 WAFER_MAP_LOADING_SCAN = "폴더 탐색 중 — 사진 목록 확인"
 WAFER_MAP_LOADING_COORDS = "좌표 읽는 중"
-WAFER_MAP_LOADING_THUMBS = "사진 미리보기 준비 중"
 # 보기 옵션 — die 색칠 · 노치 방향(90° 단위 회전) · 사진 1장만 보기.
 WAFER_MAP_FILL_DIES = "die 색칠"
 WAFER_MAP_FILL_DIES_TIP = "Defect 가 든 die 칸을 칠합니다"

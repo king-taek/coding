@@ -301,6 +301,44 @@ def resolve_xy_many(folder, xys, side_um: float = CROP_SIDE_UM) -> list:
     return [_rank(prep, folder, folder, lambda xy=xy: xy, side_um) for xy in xys]
 
 
+# Defect 하나의 Scan 을 찾을 때 머리를 열 후보 수 — 중심이 가까운 순.  폴더 전체(수천 장)를 열면 NAS 에서 분 단위다
+# (사용자 실측 2026-12-13: 3,680장에 98초, Y: 드라이브).  Scan 한 장은 1~2 mm 라 가까운 중심 몇 장 안에 담긴 Scan 이 있다.
+NEAREST_SCANS = 12
+
+
+def find_scan_near(folder, xy, side_um: float = CROP_SIDE_UM, k: int = NEAREST_SCANS) -> Optional[Candidate]:
+    """폴더의 Scan 중 ``xy``(절대 µm) 를 담은 것 — **중심이 가까운 ``k`` 장만** 머리를 열어 :func:`rank_candidates` 로 고른다.
+
+    폴더 전체를 읽는 :func:`resolve_xy` 와 같은 포함 조건 · 같은 순서(coverage → 중심 거리)지만, 맵의 점 하나를 눌렀을 때
+    기다리는 시간이 폴더 크기에 비례하지 않는다.  못 찾으면 None.  파일 I/O 가 있으니 UI 스레드에서 부르지 않는다.
+    예외를 밖으로 내지 않는다."""
+    try:
+        folder = Path(folder)
+        lst = folder / SCAN_LIST_NAME
+        status, rows = parse_manifest(decode_ini_bytes(lst.read_bytes()))
+        if status != OK:
+            return None
+        with os.scandir(folder) as it:
+            real = {e.name.casefold(): e.path for e in it}
+        near = sorted(((math.hypot(x - xy[0], y - xy[1]), name, (x, y)) for name, x, y in rows
+                       if name.casefold() in real), key=lambda t: t[0])[:max(1, k)]
+        px_by_recipe: dict = {}
+        with ThreadPoolExecutor(max_workers=len(near)) as pool:          # NAS 는 한 장씩 열면 왕복이 쌓인다
+            sizes = list(pool.map(lambda t: _image_size(real[t[1].casefold()]), near))
+        entries = []
+        for (_d, name, center), wh in zip(near, sizes):
+            n = tile_recipe(name)
+            if n not in px_by_recipe:
+                px_by_recipe[n] = pixel_size.scan_pixel_size_xy_recipe(folder, n)
+            if wh is not None and px_by_recipe[n] is not None:
+                entries.append((Path(real[name.casefold()]), center, wh, px_by_recipe[n]))
+        cands = rank_candidates(xy, entries, pixel_size.scan_pixel_size_xy(folder), side_um)
+        return cands[0] if cands else None
+    except Exception:
+        _LOG.exception("가까운 Scan 찾기 실패: %s", folder)
+        return None
+
+
 def _resolve(folder: Path, color: Path, get_xy, side_um: float) -> ScanMatch:
     return _rank(_prepare(folder, color), folder, color, get_xy, side_um)
 
