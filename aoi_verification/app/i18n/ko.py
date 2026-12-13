@@ -463,6 +463,10 @@ UPDATE_BTN_CHECKING = "확인 중"
 # 첫 화면 '업데이트 확인' 버튼 라벨(좌상단 도움말 메뉴 대체).
 MENU_CHECK_UPDATE = "업데이트 확인"
 # 접힌 왼쪽 메뉴 — 아이콘 아래에 붙는 짧은 이름(76px 폭 안에 들어가야 한다).
+# 왼쪽 메뉴 묶음 제목(현택님 2026-12-13 — 같은 기능끼리 묶고 선으로 가른다)
+RAIL_GROUP_WORK = "작업"
+RAIL_GROUP_VIEW = "Defect 보기"
+RAIL_GROUP_RECIPE = "레시피 튜닝"
 RAIL_SHORT_NAMES = {
     "match": "매칭", "image_info": "Defect 정보", "wafer_map": "Map",
     "extract": "추출", "gl": "GL", "threshold": "Overkill", "zone_origin": "Zone",
