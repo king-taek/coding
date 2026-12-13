@@ -13,7 +13,7 @@ from PyQt6.QtCore import (QCoreApplication, QEvent, QObject, QSize, Qt, QThread,
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QDoubleSpinBox, QFrame,
                               QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                              QMessageBox, QScrollArea, QSizePolicy,
+                              QMessageBox, QScrollArea, QSizePolicy, QSpacerItem, QSpacerItem,
                               QStackedWidget, QVBoxLayout, QWidget)
 
 from ..drop_overlay import drop_clear, drop_feedback
@@ -1537,8 +1537,11 @@ class SetupPage(QWidget):
     # 접힌 메뉴 칸: 펼친 칸(44) + 줄 간격(10) 을 한 칸(54)으로 써서, 아이콘 + 짧은 이름 묶음이
     # 선택 바탕 가운데에 오게 한다.  칸이 이어 붙어 간격이 같으니 아이콘 y 는 펼쳤을 때와 같다
     # (아이콘은 칸 위에서 22 = 펼친 칸의 가운데, QSS [railFolded] 의 padding-bottom 10).
-    _RAIL_FOLDED_H = 54
-    _RAIL_SHORT_BOTTOM = 8
+    # 펼친 칸 40 + 줄 간격 8 = 접힌 칸 48 — 접고 펼쳐도 줄(아이콘)의 세로 위치가 같다.
+    _RAIL_ROW_H = 40
+    _RAIL_GAP = 8
+    _RAIL_FOLDED_H = 48
+    _RAIL_SHORT_BOTTOM = 4
 
     def _build_tool_rail(self) -> QWidget:
         """왼쪽 메뉴 — 매칭 · 사진 정보 · Wafer Map · Defect 추출 · GL, 맨 아래 업데이트 확인.
@@ -1552,7 +1555,7 @@ class SetupPage(QWidget):
         host.setProperty("role", "rowHost")
         col = QVBoxLayout(host)
         self._rail_lay = col
-        col.setSpacing(0)
+        col.setSpacing(self._RAIL_GAP)
         # 로고 + 제목 + [«] 한 줄(로고는 사용자 요청 2026-10-29 로 메뉴 맨 위).
         head = QWidget(host)
         head.setProperty("role", "rowHost")
@@ -1590,7 +1593,7 @@ class SetupPage(QWidget):
         # QSS 최소 높이(32)로 줄어 머리줄이 2px 낮아지고 아래 메뉴 버튼이 전부 위로 밀렸다.
         head.setFixedHeight(34)
         col.addWidget(head)
-        col.addSpacing(16)
+        col.addSpacing(16 - self._RAIL_GAP)
         self._rail_head_gap = col.itemAt(col.count() - 1).spacerItem()
         # 기본 화면(매칭 설정)으로 돌아오는 버튼 — 아이콘은 프로그램 아이콘(사용자 요청).
         self.match_btn = NeonButton(i18n.KO.MATCH_NAV_BUTTON, role="ghost")
@@ -1638,7 +1641,7 @@ class SetupPage(QWidget):
                 b = self._nav_buttons[k]
                 b.setProperty("grade", "rail")
                 b.setCheckable(True)
-                b.setMinimumHeight(40)
+                b.setFixedHeight(self._RAIL_ROW_H)
                 col.addWidget(b)
         self.match_btn.setIcon(QIcon(str(paths.logo_path("logo.ico"))))
         for b, icon in ((self.image_info_btn, "camera"), (self.wafer_map_btn, "globe"),
@@ -1674,7 +1677,7 @@ class SetupPage(QWidget):
         col.addStretch(1)
         # 업데이트 확인 + 크레딧은 유틸리티라 도구 목록과 떨어진 메뉴 맨 아래.
         self.update_btn.setProperty("grade", "rail")
-        self.update_btn.setMinimumHeight(40)
+        self.update_btn.setFixedHeight(self._RAIL_ROW_H)
         col.addWidget(self.update_btn)
         self._rail_credit = QLabel(i18n.KO.CREDIT, host)
         self._rail_credit.setProperty("role", "muted")
@@ -1829,17 +1832,25 @@ class SetupPage(QWidget):
         head.setProperty("role", "rowHost")
         lay = QHBoxLayout(head)
         lay.setContentsMargins(16, 0 if first else 12, 0, 3)
-        lay.setSpacing(8)
         title = QLabel(name, head)
         title.setProperty("role", "railGroupTitle")
         title.setMinimumWidth(1)
         lay.addWidget(title)
+        # 접혀 제목이 숨어도 머리줄 높이는 그대로여야 한다(아이콘 위치 고정) — 폭 0 인 받침을 둔다.
+        lay.insertSpacerItem(0, QSpacerItem(0, 16, QSizePolicy.Policy.Fixed,
+                                            QSizePolicy.Policy.Fixed))
+        lay.setSpacing(0)
+        title.setContentsMargins(0, 0, 8, 0)
         line = QFrame(head)
         line.setProperty("role", "railGroupLine")
         line.setFixedHeight(1)
         line.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        keep = line.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)
+        line.setSizePolicy(keep)
         lay.addWidget(line, 1)
         head.setProperty("_first", first)
+        head.setProperty("_line", line)
         head.setProperty("_title", title)
         return head
 
@@ -1853,15 +1864,19 @@ class SetupPage(QWidget):
                 lb.setVisible(not on)
             b.setToolTip(tip if on else (f"{text}\n{tip}" if tip else text))
             self._rail_set_compact(b, not on)
-        # 묶음 제목은 접히면 숨고(첫 묶음은 선까지), 다음 묶음의 선만 남는다.
+        # 묶음 제목은 접히면 숨고(첫 묶음은 선도), 다음 묶음의 선만 남는다.  줄 간격(8)이 접히면 0 이 되므로
+        # 그만큼을 머리줄 아래 여백에 얹어 아래 줄들의 세로 위치를 지킨다.
+        self._rail_lay.setSpacing(self._RAIL_GAP if on else 0)
+        self._rail_head_gap.changeSize(0, 16 - self._RAIL_GAP if on else 16)
+        extra = 0 if on else self._RAIL_GAP
         for head in self._rail_group_heads:
+            first = bool(head.property("_first"))
             head.property("_title").setVisible(on)
-            head.layout().setContentsMargins(16 if on else 0, 0 if head.property("_first") else 12, 0, 3)
-            if head.property("_first"):
-                head.setVisible(on)
+            head.property("_line").setVisible(on or not first)
+            head.layout().setContentsMargins(16 if on else 0, (0 if first else 12), 0, 3 + extra)
 
     def _rail_set_compact(self, b: QPushButton, on: bool) -> None:
-        """접힌 칸 높이 54 · 아이콘 위로 10 — 펼치면 원래 높이 제한으로 되돌린다."""
+        """접힌 칸 높이 48 · 아이콘 위로 8 — 펼치면 원래 높이 제한으로 되돌린다."""
         if bool(b.property("railFolded")) == on:
             return
         if b.property("_railHeights") is None:
