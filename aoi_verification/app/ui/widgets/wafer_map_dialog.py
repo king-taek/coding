@@ -18,10 +18,10 @@
 
 맵 만들기는 **폴더 판정·사진 목록부터** 워커 스레드(:class:`_MapBuild`)가 한다 — NAS
 에서는 폴더 열거만으로도 초 단위라, 폴더를 고른 **그 순간** 오버레이가 떠서 지금 무슨
-일을 하는지("폴더 탐색 중" → "좌표 읽는 중" → "사진 미리보기 준비 중") 말한다.
+일을 하는지("폴더 탐색 중" → "좌표 읽는 중") 말한다.
 진행은 시그널로 :class:`LoadingOverlay` 에 전달한다(CLAUDE.md 로딩 계약).
-썸네일 선로딩은 사진이 :data:`PREWARM_MAX` 장 이하일 때만 한다 — 그 이상이면
-선로딩이 맵보다 오래 걸려 기다림이 목적을 잡아먹는다(그때는 마우스를 올릴 때 만든다).
+점은 **먼저** 보이고, 썸네일 선로딩은 그 뒤 백그라운드에서 사진이 :data:`PREWARM_MAX` 장 이하일 때만 한다
+(그 이상이면 마우스를 올릴 때 만든다).
 
 점을 **더블클릭**하면 :class:`ImageInfoDialog` 로 그 사진의 상세 수치를 본다(같은
 생산자 — 엑셀과 수치가 어긋나지 않는다).
@@ -56,7 +56,7 @@ from typing import Optional
 
 from PyQt6.QtCore import QObject, Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame,
-                             QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+                             QApplication, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from ..folder_picker import SCAN_FOLDER, FolderPicker, start_for_scan_folder
 from ... import i18n
@@ -107,7 +107,7 @@ class _MapBuild(QThread):
         """``job(report)`` 는 ``(left: MapData, right: MapData | None, extra)`` 를
         돌려준다(폴더 훑기 + 좌표 계산).  ``report(msg, done=0, total=0)`` 로 단계·진행을
         알린다(``total>0`` 이면 결정형).  썸네일은
-        그 결과의 점 전부에 대해 여기서 만든다(:data:`PREWARM_MAX` 이하일 때)."""
+        그 결과의 점 전부에 대해 **맵을 보인 뒤** 여기서 만든다(:data:`PREWARM_MAX` 이하일 때)."""
         super().__init__()
         self._token = token
         self._job = job
@@ -122,27 +122,46 @@ class _MapBuild(QThread):
         extra = None
         try:
             left, right, extra = self._job(report)
-            paths = [p.path for p in left.points]
-            if right is not None:
-                paths += [p.path for p in right.points]
-            total = len(paths)
-            if total > PREWARM_MAX:
-                paths = []
-            for i, path in enumerate(paths, start=1):
-                if self.isInterruptionRequested():
-                    return
-                try:
-                    image_io.get_map_thumb_path(path)
-                except Exception:
-                    pass
-                if i % 20 == 0 or i == total:
-                    self.signals.progress.emit(
-                        t, i, total, i18n.KO.WAFER_MAP_LOADING_THUMBS)
         except Exception:
             # ★ 삼키지 않는다 — 예전엔 빈 맵만 돌려줘 화면이 "사진이 없습니다" 라고 거짓말을 했다.
             _LOG.exception("Wafer map 만들기 실패")
             left, right, extra = MapData(None, (), ()), None, _BUILD_FAILED
+        # 점을 **먼저** 보인다 — 썸네일은 그 뒤 백그라운드에서 만든다(사용자 요청 2026-12-13).  예전엔 500장 이하일 때
+        # 썸네일을 다 만든 뒤에야 맵이 떴다.  못 만든 것은 점에 마우스를 올릴 때 일꾼이 만든다(wafer_map_view._show_tip).
         self.signals.done.emit(t, left, right, extra)
+        if extra is _BUILD_FAILED:
+            return
+        paths = [p.path for p in left.points]
+        if right is not None:
+            paths += [p.path for p in right.points]
+        if len(paths) > PREWARM_MAX:
+            return
+        for path in paths:
+            if self.isInterruptionRequested():
+                return
+            try:
+                image_io.get_map_thumb_path(path)
+            except Exception:       # noqa: BLE001 — 못 만든 사진은 건너뛴다(점을 올리면 다시 시도)
+                pass
+
+
+class _OwnerFind(QThread):
+    """점 하나의 Scan 을 찾는다 — 가까운 Scan 몇 장의 머리를 열어서(:func:`find_owner`) NAS 에서도 UI 가 멈추지 않게."""
+    found = pyqtSignal(object, object)
+
+    def __init__(self, key: Path) -> None:
+        super().__init__()                  # 창을 부모로 두지 않는다 — 창이 먼저 지워져도 도는 스레드가 살아야 한다
+        self._key = key
+        _LIVE_BUILDS.add(self)
+        self.finished.connect(lambda: _LIVE_BUILDS.discard(self))
+
+    def run(self) -> None:      # type: ignore[override]
+        try:
+            owner = find_owner(self._key)
+        except Exception:       # noqa: BLE001
+            _LOG.exception("점의 Scan 을 찾지 못함: %s", self._key)
+            owner = None
+        self.found.emit(self._key, owner)
 
 
 class _MapPanel(QWidget):
@@ -288,17 +307,26 @@ def _expand(paths: list[Path], whole_folder: bool = False):
     """``(점 키들, {Surface.flt 키: (폴더, 절대 XY)}, {점 키: (그 Defect 가 든 Scan, 고를 Defect)})``.
 
     ``whole_folder`` 면 Scan 이 든 폴더의 Defect 전부(:func:`scan_image.folder_spots`)를 마저 넣는다 — Scan 만 든
-    폴더의 맵이 저장된 Scan 밖 Defect 를 빠뜨리지 않게.  그런 Defect 는 열 Scan 이 없다."""
+    폴더의 맵이 저장된 Scan 밖 Defect 를 빠뜨리지 않게.  그런 Defect 는 열 Scan 이 없다.
+    폴더에 Defect 가 있으면 Scan 마다 열지 않는다 — 열 Scan 은 :func:`find_owner` 가 점을 누를 때 찾는다."""
     from ...coords import scan_image
     keys: list[Path] = []
     flt: dict = {}
     owner: dict = {}
-    folders: list[Path] = []
+    spots_by_folder: dict = {}
+    if whole_folder:
+        # 폴더의 Defect 는 Surface.flt · 정보파일에서 한 번에 읽는다(파일 몇 개).  Scan 사진마다 열어 Defect 를 찾지 않는다 —
+        # NAS 에서 3,680장에 98초 걸렸다(사용자 실측 2026-12-13).  어느 Scan 에 든 점인지는 더블클릭할 때 찾는다(:func:`find_owner`).
+        for folder in dict.fromkeys(p.parent for p in paths):
+            try:
+                spots_by_folder[folder] = scan_image.folder_spots(folder)
+            except Exception:           # noqa: BLE001 — 못 읽으면 Scan 안 Defect 만(아래)
+                _LOG.exception("폴더 Defect 목록을 읽지 못함: %s", folder)
+                spots_by_folder[folder] = ()
     for p in paths:
-        if whole_folder:
-            folders.append(p.parent)        # Color 사진 폴더도 — Surface.flt 에만 있는 Defect 를 'All defect' 로 올린다
         if scan_image.is_scan_name(p.name):
-            folders.append(p.parent)
+            if whole_folder and spots_by_folder.get(p.parent):
+                continue                # 폴더 Defect 가 이미 있다 — 이 Scan 은 점이 아니다
             found = scan_image.defects_in(p)
             if found.ok and found.hits:
                 for h in found.hits:
@@ -313,21 +341,36 @@ def _expand(paths: list[Path], whole_folder: bool = False):
             if found.ok and whole_folder:
                 continue                # Defect 없는 Scan — 폴더 Defect 는 아래에서 넣는다('좌표 없음' 으로 세지 않게)
         keys.append(p)
-    if whole_folder:
-        for folder in dict.fromkeys(folders):
-            try:
-                spots = scan_image.folder_spots(folder)
-            except Exception:           # noqa: BLE001 — 못 읽으면 Scan 안 Defect 만(위에서 이미 넣었다)
-                _LOG.exception("폴더 Defect 목록을 읽지 못함: %s", folder)
-                continue
-            for sp in spots:
-                if sp.path is not None:
-                    keys.append(sp.path)
-                else:
-                    key = _flt_key(folder, sp.flt)
-                    flt.setdefault(key, (folder, sp.xy))
-                    keys.append(key)
+    for folder, spots in spots_by_folder.items():
+        for sp in spots:
+            if sp.path is not None:
+                keys.append(sp.path)
+            else:
+                key = _flt_key(folder, sp.flt)
+                flt.setdefault(key, (folder, sp.xy))
+                keys.append(key)
     return list(dict.fromkeys(keys)), flt, owner
+
+
+def find_owner(key: Path):
+    """점 키 → ``(그 Defect 가 든 Scan, 고를 Defect)`` 또는 None.  Color 사진 파일이 없는 점을 눌렀을 때만 부른다.
+
+    Surface.flt 키(``Surface.flt#N``)는 그 레코드의 좌표로, 정보파일에 있는 Defect 는 그 INI 좌표로
+    :func:`scan_image.find_scan_near` 가 가까운 Scan 몇 장만 열어 찾는다.  파일 I/O 가 있으니 워커에서 부른다."""
+    from ...coords import camtek_ini, surface_flt
+    from ...coords import scan_image
+    folder, name = key.parent, key.name
+    if name.startswith(FLT_KEY_PREFIX):
+        try:
+            idx = int(name[len(FLT_KEY_PREFIX):]) - 1
+            rec = surface_flt.load_folder(folder)[idx]
+        except (ValueError, IndexError):
+            return None
+        cand, focus = scan_image.find_scan_near(folder, (rec.actual_x, rec.actual_y)), idx
+    else:
+        xy = camtek_ini.load_abs_folder(folder).get(key.stem.lower())
+        cand, focus = (scan_image.find_scan_near(folder, xy) if xy else None), key
+    return None if cand is None else (cand.path, focus)
 
 
 def expand_scans(paths: list[Path]) -> list[Path]:
@@ -427,6 +470,7 @@ class WaferMapDialog(QDialog):
         self._win_changed = False                     # 창을 **내가** 바꿨나
         self._token = 0
         self._build_thread: Optional[_MapBuild] = None
+        self._owner_thread: Optional[QThread] = None  # 눌린 점의 Scan 을 찾는 중
         self._build()
         if result is None:      # 폴더를 고르기 전엔 가운데 큰 [폴더 선택] 하나(현택님 2026-11-24)
             self._empty_open = EmptyOpen(self, i18n.KO.WAFER_MAP_PICK_FOLDER, self._on_pick,
@@ -1102,8 +1146,27 @@ class WaferMapDialog(QDialog):
     def _on_point(self, path) -> None:
         """점 더블클릭 → 그 사진의 Defect 정보.  Color 사진 파일이 없는 Defect(Scan 에서 펼친 것)는 그 Defect 가
         든 Scan 을 그 Defect 로 고른 채 연다."""
-        scan = self._scan_owner.get(Path(path))
-        if scan is not None and not Path(path).is_file():
-            photo_menu.open_info(self, scan[0], focus=scan[1])
-        else:
+        key = Path(path)
+        if key.is_file():
             photo_menu.open_info(self, path)
+            return
+        scan = self._scan_owner.get(key)
+        if scan is not None:
+            photo_menu.open_info(self, scan[0], focus=scan[1])
+        elif self._owner_thread is None:
+            # 열 Scan 을 아직 모른다 — 가까운 Scan 몇 장만 열어 찾는다(워커).  기다리는 동안 대기 커서.
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            self._owner_thread = _OwnerFind(key)
+            self._owner_thread.found.connect(self._on_owner_found)
+            self._owner_thread.start()
+
+    def _on_owner_found(self, key, owner) -> None:
+        t, self._owner_thread = self._owner_thread, None
+        QApplication.restoreOverrideCursor()
+        if t is not None:
+            t.deleteLater()
+        if owner is None:
+            photo_menu.open_info(self, key)         # 못 찾았다 — 예전처럼 그 키로(사진이 없다고 알린다)
+            return
+        self._scan_owner[key] = owner
+        photo_menu.open_info(self, owner[0], focus=owner[1])
