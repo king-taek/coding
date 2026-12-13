@@ -127,3 +127,21 @@ def test_defects_in_opens_only_that_scan(tmp_path, monkeypatch):
     scan_image._image_size_cached.cache_clear()
     scan_image.defects_in(tmp_path / "1.1.t.jpeg")
     assert len(opened) <= 1
+
+
+def test_resolve_single_photo_opens_only_nearby_scans(tmp_path, monkeypatch):
+    """Color 사진 한 장의 Scan 연결은 폴더 전체 머리를 열지 않는다(NAS 3,680장 98초)."""
+    from aoi_verification.app.coords import scan_image as SI
+    names = [f"{i}.t.jpeg" for i in range(60)]
+    (tmp_path / SI.SCAN_LIST_NAME).write_text(
+        "Version=1\n" + "".join(f"{n},{i * 1000.0},0\n" for i, n in enumerate(names)), encoding="utf-8")
+    for n in names:
+        (tmp_path / n).write_bytes(b"x")
+    opened = []
+    monkeypatch.setattr(SI, "_image_size", lambda p: opened.append(p) or (2000, 1000))
+    monkeypatch.setattr(SI.pixel_size, "scan_pixel_size_xy", lambda f: (1.0, 1.0))
+    monkeypatch.setattr(SI.pixel_size, "scan_pixel_size_xy_recipe", lambda f, n: (1.0, 1.0))
+    SI.clear_caches()
+    m = SI.resolve_xy(tmp_path, (30000.0, 0.0))
+    assert m.ok and m.best.path.name == "30.t.jpeg"
+    assert len(opened) <= SI.NEAREST_SCANS
