@@ -334,7 +334,7 @@ def test_scan_crops_batches_and_decodes_each_source_once(tmp_path, monkeypatch):
     orig = Image.open
     monkeypatch.setattr(Image, "open", lambda p, *a, **k: (n_open.append(str(p)), orig(p, *a, **k))[1])
     items = [(("k", i), w, (i * 20.0, i * 10.0)) for i in range(40)]
-    SI.resolve_xy(w, (0.0, 0.0))                          # 목록 인덱스(머리 읽기)를 미리 — 아래 센 것은 본 디코드만
+    SI.resolve_xy_many(w, [(0.0, 0.0)])                   # 목록 인덱스(머리 읽기)를 미리 — 아래 센 것은 본 디코드만
     n_open.clear()
     batches = []
     got = T.scan_crops(items, on_batch=batches.append)

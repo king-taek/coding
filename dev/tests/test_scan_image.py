@@ -267,12 +267,12 @@ def test_scan_sizes_are_read_once_per_folder_not_per_photo(tmp_path, monkeypatch
     calls = []
     real = si._image_size
     monkeypatch.setattr(si, "_image_size", lambda p: calls.append(p) or real(p))
-    ts = [threading.Thread(target=si.resolve, args=(c,)) for c in (color, other) * 4]
+    ts = [threading.Thread(target=lambda c=c: si.resolve(c, full=True)) for c in (color, other) * 4]
     for t in ts:
         t.start()
     for t in ts:
         t.join()
-    assert si.resolve(color).ok and si.resolve(other).ok
+    assert si.resolve(color, full=True).ok and si.resolve(other, full=True).ok
     assert len(calls) == 1
 
 
