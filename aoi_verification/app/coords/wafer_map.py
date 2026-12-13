@@ -41,13 +41,16 @@ __all__ = ["WaferFrame", "MapPoint", "MapData", "frame_for_folder", "to_plane",
            "cell_bounds", "defect_cells", "slot_maps", "ALL_SLOTS_KEY", "map_warnings",
            "warning_reasons",
            "WARN_OFF_DIE", "WARN_MIXED_FRAMES", "WARN_MIXED_KINDS", "WARN_UNPLACED",
-           "WARN_PITCH_ASSUMED"]
+           "WARN_PITCH_ASSUMED", "FLT_KEY_PREFIX"]
 
 _LOG = logging.getLogger("aoi.coords.wafer_map")
 # Conder 시프트 경고 — 노란 띠(WARN_SHIFT_UNKNOWN · WARN_MAP_MISMATCH)로 따로 알리니 빨간 번호 경고에서는 뺀다.
 _SHIFT_WARNS = (NUMBER_WARN_SHIFT_UNKNOWN, NUMBER_WARN_SHIFT_DOUBT)
 # 정보파일 없이 파일 pitch 로 정한 번호(camtek_ini.coord_at) — 노란 띠로 따로 알린다(빨간 번호 경고 아님).
 _YELLOW_WARNS = _SHIFT_WARNS + (NUMBER_WARN_PITCH_UNCHECKED,)
+
+# Surface.flt 에만 있는 Defect 의 맵 점 키 접두 — 키 = 폴더 / "Surface.flt#N"(N 은 1부터, 정보 화면 번호와 같다).
+FLT_KEY_PREFIX = "Surface.flt#"
 
 SOURCE_OBSERVED = "관측"
 SOURCE_ASSUMED = "가정"
@@ -91,6 +94,9 @@ class MapPoint:
     # die 안쪽 좌표(µm) — 장비·Conder scan 이 쓰는 표기.  절대좌표 점은 None.
     die_x: Optional[float] = None
     die_y: Optional[float] = None
+    # Color 사진(정보파일 Defect)이 있나 — ``False`` = Surface.flt 에만 있는 Defect(위치만 있다).  맵 범례
+    # 'Grab defect / All defect' 가 가른다.  키 이름(:data:`FLT_KEY_PREFIX`)으로 정한다.
+    has_photo: bool = True
 
 
 @dataclass(frozen=True)
@@ -570,6 +576,7 @@ def build_map(coords: dict, matched=None) -> MapData:
             matched=None if matched is None else (path in matched),
             die_x=coord.x if die_known else None,
             die_y=coord.y if die_known else None,
+            has_photo=not path.name.startswith(FLT_KEY_PREFIX),
         ))
     grid = lambda f: None if f is None else (f.pitch_x, f.pitch_y,      # noqa: E731
                                              f.grid_x0, f.grid_y0)

@@ -89,6 +89,7 @@ def _colors(palette: Optional[dict] = None) -> dict[str, QColor]:
         "matched": QColor(c["pass"]),
         "unmatched": QColor(c["danger"]),
         "neutral": QColor(c["accent"]),
+        "all": QColor(c.get("mute", c["ink2"])).lighter(150),     # 'All defect' 보기 — 점 전부 한 색
         "text": QColor(c["ink"]),
     }
 
@@ -132,7 +133,8 @@ _STATE_KEY = {None: "neutral", False: "unmatched", True: "matched"}
 def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
               zoom: float = 1.0, pan: QPointF = QPointF(0, 0), rot: int = 0,
               fill_dies: bool = False, unmatched_first: bool = True,
-              colors: Optional[dict] = None, dot_r: float = DOT_R, show_count: bool = False) -> Optional[_Mapper]:
+              colors: Optional[dict] = None, dot_r: float = DOT_R, show_count: bool = False,
+              all_mode: bool = False) -> Optional[_Mapper]:
     """``rect`` 안에 맵을 그린다.  ``data``/프레임이 없으면 바탕만.  매퍼를 돌려준다."""
     col = colors or _colors()
     painter.fillRect(rect, col["bg"])
@@ -193,7 +195,7 @@ def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
     if not cells:
         painter.setPen(Qt.PenStyle.NoPen)
         for key, want in (("neutral", None), ("unmatched", False), ("matched", True)):
-            painter.setBrush(col[key])
+            painter.setBrush(col["all" if all_mode and key == "neutral" else key])
             for p in data.points:
                 if p.matched is want:
                     painter.drawEllipse(m.to_px(p.x, p.y), dot_r, dot_r)
@@ -290,6 +292,7 @@ class WaferMapView(QWidget):
         self._fill_dies = False
         self._unmatched_first = True
         self._dot_r = DOT_R
+        self._all_mode = False          # 'All defect' — 점 전부를 한 색으로
         self._pan = QPointF(0, 0)
         self._drag_from: Optional[QPoint] = None
         self._hover: Optional[MapPoint] = None
@@ -333,6 +336,11 @@ class WaferMapView(QWidget):
 
     def data(self) -> Optional[MapData]:
         return self._data
+
+    def set_all_mode(self, on: bool) -> None:
+        if on != self._all_mode:
+            self._all_mode = on
+            self.update()
 
     def reset_view(self) -> None:
         self._zoom_anim.stop()
@@ -435,7 +443,7 @@ class WaferMapView(QWidget):
                           zoom=self._zoom, pan=self._pan, rot=self._rot,
                           fill_dies=self._fill_dies,
                           unmatched_first=self._unmatched_first,
-                          dot_r=self._dot_r)
+                          dot_r=self._dot_r, all_mode=self._all_mode)
             if m is not None and self._hover is not None:
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
                 painter.setPen(QPen(QColor(theme.INK), 1.5))
