@@ -510,6 +510,21 @@ def _build_spots(folder: Path, has_ini: bool, has_flt: bool) -> tuple[tuple[Spot
     return tuple(spots), sure
 
 
+@lru_cache(maxsize=32)
+def _manifest_cached(folder: str, list_mtime: int):
+    """``(상태, {소문자 파일명: (X, Y)})`` — 목록 파일 한 번 읽기(폴더 · mtime 단위)."""
+    try:
+        status, rows = parse_manifest(decode_ini_bytes((Path(folder) / SCAN_LIST_NAME).read_bytes()))
+    except OSError:
+        return NO_MANIFEST, {}
+    return status, {n.casefold(): (x, y) for n, x, y in rows}
+
+
+@lru_cache(maxsize=4096)
+def _image_size_cached(path: str) -> Optional[tuple[int, int]]:
+    return _image_size(path)
+
+
 def defects_in(scan_path, side_um: float = CROP_SIDE_UM) -> ScanDefects:
     """Scan 사진 한 장 → 그 안에 든 Defect 들.  :func:`rank_candidates` 의 역방향이다 —
     같은 :func:`scan_uv` · 같은 포함 조건(``0 ≤ u < W``, ``0 ≤ v < H``) · 같은 :func:`crop_box`.
@@ -525,24 +540,17 @@ def defects_in(scan_path, side_um: float = CROP_SIDE_UM) -> ScanDefects:
         lst = folder / SCAN_LIST_NAME
         if not lst.exists():
             return ScanDefects(NO_MANIFEST, scan)
-        # 폴더 단위 색인(목록 · 크기 · 레시피 픽셀, :func:`resolve` 와 같은 캐시) — Scan 을 여러 장 훑을 때
-        # (Scan 만 있는 폴더의 Defect Map) 장마다 목록을 다시 읽고 머리를 하나씩 열지 않게.
-        status, rows = _index(str(folder), _mtime(lst), _mtime(folder))
+        # 이 Scan 한 장만 연다 — 폴더 색인(:func:`_index`)은 Scan 전부의 머리를 열어, NAS 에서 3,680장이면 98초다
+        # (사용자 실측 2026-12-13, 맵 점 더블클릭이 그만큼 걸렸다).  목록 · 한 장의 크기 · 레시피 픽셀만 읽고 캐시한다.
+        status, listed = _manifest_cached(str(folder), _mtime(lst))
         if status != OK:
             return ScanDefects(status, scan)
-        row = next((r for r in rows if r[0].name.casefold() == scan.name.casefold()), None)
         recipe_n = tile_recipe(scan.name)
-        if row is not None:
-            _p, center, wh, px = row
-        else:                                   # 색인에 없다 — 목록에 없거나 머리를 못 읽었다(이유를 가린다)
-            status, listed = parse_manifest(decode_ini_bytes(lst.read_bytes()))
-            if status != OK:
-                return ScanDefects(status, scan)
-            center = next(((x, y) for n, x, y in listed if n.casefold() == scan.name.casefold()), None)
-            if center is None:
-                return ScanDefects(NOT_LISTED, scan)
-            wh = _image_size(str(scan))
-            px = pixel_size.scan_pixel_size_xy_recipe(folder, recipe_n)
+        center = listed.get(scan.name.casefold())
+        if center is None:
+            return ScanDefects(NOT_LISTED, scan)
+        wh = _image_size_cached(str(scan))
+        px = pixel_size.scan_pixel_size_xy_recipe(folder, recipe_n)
         if wh is None or wh[0] <= 0 or wh[1] <= 0:
             return ScanDefects(UNREADABLE, scan)
         if px is None:
