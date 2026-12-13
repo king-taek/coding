@@ -1537,9 +1537,9 @@ class SetupPage(QWidget):
     # 접힌 메뉴 칸: 펼친 칸(44) + 줄 간격(10) 을 한 칸(54)으로 써서, 아이콘 + 짧은 이름 묶음이
     # 선택 바탕 가운데에 오게 한다.  칸이 이어 붙어 간격이 같으니 아이콘 y 는 펼쳤을 때와 같다
     # (아이콘은 칸 위에서 22 = 펼친 칸의 가운데, QSS [railFolded] 의 padding-bottom 10).
-    # 펼친 칸 40 + 줄 간격 8 = 접힌 칸 48 — 접고 펼쳐도 줄(아이콘)의 세로 위치가 같다.
-    _RAIL_ROW_H = 40
-    _RAIL_GAP = 8
+    # 펼친 칸 44(클릭 대상 최소 44 — test_a11y_controls) + 줄 간격 4 = 접힌 칸 48 — 접고 펼쳐도 줄(아이콘)의 세로 위치가 같다.
+    _RAIL_ROW_H = 44
+    _RAIL_GAP = 4
     _RAIL_FOLDED_H = 48
     _RAIL_SHORT_BOTTOM = 4
 

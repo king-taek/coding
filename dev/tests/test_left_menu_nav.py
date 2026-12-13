@@ -504,8 +504,8 @@ def test_icons_never_move_vertically_while_folding(styled_qapp, monkeypatch):
         btns = [*page._tool_buttons, page.update_btn]
 
         def icon_ys():
-            # 아이콘 가운데 = 칸 위 + 20 (펼친 칸 40 의 가운데 = 접힌 칸 48 의 위 20)
-            return [b.mapTo(page, QPoint(0, 0)).y() + 20 for b in btns]
+            # 아이콘 가운데 = 칸 위 + 22 (펼친 칸 44 의 가운데 = 접힌 칸 48 의 위 22)
+            return [b.mapTo(page, QPoint(0, 0)).y() + 22 for b in btns]
 
         start = icon_ys()
         page.rail_fold_btn.click()

@@ -674,7 +674,7 @@ QPushButton[edge="none"]:hover {
 }
 /* 도구 레일 버튼 — 이름이 왼쪽에서 시작해 한 줄로 훑힌다(가운데 정렬은 세로 목록에서 읽기 느리다). */
 QPushButton[grade="rail"] {
-    min-height: 26px;   /* QSS min-height 는 내용 높이 — 패딩·테두리 14 를 더해 줄 높이 40 이 된다 */
+    min-height: 30px;   /* QSS min-height 는 내용 높이 — 패딩·테두리 14 를 더해 줄 높이 44 가 된다 */
     text-align: left;
     padding-left: 16px;
     background-color: transparent;
@@ -736,7 +736,7 @@ QPushButton[grade="rail"]:focus {
 QPushButton[grade="rail"][railFolded="true"],
 QPushButton[grade="rail"][railFolded="true"]:focus {
     padding-top: 0px;
-    padding-bottom: 8px;
+    padding-bottom: 4px;
 }
 
 /* ★ :disabled 도 마찬가지다 — `[role="ghost"] { color: $ink2 }` 가 일반
