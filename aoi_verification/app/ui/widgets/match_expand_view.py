@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QScrollArea, QSizePolicy,
                               QVBoxLayout, QWidget)
 
 from ... import i18n
-from ...models.slot import ImageItem
+from ...models.slot import ImageItem, wafer_title
 from .neon_button import NeonButton
 from .no_wheel_slider import NoWheelSlider
 from .scalable_image import ScalableImage
@@ -137,7 +137,8 @@ class MatchExpandView(QWidget):
                         slot: str,
                         candidates: List[ImageItem],
                         start_index: int = 0,
-                        default_long_edge: Optional[int] = None) -> None:
+                        default_long_edge: Optional[int] = None,
+                        slot_no: Optional[str] = None) -> None:
         """``default_long_edge`` 가 주어지면 사용자가 아직 슬라이더를 만지지
         않은 경우에 한해 그 값을 기본 크기로 적용 (보통 MatchPage 중앙 기준
         사진과 동일).  사용자가 한 번이라도 슬라이더를 움직였다면 그 값이
@@ -145,7 +146,7 @@ class MatchExpandView(QWidget):
         self._candidates = list(candidates)
         self._index = max(0, min(start_index, len(self._candidates) - 1)
                           if self._candidates else 0)
-        self.slot_label.setText(i18n.KO.SLOT_LABEL_FMT.format(slot=slot))
+        self.slot_label.setText(wafer_title(slot, slot_no))
         if default_long_edge is not None and self._target_long_edge is None:
             v = max(ScalableImage.MIN_LONG_EDGE,
                     min(ScalableImage.MAX_LONG_EDGE, int(default_long_edge)))

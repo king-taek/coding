@@ -8,6 +8,7 @@ from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ... import i18n
+from ...models.slot import wafer_title
 from .thumb_grid import ThumbEntry, ThumbGrid
 
 
@@ -55,10 +56,8 @@ class SlotSection(QWidget):
 
     # ------------------------------------------------------------------
     def _header(self, count: int) -> str:
-        if self._slot_no:
-            return i18n.KO.GROUP_HEADER_NO_FMT.format(
-                slot=self._slot, no=self._slot_no, count=count)
-        return i18n.KO.GROUP_HEADER_FMT.format(slot=self._slot, count=count)
+        return i18n.KO.GROUP_HEADER_FMT.format(
+            slot=wafer_title(self._slot, self._slot_no), count=count)
 
     def set_entries(self, entries: Iterable[ThumbEntry]) -> None:
         entries = list(entries)

@@ -157,7 +157,7 @@ def test_slot_number_shown_in_header_and_jump_list(qapp, isolated_cache):
     sp.load_state(queue=_build_queue([("S1", 200), ("S2", 150)]),
                   slot_numbers={"S1": "3"})
     texts = [sp.slot_jump.itemText(i) for i in range(sp.slot_jump.count())]
-    assert texts == ["#3 · S1 · 200장", "S2 · 150장"]
+    assert texts == ["S1 · 슬롯 #3 · 200장", "S2 · 150장"]
     assert "#3" in sp.left_panel._sections["S1"]._label.text()
     sp.deleteLater()
 

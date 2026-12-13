@@ -74,7 +74,7 @@ class _SlotCountScan(QThread):
         counted = pyqtSignal(int, str, int, int)     # token, slot, ref, val
         # ★ `val` 이 음수면 '검증 폴더에 그 슬롯이 없다'는 뜻이다(0 장과 구분된다).
         # KLA 폴더면 정보파일 헤더의 (WaferID, Slot) — 타일 이름을 그것으로 바꾼다.
-        labeled = pyqtSignal(int, str, str, str)     # token, slot, wafer_id, slot_no
+        labeled = pyqtSignal(int, str, str, str)     # token, slot, wafer_id(KLA 아니면 폴더명), slot_no
 
     def __init__(self, token: int, ref_dirs: dict, val_root) -> None:
         super().__init__()                  # 부모 없음(위 주석)
@@ -85,6 +85,7 @@ class _SlotCountScan(QThread):
 
     def run(self) -> None:      # type: ignore[override]
         from ...coords import kla_info
+        from ...models.lot_info import read_active_slot
         from ...models.slot import count_images
 
         for name, folder in sorted(self._ref_dirs.items()):
@@ -98,6 +99,11 @@ class _SlotCountScan(QThread):
                 wid, slot_no = None, None
             if wid:
                 self.signals.labeled.emit(self._token, name, wid, slot_no or "")
+            else:
+                # KLA 가 아니면 WaferInfo.ini 의 ActiveSlot — 같은 `이름 · 슬롯 #N` 으로 보인다.
+                no = read_active_slot(Path(folder))
+                if no:
+                    self.signals.labeled.emit(self._token, name, name, no)
             try:
                 ref_n = count_images(folder)
             except Exception:
@@ -185,7 +191,7 @@ class _SlotTile(NeonButton):
         self._badge.raise_()
 
     def set_display(self, text: str) -> None:
-        """타일 이름을 바꾼다(KLA: WaferID·Slot#).  폴더명은 툴팁에 남긴다."""
+        """타일 이름을 바꾼다(`이름 · 슬롯 #N`).  폴더명은 툴팁에 남긴다."""
         self.display = text
         self.setAccessibleName(text)
         self.setToolTip(f"{text}\n{self.name}" if text != self.name else self.name)
@@ -292,14 +298,14 @@ class SlotSelectDialog(QDialog):
         self._apply_count(slot)
 
     def _on_labeled(self, token: int, slot: str, wafer_id: str, slot_no: str) -> None:
-        """KLA 폴더 — 타일 이름을 정보파일의 WaferID·Slot# 로(최신 세대만)."""
+        """타일 이름을 `이름 · 슬롯 #N` 으로(KLA: 정보파일, 그 밖: WaferInfo.ini — 최신 세대만)."""
         if token != self._count_token:
             return
         tile = self._tiles.get(slot)
         if tile is None:
             return
-        tile.set_display(i18n.KO.SLOT_SELECT_KLA_FMT.format(wafer_id=wafer_id, slot=slot_no)
-                         if slot_no else wafer_id)
+        from ...models.slot import wafer_title
+        tile.set_display(wafer_title(wafer_id, slot_no))
         if self._search.text().strip():
             self._on_search(self._search.text())     # 새 이름으로도 찾히게
 

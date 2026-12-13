@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout, QLabel,
                              QListWidget, QListWidgetItem, QVBoxLayout, QWidget)
 
 from ... import i18n
+from ...models.slot import wafer_title
 from .. import theme
 from .neon_button import NeonButton
 from . import popup_layout
@@ -178,8 +179,7 @@ class SlotMappingDialog(QDialog):
             # KLA 는 폴더명(검사 시각)이 아니라 정보파일의 WaferID·Slot# 로 보여 준다
             # (사용자 요청) — 폴더명은 툴팁에 남긴다(`_make_item`).
             no = info.get("slot_no")
-            head = (i18n.KO.SLOT_SELECT_KLA_FMT.format(wafer_id=slot, slot=no)
-                    if no else slot)
+            head = wafer_title(slot, no)
             return f"{head}\n({_METHOD_LABEL.get(method, method)})"
         if method == "unread":
             return f"{name}{i18n.KO.SLOT_MAP_UNREAD_LINE}"

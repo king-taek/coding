@@ -31,7 +31,7 @@ from ..deferred import call_later
 from ..score_fmt import fmt_score
 from ..thread_pools import alive, thread_pool
 from ...models.result import MatchResult, MissEntry
-from ...models.slot import ImageItem
+from ...models.slot import ImageItem, wafer_title
 from ...utils import image_io
 from ..widgets.neon_button import NeonButton
 from ..widgets.app_logo import build_logo_label
@@ -413,9 +413,11 @@ class _MatchRow(QFrame):
                  ref_caption_fmt: str = i18n.KO.COMPARE_REF_CAPTION_FMT,
                  lane_label: str = "",
                  show_ref: bool = True,
-                 no_coord: bool = False) -> None:
+                 no_coord: bool = False,
+                 slot_no: str | None = None) -> None:
         super().__init__(parent)
         self.match = match
+        self._slot_no = slot_no
         # 세션의 주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진 — 좌표 세션이면 좌표가 없어
         # 유사도로 찾았고(점수는 거리가 아니라 유사도), 고효율 세션이면 임베딩 없이 기본 방식으로
         # 채점했다(융합 점수와 척도가 다르다, A1).  표식 글자만 세션에 따라 다르다.
@@ -469,7 +471,7 @@ class _MatchRow(QFrame):
         #   그래서 전체를 두 줄(앞 8자 / 나머지)로 보인다 — 실제 ID 는 앞이 공통이라
         #   (W75483·04XYG4 / W75483·03XYC2) 한 줄로 줄이면 서로 다른 웨이퍼가 같아 보인다.
         self._slot_label.setWordWrap(False)       # 공백 없는 ID 는 줄바꿈이 안 듣고
-        self._slot_label.setToolTip(match.slot)   # 최소 폭만 부풀린다(가로 넘침).
+        self._slot_label.setToolTip(wafer_title(match.slot, slot_no))   # 최소 폭만 부풀린다(가로 넘침).
         self._elide_slot()
         slot_lay.addWidget(self._slot_label)
         if self.no_coord:
@@ -727,7 +729,10 @@ class _MatchRow(QFrame):
             avail = max(40, (self._slot_label.width() or _SLOT_W) - 4)
             fm = QFontMetrics(self._slot_label.font())
             tail = fm.elidedText(tail, Qt.TextElideMode.ElideMiddle, avail)
-        self._slot_label.setText(f"{head}\n{tail}" if tail else head)
+        text = f"{head}\n{tail}" if tail else head
+        if self._slot_no and str(self._slot_no).strip():      # 이름 아래 한 줄 — `이름 · 슬롯 #N` 을 세 줄로 푼 모양
+            text += "\n" + i18n.KO.WAFER_SLOT_NO_FMT.format(no=str(self._slot_no).strip())
+        self._slot_label.setText(text)
 
     def _grid_cols(self) -> int:
         """아래 추가 줄 후보 열 수 — 가용 폭에 맞게(가로 스크롤 방지, #3)."""
@@ -1063,6 +1068,7 @@ class MatchReviewPage(QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        self._slot_numbers: dict = {}
         self._matches: list[MatchResult] = []
         self._unmatched_keys: set[tuple] = set()    # MatchResult.key set
         self._rows: list[_MatchRow] = []
@@ -1291,7 +1297,8 @@ class MatchReviewPage(QWidget):
                    unmatched_keys: set | None = None,
                    lanes: list | None = None,
                    number_risk=(),
-                   coord_classical_refs=()) -> None:
+                   coord_classical_refs=(),
+                   slot_numbers: dict | None = None) -> None:
         """매치 검토 화면 초기화.
 
         ``score_cache`` 와 ``val_pool`` 이 함께 주어지면 각 매치 행에 차순위
@@ -1323,6 +1330,7 @@ class MatchReviewPage(QWidget):
         self._matches = list(matches)
         # ★ 결과 화면에서 되돌아올 때(U-10) 사용자가 표시한 '매치 없음' 을 되살린다.
         #   무조건 비우면 돌아온 화면에 빨간 행이 하나도 없다 — 표시를 다시 해야 한다.
+        self._slot_numbers = dict(slot_numbers or {})
         self._unmatched_keys.clear()
         if unmatched_keys:
             valid = {m.key for m in self._matches}
@@ -1682,7 +1690,8 @@ class MatchReviewPage(QWidget):
                         ref_caption_fmt=self._ref_caption_fmt(),
                         lane_label=self._lane_label(match.equip),
                         show_ref=show_ref,
-                        no_coord=self._is_no_coord(match))
+                        no_coord=self._is_no_coord(match),
+                        slot_no=self._slot_numbers.get(match.slot))
         row.setProperty("_laneFollower", not show_ref)
         # ★ 결과 화면에서 되돌아오면 표시 집합(`_unmatched_keys`)만 되살아나고 행은 새로
         #   만들어진다 — 여기서 그리지 않으면 위 숫자는 '매치 없음 n' 인데 줄은 평범하게
@@ -1742,6 +1751,7 @@ class MatchReviewPage(QWidget):
                 lane_label=self._lane_label(new_match.equip),
                 show_ref=not (old_row.property("_laneFollower") or False),
                 no_coord=self._is_no_coord(new_match),
+                slot_no=self._slot_numbers.get(new_match.slot),
             )
             new_row.setProperty("_laneFollower", old_row.property("_laneFollower"))
             new_row.toggle_requested.connect(self._on_toggle)

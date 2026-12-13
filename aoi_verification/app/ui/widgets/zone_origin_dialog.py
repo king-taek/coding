@@ -36,6 +36,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFrame, Q
 from ... import i18n
 from ...config import CONFIG
 from ...coords import scan_image as SI
+from ...models.slot import wafer_title
 from ...threshold import browse as B
 from ...utils import image_io, paths
 from .. import motion, theme
@@ -812,8 +813,7 @@ class ZoneOriginDialog(QDialog):
         if w is None:
             return folder.name
         name = w.wafer_id or folder.name
-        return (_KO.ZO_WAFER_FMT.format(slot=w.slot, name=name) if w.slot
-                else _KO.ZO_WAFER_NO_SLOT_FMT.format(name=name))
+        return wafer_title(name, w.slot)
 
     def wafer_of(self, n: int) -> Optional[B.WaferItems]:
         return self._data.get(self._folder_of.get(n))

@@ -2456,6 +2456,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             session_id=self._session_id,
             auto_mode=auto_mode,
             engine_cfg=self._make_sim_cfg(),
+            slot_numbers=self._slot_numbers(),
         )
         self._show_page(self._match_page)
         self._phase = PHASE_B_MATCH if reverse else PHASE_A_MATCH
@@ -2552,6 +2553,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             coord_failed_count=ctx.coord_failed_count,
             number_risk=getattr(ctx, "number_risk", ()),
             coord_classical_refs=getattr(ctx, "coord_classical_refs", ()),
+            slot_numbers=self._slot_numbers(),
         )
         self._show_page(self._match_review_page)
 
@@ -2663,6 +2665,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             unmatched_keys=marked,
             number_risk=getattr(ctx, "number_risk", ()),
             coord_classical_refs=getattr(ctx, "coord_classical_refs", ()),
+            slot_numbers=self._slot_numbers(),
         )
         self._notify_ready_for_review()
         self._show_page(self._match_review_page)

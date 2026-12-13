@@ -263,11 +263,9 @@ SHORTCUT_TOOLTIP = (
 
 # ── 사진 크기 슬라이더 ────────────────────────────────────────────────────
 IMAGE_SIZE_LABEL = BULK_SIZE_LABEL   # 같은 낱말은 대표 키 하나로(S20)
-SLOT_LABEL_FMT = "슬롯: {slot}"
 # 후보 패널 '슬롯 고르기' — 사진이 많아 지금 슬롯만 보일 때 다른 슬롯으로 넘어간다.
 SLOT_JUMP_LABEL = "다른 슬롯으로 이동"
 SLOT_JUMP_ITEM_FMT = "{slot} · {n}장"
-SLOT_JUMP_ITEM_NO_FMT = "#{no} · {slot} · {n}장"
 
 # ── 유사도 엔진 모드 + 중앙 전처리 ────────────────────────────────────────
 # 구형(유사도) 모드 — 명시적 스위치.  '펼치기 = 켜기' 였던 옛 동작을 없앴다.
@@ -738,8 +736,9 @@ SLOT_SELECT_TILE_COUNT_FMT = "기준 {ref} · 검증 {val}"
 SLOT_SELECT_TILE_COUNT_PENDING = "확인 중"
 SLOT_SELECT_TILE_COUNT_ONE_FMT = "사진 {n}장"
 SLOT_SELECT_TILE_COUNT_NONE = "—"      # 검증 폴더에 그 슬롯이 없다
-# KLA 폴더 타일 이름 — 폴더명(검사 시각) 대신 정보파일의 WaferID·Slot 번호(사용자 요청).
-SLOT_SELECT_KLA_FMT = "{wafer_id} · 슬롯 #{slot}"
+# 웨이퍼 이름 표시의 한 모양 — models.slot.wafer_title (번호를 모르면 이름만).
+WAFER_SLOT_NO_FMT = "슬롯 #{no}"
+WAFER_TITLE_FMT = "{name} · " + WAFER_SLOT_NO_FMT
 SLOT_MAP_FOLDER_TIP_FMT = "폴더: {folder}"
 # 진행 범위 타일 — 상태를 옆 라벨이 아니라 타일 자신이 말한다.
 SCOPE_TITLE = "진행 범위"
@@ -851,7 +850,7 @@ SAVE_FAIL_LOCKED_FMT = (
     "원문: {error}"
 )
 # ⚠ **엑셀 표기만 예외로 'Slot' 을 남긴다.**  화면 문구는 전부 '슬롯' 으로 통일했지만
-#   (STAT_SLOT_MISMATCH·WARN_SLOT_MISMATCH_*·SLOT_MAP_TITLE·SLOT_LABEL_FMT·
+#   (STAT_SLOT_MISMATCH·WARN_SLOT_MISMATCH_*·SLOT_MAP_TITLE·
 #   LOT_COUNTS_PREFIX·WARN_NO_SLOTS·WARN_NO_IMAGES·LOAD_KLA_INFO), 시트 이름·헤더는
 #   현장 양식과 맞춰야 하므로 확인 전까지 건드리지 않는다.  '미매칭' 은 화면과 같은
 #   '매치 없음' 으로 바꿨다(현택님 2026-11-24) — 시트 이름·메모는 되읽는 곳이 없다
@@ -989,7 +988,6 @@ IMAGE_INFO_PHOTO_POS_FMT = "{i} / {n}   ← →"  # 여러 장 넘겨 보기 —
 # 여러 폴더(LOT 폴더 · 사진을 여러 폴더에서 고름)를 열었을 때 위 '폴더 고르기' 버튼과 목록.
 IMAGE_INFO_GROUP_ALL_FMT = "전체 · {n}장"
 IMAGE_INFO_GROUP_FMT = "{name} · {n}장"
-IMAGE_INFO_GROUP_SLOT_FMT = "#{slot} · {name} · {n}장"
 IMAGE_INFO_GROUP_BTN_FMT = "{label}  ▾"
 IMAGE_INFO_STRIP_DEFECTS_FMT = "Defect {n}개"   # 띠 썸네일 툴팁 — Scan 사진 한 장에 Defect 가 여럿
 IMAGE_INFO_FILE_FILTER_FMT = "사진 파일 ({patterns})"
@@ -1048,7 +1046,6 @@ COUNT_PLUS_N_FMT = "+{n}"
 PROGRESS_SLOT_ONLY_FMT = "{slot} ·"
 PROGRESS_COUNT_FMT = "{done} / {total}"
 GROUP_HEADER_FMT = "{slot} · {count}장"
-GROUP_HEADER_NO_FMT = "{slot}\n#{no} · {count}장"
 
 # ── UI 개선 (#11 / #13 / #16) ─────────────────────────────────────────────
 # 사진 우클릭 메뉴 — 어느 화면이든 같은 세 항목(현택님 2026-11-24, ``widgets/photo_menu``).
@@ -1170,7 +1167,6 @@ OVERKILL_LOT_ALL = "전부"
 OVERKILL_LOT_NONE = "없음"
 OVERKILL_LOT_BY_COUNT = "많은 순"
 OVERKILL_LOT_BY_COUNT_TIP = "Defect 가 많은 웨이퍼부터 — 다시 누르면 폴더 순서"
-OVERKILL_LOT_WAFER_NAME = "#{slot} · {name}"       # 슬롯 번호를 알 때(ActiveSlot) — 모르면 폴더 이름만
 OVERKILL_LOT_WAFER_TIP = "{name}\nDefect {n:,}개 — 눌러서 넣고 빼기"
 OVERKILL_LOT_NONE_PICKED = "고른 웨이퍼가 없습니다 — 왼쪽 LOT 에서 웨이퍼를 고르세요."
 OVERKILL_NOTICE_WAFER_PICKS_LOST = "뺀 웨이퍼의 꼭 잡기 {n}개도 빠졌습니다"
@@ -1796,9 +1792,6 @@ ZO_BTN_INFO = IMAGE_INFO_BUTTON   # 이 화면을 여는 버튼 = 메뉴 이름
 ZO_BTN_EXCEL = "엑셀로 저장"
 ZO_BTN_EXCEL_TIP = "Defect 추출과 같은 양식"
 ZO_EXCEL_NONE = "저장할 사진이 없습니다 — 사진 있는 Defect 를 고르세요"
-ZO_WAFER_FMT = "#{slot} · {name}"
-# 슬롯 번호를 모르면 '#?' 대신 비움 표시 — 엑셀과 같은 '—'(SM-E2f).
-ZO_WAFER_NO_SLOT_FMT = "— · {name}"
 ZO_NO_SLOT = "—"
 ZO_COL_LOT = "LOT"
 ZO_COL_WAFER = "웨이퍼"

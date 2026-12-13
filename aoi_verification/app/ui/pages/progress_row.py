@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 from ... import i18n
+from ...models.slot import wafer_title
 
 
 class ProgressRowMixin:
@@ -23,7 +24,8 @@ class ProgressRowMixin:
         ★ 눈금 채움에 애니메이션을 걸지 않는다.  진행률은 정보이므로 값이 곧바로
           보여야 한다(로딩 오버레이 `set_progress` 의 스냅 원칙과 같은 판단)."""
         self.progress_label.setText(
-            i18n.KO.PROGRESS_SLOT_ONLY_FMT.format(slot=slot))
+            i18n.KO.PROGRESS_SLOT_ONLY_FMT.format(
+                slot=wafer_title(slot, getattr(self, "_slot_numbers", {}).get(slot))))
         self.progress_count.setText(
             i18n.KO.PROGRESS_COUNT_FMT.format(done=done, total=total))
         self.progress_bar.setMaximum(max(1, total))

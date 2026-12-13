@@ -547,7 +547,7 @@ def test_kla_tile_shows_wafer_id_and_slot_number(qapp, tmp_path):
     for _ in range(8):
         qapp.processEvents()
     tile = dlg._tiles["2026-08-02-23-09_4"]
-    want = i18n.KO.SLOT_SELECT_KLA_FMT.format(wafer_id="W6459076XYG1", slot="4")
+    want = "W6459076XYG1 · 슬롯 #4"
     assert tile.display == want
     assert "W6459076XYG1" in tile.text() and "#4" in tile.text()
     assert "2026-08-02-23-09_4" in tile.toolTip()          # 폴더명은 툴팁에 남는다
@@ -560,4 +560,27 @@ def test_kla_tile_shows_wafer_id_and_slot_number(qapp, tmp_path):
     assert dlg._visible == ["2026-08-02-23-09_4"]
     dlg._select_visible()
     assert dlg.selected == {"2026-08-02-23-09_4"}
+    dlg.deleteLater()
+
+
+def test_non_kla_tile_shows_name_and_active_slot(qapp, tmp_path):
+    """비KLA 폴더도 WaferInfo.ini 의 ActiveSlot 으로 `이름 · 슬롯 #N` — 번호 없으면 이름만."""
+    from aoi_verification.app.models.slot import list_slot_dirs
+
+    ref, val = _lot(tmp_path, {"W_a": 1, "W_b": 1}, {"W_a": 1, "W_b": 1})
+    (ref / "W_a" / "WaferInfo.ini").write_text("[AutoCycleInfo]\nActiveSlot=5\n", encoding="utf-8")
+    dirs = list_slot_dirs(ref)
+    dlg = SlotSelectDialog(sorted(dirs), ref_dirs=dirs, val_root=val)
+    dlg.show()
+    for _ in range(8):
+        qapp.processEvents()
+    assert dlg._count_scan.wait(10_000)
+    for _ in range(8):
+        qapp.processEvents()
+    assert dlg._tiles["W_a"].display == "W_a · 슬롯 #5"
+    assert "#5" in dlg._tiles["W_a"].text()
+    assert "W_a" in dlg._tiles["W_a"].toolTip()
+    assert dlg._tiles["W_b"].display == "W_b"          # 번호를 모르면 거짓 번호 없이 이름만
+    dlg._search.setText("슬롯 #5")
+    assert dlg._visible == ["W_a"]
     dlg.deleteLater()

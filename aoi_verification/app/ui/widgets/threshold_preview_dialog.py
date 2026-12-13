@@ -69,7 +69,7 @@ from ...coords.pixel_size import scan_pixel_size_xy
 from ...coords.zone_name import recipe_of
 from ..thread_pools import thread_pool
 from ...models.lot_info import read_active_slot, read_wafer_ids
-from ...models.slot import _list_images, list_slot_dirs
+from ...models.slot import _list_images, list_slot_dirs, wafer_title
 from ...threshold import classify as CL
 from ...threshold import pick_list as PL
 from ...threshold import preview as P
@@ -367,8 +367,8 @@ def _folder_of(w: WaferData, d: P.Defect) -> Path:
 
 
 def _wafer_label(folder: Path, data: WaferData) -> str:
-    """LOT 안 웨이퍼 줄 이름 — 슬롯 번호(ActiveSlot)를 알면 ``#슬롯 · 폴더``, 모르면 폴더 이름만."""
-    return _KO.OVERKILL_LOT_WAFER_NAME.format(slot=data.slot, name=folder.name) if data.slot else folder.name
+    """LOT 안 웨이퍼 줄 이름 — ``폴더 · 슬롯 #N``(ActiveSlot), 모르면 폴더 이름만."""
+    return wafer_title(folder.name, data.slot)
 
 
 def _by_dir(zones: dict) -> dict:

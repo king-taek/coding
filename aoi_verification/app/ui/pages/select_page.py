@@ -34,7 +34,7 @@ from .. import theme
 from ..deferred import call_later
 from ..teardown import tolerate_teardown
 from ..undo_keys import bind_undo
-from ...models.slot import ImageItem
+from ...models.slot import ImageItem, wafer_title
 from ...utils import prefs as _prefs
 from .progress_row import ProgressRowMixin
 from ..widgets.app_logo import build_logo_label
@@ -654,10 +654,8 @@ class SelectPage(ProgressRowMixin, QWidget):
         self.slot_jump.blockSignals(True)
         self.slot_jump.clear()
         for slot in sorted(remaining):
-            no = self._slot_numbers.get(slot)
-            text = (i18n.KO.SLOT_JUMP_ITEM_NO_FMT.format(slot=slot, no=no, n=remaining[slot])
-                    if no else
-                    i18n.KO.SLOT_JUMP_ITEM_FMT.format(slot=slot, n=remaining[slot]))
+            text = i18n.KO.SLOT_JUMP_ITEM_FMT.format(
+                slot=wafer_title(slot, self._slot_numbers.get(slot)), n=remaining[slot])
             self.slot_jump.addItem(text, slot)
         # 펼친 목록은 패널보다 넓어도 된다 — 슬롯 이름이 잘리지 않게.
         fm = self.slot_jump.fontMetrics()
@@ -974,7 +972,7 @@ class SelectPage(ProgressRowMixin, QWidget):
     def _show_center(self, item: ImageItem) -> None:
         self.center_img.set_image(item.path)
         # 파일명은 표시하지 않고 Slot 명만 노출한다 (요청 사항).
-        self.slot_label.setText(i18n.KO.SLOT_LABEL_FMT.format(slot=item.slot))
+        self.slot_label.setText(wafer_title(item.slot, self._slot_numbers.get(item.slot)))
         # 다음 두 장은 미리 읽어 둔다 — 넘길 때 디스크를 기다리지 않게.
         if self._state is not None:
             self.center_img.prefetch([it.path for it in self._state.queue[1:3]])
