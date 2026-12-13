@@ -114,3 +114,16 @@ def test_map_is_shown_before_thumbnails_are_made(qapp, monkeypatch):
     th.wait(5000)
     qapp.processEvents()
     assert order[0] == "done" and order.count("thumb") == 3
+
+
+def test_defects_in_opens_only_that_scan(tmp_path, monkeypatch):
+    """Scan 한 장의 Defect 를 찾을 때 폴더의 다른 Scan 머리를 열지 않는다(NAS 3,680장 98초)."""
+    from aoi_verification.app.coords import scan_image
+    opened = []
+    monkeypatch.setattr(scan_image, "_image_size", lambda p: opened.append(p) or (100, 100))
+    monkeypatch.setattr(scan_image, "_index", lambda *a: (_ for _ in ()).throw(AssertionError("폴더 색인을 열었다")))
+    (tmp_path / scan_image.SCAN_LIST_NAME).write_text("", encoding="utf-8")
+    scan_image._manifest_cached.cache_clear()
+    scan_image._image_size_cached.cache_clear()
+    scan_image.defects_in(tmp_path / "1.1.t.jpeg")
+    assert len(opened) <= 1
