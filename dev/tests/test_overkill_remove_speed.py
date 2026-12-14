@@ -122,10 +122,10 @@ def test_remove_folder_same_as_never_added(dlg, tmp_path, styled_qapp):
     fresh.deleteLater()
 
 
-def test_render_reads_saved_picks_once(dlg, monkeypatch):
-    """그릴 때 저장분 파일은 웨이퍼 수와 상관없이 한 번만 읽는다(예전: 웨이퍼마다 읽고 · resolve 했다)."""
+def test_render_does_not_read_saved_picks(dlg, monkeypatch):
+    """그릴 때 저장분 파일은 읽지 않는다(불러오기 버튼이 리뷰 결과 하나가 된 뒤 — 예전: 웨이퍼마다 읽고 · resolve 했다)."""
     reads = []
     orig = SP._read_all
     monkeypatch.setattr(SP, "_read_all", lambda: reads.append(1) or orig())
     dlg.remove_folder(dlg.lots[0])
-    assert len(dlg._w.folders) == 8 and len(reads) == 1
+    assert len(dlg._w.folders) == 8 and not reads
