@@ -51,12 +51,12 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Optional
 
-from PyQt6.QtCore import (QBuffer, QCoreApplication, QEvent, QIODevice, QLocale, QObject, QPoint, QPointF, QPropertyAnimation, QRectF, QSize, Qt,
+from PyQt6.QtCore import (QBuffer, QCoreApplication, QEvent, QIODevice, QLocale, QObject, QPointF, QPropertyAnimation, QRectF, QSize, Qt,
                           QThread, QTimer, QUrl, pyqtProperty, pyqtSignal)
 from PyQt6.QtGui import (QColor, QDesktopServices, QDoubleValidator, QFont, QFontMetrics, QImage, QPainter, QPainterPath,
                          QPen, QPixmap, QPolygonF)
 from PyQt6.QtWidgets import (QAbstractButton, QAbstractSlider, QButtonGroup, QDialog, QFrame, QHBoxLayout,
-                             QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+                             QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from ... import i18n
 from ...config import CONFIG, Sizing
@@ -2137,19 +2137,10 @@ class ThresholdPreviewDialog(QDialog):
         self.cancel_btn.setVisible(False)
         srow.addWidget(self.cancel_btn)
         # 두 모드 모두(현택님 2026-11-30) — 직접 조정에서 누르면 자동 추천으로 넘어가서 연다.  켜짐 = 사람이 바꾼 분류가 있을 때
-        # F14 — 고른 것을 다시 가져오는 세 길을 [불러오기 ▾] 하나로(설명 한 줄씩), 저장은 [목록 저장] 하나.
-        #   리뷰 결과는 두 모드 모두(현택님 2026-11-30) — 직접 조정에서 고르면 자동 추천으로 넘어가서 연다.
-        self.load_btn = NeonButton(_KO.OVERKILL_LOAD_MENU, role="ghost")
-        load_menu = QMenu(self.load_btn)            # 사진 메뉴 아님 — 고른 것 불러오기
-        self.load_menu = load_menu
-        self.classify_act = load_menu.addAction(_KO.OVERKILL_CLASSIFY_OPEN, self.open_classify_dialog)
-        self.classify_act.setEnabled(False)
-        self.saved_act = load_menu.addAction(_KO.OVERKILL_SAVED_LOAD, self.load_saved_picks)   # 자동 추천 모드에서만 — 저장해 둔 선택
-        self.saved_act.setVisible(self._mode == "auto")
-        self.saved_act.setEnabled(False)
-        self.list_open_act = load_menu.addAction(_KO.OVERKILL_LIST_OPEN, self._on_list_open)   # 고른 것 ↔ CSV(현택님 2026-11-24 안 B)
-        self.list_open_act.setVisible(self._mode == "auto")
-        self.load_btn.clicked.connect(lambda: load_menu.popup(self.load_btn.mapToGlobal(QPoint(0, self.load_btn.height()))))
+        # 리뷰 결과 불러오기 — 버튼 하나(현택님 2026-12-14).  직접 조정에서 누르면 자동 추천으로 넘어가서 연다.
+        #   켜짐 = 사람이 바꾼 분류가 있을 때, 없으면 꺼진 채 '리뷰 결과 없음'.
+        self.load_btn = NeonButton(_KO.OVERKILL_CLASSIFY_NONE_BTN, role="ghost")
+        self.load_btn.clicked.connect(self.open_classify_dialog)
         self.load_btn.setEnabled(False)
         srow.addWidget(self.load_btn)
         self.list_btn = NeonButton(_KO.OVERKILL_LIST_SAVE_BTN, role="textAction")   # 자동 추천 모드에서만 — 고른 것을 CSV 로
@@ -3052,7 +3043,6 @@ class ThresholdPreviewDialog(QDialog):
         self._render_rules()
         self._render_summary()
         self._render_tiles()
-        self._refresh_saved_btn()
 
     @staticmethod
     def _clear(lay) -> None:
@@ -3408,6 +3398,7 @@ class ThresholdPreviewDialog(QDialog):
             self.apply_btn.setEnabled(False)
             self.cancel_btn.setVisible(False)
             self.load_btn.setEnabled(False)
+            self.load_btn.setText(_KO.OVERKILL_CLASSIFY_NONE_BTN)
             self.list_btn.setEnabled(False)
             return 0
         self.summary.setVisible(True)
@@ -3452,13 +3443,10 @@ class ThresholdPreviewDialog(QDialog):
         self.apply_btn.setEnabled(bool(pend))
         self.apply_btn.setText(_KO.OVERKILL_APPLY_FMT.format(n=pend) if pend else _KO.OVERKILL_APPLY)
         self.cancel_btn.setVisible(auto and bool(pend))
-        self.load_btn.setEnabled(True)
-        self.classify_act.setEnabled(self._has_classify)
-        self.classify_act.setText(_KO.OVERKILL_CLASSIFY_OPEN if self._has_classify else _KO.OVERKILL_CLASSIFY_NONE_BTN)
+        self.load_btn.setEnabled(self._has_classify)
+        self.load_btn.setText(_KO.OVERKILL_CLASSIFY_TITLE if self._has_classify else _KO.OVERKILL_CLASSIFY_NONE_BTN)
         self.list_btn.setVisible(auto)
         self.list_btn.setEnabled(bool(self._picked or self._overkill))
-        self.list_open_act.setVisible(auto)
-        self.saved_act.setVisible(auto)
         marks = self._marks_by_zone().get(self._zone, ())
         if not (self._dragging and len(marks) > LIVE_MARKS_MAX):         # 많으면 손을 뗄 때 센다 — 그 사이는 앞 값 그대로
             self.ov_label.setText(f"{self._gone_in(self._zone, self._ov):,}/{len(marks):,}" if marks else "")
@@ -4264,8 +4252,6 @@ class ThresholdPreviewDialog(QDialog):
         w = self._w
         if w is None or w.note or self._pick_dlg is not None:
             return
-        if self._mode != "auto":                     # 고른 것은 자동 추천의 [적용] 으로 반영한다 — 고르기 창은 열지 않는다
-            self.set_mode("auto")
         from .classify_import_dialog import ClassifyImportDialog
         dlg = ClassifyImportDialog(CL.class_rows(w.defects, w.classes), key_of, parent=self)
         dlg.applied.connect(self._on_classify_applied)
@@ -4273,6 +4259,8 @@ class ThresholdPreviewDialog(QDialog):
         sheets.run(dlg)
 
     def _on_classify_applied(self, picked: dict, over: dict) -> None:
+        if self._mode != "auto":                     # 고른 것은 자동 추천의 [적용] 으로 반영한다 — 창에서 [고르기] 를 눌렀을 때만 넘어간다
+            self.set_mode("auto")
         self._add_marks(picked, over)
 
     def _add_marks(self, picked: dict, over: dict) -> None:
@@ -4380,7 +4368,6 @@ class ThresholdPreviewDialog(QDialog):
             kept = {z: v for z, v in old.items() if z not in touched and z not in zones}
             out.append((folder, n, {**kept, **zones}))
         SP.save_many(out)
-        self._refresh_saved_btn()
 
     def _saved_picks(self) -> tuple[dict, dict]:
         """저장해 둔 것 → ``(꼭 잡기, Overkill)`` — 각 ``{키: Defect}``.  지금 폴더에 없는 Defect 는 뺀다."""
@@ -4402,10 +4389,6 @@ class ThresholdPreviewDialog(QDialog):
                         if d is not None and (d.zone_dir, d.zone) == (zdir, zid):
                             out[key_of(d)] = d
         return picked, over
-
-    def _refresh_saved_btn(self) -> None:
-        picked, over = self._saved_picks()
-        self.saved_act.setEnabled(bool(picked or over))
 
     def load_saved_picks(self) -> None:
         """[저장한 선택 불러오기] — 저장해 둔 꼭 잡기 · Overkill 을 고르는 중에 더한다([적용] 해야 추천값이 계산된다)."""

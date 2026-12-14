@@ -1901,7 +1901,7 @@ def test_picks_are_saved_on_apply_and_loadable_later(styled_qapp, tmp_path, monk
     dlg.set_mode("auto")
     try:
         dlg.set_wafer(_two_zone_wafer(T, tmp_path))
-        assert not dlg.saved_act.isEnabled()
+        assert not any(dlg._saved_picks())
         z1 = ("Zones", 1)
         ds = [d for d in dlg._w.defects if (d.zone_dir, d.zone) == z1]
         dlg.open_pick_dialog()
@@ -1909,14 +1909,14 @@ def test_picks_are_saved_on_apply_and_loadable_later(styled_qapp, tmp_path, monk
         _wait_apply(dlg, styled_qapp)
         want_ov, want_picked = dict(dlg._ov), set(dlg._picked)
         assert want_ov and SP.load(tmp_path, 6) == {z1: ({ds[1].index}, {ds[0].index})}
-        assert dlg.saved_act.isEnabled()
+        assert any(dlg._saved_picks())
     finally:
         dlg.deleteLater()
     dlg2 = T.ThresholdPreviewDialog()
     dlg2.set_mode("auto")
     try:
         dlg2.set_wafer(_two_zone_wafer(T, tmp_path))
-        assert dlg2._picked == {} and dlg2.saved_act.isEnabled()
+        assert dlg2._picked == {} and any(dlg2._saved_picks())
         dlg2.load_saved_picks()
         assert dlg2._picked == {} and dlg2.apply_btn.isEnabled()        # 고르기만 — [적용] 해야 반영
         dlg2.apply_pending()
@@ -1924,7 +1924,7 @@ def test_picks_are_saved_on_apply_and_loadable_later(styled_qapp, tmp_path, monk
         assert set(dlg2._picked) == want_picked and dlg2._ov == want_ov
         assert [T.key_of(d) for d in dlg2._overkill.values()] == [T.key_of(ds[0])]
         dlg2.reset()                                                   # 그 Zone 을 되돌리면 저장분도 비운다
-        assert SP.load(tmp_path, 6) == {} and not dlg2.saved_act.isEnabled()
+        assert SP.load(tmp_path, 6) == {} and not any(dlg2._saved_picks())
     finally:
         dlg2.deleteLater()
 
@@ -2238,16 +2238,16 @@ def test_classify_import_stages_then_apply_and_z_undoes(styled_qapp, tmp_path, m
     dlg = _shown_dlg(T, styled_qapp, tmp_path)
     try:
         assert dlg._mode == "manual"                                     # 직접 조정에서도 보인다(현택님 2026-11-30)
-        assert dlg.load_btn.isVisibleTo(dlg) and dlg.classify_act.isEnabled()      # F14 — [불러오기 ▾] 안
-        assert dlg.classify_act.text() == T._KO.OVERKILL_CLASSIFY_OPEN
-        assert not dlg.saved_act.isVisible() and not dlg.list_open_act.isVisible()   # 직접 조정에선 리뷰 결과만
-        dlg.classify_act.trigger()
-        assert dlg._mode == "auto" and len(shown) == 1                    # 자동 추천으로 넘어가고 리뷰 결과 창만 연다
+        assert dlg.load_btn.isVisibleTo(dlg) and dlg.load_btn.isEnabled()          # 버튼 하나(현택님 2026-12-14)
+        assert dlg.load_btn.text() == T._KO.OVERKILL_CLASSIFY_TITLE
+        dlg.load_btn.click()
+        assert dlg._mode == "manual" and len(shown) == 1                  # 창만 연다 — [고르기] 해야 자동 추천으로 넘어간다
         pop = shown[-1]
         assert pop.apply_btn.text() == T._KO.OVERKILL_CLASSIFY_APPLY_FMT.format(d="3", o="11")
         pop.groups[(0, CL.SKIP)].click()                                   # Accept 는 안 씀
         assert pop.apply_btn.text() == T._KO.OVERKILL_CLASSIFY_APPLY_FMT.format(d="3", o="0")
         pop.apply_btn.click()
+        assert dlg._mode == "auto"
         assert not dlg._overlay_on and dlg._picked == {} and dlg._ov == {}  # 고르기만 — 적용은 따로
         rows = CL.class_rows(dlg._w.defects, dlg._w.classes)
         fm = next(r for r in rows if r.cls == 31)
@@ -2275,8 +2275,8 @@ def test_classify_button_off_without_changed_classes(styled_qapp, tmp_path, monk
     try:
         dlg.set_wafer(w)
         dlg.set_mode("auto")
-        assert dlg.load_btn.isVisibleTo(dlg) and not dlg.classify_act.isEnabled()
-        assert dlg.classify_act.text() == T._KO.OVERKILL_CLASSIFY_NONE_BTN
+        assert dlg.load_btn.isVisibleTo(dlg) and not dlg.load_btn.isEnabled()
+        assert dlg.load_btn.text() == T._KO.OVERKILL_CLASSIFY_NONE_BTN
     finally:
         dlg.deleteLater()
 
@@ -2290,8 +2290,7 @@ def test_pick_list_csv_round_trip_reselects_same_defects(styled_qapp, tmp_path, 
     dlg = _shown_dlg(T, styled_qapp, tmp_path, mode="auto")
     out = tmp_path / "list.csv"
     try:
-        assert dlg.list_btn.isVisibleTo(dlg) and not dlg.list_btn.isEnabled() and dlg.list_open_act.isEnabled()
-        assert dlg.list_open_act.isVisible() and dlg.saved_act.isVisible()      # 자동 추천 — 불러오기 셋 모두
+        assert dlg.list_btn.isVisibleTo(dlg) and not dlg.list_btn.isEnabled()
         ds = dlg._in_zone()
         dlg.mark(T.key_of(ds[0]), "defect")
         dlg.mark(T.key_of(ds[1]), "overkill")

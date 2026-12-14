@@ -1207,7 +1207,7 @@ OVERKILL_MARK_OVERKILL = "Overkill"
 # F14 — 고른 것을 다시 가져오는 세 길은 [불러오기 ▾] 메뉴 하나에 설명과 함께 둔다.
 OVERKILL_LOAD_MENU = "불러오기 ▾"
 OVERKILL_CLASSIFY_OPEN = "리뷰 결과 — 사람이 바꾼 분류"     # 사람이 바꾼 분류 → 꼭 잡기 · Overkill(현택님 2026-11-24 안 A) — 고르기만, [적용] 은 따로
-OVERKILL_CLASSIFY_NONE_BTN = "리뷰 결과 — 바꾼 분류 없음"      # 사람이 바꾼 분류가 없을 때 같은 메뉴 줄의 글자(꺼짐)
+OVERKILL_CLASSIFY_NONE_BTN = "리뷰 결과 없음"      # 사람이 바꾼 분류가 없을 때 같은 메뉴 줄의 글자(꺼짐)
 OVERKILL_CLASSIFY_TITLE = "리뷰 결과 불러오기"
 OVERKILL_CLASSIFY_SKIP = "안 씀"
 OVERKILL_CLASSIFY_NONE = "바꾼 분류 없음"
