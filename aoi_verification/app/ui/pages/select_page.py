@@ -1233,6 +1233,13 @@ class SelectPage(ProgressRowMixin, QWidget):
             pass                       # 이미 사라졌다
 
 
+    def undo_last(self) -> None:
+        """마지막 결정 한 장을 가운데로 되돌린다([되돌리기 (Z)] 와 같다).
+
+        고른 사진이 0장인 채 선별을 끝냈을 때 [계속 고르기] 가 쓴다 — 가운데가 빈 채
+        남지 않게."""
+        self._undo()
+
     def _undo(self) -> None:
         # Z 가 MatchPage 가 보일 때도 SelectPage 로 전달되는 것을 차단.
         if not self.isVisible():

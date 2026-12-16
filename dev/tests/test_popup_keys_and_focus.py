@@ -119,7 +119,9 @@ def test_unmatched_buttons_match_expand_view(styled_qapp):
     try:
         assert dlg.btn_prev.text() == i18n.KO.BTN_EXPAND_PREV == "◀ 이전"
         assert dlg.btn_skip.text() == i18n.KO.BTN_EXPAND_NEXT == "다음 ▶"
-        assert dlg.btn_confirm.text() == i18n.KO.BTN_CONFIRM_AS_MATCH == "이 후보로 매치"
+        # 고른 짝을 모두 확정하는 단추 — 고른 수를 달고, 고른 게 없으면 꺼진다(B5).
+        assert dlg.btn_confirm.text() == "고른 짝 확정 (0)"
+        assert not dlg.btn_confirm.isEnabled()
         assert not hasattr(dlg, "btn_close")
         assert not hasattr(dlg, "_help_btn")
         assert not hasattr(i18n.KO, "UNMATCHED_REVIEW_HINT")

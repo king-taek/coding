@@ -185,6 +185,7 @@ class _MapPanel(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         # 'Grab defect / All defect' 칩 — Surface.flt 에만 있는 Defect 가 맵에 있을 때만 보인다.
         self._full: Optional[MapData] = None
+        self._mode = "all"                  # Grab / All 고름 — 다시 그려도 이어 간다(C5)
         self._chrome = True              # 전체화면에서 범례줄을 감췄나(감추면 칩도 숨는다)
         self._chips = QWidget(self)
         chips = QHBoxLayout(self._chips)
@@ -235,7 +236,8 @@ class _MapPanel(QWidget):
         self._full = data if extra else None
         self._chips.setVisible(extra and self._chrome)
         if extra:
-            self._set_mode("all")           # 처음엔 전부
+            # 처음엔 전부 — 그 뒤엔 사람이 고른 쪽을 슬롯 · 폴더를 바꿔도 이어 간다(기능 UI 검토 C5)
+            self._set_mode(self._mode)
         else:
             self.view.set_all_mode(False)
             self.view.set_data(data)
@@ -247,6 +249,7 @@ class _MapPanel(QWidget):
         full = self._full
         if full is None:
             return
+        self._mode = mode
         n_all = len(full.points)
         grab = replace(full, points=tuple(p for p in full.points if p.has_photo))
         self.chip_grab.setText(i18n.KO.WAFER_MAP_CHIP_FMT.format(
@@ -477,6 +480,7 @@ class WaferMapDialog(QDialog):
                                          i18n.KO.EMPTY_DROP_HINT, preview="map")
             self._empty_open.set_empty(not folder)
         self._loading = LoadingOverlay(self)
+        self._loading.cancel_requested.connect(self._cancel_build)
         if result is not None:
             self._on_slot_changed()
         elif folder:
@@ -837,7 +841,8 @@ class WaferMapDialog(QDialog):
         token = self._token
         if self._build_thread is not None and self._build_thread.isRunning():
             self._build_thread.requestInterruption()
-        self._loading.show_overlay(first_msg)
+        # [중지] — 다른 Defect 도구(Overkill · Zone 읽기)와 같게 멈출 수 있다(기능 UI 검토 C6)
+        self._loading.show_overlay(first_msg, cancelable=True)
         th = _MapBuild(token, job)
         th.signals.progress.connect(self._on_progress)
 
@@ -853,6 +858,15 @@ class WaferMapDialog(QDialog):
         th.signals.done.connect(_done)
         self._build_thread = th
         th.start()
+
+    def _cancel_build(self) -> None:
+        """[중지] — 결과를 버린다(토큰을 올려 늦게 온 결과를 가린다).  고른 대상과 다른 맵이 남지 않게 빈 화면으로."""
+        if not self.is_building():
+            return
+        self._token += 1
+        self._build_thread.requestInterruption()
+        self._loading.hide_overlay()
+        self._render_empty(i18n.KO.WAFER_MAP_BUILD_STOPPED)
 
     def _on_progress(self, token: int, done: int, total: int, msg: str) -> None:
         if token == self._token:

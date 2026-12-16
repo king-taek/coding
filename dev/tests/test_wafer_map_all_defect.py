@@ -104,3 +104,37 @@ def test_no_chips_without_flt_only_points(qapp):
     assert not panel._chips.isVisibleTo(panel)
     assert not panel.view._all_mode and len(panel.view.data().points) == 2
     panel.deleteLater()
+
+
+def test_grab_choice_survives_redraw(qapp):
+    """기능 UI 검토 C5 — 슬롯 · 폴더를 바꿔 다시 그려도 고른 Grab / All 이 이어진다(처음만 All)."""
+    pts = [("a.jpeg", True), ("Surface.flt#2", False), ("Surface.flt#3", False)]
+    panel = _panel(qapp, pts)
+    panel.chip_grab.click()
+    frame = panel._full.frame
+    mp = tuple(wm.MapPoint(Path(n), float(i * 1000), 0.0, None, None, None, has_photo=hp)
+               for i, (n, hp) in enumerate(pts))
+    panel.show_map("t2", wm.MapData(frame=frame, points=mp, unplaced=()))
+    assert panel.chip_grab.isChecked() and len(panel.view.data().points) == 1
+    panel.deleteLater()
+
+
+def test_map_build_overlay_can_stop(qapp, tmp_path, monkeypatch):
+    """기능 UI 검토 C6 — 맵 그리는 덮개에 [중지] 가 있고, 누르면 결과를 버리고 빈 화면으로 돌아간다."""
+    from aoi_verification.app import i18n
+    monkeypatch.setattr(wmd._MapBuild, "start", lambda self: None)
+    monkeypatch.setattr(wmd._MapBuild, "isRunning", lambda self: True)
+    dlg = wmd.WaferMapDialog()
+    try:
+        got = []
+        dlg._start_build(lambda report: None, lambda *a: got.append(a), i18n.KO.WAFER_MAP_LOADING_SCAN)
+        assert not dlg._loading._cancel_btn.isHidden()
+        token = dlg._token
+        dlg._loading.cancel_requested.emit()
+        assert dlg._token == token + 1
+        assert dlg.empty.text() == i18n.KO.WAFER_MAP_BUILD_STOPPED
+        dlg._build_thread.signals.done.emit(token, None, None, None)     # 늦게 온 결과 — 버린다
+        assert got == []
+    finally:
+        dlg._build_thread = None
+        dlg.deleteLater()

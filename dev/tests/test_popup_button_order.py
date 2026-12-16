@@ -243,7 +243,7 @@ def _cancel_ok(dlg, cancel_text, ok_role="primary"):
      i18n.KO.BTN_CANCEL),
     (lambda tmp: __import__("aoi_verification.app.ui.widgets.slot_mapping_dialog",
                             fromlist=["x"]).SlotMappingDialog(["A"], ["B"]),
-     i18n.KO.BTN_CANCEL),
+     i18n.KO.SLOT_MAP_STOP),
     (lambda tmp: __import__("aoi_verification.app.ui.widgets.bulk_select_dialog",
                             fromlist=["x"]).BulkSelectDialog(
         "t", {}, actions=[("x", "X", "primary")]),

@@ -2780,6 +2780,11 @@ class ThresholdPreviewDialog(QDialog):
         폴더를 더하거나 빼도 남아 있는 웨이퍼의 꼭 잡기와, 합치기 기준(첫 폴더의 레시피)이 같으면 바꾼 값도 이어 간다.
         기준이 바뀌면(첫 폴더를 뺐을 때) 바꾼 값 · 꼭 잡기를 처음으로 되돌리고 알린다."""
         prev = self._w
+        # 보던 Zone · 탭은 새 목록에도 있으면 그대로 둔다 — 폴더 하나 더 넣었을 뿐인데 첫 Zone 으로
+        # 돌아갔다(기능 UI 검토 C4).  처음 넣는 웨이퍼는 지금처럼 첫 Zone 이다.
+        prev_zone, prev_tab = (self._zone, self._tab) if prev is not None else (None, None)
+        # 되돌리기 기록은 옛 목록의 Defect 를 들고 있어 잇지 않는다 — 비울 때 알린다.
+        had_undo = bool(self._mark_undo)
         self._mark_undo = []
         self._keep_open = False
         self._has_classify = w is not None and any(CL.changed(d) for d in w.defects)
@@ -2823,13 +2828,20 @@ class ThresholdPreviewDialog(QDialog):
         self._scan_thread = None
         if self._base_reset:
             self._show_notice(_KO.OVERKILL_NOTICE_BASE_RESET, "warn")
+        elif had_undo and w is not None:
+            self._show_notice(_KO.OVERKILL_NOTICE_UNDO_CLEARED)
         if w is None:
             self._zone = None
             self._render()
             return
         zs = self.zone_keys()
-        self._zone = next((k for k in zs if w.zones.get(k) and w.zones[k].bundles
-                           and self._count(k)), zs[0] if zs else None)
+        if prev_zone in zs and w.zones.get(prev_zone):
+            self._zone = prev_zone
+            if prev_tab is not None:
+                self._tab = prev_tab            # 없는 탭이면 `_render_summary` 가 첫 탭으로 고친다
+        else:
+            self._zone = next((k for k in zs if w.zones.get(k) and w.zones[k].bundles
+                               and self._count(k)), zs[0] if zs else None)
         self._render()
 
     # ------------------------------------------------------------------ Scan 사진
@@ -3691,8 +3703,12 @@ class ThresholdPreviewDialog(QDialog):
         top.addWidget(sub, 1)
         k = key_of(d)
         self.mark_btns = {}
-        for kind, text, mine in (("defect", _KO.OVERKILL_MARK_DEFECT, self._stage_picked),
-                                 ("overkill", _KO.OVERKILL_MARK_OVERKILL, self._stage_over)):
+        # ★ [Defect]·[Overkill] 은 자동 추천에서만 — 고른 것을 반영하는 [적용] 이 자동 추천에만
+        #   있어, 직접 조정에서는 눌러도 아무것에도 반영되지 않았다(기능 UI 검토 C1).
+        marks = (() if self._mode != "auto" else
+                 (("defect", _KO.OVERKILL_MARK_DEFECT, self._stage_picked),
+                  ("overkill", _KO.OVERKILL_MARK_OVERKILL, self._stage_over)))
+        for kind, text, mine in marks:
             b = chip_button(text, box, checked=k in mine)   # 바로 가른다(현택님 2026-11-24 안 D) — 켜짐은 색으로만
             b.clicked.connect(lambda _c=False, i=k, kd=kind: self.mark(i, kd))
             top.addWidget(b)
@@ -3734,8 +3750,12 @@ class ThresholdPreviewDialog(QDialog):
             foot.addWidget(big)
             info = NeonButton(_KO.IMAGE_INFO_BUTTON, role="ghost")
             info.setAutoDefault(False)
-            info.setEnabled(not is_scan)                # Scan Crop 은 Color 사진 경로가 없다(우클릭 메뉴와 같게 끈다)
-            if not is_scan:
+            # Scan Crop 은 Color 사진이 없다 — 그 Scan 을 열고 이 Defect(Surface.flt 순번)를 고른다.
+            #   Defect Map 이 같은 점을 그렇게 연다(기능 UI 검토 C3).  Scan 파일을 모르면 끈다.
+            info.setEnabled(bool(src) or not is_scan)
+            if is_scan and src:
+                info.clicked.connect(lambda _c=False, sp=src, n=d.index: photo_menu.open_info(self, Path(sp), focus=n))
+            elif not is_scan:
                 info.clicked.connect(lambda _c=False, ph=photo: photo_menu.open_info(self, ph))
             foot.addWidget(info)
             self.detail_view_btn, self.detail_info_btn = big, info
@@ -4130,6 +4150,10 @@ class ThresholdPreviewDialog(QDialog):
         self._shown = PAGE_TILES
         self._render_summary()
         self._render_tiles()
+        # 고르는 중인 것은 지우지 않는다 — 다만 [적용] 이 자동 추천에만 있다는 것을 알린다(C1).
+        n = self._pending_count()
+        if mode != "auto" and n:
+            self._show_notice(_KO.OVERKILL_PENDING_IN_AUTO_FMT.format(n=n))
 
     def toggle_pick(self, k: tuple) -> None:
         """꼭 잡을 Defect 를 더하거나 빼고, 고른 것을 전부 남기는 기준을 다시 추천한다."""

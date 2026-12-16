@@ -942,3 +942,29 @@ def test_zone_warning_is_yellow_like_overkill(dlg, tmp_path):
     dlg._show_notice("x")
     assert theme.ACCENT_TINT.lower() in dlg.notice.styleSheet().lower()
     assert T.notice_tint("warn") == theme.WARN_TINT
+
+
+def test_photo_less_defect_opens_info_and_large_from_its_scan(dlg, monkeypatch):
+    """기능 UI 검토 C3 — 사진 없는 Defect 도 Scan 을 찾았으면 [크게 보기]·[Defect 정보] 가 켜진다(Defect Map 과 같다)."""
+    from PyQt6.QtGui import QColor, QImage
+    import aoi_verification.app.ui.widgets.zone_origin_dialog as Z
+    from aoi_verification.app.ui.widgets import photo_menu
+    it = next((i for i in dlg._passed if i.photo is None and i.kind == B.KIND_SURFACE), None)
+    if it is None:
+        pytest.skip("표본에 사진 없는 Surface Defect 가 없다")
+    opened, big = [], []
+    monkeypatch.setattr(photo_menu, "open_info", lambda owner, path, *, focus=None: opened.append((path, focus)))
+    monkeypatch.setattr(Z._ScanFind, "start", lambda self: None)
+    monkeypatch.setattr(type(dlg), "_enlarge_scan", lambda self: big.append(1))
+    k = Z.item_key(it)
+    dlg.open_item(k)
+    assert not dlg.enlarge_btn.isEnabled() and not dlg.info_btn.isEnabled()     # Scan 을 아직 못 찾음
+    crop = QImage(40, 40, QImage.Format.Format_RGB888)
+    crop.fill(QColor(90, 90, 90))
+    crop.setText("src", str(SAMPLE / "1.2.t.1.jpeg"))
+    dlg._on_scan(k, crop)
+    assert dlg.enlarge_btn.isEnabled() and dlg.info_btn.isEnabled()
+    dlg.info_btn.click()
+    assert opened == [(SAMPLE / "1.2.t.1.jpeg", it.index)]
+    dlg.enlarge_btn.click()
+    assert big == [1]

@@ -2276,3 +2276,92 @@ def test_report_options_dialog_defaults_and_choice(styled_qapp):
         assert opts.scan is False and opts.px == 800 and dlg.result() == dlg.DialogCode.Accepted
     finally:
         dlg.deleteLater()
+
+
+# ---------------------------------------------------------------------------------------------- 기능 UI 검토 C1 · C3 · C4
+def test_mark_chips_only_in_auto_mode(styled_qapp, tmp_path):
+    """C1 — [Defect]·[Overkill] 은 [적용] 이 있는 자동 추천에서만 나온다.  직접 조정에서는 눌러도 반영될 곳이 없었다."""
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path, mode="manual")
+    try:
+        dlg._set_tab("keep")
+        k = next(iter(dlg.tiles))
+        dlg._toggle(k)
+        assert dlg.mark_btns == {}
+        dlg._toggle(k)
+        dlg.set_mode("auto")
+        dlg._toggle(k)
+        assert set(dlg.mark_btns) == {"defect", "overkill"}
+    finally:
+        dlg.deleteLater()
+
+
+def test_leaving_auto_with_pending_marks_says_where_they_wait(styled_qapp, tmp_path, monkeypatch):
+    """C1 — 고르는 중인 것을 두고 직접 조정으로 가면, 자동 추천에서 [적용] 할 수 있다고 알린다(사라지지 않는다)."""
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path, mode="auto")
+    seen = []
+    monkeypatch.setattr(dlg, "_show_notice", lambda text, *a, **kw: seen.append(text))
+    try:
+        k = next(iter(dlg.tiles))
+        dlg._toggle(k)
+        dlg.mark_btns["defect"].click()
+        dlg.set_mode("manual")
+        assert seen and seen[-1] == T._KO.OVERKILL_PENDING_IN_AUTO_FMT.format(n=1)
+        assert set(dlg._stage_picked) == {k}
+    finally:
+        dlg.deleteLater()
+
+
+def test_scan_crop_detail_opens_defect_info_on_that_scan(styled_qapp, tmp_path, monkeypatch):
+    """C3 — 사진 없는(Scan Crop) Defect 도 [Defect 정보] 가 켜지고, 그 Scan 을 이 Defect(Surface.flt 순번)에 맞춰 연다."""
+    from PyQt6.QtGui import QColor, QImage
+    from aoi_verification.app.ui.widgets import photo_menu
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    w, target = _scan_wafer(tmp_path)
+    opened = []
+    monkeypatch.setattr(photo_menu, "open_info", lambda owner, path, *, focus=None: opened.append((path, focus)))
+    dlg = T.ThresholdPreviewDialog()
+    try:
+        dlg.set_wafer(T.load_wafer(w))
+        dlg._set_zone((target.zone_dir, target.zone))
+        dlg._set_tab("keep")
+        side = round(300.0 / PX)
+        img = QImage(side, side, QImage.Format.Format_RGB888)
+        img.fill(QColor(90, 90, 90))
+        img.setText("src", str(w / "1.2.t.1.jpeg"))
+        dlg.set_scans({(w, target.index): img})
+        dlg._toggle(T.key_of(target))
+        assert dlg.detail_info_btn.isEnabled()
+        dlg.detail_info_btn.click()
+        assert opened == [(w / "1.2.t.1.jpeg", target.index)]
+        # Scan 파일 이름을 모르면 열 곳이 없으니 끈다
+        img2 = QImage(side, side, QImage.Format.Format_RGB888)
+        img2.fill(QColor(90, 90, 90))
+        dlg.set_scans({(w, target.index): img2})
+        dlg._toggle(T.key_of(target))
+        dlg._toggle(T.key_of(target))
+        assert not dlg.detail_info_btn.isEnabled()
+    finally:
+        dlg.deleteLater()
+
+
+def test_reloading_keeps_the_zone_and_says_undo_was_cleared(styled_qapp, tmp_path, monkeypatch):
+    """C4 — 폴더를 더하거나 빼 다시 합쳐도 보던 Zone 이 새 목록에 있으면 그대로다.  비운 Z 기록은 알린다."""
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = T.ThresholdPreviewDialog()
+    seen = []
+    monkeypatch.setattr(dlg, "_show_notice", lambda text, *a, **kw: seen.append(text))
+    try:
+        dlg.set_wafer(_two_zone_wafer(T, tmp_path))
+        z2 = ("Zones", 2)
+        dlg._set_zone(z2)
+        dlg._mark_undo = [object()]                                 # Z 로 되돌릴 기록이 있던 상태
+        dlg.set_wafer(_two_zone_wafer(T, tmp_path))                 # 같은 Zone 이 든 새 목록
+        assert dlg._zone == z2
+        assert dlg._mark_undo == [] and seen[-1] == T._KO.OVERKILL_NOTICE_UNDO_CLEARED
+        seen.clear()
+        dlg.set_wafer(_two_zone_wafer(T, tmp_path))                 # 기록이 없으면 알리지 않는다
+        assert dlg._zone == z2 and seen == []
+    finally:
+        dlg.deleteLater()

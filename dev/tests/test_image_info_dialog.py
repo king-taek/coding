@@ -576,3 +576,26 @@ def test_action_buttons_float_bottom_right_and_sheet_uses_full_height(qapp, isol
         assert dlg.copy_btn.autoDefault() is False
     finally:
         dlg.deleteLater()
+
+
+def test_gl_button_and_preview_menu_agree(qapp, isolated_cache, monkeypatch):
+    """기능 UI 검토 C2 — [GL 히스토그램] 이 꺼지면 이유를 툴팁으로 알리고, 미리보기 우클릭 메뉴에서도 같은 조건으로 뺀다."""
+    from aoi_verification.app.ui.widgets import image_info_dialog as M
+    dlg = ImageInfoDialog()
+    hides = []
+    monkeypatch.setattr(M.photo_menu, "ask", lambda owner, pos, path=None, hide=(): hides.append(tuple(hide)) or False)
+    try:
+        dlg._set_gl(None)
+        assert not dlg.gl_btn.isEnabled() and dlg.gl_btn.toolTip() == i18n.KO.IMAGE_INFO_GL_CHECKING
+        dlg._set_gl(False)
+        assert not dlg.gl_btn.isEnabled() and dlg.gl_btn.toolTip() == i18n.KO.IMAGE_INFO_GL_NO_SCAN
+        from PyQt6.QtGui import QPixmap
+        dlg.preview.setPixmap(QPixmap(8, 8))
+        dlg.preview._on_context_menu(dlg.preview.rect().center())
+        assert "gl" in hides[-1] and "info" in hides[-1]
+        dlg._set_gl(True)
+        assert dlg.gl_btn.isEnabled() and dlg.gl_btn.toolTip() == ""
+        dlg.preview._on_context_menu(dlg.preview.rect().center())
+        assert "gl" not in hides[-1]
+    finally:
+        dlg.deleteLater()

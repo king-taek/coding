@@ -966,7 +966,10 @@ class MatchPage(ProgressRowMixin, QWidget):
         띄운 채 물으면 확인창이 어두운 화면 뒤에 가려 보이지 않으므로, 물어보는 동안만
         내렸다가 '아니오' 면 그대로 되돌린다."""
         done, total = self._cancel_progress()
-        if done <= 0:
+        # ★ 교차검증 2차는 아직 한 게 없어도 묻는다 — 중지하면 끝낸 **1차 매칭·검토**
+        #   까지 사라진다(B1).  문구 첫 줄도 그 사실을 말한다.
+        cross_b = self._reverse and self._cross
+        if done <= 0 and not cross_b:
             return True                      # 아직 한 것이 없다 — 묻지 않는다
         from PyQt6.QtWidgets import QMessageBox
         was_visible = self._loading.isVisible()
@@ -976,7 +979,8 @@ class MatchPage(ProgressRowMixin, QWidget):
             self._loading.hide()
         r = sheets.ask(
             self, i18n.KO.MATCH_CANCEL_CONFIRM_TITLE,
-            i18n.KO.MATCH_CANCEL_CONFIRM_FMT.format(done=done, total=total),
+            ((i18n.KO.CROSS_FIRST_LOSS_LINE + "\n\n") if cross_b else "")
+            + i18n.KO.MATCH_CANCEL_CONFIRM_FMT.format(done=done, total=total),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
             labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_STOP_MATCHING,

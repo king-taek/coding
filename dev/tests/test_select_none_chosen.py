@@ -3,9 +3,9 @@
 신고(UI 관련 PDF ⑦): "후보 선별 단계에서 고른 사진이 0장일 때에는 설정 화면으로
 돌아갈 거냐고 물어보도록 해줘."
 
-★ **막지는 않는다.**  '전부 제외' 도 유효한 결정일 수 있다(그 폴더에 검증할 것이
-없다는 결론).  다만 그대로 넘어가면 매칭할 사진이 0장이라 다음 화면이 통째로 비므로,
-그 사실을 말하고 한 번 묻는다.
+예전엔 [그대로 진행] 을 줬지만 0장으로는 매칭을 시작할 수 없어 경고만 뜨고 빈 선별
+화면에 남았다(기능 UI 검토 A1).  그래서 버튼은 [계속 고르기](기본 — 마지막 결정 한 장을
+되돌려 선별을 이어 감) · [설정으로] 다.
 """
 
 from __future__ import annotations
@@ -35,9 +35,13 @@ class _State:
 class _Page:
     def __init__(self, targets, excluded):
         self._state = _State(targets, excluded)
+        self.undone = 0
 
     def get_state(self):
         return self._state
+
+    def undo_last(self):
+        self.undone += 1
 
 
 def _window(monkeypatch, targets, excluded):
@@ -69,10 +73,10 @@ def _wire(monkeypatch, answer):
 
 
 def test_zero_chosen_offers_to_go_back(qapp, monkeypatch):
-    """0장이면 묻고, [예] 면 설정 화면으로 돌아간다."""
+    """0장이면 묻고, [설정으로] 면 설정 화면으로 돌아간다."""
     win = _window(monkeypatch, targets={}, excluded={"S1": [_item("S1", 0)]})
     try:
-        asked, went = _wire(monkeypatch, QMessageBox.StandardButton.Yes)
+        asked, went = _wire(monkeypatch, QMessageBox.StandardButton.No)
         win._on_select_finished()
         assert asked, "0장인데 아무것도 묻지 않았다"
         assert i18n.KO.SELECT_NONE_CHOSEN_TITLE in asked[0]
@@ -81,14 +85,29 @@ def test_zero_chosen_offers_to_go_back(qapp, monkeypatch):
         win.close()
 
 
-def test_zero_chosen_can_still_proceed(qapp, monkeypatch):
-    """★ 막지 않는다 — [아니오] 면 그대로 다음 단계로 간다."""
+def test_zero_chosen_keep_selecting_is_default_and_undoes_one(qapp, monkeypatch):
+    """[계속 고르기] 가 기본이고, 한 장을 되돌려 선별 화면에 남는다.
+
+    0장으로는 매칭을 시작할 수 없으므로 다음 단계로 가지 않는다."""
     win = _window(monkeypatch, targets={}, excluded={"S1": [_item("S1", 0)]})
+    calls: list = []
+    monkeypatch.setattr(mw.sheets, "ask",
+                        lambda *a, **k: (calls.append((a, k)),
+                                         QMessageBox.StandardButton.Yes)[1])
+    went: list = []
+    monkeypatch.setattr(mw.MainWindow, "_enter_stage2_phase_a",
+                        lambda self: went.append("stage2"))
+    monkeypatch.setattr(mw.MainWindow, "_on_select_cancelled",
+                        lambda self: went.append("setup"))
     try:
-        asked, went = _wire(monkeypatch, QMessageBox.StandardButton.No)
         win._on_select_finished()
-        assert asked, "묻지 않았다"
-        assert went == ["stage2"], f"진행을 막았다: {went}"
+        (args, kwargs), = calls
+        assert args[4] == QMessageBox.StandardButton.Yes          # 기본 버튼
+        labels = kwargs["labels"]
+        assert labels[QMessageBox.StandardButton.Yes] == i18n.KO.BTN_KEEP_SELECTING
+        assert labels[QMessageBox.StandardButton.No] == i18n.KO.BTN_BACK_TO_SETUP
+        assert went == [], f"0장인데 넘어갔다: {went}"
+        assert win._select_page.undone == 1, "한 장을 되돌리지 않았다"
     finally:
         win.close()
 
@@ -110,7 +129,7 @@ def test_empty_slot_lists_count_as_zero(qapp, monkeypatch):
     """슬롯 키만 있고 목록이 빈 경우도 '0장' 이다 — `{'S1': []}` 은 참인 dict 다."""
     win = _window(monkeypatch, targets={"S1": [], "S2": []}, excluded={})
     try:
-        asked, went = _wire(monkeypatch, QMessageBox.StandardButton.Yes)
+        asked, went = _wire(monkeypatch, QMessageBox.StandardButton.No)
         win._on_select_finished()
         assert asked, "빈 목록만 있는데 0장으로 보지 않았다"
         assert went == ["setup"]
@@ -128,8 +147,10 @@ def test_the_empty_choice_is_not_remembered_as_a_reusable_selection(
         saved: list = []
         monkeypatch.setattr(mw.MainWindow, "_save_ref_selection",
                             lambda self, t: saved.append(t))
-        _asked, _went = _wire(monkeypatch, QMessageBox.StandardButton.Yes)
-        win._on_select_finished()
+        for answer in (QMessageBox.StandardButton.No,
+                       QMessageBox.StandardButton.Yes):
+            _asked, _went = _wire(monkeypatch, answer)
+            win._on_select_finished()
         assert saved == [], "설정으로 돌아가는데 빈 선택을 기록했다"
     finally:
         win.close()

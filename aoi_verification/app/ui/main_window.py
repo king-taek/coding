@@ -930,8 +930,10 @@ class MainWindow(MultiValFlow, QMainWindow):
         except Exception:
             _LOG.exception("업데이트 안내를 띄우지 못함")
 
-    def _resolve_slot_mismatch(self, sr: ScanResult, notes=()) -> None:
-        """ref/val 한쪽에만 있는 슬롯이 있으면 바로 수동 매핑 창을 연다 (#23, P11 — 앞의 '직접 짝지을까요?' 질문은 뺐다)."""
+    def _resolve_slot_mismatch(self, sr: ScanResult, notes=()) -> bool:
+        """ref/val 한쪽에만 있는 슬롯이 있으면 바로 수동 매핑 창을 연다 (#23, P11 — 앞의 '직접 짝지을까요?' 질문은 뺐다).
+
+        [검증 중지] 로 닫으면 False — 부른 쪽이 설정 화면으로 돌아간다(기능 UI 검토 A2)."""
         from PyQt6.QtWidgets import QDialog
 
         from .widgets.slot_mapping_dialog import SlotMappingDialog
@@ -943,9 +945,10 @@ class MainWindow(MultiValFlow, QMainWindow):
             parent=self,
         )
         if sheets.run(dlg, full_bleed=True) != QDialog.DialogCode.Accepted:
-            return
+            return not dlg.stopped
         if dlg.mapping.pairs:
             self._apply_slot_pairs(sr, dlg.mapping.pairs)
+        return True
 
     @staticmethod
     def _kla_machine_side(inp) -> Optional[str]:
@@ -1568,7 +1571,9 @@ class MainWindow(MultiValFlow, QMainWindow):
             _LOG.exception("WaferID 오타 짝짓기 실패 — 남은 폴더는 수동 매핑으로 넘깁니다")
         if sr.ref_only or sr.val_only:
             self._loading.hide_overlay()
-            self._resolve_slot_mismatch(sr, notes)
+            if not self._resolve_slot_mismatch(sr, notes):
+                self._cancel_scan()         # [검증 중지] — KLA 창 [취소] 와 같이 설정으로
+                return
         elif notes:
             self._loading.hide_overlay()
             sheets.warn(self, i18n.KO.SLOT_MAP_NOTES_HEAD, "\n\n".join(notes))
@@ -1941,6 +1946,9 @@ class MainWindow(MultiValFlow, QMainWindow):
     # 클래스 기본값 — `_reset_cross_state` 가 인스턴스 값을 채운다(그 전에 읽혀도 안전하게).
     _cross_stage = ""
     _ctx_a = None
+    # 결과 → 검토 왕복 동안 고른 저장 이름(`ResultPage.export_state`) — B3.
+    _kept_export = None
+    _result_page = None             # 결과 화면을 만들기 전(`__init__` 이 다시 채운다) — B3 가 먼저 읽어도 안전하게
     _a_reviewed = False
 
     def _is_cross(self) -> bool:
@@ -2084,23 +2092,27 @@ class MainWindow(MultiValFlow, QMainWindow):
                 # F2 — 매칭·검토에서 선별로 돌아올 때 [되돌리기] 를 이어 쓸 수 있게.
                 "history": list(getattr(self._select_page.get_state(), "history", ()) or ()),
             }
-            # ★ 한 장도 안 골랐으면 **되돌릴 기회를 준다**(사용자 요청).  막지는
-            #   않는다 — '전부 제외' 도 유효한 결정일 수 있다.  다만 그대로 넘어가면
-            #   매칭할 사진이 0장이라 다음 화면이 통째로 비므로, 그 사실을 말하고
-            #   묻는다.  기록(`_save_ref_selection`)보다 **먼저** 물어야 빈 선택이
-            #   '다음에 재사용할 기준' 으로 남지 않는다.
+            # ★ 한 장도 안 골랐으면 **되돌릴 기회를 준다**(사용자 요청).  기록
+            #   (`_save_ref_selection`)보다 **먼저** 물어야 빈 선택이 '다음에 재사용할
+            #   기준' 으로 남지 않는다.
+            #   예전의 [그대로 진행] 은 매칭할 사진이 0장이라 '이미지가 없습니다' 경고만
+            #   띄우고 가운데가 빈 선별 화면에 남겼다(진행하지 못했다).  그래서 기본은
+            #   [계속 고르기] — 마지막 결정 한 장을 가운데로 되돌려(Z 와 같은 일) 선별을
+            #   이어 간다.  [설정으로] 는 결정을 버리므로 기본이 아니다(기능 UI 검토 A1).
             if not any(self._stage1_a_snapshot["targets"].values()):
                 r = sheets.ask(
                     self, i18n.KO.SELECT_NONE_CHOSEN_TITLE,
                     i18n.KO.SELECT_NONE_CHOSEN_BODY,
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.Yes,
-                    labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_BACK_TO_SETUP,
-                            QMessageBox.StandardButton.No: i18n.KO.BTN_PROCEED_ANYWAY},
+                    labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_KEEP_SELECTING,
+                            QMessageBox.StandardButton.No: i18n.KO.BTN_BACK_TO_SETUP},
                 )
-                if r == QMessageBox.StandardButton.Yes:
+                if r == QMessageBox.StandardButton.No:
                     self._on_select_cancelled()     # 선별 상태를 버리고 설정으로
-                    return
+                else:
+                    self._select_page.undo_last()   # 한 장 되돌려 선별을 이어 간다
+                return
             # 기준 폴더로 직접 고른 기준 사진을 기록 (다음에 재사용 질의용, #6).
             self._save_ref_selection(self._stage1_a_snapshot["targets"])
             # ★ 여기 있던 '후보 선별이 끝났습니다' 확인창을 없앴다 — 선택지가 없는
@@ -2626,6 +2638,11 @@ class MainWindow(MultiValFlow, QMainWindow):
         '매치 없음' 표시까지 복원해서 들어간다."""
         if self._match_review_page is None or self._match_page is None:
             return
+        # 고른 저장 이름을 떠 둔다 — 검토를 다녀와 결과가 다시 그려져도 이름 창이
+        # **마지막으로 고른 이름**으로 열리게(B3).  '저장했음' 은 결과가 바뀌었을 수
+        # 있어 잇지 않는다(`_show_final_result` 끝에서 되살린다).
+        if self._result_page is not None:
+            self._kept_export = self._result_page.export_state()
         if self._multi_reenter_review():
             return
         # ★ 교차검증은 **두 번째 방향(B)의 검토**로 돌아간다.  MatchPage 가 지금 들고 있는
@@ -2802,6 +2819,9 @@ class MainWindow(MultiValFlow, QMainWindow):
             )
             if r == QMessageBox.StandardButton.Yes:
                 self._on_select_cancelled()
+            else:
+                # 남기기만 하면 가운데가 빈 채로 남는다 — 매칭 쪽과 같게 한 장 되돌린다.
+                self._select_page.undo_last()
             return
         self._finish_extract(picked)
 
@@ -3033,6 +3053,9 @@ class MainWindow(MultiValFlow, QMainWindow):
         )
         # 단일 실행이면 장비 버튼을 감춘다(여러 장비면 `_multi_show_result` 가 다시 건다).
         self._result_page.set_equipments([], 0, None)
+        kept, self._kept_export = self._kept_export, None
+        if kept is not None and kept[2] is not None:
+            self._result_page.restore_export_state((False, None, kept[2]))
         self._show_page(self._result_page)
         self._phase = PHASE_NONE
         self._write_run_log()
@@ -3250,6 +3273,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._scan = None
         self._working_xlsx = None
         self._title_fields_now = None      # 결과 화면 쪽은 다음 `_prepare_working_file` 이 덮는다
+        self._kept_export = None
         self._session_id = ""
         self._show_page(self._setup_page)
 
@@ -3587,13 +3611,27 @@ class MainWindow(MultiValFlow, QMainWindow):
         if target == 1 and cur in (2, 3):
             self._back_to_select()
             return
+        if self._cross_stage == "B" and cur in (1, 3):
+            # ★ 교차검증 2차에서 설정으로 가면 **1차 매칭·검토 결과까지** 사라진다.
+            #   선별 화면의 확인은 고른 장수만 말하고(0장이면 묻지도 않았다), 검토
+            #   화면의 확인도 1차 얘기가 없었다 — 그래서 여기서 늘 한 번 묻는다(B1).
+            #   매칭 중(cur 2)은 매칭 화면의 [중지] 확인이 같은 문구로 묻는다.
+            if self._ask_back_to_setup(i18n.KO.JOURNEY_BACK_TO_SETUP_CROSS_BODY):
+                self._new_session()
+            return
         if cur == 1 and self._select_page is not None:
             self._select_page.request_back_to_setup()
         elif cur == 2 and self._match_page is not None:
             self._match_page.request_back_to_setup()
         elif cur == 3:
-            if sheets.ask(self, i18n.KO.JOURNEY_BACK_TO_SETUP_TITLE,
-                          i18n.KO.JOURNEY_BACK_TO_SETUP_BODY,
+            if self._ask_back_to_setup(i18n.KO.JOURNEY_BACK_TO_SETUP_BODY):
+                self._new_session()
+        elif cur == 4:
+            self._reenter_review()
+
+    def _ask_back_to_setup(self, body: str) -> bool:
+        """'설정으로 돌아갈까요?' — [처음부터 다시] 면 True.  기본은 [돌아가기]."""
+        return sheets.ask(self, i18n.KO.JOURNEY_BACK_TO_SETUP_TITLE, body,
                           QMessageBox.StandardButton.Yes
                           | QMessageBox.StandardButton.No,
                           QMessageBox.StandardButton.No,
@@ -3601,10 +3639,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                                   i18n.KO.BTN_START_NEW,
                                   QMessageBox.StandardButton.No:
                                   i18n.KO.BTN_GO_BACK},
-                          ) == QMessageBox.StandardButton.Yes:
-                self._new_session()
-        elif cur == 4:
-            self._reenter_review()
+                          ) == QMessageBox.StandardButton.Yes
 
     def _can_back_to_select(self) -> bool:
         """F2 — 매칭·검토에서 후보 선별로 돌아갈 수 있나.

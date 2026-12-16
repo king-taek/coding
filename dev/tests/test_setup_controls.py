@@ -468,3 +468,40 @@ def test_tolerance_spin_value_is_visible(styled_qapp):
     assert edit.width() >= spin.width() * 0.6, \
         f"입력란이 칸에 비해 너무 좁다 ({edit.width()}/{spin.width()})"
     page.deleteLater()
+
+
+def test_typed_ref_path_drops_the_old_slot_subset(qapp):
+    """기준 경로를 글자로 바꿔도(붙여 넣기 · 고쳐 치기) 옛 '일부 슬롯' 이 남지 않는다(기능 UI 검토 A3)."""
+    page = sp.SetupPage()
+    try:
+        page.ref_path_edit.setText("/lot/A")
+        page._selected_slots = {"S01"}
+        page.scope_group.set_current_key("subset")
+        page.ref_path_edit.setText("/lot/B")
+        assert page._selected_slots is None
+        assert page.scope_group.current_key() == "all"
+    finally:
+        page.deleteLater()
+
+
+def test_reopening_slot_select_and_cancelling_keeps_the_choice(qapp, tmp_path,
+                                                               monkeypatch):
+    """이미 고른 슬롯을 확인하려고 다시 열었다가 [취소] 하면 고른 것을 그대로 둔다(A3)."""
+    for n in ("S01", "S02", "S03"):
+        (tmp_path / n).mkdir()
+    page = sp.SetupPage()
+    try:
+        page.ref_path_edit.setText(str(tmp_path))
+        page._selected_slots = {"S01"}
+        page.scope_group.set_current_key("subset")
+        monkeypatch.setattr(sp.sheets, "run", lambda dlg, *a, **k: False)
+        page._open_slot_select()
+        assert page._selected_slots == {"S01"}
+        assert page.scope_group.current_key() == "subset"
+        # 처음 여는 경우의 [취소] 는 지금처럼 '모든 슬롯'.
+        page._reset_slot_selection()
+        page._open_slot_select()
+        assert page._selected_slots is None
+        assert page.scope_group.current_key() == "all"
+    finally:
+        page.deleteLater()
