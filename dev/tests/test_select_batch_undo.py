@@ -173,3 +173,16 @@ def test_bulk_action_keeps_order_after_removing_at_once(styled_qapp, tmp_path):
     assert st.excluded["S1"] == back
     page._on_batch_action(page.PANEL_BOTTOM, "recenter", back[:2])
     assert st.excluded["S1"] == back[2:] and st.queue[:2] == [back[1], back[0]]
+
+
+def test_undo_last_brings_one_photo_back_to_the_middle(styled_qapp, tmp_path):
+    """[계속 고르기](0장으로 끝냈을 때) 는 `undo_last` 로 마지막 한 장을 가운데로 되돌린다.
+
+    가운데가 빈 채 선별 화면에 남지 않게 한다(기능 UI 검토 A1)."""
+    page, items = _page(styled_qapp, tmp_path, n=2)
+    page._on_batch_action(page.PANEL_LEFT, "batch_exclude", items)
+    styled_qapp.processEvents()
+    assert _pools(page) == (0, 2, 0), "전제가 깨졌다 — 전부 제외되지 않았다"
+    page.undo_last()
+    styled_qapp.processEvents()
+    assert _pools(page) == (0, 1, 1), "한 장이 가운데로 돌아오지 않았다"

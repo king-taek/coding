@@ -715,6 +715,11 @@ SLOT_MAP_VAL_LABEL = "검증 (남은 슬롯)"
 SLOT_MAP_ADD = "연결 ↔"
 SLOT_MAP_REMOVE = "선택 해제"
 SLOT_MAP_PAIRS_LABEL = "연결된 Slot"
+# 기능 UI 검토 A2 — 바로 앞 'KLA 장비는 어느 쪽?' 창의 [취소] 는 멈추는데 이 창의 [취소] 는
+#   그대로 진행했다.  버튼이 하는 일을 이름에 적는다.
+SLOT_MAP_STOP = "검증 중지"
+SLOT_MAP_PROCEED = "이대로 진행"
+SLOT_MAP_LEFT_NOTE = "짝짓지 않은 슬롯은 결과에 '기준에만 / 검증에만' 으로 남습니다."
 
 # ── 일부 슬롯만 진행 (Setup) ───────────────────────────────────────────────
 SLOT_SELECT_TITLE = "슬롯 선택"
@@ -768,8 +773,7 @@ BACKEND_LOAD_FAILED_FMT = (
 SELECT_NONE_CHOSEN_TITLE = "검증 대상이 없습니다"
 SELECT_NONE_CHOSEN_BODY = (
     "검증 대상으로 고른 사진이 없습니다.\n"
-    "\n"
-    "설정 화면으로 돌아갈까요?"
+    "한 장 이상 골라야 매칭할 수 있습니다."
 )
 SLOT_SELECT_NEED_REF = "먼저 기준 폴더를 선택하세요."
 
@@ -1832,7 +1836,6 @@ BTN_GO_BACK = "돌아가기"
 BTN_START_NEW = "새로 시작"
 BTN_BACK_TO_SETUP = "설정으로"
 BTN_KEEP_SELECTING = "계속 고르기"
-BTN_PROCEED_ANYWAY = "그대로 진행"
 BTN_STAY_HERE = "선별 화면에 남기"
 BTN_EXCLUDE_REST = "남은 사진 제외"
 BTN_REUSE_REF = "그대로 쓰기"

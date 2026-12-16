@@ -1273,6 +1273,10 @@ class SetupPage(QWidget):
             min_tile_w=self._SEGMENT_MIN_W, fixed_cols=2, parent=card,
         )
         self.scope_group.selection_changed.connect(self._on_scope_changed)
+        # 기능 UI 검토 A3 — 고른 슬롯은 기준 폴더에 묶인 값이다.  [폴더 선택…]·끌어놓기만
+        # 선택을 지웠고, 경로를 붙여 넣거나 고쳐 치면 옛 선택이 남아 '공통 슬롯 없음' 이
+        # 떴다.  글자가 바뀌면 고른 것을 버린다(같은 경로를 다시 넣는 것은 바뀜이 아니다).
+        self.ref_path_edit.textChanged.connect(self._on_ref_text_changed)
         # 진행 범위 줄 — 추출 모드에서는 LOT 줄마다 [슬롯 선택] 이 대신한다(숨김).
         self._scope_row = self._labeled_segment_row(card, i18n.KO.SCOPE_TITLE,
                                                     self.scope_group)
@@ -2704,6 +2708,10 @@ class SetupPage(QWidget):
         self.scope_group.set_option_label("subset", i18n.KO.SCOPE_SUBSET)
         self.scope_group.set_current_key("all")        # emit 없음(재귀 방지)
 
+    def _on_ref_text_changed(self, _text: str) -> None:
+        if self._selected_slots is not None:
+            self._reset_slot_selection()
+
     def _open_slot_select(self) -> None:
         """'일부 슬롯만 진행' — 기준 폴더의 슬롯을 스캔해 부분 선택."""
         from ...models.slot import list_slot_dirs
@@ -2746,8 +2754,12 @@ class SetupPage(QWidget):
                     "subset", i18n.KO.SCOPE_SUBSET_COUNT_FMT.format(
                         n=len(chosen), total=len(slot_names)))
                 self.scope_group.set_current_key("subset")
+        elif self._selected_slots:
+            # 취소 — 이미 고른 것을 보려고 다시 연 경우는 고른 것을 그대로 둔다
+            # (Defect 추출의 [슬롯 선택] 과 같게, 기능 UI 검토 A3).
+            self.scope_group.set_current_key("subset")
         else:
-            self._reset_slot_selection()        # 취소 → 전체 진행 유지
+            self._reset_slot_selection()        # 처음 열고 취소 → 전체 진행 유지
 
     def _open_image_info(self) -> None:
         """단일 사진 정보 — 사진 1장의 결함 좌표/measurement 확인(화면 이동)."""

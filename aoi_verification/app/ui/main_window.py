@@ -930,8 +930,10 @@ class MainWindow(MultiValFlow, QMainWindow):
         except Exception:
             _LOG.exception("업데이트 안내를 띄우지 못함")
 
-    def _resolve_slot_mismatch(self, sr: ScanResult, notes=()) -> None:
-        """ref/val 한쪽에만 있는 슬롯이 있으면 바로 수동 매핑 창을 연다 (#23, P11 — 앞의 '직접 짝지을까요?' 질문은 뺐다)."""
+    def _resolve_slot_mismatch(self, sr: ScanResult, notes=()) -> bool:
+        """ref/val 한쪽에만 있는 슬롯이 있으면 바로 수동 매핑 창을 연다 (#23, P11 — 앞의 '직접 짝지을까요?' 질문은 뺐다).
+
+        [검증 중지] 로 닫으면 False — 부른 쪽이 설정 화면으로 돌아간다(기능 UI 검토 A2)."""
         from PyQt6.QtWidgets import QDialog
 
         from .widgets.slot_mapping_dialog import SlotMappingDialog
@@ -943,9 +945,10 @@ class MainWindow(MultiValFlow, QMainWindow):
             parent=self,
         )
         if sheets.run(dlg, full_bleed=True) != QDialog.DialogCode.Accepted:
-            return
+            return not dlg.stopped
         if dlg.mapping.pairs:
             self._apply_slot_pairs(sr, dlg.mapping.pairs)
+        return True
 
     @staticmethod
     def _kla_machine_side(inp) -> Optional[str]:
@@ -1568,7 +1571,9 @@ class MainWindow(MultiValFlow, QMainWindow):
             _LOG.exception("WaferID 오타 짝짓기 실패 — 남은 폴더는 수동 매핑으로 넘깁니다")
         if sr.ref_only or sr.val_only:
             self._loading.hide_overlay()
-            self._resolve_slot_mismatch(sr, notes)
+            if not self._resolve_slot_mismatch(sr, notes):
+                self._cancel_scan()         # [검증 중지] — KLA 창 [취소] 와 같이 설정으로
+                return
         elif notes:
             self._loading.hide_overlay()
             sheets.warn(self, i18n.KO.SLOT_MAP_NOTES_HEAD, "\n\n".join(notes))
@@ -2084,23 +2089,27 @@ class MainWindow(MultiValFlow, QMainWindow):
                 # F2 — 매칭·검토에서 선별로 돌아올 때 [되돌리기] 를 이어 쓸 수 있게.
                 "history": list(getattr(self._select_page.get_state(), "history", ()) or ()),
             }
-            # ★ 한 장도 안 골랐으면 **되돌릴 기회를 준다**(사용자 요청).  막지는
-            #   않는다 — '전부 제외' 도 유효한 결정일 수 있다.  다만 그대로 넘어가면
-            #   매칭할 사진이 0장이라 다음 화면이 통째로 비므로, 그 사실을 말하고
-            #   묻는다.  기록(`_save_ref_selection`)보다 **먼저** 물어야 빈 선택이
-            #   '다음에 재사용할 기준' 으로 남지 않는다.
+            # ★ 한 장도 안 골랐으면 **되돌릴 기회를 준다**(사용자 요청).  기록
+            #   (`_save_ref_selection`)보다 **먼저** 물어야 빈 선택이 '다음에 재사용할
+            #   기준' 으로 남지 않는다.
+            #   예전의 [그대로 진행] 은 매칭할 사진이 0장이라 '이미지가 없습니다' 경고만
+            #   띄우고 가운데가 빈 선별 화면에 남겼다(진행하지 못했다).  그래서 기본은
+            #   [계속 고르기] — 마지막 결정 한 장을 가운데로 되돌려(Z 와 같은 일) 선별을
+            #   이어 간다.  [설정으로] 는 결정을 버리므로 기본이 아니다(기능 UI 검토 A1).
             if not any(self._stage1_a_snapshot["targets"].values()):
                 r = sheets.ask(
                     self, i18n.KO.SELECT_NONE_CHOSEN_TITLE,
                     i18n.KO.SELECT_NONE_CHOSEN_BODY,
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.Yes,
-                    labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_BACK_TO_SETUP,
-                            QMessageBox.StandardButton.No: i18n.KO.BTN_PROCEED_ANYWAY},
+                    labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_KEEP_SELECTING,
+                            QMessageBox.StandardButton.No: i18n.KO.BTN_BACK_TO_SETUP},
                 )
-                if r == QMessageBox.StandardButton.Yes:
+                if r == QMessageBox.StandardButton.No:
                     self._on_select_cancelled()     # 선별 상태를 버리고 설정으로
-                    return
+                else:
+                    self._select_page.undo_last()   # 한 장 되돌려 선별을 이어 간다
+                return
             # 기준 폴더로 직접 고른 기준 사진을 기록 (다음에 재사용 질의용, #6).
             self._save_ref_selection(self._stage1_a_snapshot["targets"])
             # ★ 여기 있던 '후보 선별이 끝났습니다' 확인창을 없앴다 — 선택지가 없는
@@ -2802,6 +2811,9 @@ class MainWindow(MultiValFlow, QMainWindow):
             )
             if r == QMessageBox.StandardButton.Yes:
                 self._on_select_cancelled()
+            else:
+                # 남기기만 하면 가운데가 빈 채로 남는다 — 매칭 쪽과 같게 한 장 되돌린다.
+                self._select_page.undo_last()
             return
         self._finish_extract(picked)
 
