@@ -1892,79 +1892,6 @@ def test_reset_only_touches_the_current_zone(styled_qapp, tmp_path):
         dlg.deleteLater()
 
 
-def test_picks_are_saved_on_apply_and_loadable_later(styled_qapp, tmp_path, monkeypatch):
-    """[적용] 하면 고른 것이 자동 저장되고, 새 화면에서 [저장한 선택 불러오기] 로 같은 추천값이 돌아온다."""
-    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
-    from aoi_verification.app.threshold import saved_picks as SP
-    _capture_run(monkeypatch, T)
-    dlg = T.ThresholdPreviewDialog()
-    dlg.set_mode("auto")
-    try:
-        dlg.set_wafer(_two_zone_wafer(T, tmp_path))
-        assert not any(dlg._saved_picks())
-        z1 = ("Zones", 1)
-        ds = [d for d in dlg._w.defects if (d.zone_dir, d.zone) == z1]
-        dlg.open_pick_dialog()
-        dlg._pick_dlg.applied.emit({T.key_of(ds[1]): ds[1]}, {T.key_of(ds[0]): ds[0]})
-        _wait_apply(dlg, styled_qapp)
-        want_ov, want_picked = dict(dlg._ov), set(dlg._picked)
-        assert want_ov and SP.load(tmp_path, 6) == {z1: ({ds[1].index}, {ds[0].index})}
-        assert any(dlg._saved_picks())
-    finally:
-        dlg.deleteLater()
-    dlg2 = T.ThresholdPreviewDialog()
-    dlg2.set_mode("auto")
-    try:
-        dlg2.set_wafer(_two_zone_wafer(T, tmp_path))
-        assert dlg2._picked == {} and any(dlg2._saved_picks())
-        dlg2.load_saved_picks()
-        assert dlg2._picked == {} and dlg2.apply_btn.isEnabled()        # 고르기만 — [적용] 해야 반영
-        dlg2.apply_pending()
-        _wait_apply(dlg2, styled_qapp)
-        assert set(dlg2._picked) == want_picked and dlg2._ov == want_ov
-        assert [T.key_of(d) for d in dlg2._overkill.values()] == [T.key_of(ds[0])]
-        dlg2.reset()                                                   # 그 Zone 을 되돌리면 저장분도 비운다
-        assert SP.load(tmp_path, 6) == {} and not any(dlg2._saved_picks())
-    finally:
-        dlg2.deleteLater()
-
-
-def test_saved_picks_of_other_zones_survive_before_loading(styled_qapp, tmp_path, monkeypatch):
-    """[저장한 선택 불러오기] 를 누르기 전에 다른 Zone 을 고르거나 값만 되돌려도 예전 저장분은 남는다(Zone 단위 저장)."""
-    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
-    from aoi_verification.app.threshold import saved_picks as SP
-    _capture_run(monkeypatch, T)
-    z1, z2 = ("Zones", 1), ("Zones", 2)
-    dlg = T.ThresholdPreviewDialog()
-    dlg.set_mode("auto")
-    try:
-        dlg.set_wafer(_two_zone_wafer(T, tmp_path))
-        ds1 = [d for d in dlg._w.defects if (d.zone_dir, d.zone) == z1]
-        ds2 = [d for d in dlg._w.defects if (d.zone_dir, d.zone) == z2]
-        SP.save(tmp_path, 6, {z1: ({ds1[1].index}, {ds1[0].index})})      # 예전에 저장한 Zone 1 선택
-        dlg._set_zone(z2)
-        dlg.set_value(29, R.FEATURE_AREA, 35.0)                           # 값만 바꾸고
-        dlg.reset()                                                       # 되돌림 — 고른 것은 없었다
-        assert SP.load(tmp_path, 6) == {z1: ({ds1[1].index}, {ds1[0].index})}
-        dlg.open_pick_dialog()
-        dlg._pick_dlg.applied.emit({T.key_of(ds2[0]): ds2[0]}, {})        # Zone 2 만 고르고 적용
-        _wait_apply(dlg, styled_qapp)
-        assert SP.load(tmp_path, 6) == {z1: ({ds1[1].index}, {ds1[0].index}), z2: ({ds2[0].index}, set())}
-        dlg.load_saved_picks()                                            # 불러오면 둘 다 돌아온다
-        dlg.apply_pending()
-        _wait_apply(dlg, styled_qapp)
-        assert set(dlg._picked) == {T.key_of(ds1[1]), T.key_of(ds2[0])}
-    finally:
-        dlg.deleteLater()
-
-
-def test_saved_picks_ignored_when_defect_count_differs(tmp_path):
-    """다시 스캔해 Defect 수가 달라진 폴더는 옛 index 가 엉뚱한 Defect 를 가리키니 쓰지 않는다."""
-    from aoi_verification.app.threshold import saved_picks as SP
-    SP.save(tmp_path, 6, {("Zones", 1): ({1}, {0})})
-    assert SP.load(tmp_path, 6) == {("Zones", 1): ({1}, {0})} and SP.load(tmp_path, 7) == {}
-
-
 def test_arrow_keys_move_the_open_photo_in_the_grid(styled_qapp, tmp_path):
     """사진 목록에서 방향키로 현재(펼친) 사진이 그 방향으로 옮겨 간다 — 좌우는 줄을 넘어 이어지고, 위아래는 같은 칸."""
     from PyQt6.QtCore import Qt
@@ -2281,8 +2208,10 @@ def test_classify_button_off_without_changed_classes(styled_qapp, tmp_path, monk
         dlg.deleteLater()
 
 
-def test_pick_list_csv_round_trip_reselects_same_defects(styled_qapp, tmp_path, monkeypatch):
-    """선택 목록 CSV — 저장하고 새 화면에서 열면 같은 Defect 가 같은 쪽으로 골라진다(현택님 2026-11-24 안 B)."""
+def test_pick_list_csv_saves_picked_defects(styled_qapp, tmp_path, monkeypatch):
+    """선택 목록 CSV — [목록 저장] 은 고른 것을 꼭 잡기 먼저 · Overkill 다음으로 쓴다(현택님 2026-11-24 안 B).
+
+    앱에서 다시 여는 길은 없앴다(현택님 2026-12-16 'PR #258 정리 — 다 지움') — 화면에 열기 함수도 없어야 한다."""
     import csv
     from aoi_verification.app.threshold import pick_list as PL
     from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
@@ -2301,36 +2230,9 @@ def test_pick_list_csv_round_trip_reselects_same_defects(styled_qapp, tmp_path, 
         rows = list(csv.reader(out.open(encoding="utf-8-sig")))
         assert tuple(rows[0]) == PL.HEAD and [r[0] for r in rows[1:]] == [PL.DEFECT, PL.OVERKILL]
         assert rows[1][2] == "27125535EWA5" and rows[1][1].endswith(".jpeg")
-        want = (set(dlg._picked), set(dlg._overkill))
+        assert not any(hasattr(dlg, n) for n in ("open_list", "load_saved_picks", "_save_picks"))
     finally:
         dlg.deleteLater()
-    dlg2 = T.ThresholdPreviewDialog()
-    try:
-        dlg2.set_wafer(T.load_wafer(tmp_path / "27125535EWA5"))
-        dlg2.set_mode("auto")
-        dlg2.open_list(str(out))
-        assert dlg2._picked == {} and dlg2.apply_btn.isEnabled()        # 불러오기는 고르기만
-        dlg2.apply_pending()
-        _wait_apply(dlg2, styled_qapp)
-        assert (set(dlg2._picked), set(dlg2._overkill)) == want
-        assert dlg2.notice_label.text() == T._KO.OVERKILL_LIST_LOADED.format(n=2, k=2)
-    finally:
-        dlg2.deleteLater()
-
-
-def test_pick_list_skips_rows_whose_xy_does_not_match(tmp_path):
-    """폴더 이름 · 번호가 같아도 좌표가 다르면(다른 스캔) 고르지 않는다."""
-    from types import SimpleNamespace as NS
-    from aoi_verification.app.threshold import pick_list as PL
-    p = tmp_path / "l.csv"
-    PL.write_csv(p, [(PL.DEFECT, "a.jpg", "W1", "", "", "Z", 3, "100.000", "200.000", "", "", "", ""),
-                     (PL.OVERKILL, "b.jpg", "W1", "", "", "Z", 4, "500.000", "600.000", "", "", "", ""),
-                     ("?", "c.jpg", "W1", "", "", "Z", 5, "1", "1", "", "", "", "")])
-    entries = PL.read_csv(p)
-    assert len(entries) == 2
-    ds = [NS(index=3, x=100.4, y=200.0), NS(index=4, x=530.0, y=600.0)]
-    picked, over = PL.match(entries, ds, lambda d: "W1")
-    assert picked == [ds[0]] and over == []
 
 
 def test_live_report_has_every_defect_as_dot_and_photos_by_options(styled_qapp, tmp_path):
