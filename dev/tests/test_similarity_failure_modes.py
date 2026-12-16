@@ -32,6 +32,7 @@ from aoi_verification.app.utils import cache                         # noqa: E40
 from aoi_verification.app.workers import coord_matcher as CM         # noqa: E402
 from aoi_verification.app.workers import efficiency_matcher as eff   # noqa: E402
 from aoi_verification.app.workers import matcher as M                # noqa: E402
+from aoi_verification.app.workers import slot_precompute as SPW      # noqa: E402
 
 
 def _img(path: Path, seed: int) -> Path:
@@ -168,7 +169,7 @@ def _run_precompute(monkeypatch, cfg):
     monkeypatch.setattr(pipeline, "score", fake_score)
     refs = [_item("S", "/tmp/S/r0.jpg", "ref")]
     vals = [_item("S", "/tmp/S/v0.jpg", "val"), _item("S", "/tmp/S/v1.jpg", "val")]
-    w = sf.SlotPrecomputeWorker([("S", refs, vals)], sf.SlotFeatureCache(),
+    w = SPW.SlotPrecomputeWorker([("S", refs, vals)], sf.SlotFeatureCache(),
                                 sf.SlotScoreCache(), cfg=cfg)
     w.run()
     return calls

@@ -36,7 +36,7 @@ def _items(slot, n, side="ref"):
 # ===========================================================================
 def test_b2_stale_worker_signal_ignored(qapp):
     from aoi_verification.app.ui.pages.match_page import MatchPage
-    from aoi_verification.app.similarity.slot_features import _PrecomputeSignals
+    from aoi_verification.app.workers.slot_precompute import _PrecomputeSignals
 
     mp = MatchPage()
     mp._streaming_precompute = True

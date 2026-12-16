@@ -188,11 +188,155 @@ def styled_qapp(_qt_app):
     return _qt_app
 
 
-def pytest_collection_modifyitems(items):
-    """Qt 를 쓰는 테스트에 `ui` 마커를 자동 부여 — 41개 파일을 건드리지 않는다.
+# ---------------------------------------------------------------------------
+# Qt 를 쓰는 테스트 가려내기 — 픽스처만 보면 Qt 모듈을 import 만 하는 테스트가 'not ui' 레인에 섞여
+# PyQt6 없는 곳(클라우드)에서 수십 개가 ModuleNotFoundError 로 실패했다(개선점 K2, 2026-12-16).
+# 그래서 앱 모듈의 '맨 위 import' 그래프로 Qt 에 닿는 모듈을 구하고, 테스트가 그 모듈을 부르면 ui 로 본다.
+# ---------------------------------------------------------------------------
+import ast as _ast
+import functools as _functools
+import warnings as _warnings
 
-    빠른 레인: ``python -m pytest -m "not ui"`` (순수 로직만, 몇 초).
+_REPO = Path(__file__).resolve().parents[2]
+
+
+def _parse(path) -> "_ast.Module":
+    """테스트 파일 안의 잘못된 이스케이프(SyntaxWarning)는 그 파일이 돌 때 보이므로 여기서는 숨긴다."""
+    with _warnings.catch_warnings():
+        _warnings.simplefilter("ignore", SyntaxWarning)
+        return _ast.parse(Path(path).read_text(encoding="utf-8"))
+
+
+def _resolve(module, level: int, here: str, is_pkg: bool) -> str:
+    """``from <level 개 점><module> import`` 의 절대 이름.  ``here`` = 그 import 를 쓴 모듈 이름."""
+    if not level:
+        return module or ""
+    parts = here.split(".")
+    base = parts if is_pkg else parts[:-1]
+    base = base[:len(base) - (level - 1)] if level > 1 else base
+    return ".".join(base + ([module] if module else []))
+
+
+def _imports_in(body, here: str = "", is_pkg: bool = False, *, deep: bool = False) -> set:
+    """``body`` 가 import 하는 이름들(``from a import b`` → ``a`` 와 ``a.b``).
+
+    ``deep`` 이 거짓이면 import 때 실행되는 곳만 본다(맨 위 · if · try · class 몸통 — 함수 안은 뺀다).
+    ``if TYPE_CHECKING:`` 은 실행되지 않으니 뺀다."""
+    out: set = set()
+    stack = list(body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, _ast.Import):
+            out.update(a.name for a in node.names)
+        elif isinstance(node, _ast.ImportFrom):
+            base = _resolve(node.module, node.level, here, is_pkg)
+            if base:
+                out.add(base)
+                out.update(f"{base}.{a.name}" for a in node.names)
+        elif isinstance(node, _ast.Call) and getattr(node.func, "attr", "") == "importorskip":
+            if node.args and isinstance(node.args[0], _ast.Constant) and isinstance(node.args[0].value, str):
+                out.add(node.args[0].value)
+        if isinstance(node, _ast.If) and "TYPE_CHECKING" in _ast.dump(node.test):
+            stack.extend(node.orelse)
+            continue
+        if not deep and isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.Lambda)):
+            continue
+        stack.extend(_ast.iter_child_nodes(node))
+    return out
+
+
+@_functools.lru_cache(maxsize=None)
+def qt_dependent_modules() -> frozenset:
+    """import 하는 순간 PyQt6 를 불러오는 ``aoi_verification`` 모듈 이름들(맨 위 import 를 따라간 것)."""
+    graph: dict = {}
+    for f in (_REPO / "aoi_verification").rglob("*.py"):
+        rel = f.relative_to(_REPO).with_suffix("")
+        is_pkg = rel.name == "__init__"
+        name = ".".join(rel.parent.parts if is_pkg else rel.parts)
+        graph[name] = _imports_in(_parse(f).body, name, is_pkg)
+    qt = {m for m, deps in graph.items() if any(d.split(".")[0] == "PyQt6" for d in deps)}
+    changed = True
+    while changed:
+        changed = False
+        for m, deps in graph.items():
+            if m not in qt and any(_touches(d, qt) for d in deps):
+                qt.add(m)
+                changed = True
+    return frozenset(qt)
+
+
+def _touches(name: str, qt) -> bool:
+    """``name`` 을 import 하면 Qt 가 따라오는가 — 이름 자체와 그 위 패키지(``__init__``)를 다 본다."""
+    if name.split(".")[0] == "PyQt6":
+        return True
+    parts = name.split(".")
+    return any(".".join(parts[:i]) in qt for i in range(1, len(parts) + 1))
+
+
+@_functools.lru_cache(maxsize=None)
+def _test_file_info(path: str):
+    """→ (파일 맨 위가 Qt 에 닿는가, 함수 이름 → 그 함수가 Qt 에 닿는가)."""
+    tree = _parse(path)
+    qt = qt_dependent_modules()
+    top = any(_touches(n, qt) for n in _imports_in(tree.body))
+    funcs = {}
+    for node in _ast.walk(tree):
+        if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+            hit = any(_touches(n, qt) for n in _imports_in(node.body, deep=True))
+            funcs[node.name] = funcs.get(node.name, False) or hit
+    return top, funcs
+
+
+def uses_qt(path: str, func_name: str, fixturenames=()) -> bool:
+    """이 테스트(그리고 같은 파일에 정의된, 그 테스트가 쓰는 픽스처)가 Qt 모듈을 부르는가."""
+    top, funcs = _test_file_info(path)
+    return top or funcs.get(func_name, False) or any(funcs.get(f, False) for f in fixturenames)
+
+
+def _qt_missing() -> bool:
+    import importlib.util
+    return importlib.util.find_spec("PyQt6") is None
+
+
+_SKIPPED_FILES: set = set()   # 모으지 않은 파일(요약 줄에 수만 적는다 — 같은 파일이 여러 번 물어 와도 한 번)
+
+
+def pytest_ignore_collect(collection_path, config):
+    """PyQt6 가 없으면 맨 위에서 Qt 모듈을 부르는 테스트 파일은 모으지 않는다(수집 오류 대신 건너뜀).
+
+    PyQt6 가 있으면 아무것도 빼지 않는다 — 그때는 아래 ui 마커가 레인을 가른다."""
+    p = Path(str(collection_path))
+    if p.suffix != ".py" or not p.name.startswith("test_") or not _qt_missing():
+        return None
+    if _test_file_info(str(p))[0]:
+        _SKIPPED_FILES.add(str(p))
+        return True
+    return None
+
+
+
+def pytest_report_header(config):
+    if _qt_missing():
+        return "PyQt6 없음 — Qt 를 쓰는 테스트 파일은 모으지 않고, Qt 를 부르는 테스트는 ui 로 가른다"
+    return None
+
+
+def pytest_terminal_summary(terminalreporter):
+    if _SKIPPED_FILES:
+        terminalreporter.write_line(
+            f"PyQt6 없음 — 모으지 않은 Qt 테스트 파일 {len(_SKIPPED_FILES)}개 (pip install -r requirements.txt 뒤 다시 돌리면 함께 돈다)")
+
+
+def pytest_collection_modifyitems(items):
+    """Qt 를 쓰는 테스트에 `ui` 마커를 자동 부여 — 파일마다 적지 않는다.
+
+    ① ``qapp`` · ``styled_qapp`` 픽스처를 쓰는 테스트  ② Qt 에 닿는 앱 모듈(:func:`qt_dependent_modules`)이나
+    PyQt6 를 부르는 테스트(파일 맨 위 · 함수 안 · 같은 파일 픽스처 안).
+    빠른 레인: ``python -m pytest -m "not ui"`` (PyQt6 없이도 도는 순수 로직만).
     """
     for item in items:
-        if {"qapp", "styled_qapp"} & set(getattr(item, "fixturenames", ())):
+        names = tuple(getattr(item, "fixturenames", ()))
+        fn = getattr(item, "function", None)
+        if {"qapp", "styled_qapp"} & set(names) or (
+                fn is not None and uses_qt(str(item.path), fn.__name__, names)):
             item.add_marker(pytest.mark.ui)

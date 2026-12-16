@@ -26,9 +26,9 @@ from ..undo_keys import bind_undo
 from ...models.result import MatchResult
 from ...models.slot import ImageItem, wafer_title
 from ...utils import prefs as _prefs
-from ...similarity.slot_features import (SlotFeatureCache, SlotPrecomputeWorker,
-                                            SlotScoreCache)
+from ...similarity.slot_features import SlotFeatureCache, SlotScoreCache
 from ...workers.matcher import Candidate, MatcherWorker
+from ...workers.slot_precompute import SlotPrecomputeWorker
 from ...workers import efficiency_matcher as _eff
 from ...workers import coord_matcher as _coord
 from ...coords import number_risk as _number_risk

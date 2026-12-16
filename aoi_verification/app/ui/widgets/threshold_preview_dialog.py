@@ -76,14 +76,13 @@ from ...threshold import preview as P
 from ...threshold import report as RP
 from ...threshold import rich as RS
 from ...threshold import rules as R
-from ...threshold import saved_picks as SP
 from ...utils import image_io
 from .. import theme
 from .. import motion
 from ..deferred import call_later
 from ..drop_overlay import add_folder_judge, drag_paths, drop_clear, dropped_paths
 from ..drop_paths import folders_of, install_paste
-from ..folder_picker import SCAN_FOLDER, FilePicker, FolderPicker, SavePicker, start_for_scan_folder
+from ..folder_picker import SCAN_FOLDER, FolderPicker, SavePicker, start_for_scan_folder
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
@@ -258,7 +257,6 @@ def load_wafer(folder: Path, report=lambda msg, done=0, total=0: None, stop=lamb
     (웨이퍼당 후보 약 100만 개라 여러 장이면 슬라이더마다 수천만 개를 다시 센다)."""
     report(_KO.THRESH_PREVIEW_LOADING)
     t0 = time.perf_counter()
-    SP.folder_key(folder)       # 저장분 키(resolve = NAS 왕복)를 여기(워커)서 미리 — 화면이 그릴 때마다 웨이퍼 수만큼 기다리지 않게
     defects, goods, note = P.load_all(folder)
     t1 = time.perf_counter()
     w = WaferData(folder, defects, goods, note=note, has_scan=(folder / SI.SCAN_LIST_NAME).is_file(),
@@ -1892,7 +1890,6 @@ class ThresholdPreviewDialog(QDialog):
         self._export_busy = False
         self._pick_prev: Optional[tuple] = None     # [적용] 직전의 (고른 것, Overkill) — 계산 실패 때 되돌린다
         self._pick_token = 0              # [적용] 계산의 세대 — 늦게 온 옛 결과는 버린다
-        self._pick_touched: set = set()   # 마지막 [적용] 에서 고른 것이 바뀐 Zone — 그 Zone 저장분만 고친다
         self._pick_changed: set = set()   # 마지막 [적용] 에서 꼭 잡기가 달라진 Zone — 그 Zone 만 다시 추천한다
         self._marks_group = None          # (_overkill, Zone 마다 나눈 것) — :meth:`_marks_by_zone`
         self._gone_cache: dict = {}       # (Zone, 그 Zone 기준) → Overkill 빠지는 수
@@ -1948,8 +1945,6 @@ class ThresholdPreviewDialog(QDialog):
         self._save_picker.picked.connect(self._export_to)
         self._list_save_picker = SavePicker(self, purpose="overkill_list")     # 선택 목록 CSV
         self._list_save_picker.picked.connect(self.save_list)
-        self._list_open_picker = FilePicker(self, purpose="overkill_list")
-        self._list_open_picker.picked.connect(lambda got: self.open_list(got[0]))
         self._build()
         for b in self.findChildren(QPushButton):     # 열릴 때 첫 버튼이 포커스 링을 달고 나오지 않게
             b.setAutoDefault(False)
@@ -4115,8 +4110,6 @@ class ThresholdPreviewDialog(QDialog):
         z = self._zone
         if z is None:
             return
-        had = any((d.zone_dir, d.zone) == z for d in (*self._picked.values(), *self._overkill.values(),
-                                                      *self._stage_picked.values(), *self._stage_over.values()))
         self._ov = {k: v for k, v in self._ov.items() if k[:2] != z}
         self._picked = {k: d for k, d in self._picked.items() if (d.zone_dir, d.zone) != z}
         self._overkill = {k: d for k, d in self._overkill.items() if (d.zone_dir, d.zone) != z}
@@ -4125,7 +4118,6 @@ class ThresholdPreviewDialog(QDialog):
         self._rec_zones.discard(z)
         self._mark_undo = []
         self._open = None
-        self._save_picks({z} if had else set())   # 고른 것 없이 값만 되돌렸으면 저장분은 그대로
         self._render()
 
     # ------------------------------------------------------------------ 자동 추천
@@ -4152,7 +4144,6 @@ class ThresholdPreviewDialog(QDialog):
             self._stage_picked[k] = d
             self._stage_over.pop(k, None)
         self._recommend({(d.zone_dir, d.zone)})
-        self._save_picks({(d.zone_dir, d.zone)})
         self._render_zones()
         self._render_rules()
         self._changed(True)
@@ -4232,16 +4223,12 @@ class ThresholdPreviewDialog(QDialog):
         if not self._mark_undo or self._w is None:
             return
         sp, so, picked, over, ov, rec_zones = self._mark_undo.pop()
-        applied_changed = (set(picked) != set(self._picked) or set(over) != set(self._overkill) or ov != self._ov)
-        touched = {(d.zone_dir, d.zone) for src in (self._picked, self._overkill, picked, over) for d in src.values()}
         self._pick_token += 1                       # 계산 중인 [적용] 결과가 늦게 와도 버린다
         if self._overlay_on:
             self._loading.hide_overlay()
             self._overlay_on = False
         self._stage_picked, self._stage_over = sp, so
         self._picked, self._overkill, self._ov, self._rec_zones = picked, over, ov, rec_zones
-        if applied_changed:
-            self._save_picks(touched)
         self._render_zones()
         self._render_rules()
         self._keep_open = True
@@ -4264,7 +4251,7 @@ class ThresholdPreviewDialog(QDialog):
         self._add_marks(picked, over)
 
     def _add_marks(self, picked: dict, over: dict) -> None:
-        """가져온 것(리뷰 결과 · 선택 목록 · 저장한 선택)을 고르는 중에 더한다 — 한 Defect 는 한쪽에만.  Z 로 한 번에 되돌린다."""
+        """가져온 것(리뷰 결과)을 고르는 중에 더한다 — 한 Defect 는 한쪽에만.  Z 로 한 번에 되돌린다."""
         if self._w is None or not (picked or over):
             return
         new_p, new_o = dict(self._stage_picked), dict(self._stage_over)
@@ -4316,83 +4303,6 @@ class ThresholdPreviewDialog(QDialog):
             self._show_notice(_KO.OVERKILL_LIST_SAVE_FAILED.format(e=exc), "warn")
             return
         self._show_notice(_KO.OVERKILL_LIST_SAVED.format(n=len(self._picked) + len(self._overkill)), "ok")
-
-    def _on_list_open(self) -> None:
-        if self._w is None:
-            return
-        from ...utils import paths
-        self._list_open_picker.open(_KO.OVERKILL_LIST_OPEN, str(paths.results_dir()), _KO.OVERKILL_LIST_FILTER)
-
-    def open_list(self, path: str) -> None:
-        """선택 목록 CSV → 지금 폴더의 같은 Defect 를 고른다(웨이퍼 · 번호 · 좌표가 모두 맞는 것만)."""
-        w = self._w
-        if not path or w is None:
-            return
-        try:
-            entries = PL.read_csv(Path(path))
-        except (OSError, ValueError, UnicodeDecodeError) as exc:
-            _LOG.warning("선택 목록 읽기 실패: %s", exc)
-            self._show_notice(_KO.OVERKILL_LIST_FAILED.format(e=exc), "warn")
-            return
-        picked, over = PL.match(entries, w.defects, lambda d: _folder_of(w, d).name)
-        self._show_notice(_KO.OVERKILL_LIST_LOADED.format(n=len(entries), k=len(picked) + len(over)),
-                          "ok" if len(picked) + len(over) == len(entries) else "warn")
-        self._add_marks({key_of(d): d for d in picked}, {key_of(d): d for d in over})
-
-    # ------------------------------------------------------------------ 고른 것 저장 · 불러오기
-    def _wafer_folders(self) -> list:
-        """``[(웨이퍼 순번, 폴더, 그 웨이퍼의 Defect 수)]`` — 저장한 index 가 아직 맞는지 보는 데 쓴다."""
-        w = self._w
-        if w is None:
-            return []
-        folders = w.folders or (w.folder,)
-        counts: dict = {}
-        for d in w.defects + w.goods:               # 한 번에 센다(웨이퍼마다 전체를 훑었다)
-            counts[d.wafer] = counts.get(d.wafer, 0) + 1
-        return [(i, f, counts.get(i, 0)) for i, f in enumerate(folders)]
-
-    def _save_picks(self, touched=frozenset()) -> None:
-        """지금 고른 것(꼭 잡기 · Overkill)을 폴더별 · Zone 별로 남긴다 — 이 PC 안에서만(:mod:`...threshold.saved_picks`).
-
-        ``touched`` = 이번에 사용자가 고른 것을 바꾼 Zone.  저장분은 **Zone 단위로** 고친다: 지금 고른 것이 있는 Zone 과
-        ``touched`` Zone 만 지금 것으로 바꾸고, 나머지 Zone 의 저장분은 그대로 둔다 — [저장한 선택 불러오기] 를
-        누르기 전에 다른 Zone 을 고르거나 값만 되돌렸다고 예전에 저장한 선택이 지워지지 않게."""
-        wfs = self._wafer_folders()
-        mine: dict = {}                             # 웨이퍼 순번 → 지금 고른 것(Zone 별) — 한 번에 나눈다
-        for which, src in ((0, self._picked), (1, self._overkill)):
-            for d in src.values():
-                mine.setdefault(d.wafer, {}).setdefault((d.zone_dir, d.zone), (set(), set()))[which].add(d.index)
-        out = []
-        for (i, folder, n), old in zip(wfs, SP.load_many([(f, n) for _i, f, n in wfs])):   # 파일은 한 번 읽고 한 번 쓴다
-            zones = mine.get(i, {})
-            kept = {z: v for z, v in old.items() if z not in touched and z not in zones}
-            out.append((folder, n, {**kept, **zones}))
-        SP.save_many(out)
-
-    def _saved_picks(self) -> tuple[dict, dict]:
-        """저장해 둔 것 → ``(꼭 잡기, Overkill)`` — 각 ``{키: Defect}``.  지금 폴더에 없는 Defect 는 뺀다."""
-        w = self._w
-        picked: dict = {}
-        over: dict = {}
-        if w is None:
-            return picked, over
-        wfs = self._wafer_folders()
-        saved = SP.load_many([(f, n) for _i, f, n in wfs])
-        if not any(saved):
-            return picked, over                     # 저장분이 없다(보통) — Defect 표를 만들 필요가 없다
-        by_idx = {(d.wafer, d.index): d for d in w.defects}
-        for (i, _folder, _n), got in zip(wfs, saved):
-            for (zdir, zid), (pk, ov) in got.items():
-                for idxs, out in ((pk, picked), (ov, over)):
-                    for idx in idxs:
-                        d = by_idx.get((i, idx))
-                        if d is not None and (d.zone_dir, d.zone) == (zdir, zid):
-                            out[key_of(d)] = d
-        return picked, over
-
-    def load_saved_picks(self) -> None:
-        """[저장한 선택 불러오기] — 저장해 둔 꼭 잡기 · Overkill 을 고르는 중에 더한다([적용] 해야 추천값이 계산된다)."""
-        self._add_marks(*self._saved_picks())
 
     # ------------------------------------------------------------------ Defect 고르기 팝업
     def _on_mode_clicked(self, key: str) -> None:
@@ -4542,8 +4452,6 @@ class ThresholdPreviewDialog(QDialog):
         self._stage_picked, self._stage_over = dict(picked), dict(overkill)     # 고르는 중 = 적용한 것(실패해도 안 잃는다)
         self._pick_prev = (self._picked, self._overkill)     # 계산이 실패하면 고르기 전으로 되돌린다
         self._pick_changed = _changed_zones(self._picked, picked)     # 이 Zone 들만 다시 추천한다
-        self._pick_touched = {(d.zone_dir, d.zone) for src in (self._picked, self._overkill, picked, overkill)
-                              for d in src.values()}     # 팝업에서 비운 Zone 도 — 그 Zone 저장분을 지운다
         self._picked = dict(picked)
         self._overkill = dict(overkill)
         # 고른 것이 많으면 추천 계산이 길다 — 로딩을 띄우고 계산은 백그라운드에서(UI 스레드를 잡지 않는다).
@@ -4575,7 +4483,6 @@ class ThresholdPreviewDialog(QDialog):
             self._pick_prev = None
             if self._w is not None and rec is not None:
                 self._merge_recommended(rec, self._pick_changed)
-                self._save_picks(self._pick_touched)
             if self._w is not None:
                 self._render_zones()
                 self._render_rules()
