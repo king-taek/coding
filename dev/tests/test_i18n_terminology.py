@@ -62,8 +62,10 @@ def test_one_action_has_one_button_name() -> None:
     갈려 있었다.  이름을 코드에서 읽어 대조한다(문자열을 손으로 굳히지 않는다)."""
     names = {i18n.KO.BTN_CONFIRM_AS_MATCH,
              i18n.KO.BTN_MATCH_THIS,
-             i18n.KO.ZOOM_BTN_PICK_MATCH,
-             i18n.KO.BTN_UNMATCHED_CONFIRM}       # 매치 없음 검토 단추도 같은 동작(S20)
+             i18n.KO.ZOOM_BTN_PICK_MATCH}
+    # 매치 없음 검토의 위 단추는 **고른 짝을 모두** 확정하는 다른 동작이라 이름이 다르다
+    # (기능 UI 검토 B5 — 같은 이름이 '이 후보 하나' 로 읽혔다).
+    assert i18n.KO.BTN_UNMATCHED_CONFIRM_FMT.format(n=0) not in names
     assert len(names) == 1, f"같은 동작인데 버튼 이름이 갈렸다: {sorted(names)}"
 
 

@@ -211,7 +211,7 @@ SKIPPED_DIALOG_EMPTY = "매치 없음 사진이 없습니다."
 # 매치 실패 사진 검토 다이얼로그 (#8)
 BTN_REVIEW_UNMATCHED = "매치 없음 사진 검토"
 UNMATCHED_REVIEW_TITLE = "매치 없음 사진 검토 — {n}장"
-UNMATCHED_REVIEW_PROGRESS_FMT = "{idx} / {total} — {slot}"
+UNMATCHED_REVIEW_PROGRESS_FMT = "남은 {left}장 중 {k}번째 — {slot}"
 # 이 창에서 뜨는 안내·질문 시트의 제목(앱 이름 대신, 현택님 2026-11-24).
 UNMATCHED_SHEET_TITLE = BTN_REVIEW_UNMATCHED
 # 좌표로 매칭한 세션에서 이 화면만 유사도로 줄을 세운다는 사실을 알린다 (U-18).
@@ -221,8 +221,10 @@ UNMATCHED_REVIEW_NO_CANDIDATES = "이 슬롯에는 검증 장비 후보가 없�
 UNMATCHED_REVIEW_DONE_FMT = "Defect {n}개의 신규 매치를 확정했습니다."
 UNMATCHED_REVIEW_EMPTY = "검토할 매치 실패 사진이 없습니다."
 UNMATCHED_CONFIRM_ON_CLOSE = "선택한 대로 매치를 확정할까요?"
-# 버튼 이름은 크게 보기(BTN_EXPAND_*·BTN_CONFIRM_AS_MATCH)와 같게 둔다 — 같은 동작이다.
-BTN_UNMATCHED_CONFIRM = "이 후보로 매치"
+# [이전]·[다음] 이름은 크게 보기(BTN_EXPAND_*)와 같게 둔다 — 같은 동작이다.
+# 고른 짝을 모두 확정한다(다른 사진에서 고른 것까지) — 그래서 고른 수를 단다.
+BTN_UNMATCHED_CONFIRM_FMT = "고른 짝 확정 ({n})"
+UNMATCHED_PICK_MOVED = "앞 사진의 선택을 옮겼습니다"
 BTN_UNMATCHED_SELECT_THIS = "이 후보로 선택"
 BTN_UNMATCHED_NEXT = "다음 ▶"
 BTN_UNMATCHED_PREV = "◀ 이전"
