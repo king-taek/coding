@@ -1,0 +1,105 @@
+"""교차검증 2차에서 설정으로 갈 때는 늘 묻고, 1차 결과도 사라진다고 먼저 말한다(기능 UI 검토 B1).
+
+예전에는 2차 선별에서 아직 한 장도 안 골랐으면 묻지 않고 설정으로 갔다 — 이미 끝낸
+1차 매칭·검토가 말없이 사라졌다.  고른 게 있으면 물었지만 문구에 1차 얘기가 없었다.
+"""
+from __future__ import annotations
+
+import os
+from types import SimpleNamespace
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PyQt6.QtWidgets")
+
+from PyQt6.QtWidgets import QMessageBox                       # noqa: E402
+
+from aoi_verification.app import i18n                         # noqa: E402
+from aoi_verification.app.ui import main_window as MW         # noqa: E402
+
+_SB = QMessageBox.StandardButton
+
+
+def _bare(stage: str, rail_cur: int):
+    win = MW.MainWindow.__new__(MW.MainWindow)
+    win._reset_cross_state()
+    win._cross_stage = stage
+    win._stack = SimpleNamespace(currentWidget=lambda: None)
+    win._rail_index = lambda _w: rail_cur
+    win._rail_routes = lambda _cur: {0, 1, 2, 3}
+    calls = []
+    win._new_session = lambda: calls.append("new")
+    win._select_page = SimpleNamespace(
+        request_back_to_setup=lambda: calls.append("select-own"))
+    win._match_page = SimpleNamespace(
+        request_back_to_setup=lambda: calls.append("match-own"))
+    return win, calls
+
+
+@pytest.mark.parametrize("rail_cur", [4, 6])      # 2차 선별 · 2차 검토
+def test_cross_b_always_asks_and_names_first_results(styled_qapp, monkeypatch,
+                                                      rail_cur):
+    asked = []
+    monkeypatch.setattr(MW.sheets, "ask",
+                        lambda _p, _t, body, *a, **k: asked.append(body) or _SB.No)
+    win, calls = _bare("B", rail_cur)
+    win._on_rail_step_clicked(0)
+    assert len(asked) == 1
+    assert asked[0].splitlines()[0] == "1차(기준 → 검증) 매칭·검토 결과도 함께 사라집니다."
+    assert calls == [], "[돌아가기] 면 아무것도 버리지 않는다"
+
+    monkeypatch.setattr(MW.sheets, "ask", lambda *a, **k: _SB.Yes)
+    win._on_rail_step_clicked(0)
+    assert calls == ["new"]
+
+
+def test_cross_b_matching_uses_match_page_confirm(styled_qapp):
+    """매칭 중(2차)은 매칭 화면의 [중지] 확인을 그대로 탄다 — 워커를 멈추는 길이다."""
+    win, calls = _bare("B", 5)
+    win._on_rail_step_clicked(0)
+    assert calls == ["match-own"]
+
+
+def test_one_way_select_keeps_its_own_confirm(styled_qapp):
+    win, calls = _bare("", 1)
+    win._on_rail_step_clicked(0)
+    assert calls == ["select-own"]
+
+
+def _match_page():
+    from aoi_verification.app.ui.pages.match_page import MatchPage
+    page = MatchPage()
+    page.resize(1000, 700)
+    return page
+
+
+def test_match_stop_in_cross_b_asks_even_before_any_work(styled_qapp, monkeypatch):
+    import aoi_verification.app.ui.pages.match_page as MP
+    asked = []
+    monkeypatch.setattr(MP.sheets, "ask",
+                        lambda _p, _t, body, *a, **k: asked.append(body) or _SB.No)
+    page = _match_page()
+    try:
+        page.set_reverse(True, cross=True)
+        page._precompute_done = 0
+        page._precompute_total = 0
+        assert page._confirm_cancel() is False
+        assert asked and asked[0].startswith(i18n.KO.CROSS_FIRST_LOSS_LINE)
+    finally:
+        page.deleteLater()
+
+
+def test_match_stop_one_way_without_work_does_not_ask(styled_qapp, monkeypatch):
+    import aoi_verification.app.ui.pages.match_page as MP
+    asked = []
+    monkeypatch.setattr(MP.sheets, "ask", lambda *a, **k: asked.append(a) or _SB.No)
+    page = _match_page()
+    try:
+        page.set_reverse(False, cross=False)
+        page._precompute_done = 0
+        page._precompute_total = 0
+        assert page._confirm_cancel() is True
+        assert asked == []
+    finally:
+        page.deleteLater()

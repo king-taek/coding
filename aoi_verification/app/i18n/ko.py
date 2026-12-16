@@ -116,6 +116,11 @@ NEW_SESSION_CONFIRM_BODY = (
 )
 # 결과 화면 → 전용 검토 화면으로 되돌아가기(검토 결과는 그대로 보존된다).
 BTN_BACK_TO_REVIEW = "← 검토 화면으로"
+# 교차검증 결과에서는 2차 검토로만 돌아간다 — 이름이 그 사실을 말한다(B2).
+BTN_BACK_TO_REVIEW_CROSS = "← 2차 검토로"   # 800px 창에 버튼 줄이 들게 짧게(뜻은 툴팁)
+BACK_TO_REVIEW_CROSS_TIP = (
+    "2차(검증 → 기준) 검토로 돌아갑니다.  1차 검토는 다시 열 수 없습니다 — "
+    "빠진 짝은 [매치 없음 사진 검토] 로 더하세요")
 
 
 # ── 셋업 페이지 ────────────────────────────────────────────────────────────
@@ -587,6 +592,8 @@ BTN_MARK_NO_MATCH = "매치 없음 ✕"
 BTN_RESTORE_MATCH = "되돌리기 ↩"
 # ※ [다음 예외로] 탐색 버튼은 사용자 결정으로 제거했다 — 그 문구도 함께 지웠다.
 BTN_FINISH_REVIEW = "검토 완료"
+# 교차검증 1차 검토의 완료 — 누르면 1차가 굳고 2차로 넘어간다(B2).
+BTN_FINISH_REVIEW_CROSS_A = "1차 검토 완료 → 2차로"
 RUNNERUP_TOOLTIP = "클릭하면 이 사진으로 매치를 교체합니다."
 # A2 밀집 리스트 — 상단 집계 바 / 판정 칩 / 컴팩트 토글 (#A2)
 TALLY_KEPT_FMT = "유지 {n}"
@@ -678,6 +685,10 @@ JOURNEY_BACK_TO_SETUP_TITLE = "설정으로 돌아갈까요?"
 JOURNEY_BACK_TO_SETUP_BODY = (
     "지금까지의 매칭·검토 결과가 모두 사라지고 처음부터 다시 시작합니다.\n"
     "저장하지 않은 결과는 복구할 수 없습니다.")
+# 교차검증 2차에서 설정으로 — 이미 끝낸 1차 결과까지 사라진다는 것을 먼저 말한다(B1).
+CROSS_FIRST_LOSS_LINE = "1차(기준 → 검증) 매칭·검토 결과도 함께 사라집니다."
+JOURNEY_BACK_TO_SETUP_CROSS_BODY = (
+    CROSS_FIRST_LOSS_LINE + "\n" + JOURNEY_BACK_TO_SETUP_BODY)
 # F2 — 매칭·검토에서 후보 선별로 돌아간다(스캔은 그대로).
 JOURNEY_BACK_TO_SELECT_TITLE = "후보 선별로 돌아갈까요?"
 JOURNEY_BACK_TO_SELECT_BODY = (
@@ -721,7 +732,7 @@ SLOT_MAP_PAIRS_LABEL = "연결된 Slot"
 #   그대로 진행했다.  버튼이 하는 일을 이름에 적는다.
 SLOT_MAP_STOP = "검증 중지"
 SLOT_MAP_PROCEED = "이대로 진행"
-SLOT_MAP_LEFT_NOTE = "짝짓지 않은 슬롯은 결과에 '기준에만 / 검증에만' 으로 남습니다."
+SLOT_MAP_LEFT_NOTE = "짝짓지 않은 슬롯은 결과에 '슬롯 불일치' 로 남습니다."
 
 # ── 일부 슬롯만 진행 (Setup) ───────────────────────────────────────────────
 SLOT_SELECT_TITLE = "슬롯 선택"
@@ -1210,6 +1221,8 @@ OVERKILL_PICK_OPEN = "Defect 고르기"
 OVERKILL_DETAIL_CLOSE = MSG_BTN_CLOSE   # 같은 낱말은 대표 키 하나로(S20)
 OVERKILL_MARK_DEFECT = "Defect"         # 값 띠에서 바로 가르기(현택님 2026-11-24 안 D) — Z 로 되돌린다
 OVERKILL_MARK_OVERKILL = "Overkill"
+OVERKILL_PENDING_IN_AUTO_FMT = "고르는 중인 {n}개는 자동 추천에서 [적용] 할 수 있습니다"
+OVERKILL_NOTICE_UNDO_CLEARED = "폴더가 바뀌어 되돌리기(Z) 기록을 비웠습니다"
 # 리뷰 결과(사람이 바꾼 분류) → 꼭 잡기 · Overkill 은 버튼 하나로 연다(현택님 2026-12-14) — 고르기만, [적용] 은 따로.
 OVERKILL_CLASSIFY_NONE_BTN = "리뷰 결과 없음"      # 사람이 바꾼 분류가 없을 때 그 버튼의 글자(꺼짐)
 OVERKILL_CLASSIFY_TITLE = "리뷰 결과 불러오기"
@@ -1305,7 +1318,8 @@ REPORT_OPT_SCAN = "Scan 사진"
 REPORT_OPT_MAP = "Defect Map"
 REPORT_OPT_SIZE = "사진 크기"
 REPORT_OPT_SIZE_FMT = "{n}px"
-REPORT_OPT_SAVE = "저장"
+# 누르면 저장 위치 창이 한 번 더 뜬다 — 여기서 저장하지 않는다는 것을 이름이 말한다(B8).
+REPORT_OPT_SAVE = "다음 · 저장 위치 고르기"
 
 # ── Wafer map ────────────────────────────────────────────────────────────────
 # ★ 메뉴 이름 = 화면 제목 = 결과 화면 버튼 이름(현택님 2026-11-24).  엑셀 시트 이름
@@ -1319,6 +1333,7 @@ WAFER_MAP_NO_IMAGES = "이 폴더에는 사진이 없습니다."
 WAFER_MAP_FOLDER_MISSING = "폴더를 찾을 수 없습니다"
 WAFER_MAP_PICK_OTHER_FOLDER = "다른 폴더 선택"
 WAFER_MAP_BUILD_FAILED = "Defect Map 을 만드는 중 오류가 났습니다 — 폴더를 다시 골라 보세요(자세한 내용은 app.log)."
+WAFER_MAP_BUILD_STOPPED = "맵 그리기를 멈췄습니다 — 폴더나 슬롯을 다시 고르면 처음부터 그립니다."
 WAFER_MAP_NO_FRAME = "die 기하(pitch·웨이퍼 중심)를 찾지 못해 맵을 그릴 수 없습니다."
 WAFER_MAP_SLOT_LABEL = "슬롯"
 WAFER_MAP_ALL_SLOTS = "전체 (LOT 합산)"
@@ -1554,6 +1569,7 @@ NOTCH_AUTO_BUSY = "검증 폴더를 네 방향으로 돌려 맞춰 보는 중"
 NOTCH_AUTO_BUSY_FMT = "돌려 맞춰 보는 중 · {done} / {total}"   # 창 폭(460)에 한 줄로
 NOTCH_AUTO_FOUND_FMT = "검증 Notch: {dir} (기준 사진 {hit}장이 짝을 찾았습니다)"
 NOTCH_AUTO_UNSURE = "뚜렷한 방향을 찾지 못했습니다 — 직접 골라 주세요."
+NOTCH_REF_CHANGED = "기준을 바꿨습니다 — [자동 감지] 로 검증 방향을 다시 맞춰 보세요"
 NOTCH_FAIL_FMT = ("Notch 방향을 맞추지 못했습니다 — 웨이퍼 중심·die 크기를 읽을 수 없는 폴더가 있습니다.\n"
                   "{detail}")
 NOTCH_LOG_FMT = "Notch 방향 보정(매칭 전용): {dirs}"
@@ -1563,6 +1579,8 @@ COORD_CAL_LOADING = "좌표 보정 준비 중"
 # ── GL 히스토그램 뷰어 ────────────────────────────────────────────────────
 GL_BUTTON = "GL 히스토그램"
 IMAGE_INFO_GL = GL_BUTTON          # 이 화면을 여는 버튼 = 메뉴 이름
+IMAGE_INFO_GL_CHECKING = "짝 Scan 을 찾는 중입니다 — 찾으면 켜집니다"
+IMAGE_INFO_GL_NO_SCAN = "짝 Scan 을 못 찾아 GL 로 볼 수 없습니다"
 GL_COMING_SOON = "Coming soon"
 GL_COMING_SOON_TOOLTIP = "GL 히스토그램 — 준비 중입니다"
 GL_TITLE = GL_BUTTON

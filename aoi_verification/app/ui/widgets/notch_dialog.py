@@ -60,6 +60,9 @@ class NotchDialog(QDialog):
         self.cancel_btn.clicked.connect(self.reject)
         self.ok_btn = NeonButton(i18n.KO.NOTCH_OK, role="primary", parent=self)
         self.ok_btn.clicked.connect(self.accept)
+        # 검증 방향 추천은 **그때의 기준 방향**으로 돌려 본 값이다 — 기준을 바꾸면 화면의
+        # 근거 글이 맞지 않으니 다시 맞춰 보라고 알린다(B7).  검증 값은 건드리지 않는다.
+        self.ref_group.selection_changed.connect(self._on_ref_changed)
         # [자동 감지]·결과 글은 왼쪽, [취소][확인] 은 오른쪽 아래(현택님 2026-11-24, P4 A안).
         bar = popup_layout.dialog_row(QHBoxLayout(), left=[self.auto_btn],
                                       cancels=[self.cancel_btn], primaries=[self.ok_btn])
@@ -79,6 +82,12 @@ class NotchDialog(QDialog):
         if fw is not None:
             fw.clearFocus()
 
+    def _on_ref_changed(self, _key: str) -> None:
+        if self._auto_args is None:
+            return
+        self.status.setText(i18n.KO.NOTCH_REF_CHANGED)
+        self.auto_btn.setRole("primary")
+
     def _run_auto(self) -> None:
         """기준 방향은 그대로 두고 검증 방향을 찾는다(백그라운드 — 창이 멈추지 않는다)."""
         if self._worker is not None or self._auto_args is None:
@@ -86,6 +95,7 @@ class NotchDialog(QDialog):
         from ...workers.notch_auto import NotchAutoWorker
         groups, ref_root, val_root, tol = self._auto_args
         self.auto_btn.setEnabled(False)
+        self.auto_btn.setRole("ghost")
         self.ok_btn.setEnabled(False)          # 감지 중 [확인] 을 누르면 결과가 버려진다
         self.status.setText(i18n.KO.NOTCH_AUTO_BUSY)
         self._worker = NotchAutoWorker(groups, ref_root, val_root, self.dirs[0], tol, None)

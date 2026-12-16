@@ -1279,6 +1279,9 @@ class MatchReviewPage(QWidget):
         self.title.setText(i18n.KO.MATCH_REVIEW_TITLE + i18n.direction_suffix(on, cross))
         self._hdr_ref.setText(i18n.KO.COL_VAL if on else i18n.KO.COL_REF)
         self._hdr_val.setText(i18n.KO.COL_REF if on else i18n.KO.COL_VAL)
+        # 교차검증 1차는 [완료] 를 누르는 순간 굳는다 — 다시 열 수 없다는 걸 이름이 말한다.
+        self.btn_done.setText(i18n.KO.BTN_FINISH_REVIEW_CROSS_A if cross and not on
+                              else i18n.KO.BTN_FINISH_REVIEW)
 
     def _ref_caption_fmt(self) -> str:
         return (i18n.KO.COMPARE_VAL_CAPTION_FMT if self._reverse

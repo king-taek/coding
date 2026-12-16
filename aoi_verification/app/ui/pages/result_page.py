@@ -278,6 +278,11 @@ class ResultPage(QWidget):
             #   옛 경로") — 누르기 전에 목적지를 보여주려던 것이 거짓말이 된다.
             self._save_path = None
         self._result = result
+        # 교차검증은 2차 검토로만 돌아간다 — 버튼 이름 · 툴팁이 그것을 말한다(B2).
+        cross = result.mode == "cross"
+        self.review_btn.setText(i18n.KO.BTN_BACK_TO_REVIEW_CROSS if cross
+                                else i18n.KO.BTN_BACK_TO_REVIEW)
+        self.review_btn.setToolTip(i18n.KO.BACK_TO_REVIEW_CROSS_TIP if cross else "")
         self._template_path = template_path
         self._target_path = target_path
         # 매치 실패 검토에 사용할 후보 풀 / 점수 캐시 / 선계산 결과 (#8/#1).
