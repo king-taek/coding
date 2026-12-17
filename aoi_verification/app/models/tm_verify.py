@@ -30,6 +30,9 @@ _LOG = logging.getLogger("aoi.time_machine")
 FLAG_MISSED = "missed"
 FLAG_LOWSIM = "lowsim"
 
+ANS_MATCH = "match"
+ANS_NO = "no"
+
 # 타임머신 결과 칸
 TM_MATCHED = "matched"          # 후보가 있다
 TM_NONE = "none"                # 좌표는 읽었으나 후보 없음
@@ -55,6 +58,12 @@ class Row:
     best_dist: Optional[float] = None            # 그 사진이 좌표로는 얼마나 먼가(좌표를 알 때만)
     flag: str = ""
     note: str = ""
+    answer: str = ""                             # 사용자 판정 — ANS_MATCH · ANS_NO · ""(아직)
+
+    @property
+    def subject(self) -> Optional[Path]:
+        """사용자에게 '기준 사진과 매치인가' 를 물을 사진 — 놓침은 가장 닮은 사진, 유사도 낮음은 타임머신 짝."""
+        return self.best_photo if self.flag == FLAG_MISSED else self.tm_photo
 
 
 @dataclass
@@ -64,6 +73,14 @@ class Report:
     low: float = 0.0
     lots: List[str] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)      # 읽지 못한 LOT · Step 이야기
+
+
+def flagged(rep: "Report") -> List[Row]:
+    """의심 행 — 놓침은 유사도 높은 순, 유사도 낮음은 낮은 순(놓침 먼저).  화면과 엑셀이 같은 순서를 쓴다."""
+    out = [r for r in rep.rows if r.flag]
+    out.sort(key=lambda r: (r.flag != FLAG_MISSED,
+                            -(r.best_sim or 0) if r.flag == FLAG_MISSED else (r.tm_sim or 0)))
+    return out
 
 
 def judge(tm_state: str, tm_sim: Optional[float], best_sim: Optional[float],
@@ -83,12 +100,16 @@ def _cfg():
 class _Scorer:
     """기본 모드 채점 — 특징은 디스크 캐시(앱 공통)와 메모리에 둔다.  채점이 깨진 사진은 ``None``."""
 
-    def __init__(self, workers: int) -> None:
+    def __init__(self, workers: int, stop: Optional[Callable[[], bool]] = None) -> None:
         from ..similarity import pipeline as sim
+        self._stop = stop or (lambda: False)         # 멈춤 — 사진 한 장 채점마다 본다(웨이퍼 하나가 끝나길 기다리지 않는다)
         self._sim = sim
         self._cfg = _cfg()
         self._mem: Dict[Path, object] = {}
         self._pool = ThreadPoolExecutor(max_workers=max(1, workers))
+
+    def stopped(self) -> bool:
+        return self._stop()
 
     def close(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
@@ -114,6 +135,8 @@ class _Scorer:
             return {}
 
         def one(p: Path) -> Tuple[Path, Optional[float]]:
+            if self._stop():
+                return p, None
             vf = self._feat(p, "val")
             if vf is None:
                 return p, None
@@ -150,7 +173,7 @@ def verify_lots(lots: Sequence[Path], *, high: float, low: float, tol: Optional[
     say(0, 0, "")
     total = count_photos(lots)
     done = 0
-    scorer = _Scorer(_workers())
+    scorer = _Scorer(_workers(), stopped)
     try:
         for lot in lots:
             lot = Path(lot)
@@ -204,6 +227,8 @@ def _one_photo(rep: Report, lot: Path, sess: TM.Session, photo: Path,
         if tab is None or not pool:
             continue
         scores = scorer.score_all(photo, pool)
+        if scorer.stopped():                         # 멈추는 중에 일부만 채점된 줄은 남기지 않는다
+            return
         if not scores:
             continue
         best = max(scores, key=lambda p: (scores[p], p.name))
@@ -236,9 +261,9 @@ def _one_photo(rep: Report, lot: Path, sess: TM.Session, photo: Path,
 # ---------------------------------------------------------------------------
 _STATE_KO = {TM_MATCHED: "매칭", TM_NONE: "짝 없음", TM_NO_COORD: "좌표 없음"}
 _FLAG_KO = {FLAG_MISSED: "놓침 의심(유사도 높음)", FLAG_LOWSIM: "유사도 낮음(매칭됨)", "": ""}
+_ANS_KO = {ANS_MATCH: "매치", ANS_NO: "아님", "": ""}
 _HEAD = ["LOT", "기준 Step", "비교 Step", "웨이퍼", "기준 사진", "타임머신", "타임머신 사진", "거리(µm)",
-         "타임머신 유사도", "가장 닮은 사진", "그 유사도", "그 거리(µm)", "판정", "비고"]
-MAX_PHOTO_ROWS = 300            # 사진을 박는 의심 행의 상한(파일 크기 · 시간)
+         "타임머신 유사도", "가장 닮은 사진", "그 유사도", "그 거리(µm)", "판정", "내 판정", "비고"]
 
 
 def _fmt(v: Optional[float], nd: int) -> object:
@@ -249,19 +274,15 @@ def _row_values(r: Row) -> list:
     return [r.lot, r.base_step, r.target_step, r.wafer, r.base_photo.name, _STATE_KO[r.tm_state],
             r.tm_photo.name if r.tm_photo else "", _fmt(r.tm_dist, 1), _fmt(r.tm_sim, 3),
             r.best_photo.name if r.best_photo else "", _fmt(r.best_sim, 3), _fmt(r.best_dist, 1),
-            _FLAG_KO[r.flag], r.note]
+            _FLAG_KO[r.flag], _ANS_KO[r.answer], r.note]
 
 
-def write_report(rep: Report, dst: Path, progress: Optional[Progress] = None) -> Path:
-    """요약 · 의심(사진 포함) · 전체 세 시트로 쓴다.  의심 행 정렬: 놓침은 유사도 높은 순, 낮음은 낮은 순."""
-    import io
+def write_report(rep: Report, dst: Path) -> Path:
+    """요약 · 의심 · 전체 세 시트 — 사진은 넣지 않는다(의심 사진은 화면에서 본다).  '내 판정' 열에 화면 답을 적는다."""
     from openpyxl import Workbook
-    from openpyxl.drawing.image import Image as XLImage
-    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.styles import Font
     from ..workers.exporter import save_xlsx_atomic
-    from ..workers.time_machine_excel import _thumb_png
 
-    say = progress or (lambda d, t, m: None)
     wb = Workbook()
     ws = wb.active
     ws.title = "요약"
@@ -279,52 +300,24 @@ def write_report(rep: Report, dst: Path, progress: Optional[Progress] = None) ->
             s[5] += 1
     for (lot, step), s in stats.items():
         ws.append([lot, step, *s])
+    ws.append([])
+    ws.append(["내 판정", "", "매치", "아님", "아직"])
+    for flag in (FLAG_MISSED, FLAG_LOWSIM):
+        rows = [r for r in rep.rows if r.flag == flag]
+        ws.append([_FLAG_KO[flag], "", sum(r.answer == ANS_MATCH for r in rows),
+                   sum(r.answer == ANS_NO for r in rows), sum(not r.answer for r in rows)])
     for e in rep.errors:
         ws.append(["읽지 못함", e])
     for c in ws[3]:
         c.font = Font(bold=True)
-
-    flagged = [r for r in rep.rows if r.flag]
-    flagged.sort(key=lambda r: (r.flag != FLAG_MISSED,
-                                -(r.best_sim or 0) if r.flag == FLAG_MISSED else (r.tm_sim or 0)))
-    wf = wb.create_sheet("의심")
-    head = ["No", *_HEAD[:4], "기준 사진", "타임머신 사진", "가장 닮은 사진", "타임머신", "거리(µm)",
-            "타임머신 유사도", "그 유사도", "그 거리(µm)", "판정", "비고"]
-    wf.append(head)
-    fill = PatternFill("solid", fgColor="404040")
-    for c in wf[1]:
-        c.font = Font(bold=True, color="FFFFFF")
-        c.fill = fill
-        c.alignment = Alignment(horizontal="center", wrap_text=True)
-    for col in "FGH":
-        wf.column_dimensions[col].width = 24
-    wf.freeze_panes = "A2"
-    n_img = min(len(flagged), MAX_PHOTO_ROWS)
-    for k, r in enumerate(flagged, start=1):
-        row = k + 1
-        wf.append([k, r.lot, r.base_step, r.target_step, r.wafer, "", "", "", _STATE_KO[r.tm_state],
-                   _fmt(r.tm_dist, 1), _fmt(r.tm_sim, 3), _fmt(r.best_sim, 3), _fmt(r.best_dist, 1),
-                   _FLAG_KO[r.flag], r.note])
-        if k > MAX_PHOTO_ROWS:
-            wf.cell(row, 6, r.base_photo.name)
-            wf.cell(row, 7, r.tm_photo.name if r.tm_photo else "")
-            wf.cell(row, 8, r.best_photo.name if r.best_photo else "")
-            continue
-        wf.row_dimensions[row].height = 120
-        say(k - 1, n_img, "엑셀에 사진 넣는 중")
-        for col, p in (("F", r.base_photo), ("G", r.tm_photo), ("H", r.best_photo)):
-            if p is None:
-                continue
-            data = _thumb_png(p)
-            if data is not None:
-                wf.add_image(XLImage(io.BytesIO(data)), f"{col}{row}")
-    wa = wb.create_sheet("전체")
-    wa.append(_HEAD)
-    for c in wa[1]:
-        c.font = Font(bold=True)
-    for r in rep.rows:
-        wa.append(_row_values(r))
-    wa.freeze_panes = "A2"
+    for title, rows in (("의심", flagged(rep)), ("전체", rep.rows)):
+        w = wb.create_sheet(title)
+        w.append(_HEAD)
+        for c in w[1]:
+            c.font = Font(bold=True)
+        for r in rows:
+            w.append(_row_values(r))
+        w.freeze_panes = "A2"
     dst = Path(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
     save_xlsx_atomic(wb, dst)
