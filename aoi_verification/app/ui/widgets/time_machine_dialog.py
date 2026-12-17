@@ -6,7 +6,7 @@
 
 개선(사용자 고름 2026-12-17, 17개 전부):
 - 속도 — 웨이퍼 하나 볼 때 그 웨이퍼 사진만 좌표 읽기(:func:`TM.prepare`), 웨이퍼 · 기준을 바꿔도 읽은 것은
-  다시 쓰기(좌표 캐시는 새 LOT · [다시 읽기] 때만 비운다), 준비된 Step 부터 보이기(화면을 막지 않는다 —
+  다시 쓰기(좌표 캐시는 새 LOT 를 열 때만 비운다), 준비된 Step 부터 보이기(화면을 막지 않는다 —
   진행은 머리줄 아래 얇은 막대, 값은 ``set_progress`` 와 같은 규약: total ≤ 0 이면 busy), 앞뒤 Defect 사진
   미리 읽기 · 사진 일꾼 셋 · 아래 줄은 보이는 것만.
 - 화면 — 상자 선 없이 사진만(이름 · 상태는 사진 아래에 얇게 겹침), 짝 없는 Step 은 Step 줄의 흰 점으로만,
@@ -46,7 +46,6 @@ from ..detached import BgCall, start_detached
 from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FolderPicker, SavePicker, start_for_scan_folder
-from ..rail_icons import rail_icon
 from ..teardown import tolerate_teardown
 from . import photo_menu
 from . import sheet_host as sheets
@@ -598,13 +597,6 @@ class TimeMachineDialog(QDialog):
         self.wafer_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.wafer_combo.activated.connect(self._on_wafer_changed)
         hl.addWidget(self.wafer_combo)
-        self.refresh_btn = _nf(QPushButton(head))
-        self.refresh_btn.setIcon(rail_icon("refresh"))
-        self.refresh_btn.setProperty("role", "ovView")
-        self.refresh_btn.setToolTip(_KO.TM_REFRESH_TIP)
-        self.refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.refresh_btn.clicked.connect(self.refresh)
-        hl.addWidget(self.refresh_btn)
         self.prep_label = QLabel("", head)
         self.prep_label.setProperty("role", "muted")
         hl.addWidget(self.prep_label)
@@ -720,7 +712,7 @@ class TimeMachineDialog(QDialog):
         self._main = main
 
         keys = ((Qt.Key.Key_Left, self.prev_defect), (Qt.Key.Key_Right, self.next_defect),
-                (Qt.Key.Key_Space, self.toggle_take), (Qt.Key.Key_F5, self.refresh))
+                (Qt.Key.Key_Space, self.toggle_take))
         for key, fn in keys:
             # 창 단위 — 끼운 화면은 왼쪽 메뉴 버튼에 초점이 남아 있어 '이 화면 안 초점' 단위로는 안 울렸다.
             # 숨은 화면의 단축키는 울리지 않으므로(Qt 규칙) 다른 도구 화면의 ← → 와 겹치지 않는다.
@@ -922,16 +914,6 @@ class TimeMachineDialog(QDialog):
         self.stack.setCurrentWidget(self._lots_scroll)
         self._empty_open.set_empty(False)
         self.loaded_label.setText("")
-
-    def refresh(self) -> None:
-        """[다시 읽기] · F5 — 좌표 캐시를 비우고 지금 기준 · 웨이퍼를 다시 준비한다(담은 Defect 는 남긴다)."""
-        if self._base is None or self._wafer is None:
-            return
-        clear_caches()
-        self._sess_cache.clear()
-        if self._result is not None:
-            self._start_photo = self._result.target
-        self._start_prepare()
 
     # ------------------------------------------------------------------ 준비
     def _reset_defects(self) -> None:
@@ -1367,7 +1349,7 @@ class TimeMachineDialog(QDialog):
     def _render_head(self) -> None:
         self.excel_btn.setEnabled(self._session is not None)
         has = self._base is not None and self._wafer is not None
-        for w in (self._sep1, self.base_combo, self._sep2, self.wafer_combo, self.refresh_btn):
+        for w in (self._sep1, self.base_combo, self._sep2, self.wafer_combo):
             w.setVisible(has)
         self.basket_label.setText(_KO.TM_BASKET_TOP_FMT.format(n=len(self._basket)) if self._basket else "")
         self.basket_label.setVisible(bool(self._basket))

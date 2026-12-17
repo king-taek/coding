@@ -252,7 +252,10 @@ def test_cancel_leaves_stopped_box_with_retry(styled_qapp, tmp_path):
     try:
         dlg.open_path(lot)
         assert _wait(styled_qapp, lambda: _ready(dlg))
-        dlg.refresh()                                   # 다시 읽기(F5) — 읽은 것을 비우고 처음부터
+        from aoi_verification.app.coords import clear_caches
+        clear_caches()                                  # 읽은 것을 비우고 처음부터 다시 찾기 시작
+        dlg._sess_cache.clear()
+        dlg._start_prepare()
         dlg._cancel()                                   # 결과가 오기 전에 멈춘다
         styled_qapp.processEvents()
         assert dlg.body.currentIndex() == 1 and not dlg.film.isVisible()
