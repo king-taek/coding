@@ -1098,10 +1098,12 @@ class TimeMachineDialog(QDialog):
     def _on_table(self, gen: int, key, tab) -> None:
         if gen != self._gen or self._session is None:
             return
-        self._session.tables[key] = tab
+        self._session.tables[key] = tab           # 뺀 칸이어도 표는 둔다 — [되돌리기] 가 다시 쓴다
         self._pending.discard(key)
-        if key not in {u.key for u in self._session.units}:
-            u = next((x for x in self._units if x.key == key), tab.unit)
+        u = next((x for x in self._units if x.key == key), None)
+        if u is None:                             # 준비 중에 뺀 칸 — 다시 끼우지 않는다
+            return
+        if key not in {x.key for x in self._session.units}:
             self._session.units.append(u)
         self._table_timer.start()
 

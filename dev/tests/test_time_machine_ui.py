@@ -333,3 +333,31 @@ def test_route_outside_asks_base_or_add(styled_qapp, tmp_path, monkeypatch):
         assert len(dlg._result.steps) == 3
     finally:
         dlg.close()
+
+
+def test_late_table_for_a_removed_step_stays_out(styled_qapp, tmp_path, monkeypatch):
+    """준비 중에 뺀 칸의 표가 늦게 와도 그 칸이 다시 끼지 않는다(Step 줄 · 카드 · 엑셀이 어긋나지 않게)."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    a = _lot(tmp_path / "A")
+    b = tmp_path / "B" / "7. OTHER (S)"
+    d = b / "1. RDL4" / WID
+    d.mkdir(parents=True)
+    (d / f"R_X_LIVE_RDL4_NMT_{WID}_2_0_6112.7_31800.4_Bump.jpg").write_bytes(b"")
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(a)
+        assert _wait(styled_qapp, lambda: _ready(dlg))
+        _answer(monkeypatch, "add")
+        dlg.route([b])
+        assert _wait(styled_qapp, lambda: _ready(dlg) and any(u.lot_dir == b for u in dlg._units))
+        added = next(u for u in dlg._units if u.lot_dir == b)
+        tab = dlg._session.tables[added.key]
+        dlg.remove_unit(added.key)
+        dlg._on_table(dlg._gen, added.key, tab)              # 뺀 뒤에 도착한 표
+        assert added.key not in {u.key for u in dlg._session.units}
+        dlg._redraw_after_tables()
+        assert len(dlg._result.steps) == 2
+    finally:
+        dlg.close()
