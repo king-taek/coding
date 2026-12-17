@@ -425,3 +425,29 @@ def test_save_during_prepare_can_wait_until_read(styled_qapp, tmp_path, monkeypa
     finally:
         dlg._prep = None
         dlg.close()
+
+
+def test_added_step_still_reading_stays_in_excel(styled_qapp, tmp_path, monkeypatch):
+    """방금 더해 아직 표가 안 온 Step 도 엑셀 열에 남고('읽지 않음'), 저장 전에 묻는다 — 말없이 빠지지 않는다."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(_lot(tmp_path))
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
+        dlg.toggle_take()
+        added = [u for u in dlg._units if u.key != dlg._base.key][0]
+        dlg._session.tables.pop(added.key)                  # 더한 칸 — 표가 오기 전에는 화면 몫 단위에 없다
+        dlg._session.units = [u for u in dlg._session.units if u.key != added.key]
+        dlg._pending.add(added.key)
+        sheet = dlg.build_sheet()
+        assert [h[0] for h in sheet.heads] == [u.label for u in dlg._units]
+        assert sheet.rows[0].cells[1].status == i18n.KO.TM_EXCEL_ST_UNREAD
+        dlg._prep = _FakePrep()
+        asked = _answer(monkeypatch, "cancel")
+        dlg.save_excel()
+        assert asked == [i18n.KO.TM_EXCEL_WAIT_TITLE]
+    finally:
+        dlg._prep = None
+        dlg.close()

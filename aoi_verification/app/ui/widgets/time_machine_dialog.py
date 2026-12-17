@@ -1617,15 +1617,22 @@ class TimeMachineDialog(QDialog):
             fn(img)
 
     # ------------------------------------------------------------------ 엑셀
+    def _excel_units(self) -> List[TM.Unit]:
+        """엑셀 열 — 보이는 칸을 화면 순서로.  방금 더해 표가 아직 없는 칸(화면 몫 단위에 아직 없다)도 넣는다."""
+        sess = self._session
+        keys = {u.key for u in sess.units} | self._pending | self._halted
+        return [u for u in self._units
+                if u.key in keys and (u.key == sess.base_unit.key or u.key not in self._hidden)]
+
     def build_sheet(self) -> Optional[TX.Sheet]:
         """담은 결함 → 엑셀 데이터(보이는 칸 순서 · 고른 후보 · 상태, 거리는 적지 않는다)."""
         sess = self._session
         if sess is None or not self._basket:
             return None
-        units = [u for u in sess.units if u.key == sess.base_unit.key or u.key not in self._hidden]
+        unread = self._pending | self._halted                # 표가 아직 없는 칸 — 짝이 없는지 모른다
+        units = self._excel_units()
         heads = [(u.label, u.key == sess.base_unit.key) for u in units]
         status = {"base": _KO.TM_EXCEL_ST_BASE, "match": _KO.TM_EXCEL_ST_MATCH, "picked": _KO.TM_EXCEL_ST_PICKED}
-        unread = self._pending | self._halted                # 표가 아직 없는 칸 — 짝이 없는지 모른다
         rows = []
         order = [p for p in sess.photos if p in self._basket]
         for p in order:
@@ -1657,7 +1664,7 @@ class TimeMachineDialog(QDialog):
         if sheet is None:
             self._say(_KO.TM_NOTICE_BASKET_NONE, kind="warn")
             return
-        reading = [u for u in self._session.units if u.key in self._pending and u.key not in self._hidden]
+        reading = [u for u in self._excel_units() if u.key in self._pending]
         if self._prep is not None and reading:
             choice = sheets.choose(self, _KO.TM_EXCEL_WAIT_TITLE, _KO.TM_EXCEL_WAIT_FMT.format(n=len(reading)),
                                    [("after", _KO.TM_EXCEL_WAIT_AFTER, "primary"), ("now", _KO.TM_EXCEL_WAIT_NOW, "ghost"),
