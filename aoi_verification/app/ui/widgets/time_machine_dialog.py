@@ -10,7 +10,7 @@
   진행은 머리줄 아래 얇은 막대, 값은 ``set_progress`` 와 같은 규약: total ≤ 0 이면 busy), 앞뒤 Defect 사진
   미리 읽기 · 사진 일꾼 셋 · 아래 줄은 보이는 것만.
 - 화면 — 상자 선 없이 사진만(이름 · 상태는 사진 아래에 얇게 겹침), 짝 없는 Step 은 Step 줄의 흰 점으로만,
-  머리 한 줄, 정보 알림은 잠깐 뜨는 글(경고 · 되돌리기만 알림 줄), 아래 줄에 짝 수 · ★, 누르면 크게 · 크기 막대.
+  머리 한 줄(크기 막대도 여기), 정보 알림은 잠깐 뜨는 글(경고 · 되돌리기만 알림 줄), 아래 줄에 짝 수 · ★, 두 번 누르면 크게.
 - 넣는 방식 — 여는 곳은 하나([열기] · 끌어 놓기), 지금 LOT 안이면 묻지 않고 그 자리로, 밖이면 '기준으로 열기 /
   비교에 더하기' 를 묻는다.  담은 Defect 가 사라지기 전에 묻고, 여러 개를 넣으면 나머지는 비교에 더한다.
 
@@ -31,7 +31,7 @@ from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import (QColor, QDesktopServices, QFontMetrics, QIcon, QImage, QImageReader, QKeySequence,
                          QPainter, QPen, QPixmap, QPolygonF, QShortcut)
-from PyQt6.QtWidgets import (QApplication, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                              QListView, QListWidget, QListWidgetItem, QMenu, QProgressBar, QPushButton,
                              QScrollArea, QStackedWidget, QStyledItemDelegate, QVBoxLayout, QWidget)
 
@@ -203,25 +203,19 @@ class _Prepare(QThread):
 
 
 class _Pic(QLabel):
-    """사진 칸 — 테두리 없이 사진만.  누르면 ``clicked``(두 번 누름과 겹치지 않게 잠깐 기다린다),
-    두 번 누르면 ``double_clicked``, 오른쪽 버튼은 사진 메뉴(크게 보기 · Defect 정보 · GL)."""
+    """사진 칸 — 테두리 없이 사진만.  누르면 바로 ``clicked``, 두 번 누르면 ``double_clicked``(= 크게 보기,
+    앱의 다른 사진과 같다 — 2026-11-24 결정), 오른쪽 버튼은 사진 메뉴(크게 보기 · Defect 정보 · GL)."""
     clicked = pyqtSignal(object)
     double_clicked = pyqtSignal(object)
 
     def __init__(self, path: Optional[Path], w: int, h: int, parent=None, tip: str = "",
-                 role: str = "tmPic", wait_double: bool = True) -> None:
+                 role: str = "tmPic") -> None:
         super().__init__(parent)
         self.path = path
         self.setProperty("role", role)
         self.setFixedSize(w, h)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._img: Optional[QImage] = None
-        self._timer: Optional[QTimer] = None
-        if wait_double:
-            self._timer = QTimer(self)
-            self._timer.setSingleShot(True)
-            self._timer.setInterval(QApplication.doubleClickInterval())
-            self._timer.timeout.connect(self._fire_click)
         if path is not None:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.setToolTip(f"{path.name}\n{tip}" if tip else path.name)
@@ -238,24 +232,15 @@ class _Pic(QLabel):
             self.width(), self.height(), Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation))
 
-    def _fire_click(self) -> None:
-        if self.path is not None:
-            self.clicked.emit(self.path)
-
     def mousePressEvent(self, e):           # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton and self.path is not None:
-            if self._timer is None:
-                self.clicked.emit(self.path)
-            else:
-                self._timer.start()
+            self.clicked.emit(self.path)
             e.accept()
             return
         super().mousePressEvent(e)
 
     def mouseDoubleClickEvent(self, e):     # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton and self.path is not None:
-            if self._timer is not None:
-                self._timer.stop()
             self.double_clicked.emit(self.path)
             e.accept()
             return
@@ -323,8 +308,7 @@ class _Tile(QFrame):
         if cand is None:
             self.big.setText(_KO.TM_WARN_TARGET_NO_COORD if res.is_target else _KO.TM_NO_PAIR)
         else:
-            self.big.clicked.connect(self._open_large)
-            self.big.double_clicked.connect(dlg.open_info_requested.emit)
+            self.big.double_clicked.connect(self._open_large)
             dlg.want(cand.path, BIG_PX, self.big.set_image)
         v.addWidget(self.big)
         line2 = dlg.tile_status(res, cand, state)
@@ -337,8 +321,8 @@ class _Tile(QFrame):
             self.star.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             self.star.setCursor(Qt.CursorShape.PointingHandCursor)
             self.star.setToolTip(_KO.TM_TAKE_TIP)
-            self.star.setFixedSize(32, 32)
-            self.star.move(w - 38, 6)
+            self.star.setFixedSize(24, 24)
+            self.star.move(w - 30, 6)
             self.star.setEnabled(cand is not None)
             self.star.clicked.connect(dlg.toggle_take)
             self.sync_star()
@@ -353,7 +337,7 @@ class _Tile(QFrame):
             for i, c in enumerate(res.candidates[:per * 2]):
                 p = _Pic(c.path, SMALL_PX, SMALL_PX, self,
                          f"{_KO.TM_CAND_DIST_FMT.format(d=c.dist)} ({c.col}, {c.row})\n{_KO.TM_CAND_TIP}",
-                         role="tmSmall", wait_double=False)
+                         role="tmSmall")
                 p.set_picked(cand is not None and c.path == cand.path)
                 p.clicked.connect(self._choose)
                 p.double_clicked.connect(self._open_large)
@@ -509,8 +493,6 @@ class _FilmDelegate(QStyledItemDelegate):
 class TimeMachineDialog(QDialog):
     """왼쪽 메뉴 'Defect 타임머신' 화면."""
 
-    open_info_requested = pyqtSignal(object)
-
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle(_KO.TM_TITLE)
@@ -636,6 +618,9 @@ class TimeMachineDialog(QDialog):
         self.toast = QLabel("", head)                # 정보 알림 — 잠깐 떴다 사라진다(자리를 밀지 않는다)
         self.toast.setProperty("role", "muted")
         hl.addWidget(self.toast)
+        self.size_row = SizeRow(TILE_MIN, TILE_MAX, TILE_W, label=_KO.TM_SIZE_LABEL, slider_w=110, parent=head)
+        self.size_row.valueChanged.connect(self._on_size)
+        hl.addWidget(self.size_row)
         self.basket_label = QLabel("", head)
         self.basket_label.setProperty("role", "tmBasket")
         hl.addWidget(self.basket_label)
@@ -730,17 +715,6 @@ class TimeMachineDialog(QDialog):
         self.film.horizontalScrollBar().valueChanged.connect(self._film_timer.start)
         self.film.viewport().installEventFilter(self)
         fl.addWidget(self.film, 1)
-        side = QVBoxLayout()
-        side.setSpacing(2)
-        self.pos_label = QLabel("", self._foot)
-        self.pos_label.setProperty("role", "monoMuted")
-        self.pos_label.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.pos_label.setToolTip(_KO.TM_NAV_TIP)
-        side.addWidget(self.pos_label)
-        self.size_row = SizeRow(TILE_MIN, TILE_MAX, TILE_W, label=_KO.TM_SIZE_LABEL, slider_w=110, parent=self._foot)
-        self.size_row.valueChanged.connect(self._on_size)
-        side.addWidget(self.size_row)
-        fl.addLayout(side)
         ml.addWidget(self._foot)
         self.stack.addWidget(main)
         self._main = main
@@ -748,8 +722,9 @@ class TimeMachineDialog(QDialog):
         keys = ((Qt.Key.Key_Left, self.prev_defect), (Qt.Key.Key_Right, self.next_defect),
                 (Qt.Key.Key_Space, self.toggle_take), (Qt.Key.Key_F5, self.refresh))
         for key, fn in keys:
-            sc = QShortcut(QKeySequence(key), self, fn)
-            sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            # 창 단위 — 끼운 화면은 왼쪽 메뉴 버튼에 초점이 남아 있어 '이 화면 안 초점' 단위로는 안 울렸다.
+            # 숨은 화면의 단축키는 울리지 않으므로(Qt 규칙) 다른 도구 화면의 ← → 와 겹치지 않는다.
+            QShortcut(QKeySequence(key), self, fn)
 
     # ------------------------------------------------------------------ 알림
     def _say(self, text: str, *, kind: str = "info", undo: bool = False) -> None:
@@ -1353,8 +1328,6 @@ class TimeMachineDialog(QDialog):
             other = [TM.wafer_label(d) for d in res.wafer_dirs if TM.wafer_label(d) != base_name]
             if other:
                 bits.append(", ".join(other))
-        if res.offset_applied:
-            bits.append(_KO.TM_OFFSET_SHORT_FMT.format(dx=res.offset[0], dy=res.offset[1]))
         return " · ".join(bits)
 
     def tile_details(self, res: TM.StepResult) -> List[str]:
@@ -1376,7 +1349,6 @@ class TimeMachineDialog(QDialog):
             self.stack.setCurrentWidget(self._main)
         self._render_head()
         self._render_steps()
-        self._render_nav()
         self._render_alert()
         self.body.setCurrentIndex(1 if self._stopped else 0)
         self._foot.setVisible(self._session is not None and not self._stopped and bool(self._session.photos))
@@ -1456,10 +1428,6 @@ class TimeMachineDialog(QDialog):
             dot.menu_requested.connect(self._step_menu)
             self._steps.addWidget(dot)
         self._steps_host.updateGeometry()
-
-    def _render_nav(self) -> None:
-        n = len(self._session.photos) if self._session is not None else 0
-        self.pos_label.setText(_KO.TM_POS_FMT.format(k=self._idx + 1 if n else 0, n=n))
 
     def _render_alert(self) -> None:
         text = ""

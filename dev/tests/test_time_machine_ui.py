@@ -137,7 +137,6 @@ def test_flow_prev_next_basket_and_sheet(styled_qapp, tmp_path):
         dlg.open_path(lot)                                  # LOT 폴더를 넣어도 첫 Step 이 기준
         assert _wait(styled_qapp, lambda: _ready(dlg))
         assert len(dlg.photos()) == 3
-        assert dlg.pos_label.text() == i18n.KO.TM_POS_FMT.format(k=1, n=3)
         dlg.next_defect()
         assert dlg._idx == 1
         dlg.toggle_take()
@@ -450,4 +449,73 @@ def test_added_step_still_reading_stays_in_excel(styled_qapp, tmp_path, monkeypa
         assert asked == [i18n.KO.TM_EXCEL_WAIT_TITLE]
     finally:
         dlg._prep = None
+        dlg.close()
+
+
+def test_arrow_keys_move_even_when_focus_is_on_the_left_menu(styled_qapp, tmp_path):
+    """끼운 화면 — 왼쪽 메뉴 버튼에 초점이 남아 있어도 ← → 가 Defect 를 옮긴다(예전엔 안 울렸다)."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    page = _page(styled_qapp, True)
+    try:
+        lot = _lot(tmp_path, n_defects=3)
+        page.show_page("time_machine")
+        dlg = page.tool_dialog("time_machine")
+        dlg.open_path(lot)
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
+        QTest.qWaitForWindowActive(page.window())
+        page.time_machine_btn.setFocus()
+        # 화면 전환 그림이 걷힐 때까지(그동안은 키를 버린다) 누른다
+        assert _wait(styled_qapp, lambda: (QTest.keyClick(page.time_machine_btn, Qt.Key.Key_Right), dlg._idx >= 1)[1])
+        at = dlg._idx
+        QTest.keyClick(page.time_machine_btn, Qt.Key.Key_Left)
+        assert dlg._idx == at - 1
+    finally:
+        page.close()
+        _prefs.patch(dev_mode=False)
+
+
+def test_head_has_size_row_small_star_and_no_offset_on_photo(styled_qapp, tmp_path):
+    """크기 막대는 머리줄 · 오른쪽 아래 '2 / 5 ← →' 글은 없다 · 담기 별은 작게 · 사진 위 글에 보정값이 없다(툴팁에만)."""
+    import dataclasses
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog, pick_of
+    lot = _lot(tmp_path, n_defects=2)
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(lot)
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
+        assert dlg.size_row.parent().property("role") == "ovHeader"
+        assert not hasattr(dlg, "pos_label")
+        assert _star(dlg).width() == 24
+        res = dataclasses.replace(dlg._result.steps[1], offset=(87.0, -91.0), offset_applied=True)
+        cand, state = pick_of(res, None, dlg.tol())
+        assert "87" not in dlg.tile_status(res, cand, state)
+        assert any("87" in line for line in dlg.tile_details(res))
+    finally:
+        dlg.close()
+
+
+def test_photo_opens_large_on_double_click_like_the_rest_of_the_app(styled_qapp, tmp_path, monkeypatch):
+    """다른 화면처럼 두 번 누르면 바로 크게(기다림 없음) — 한 번 누름은 열지 않는다."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from aoi_verification.app.ui.widgets import time_machine_dialog as M
+    opened = []
+    monkeypatch.setattr(M.photo_menu, "open_large", lambda _o, path, **_k: opened.append(path))
+    lot = _lot(tmp_path, n_defects=1)
+    dlg = M.TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(lot)
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
+        base = [t for t in dlg.cards_scroll.widget().findChildren(M._Tile) if t.res is not None and t.res.is_target][0]
+        QTest.mouseClick(base.big, Qt.MouseButton.LeftButton)
+        QTest.qWait(700)                                     # 예전엔 이만큼 기다린 뒤 열렸다
+        assert opened == []
+        QTest.mouseDClick(base.big, Qt.MouseButton.LeftButton)
+        assert opened == [base.big.path]
+    finally:
         dlg.close()
