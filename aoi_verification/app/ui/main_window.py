@@ -308,6 +308,13 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._dev_btn.clicked.connect(self._open_dev_mode)
         self._status_bar.addPermanentWidget(self._dev_btn)
         self._dev_btn.setVisible(_prefs.load().dev_mode)
+        # 타임머신 검증 — 개발자 모드 버튼 옆, 같은 때에만 보인다.
+        self._tmv_btn = QPushButton(i18n.KO.TMV_BUTTON, self._status_bar)
+        self._tmv_btn.setFlat(True)
+        self._tmv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._tmv_btn.clicked.connect(self._open_tm_verify)
+        self._status_bar.addPermanentWidget(self._tmv_btn)
+        self._tmv_btn.setVisible(_prefs.load().dev_mode)
         QShortcut(QKeySequence("Ctrl+Shift+D"), self,
                   activated=self._toggle_dev_mode)
         self._mem_timer = QTimer(self)
@@ -566,6 +573,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         on = not _prefs.load().dev_mode
         _prefs.patch(dev_mode=on)
         self._dev_btn.setVisible(on)
+        self._tmv_btn.setVisible(on)
         self._setup_page.set_dev_mode(on)       # 타임머신 메뉴 — 다시 켤 필요 없이 바로
         self._sync_statusbar(self._stack.currentWidget())
         if not on and self._stack.currentWidget() is self._setup_page:
@@ -574,6 +582,10 @@ class MainWindow(MultiValFlow, QMainWindow):
             self._status_bar.showMessage(i18n.KO.DEV_MODE_OFF, 4000)
         if on:
             self._open_dev_mode()
+
+    def _open_tm_verify(self) -> None:
+        from .widgets.tm_verify_dialog import TimeMachineVerifyDialog
+        sheets.run(TimeMachineVerifyDialog(parent=self))
 
     def _open_dev_mode(self) -> None:
         from .widgets.dev_mode_dialog import DevModeDialog
