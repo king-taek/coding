@@ -1656,7 +1656,7 @@ class SetupPage(QWidget):
         for b, icon in ((self.image_info_btn, "camera"), (self.wafer_map_btn, "globe"),
                         (self.extract_btn, "doc"), (self.gl_btn, "bars"),
                         (self.threshold_btn, "sliders"), (self.zone_origin_btn, "search"),
-                        (self.time_machine_btn, "clock"),
+                        (self.time_machine_btn, "hourglass"),
                         (self.update_btn, "refresh")):
             b.setIcon(rail_icon(icon))
         if not config.GL_HISTOGRAM_READY:
