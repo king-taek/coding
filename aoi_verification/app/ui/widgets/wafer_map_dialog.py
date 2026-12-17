@@ -96,6 +96,10 @@ def _coord_progress(report):
     return lambda done, total: report(i18n.KO.WAFER_MAP_LOADING_COORDS, done, total)
 
 
+class _BuildStopped(Exception):
+    """[중지] — 워커의 ``report`` 가 던져 계산을 그 자리에서 끝낸다(아래 :class:`_MapBuild`)."""
+
+
 class _MapBuild(QThread):
     """좌표 → MapData 계산 + 썸네일 선로딩.  ``token`` 으로 늦은 결과를 버린다."""
 
@@ -118,10 +122,17 @@ class _MapBuild(QThread):
     def run(self) -> None:      # type: ignore[override]
         t = self._token
         def report(msg, done=0, total=0):
+            # ★ [중지] 를 계산 안에서도 본다 — 예전엔 화면만 멈추고 폴더 훑기 · 좌표 계산은 끝까지
+            #   돌았다(PR #260 자동 리뷰).  단계가 바뀔 때와 ``resolve_batch`` 가 50장마다 부르는 진행
+            #   보고가 곧 확인 지점이라, 멈춘 뒤 많아야 50장까지만 더 읽는다.
+            if self.isInterruptionRequested():
+                raise _BuildStopped
             self.signals.progress.emit(t, done, total, msg)
         extra = None
         try:
             left, right, extra = self._job(report)
+        except _BuildStopped:
+            return              # 결과도 썸네일도 만들지 않는다 — 창은 이미 '멈췄습니다' 를 보인다
         except Exception:
             # ★ 삼키지 않는다 — 예전엔 빈 맵만 돌려줘 화면이 "사진이 없습니다" 라고 거짓말을 했다.
             _LOG.exception("Wafer map 만들기 실패")

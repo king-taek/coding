@@ -138,3 +138,30 @@ def test_map_build_overlay_can_stop(qapp, tmp_path, monkeypatch):
     finally:
         dlg._build_thread = None
         dlg.deleteLater()
+
+
+def test_map_build_stop_ends_the_computation(qapp):
+    """C6 보강(PR #260 자동 리뷰) — [중지] 가 화면만 멈추지 않고 뒤의 좌표 계산도 끝낸다.
+
+    진행 보고(``resolve_batch`` 가 50장마다 부름)가 곧 확인 지점이다: 멈춘 뒤 보고를 한 번
+    더 하면 계산이 그 자리에서 끝나고, 결과 · 썸네일 단계로 가지 않는다."""
+    import threading
+    from PyQt6.QtCore import Qt
+    reached, steps, done = threading.Event(), [], []
+
+    def job(report):
+        for i in range(10_000):
+            report("좌표", i, 10_000)
+            steps.append(i)
+            reached.set()
+            threading.Event().wait(0.002)
+        return wmd.MapData(None, (), ()), None, None
+
+    th = wmd._MapBuild(1, job)
+    th.signals.done.connect(lambda *a: done.append(a), Qt.ConnectionType.DirectConnection)
+    th.start()
+    assert reached.wait(5)
+    th.requestInterruption()
+    assert th.wait(5000)
+    assert done == []                   # 결과를 보내지 않는다
+    assert len(steps) < 10_000          # 끝까지 돌지 않았다
