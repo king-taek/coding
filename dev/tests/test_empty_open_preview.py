@@ -13,11 +13,12 @@ from PyQt6.QtWidgets import QWidget  # noqa: E402
 
 from aoi_verification.app.utils import paths  # noqa: E402
 
-KEYS = ("info", "map", "gl", "overkill", "zone")
+KEYS = ("info", "map", "gl", "overkill", "zone", "time")
 WIDGETS = Path(__file__).resolve().parents[2] / "aoi_verification" / "app" / "ui" / "widgets"
 SITES = {
     "info": "image_info_dialog.py", "map": "wafer_map_dialog.py", "gl": "gl_viewer_dialog.py",
     "overkill": "threshold_preview_dialog.py", "zone": "zone_origin_dialog.py",
+    "time": "time_machine_dialog.py",
 }
 
 

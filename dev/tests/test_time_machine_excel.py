@@ -1,0 +1,64 @@
+"""Defect 타임머신 엑셀 — 담은 결함만 '사진 대조' 시트에, Step 머리 · 상태 · 파일명 링크, 거리는 적지 않는다."""
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("openpyxl")
+pytest.importorskip("PIL")
+pytest.importorskip("PyQt6.QtCore")
+
+from PIL import Image  # noqa: E402
+
+from aoi_verification.app import i18n  # noqa: E402
+from aoi_verification.app.workers import time_machine_excel as TX  # noqa: E402
+
+KO = i18n.KO
+
+
+def _jpg(path, color):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (64, 48), color).save(path)
+    return path
+
+
+def _sheet(tmp_path):
+    a = _jpg(tmp_path / "a" / "base_1.jpg", "red")
+    b = _jpg(tmp_path / "b" / "pids_1.jpg", "blue")
+    rows = [TX.Row("W01", 3, 5, 6112.7, 31800.4,
+                   (TX.Cell(a, KO.TM_EXCEL_ST_BASE), TX.Cell(b, KO.TM_EXCEL_ST_MATCH),
+                    TX.Cell(None, KO.TM_EXCEL_ST_NONE))),
+            TX.Row("W01", 4, 5, None, None,
+                   (TX.Cell(a, KO.TM_EXCEL_ST_BASE), TX.Cell(None, KO.TM_EXCEL_ST_NONE),
+                    TX.Cell(b, KO.TM_EXCEL_ST_PICKED)))]
+    return TX.Sheet("LOT · W01 · 1. RDL4", [("1. RDL4", True), ("2. PIDS3", False), ("3. RDL5", False)], rows), a, b
+
+
+def test_sheet_layout_status_and_links(tmp_path):
+    from openpyxl import load_workbook
+    sheet, a, b = _sheet(tmp_path)
+    seen = []
+    dst = TX.write_sheet(sheet, tmp_path / "out" / "tm.xlsx", progress=lambda d, t, m: seen.append((d, t)))
+    ws = load_workbook(dst)[KO.TM_EXCEL_SHEET]
+    assert ws["B2"].value == KO.TM_BASE_BADGE + " 1. RDL4"
+    assert ws["B2"].fill.fgColor.rgb.endswith(TX.HEAD_BASE)
+    assert ws["C2"].value == "2. PIDS3" and ws["C2"].fill.fgColor.rgb.endswith(TX.HEAD_OTHER)
+    # 결함 하나 = 5줄: No · 사진 · 상태 · 파일명 · 빈 줄
+    assert ws["A3"].value == KO.TM_EXCEL_NO_FMT.format(k=1)
+    assert ws["A8"].value == KO.TM_EXCEL_NO_FMT.format(k=2)
+    assert "die (3, 5)" in ws["A4"].value
+    assert [ws.cell(5, c).value for c in (2, 3, 4)] == [KO.TM_EXCEL_ST_BASE, KO.TM_EXCEL_ST_MATCH, KO.TM_EXCEL_ST_NONE]
+    assert ws["C6"].value == b.name and ws["C6"].hyperlink.target == str(b)
+    assert ws["D6"].value is None
+    assert ws["D11"].value == b.name                       # 2번 결함의 고른 후보
+    assert len(ws._images) == 4
+    assert seen[-1] == (4, 4)
+    # 거리는 적지 않는다 — µm 가 어느 칸에도 없다
+    assert not any("µm" in str(c.value) for row in ws.iter_rows() for c in row if c.value is not None)
+
+
+def test_stop_writes_nothing(tmp_path):
+    sheet, _, _ = _sheet(tmp_path)
+    dst = tmp_path / "out" / "stop.xlsx"
+    with pytest.raises(InterruptedError):
+        TX.write_sheet(sheet, dst, stop=lambda: True)
+    assert not dst.exists()

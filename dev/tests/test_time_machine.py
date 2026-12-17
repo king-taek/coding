@@ -39,7 +39,7 @@ def test_step_pattern():
 
 
 @pytest.mark.parametrize("gubun", ["after", "before", "none"])
-def test_find_context_from_image_wafer_and_step(tmp_path, gubun):
+def test_open_from_photo_wafer_step_and_lot_lands_on_the_same_lot(tmp_path, gubun):
     lot = _lot(tmp_path)
     if gubun == "after":          # LOT \ Step \ 구분 \ 웨이퍼
         wafer = lot / "1. RDL4" / "Scan" / WID
@@ -51,20 +51,92 @@ def test_find_context_from_image_wafer_and_step(tmp_path, gubun):
         wafer = lot / "1. RDL4" / WID
         step = lot / "1. RDL4"
     photo = _photo(wafer, "a.jpg")
-    for start in (photo, wafer, step):
-        ctx = TM.find_context(start)
-        assert ctx.step_dir == step
-        assert ctx.lot_dir == lot, (gubun, start)
+    _photo(lot / "2. PIDS3" / WID, "b.jpg")
+    for start in (photo, wafer, step, lot):
+        op = TM.open_path(start)
+        assert op.kind == "lot" and op.lot == lot, (gubun, start)
+        assert op.base.step_dir == step and op.wafer == wafer
+        assert op.corrected == (start != lot)
+    assert TM.open_path(photo).photo == photo
 
 
-def test_default_scope_lists_other_steps_incl_gubun_level(tmp_path):
+def test_numbered_gubun_under_a_step_is_one_step_not_two(tmp_path):
+    """`3. FVI\1. OR` · `3. FVI\2. (재리뷰)` — 예전에는 `1. OR` 을 Step 으로 보아 FVI 가 둘로 갈렸다."""
+    lot = _lot(tmp_path)
+    _photo(lot / "1. RDL4" / WID, "a.jpg")
+    _photo(lot / "3. FVI" / "1. OR" / WID, "b.jpg")
+    _photo(lot / "3. FVI" / "2. (재리뷰)" / WID, "c.jpg")
+    op = TM.open_path(lot / "3. FVI" / "1. OR" / WID / "b.jpg")
+    assert op.lot == lot
+    assert [u.label for u in op.units] == ["1. RDL4", "3. FVI · 1. OR", "3. FVI · 2. (재리뷰)"]
+    assert op.base.label == "3. FVI · 1. OR"
+
+
+def test_single_gubun_is_not_shown_in_the_label(tmp_path):
+    lot = _lot(tmp_path)
+    _photo(lot / "1. RDL4" / "Scan" / WID, "a.jpg")
+    assert [u.label for u in TM.open_path(lot).units] == ["1. RDL4"]
+
+
+def test_units_keep_step_order_incl_gubun_level_and_rereview(tmp_path):
     lot = _lot(tmp_path)
     _photo(lot / "1. RDL4" / WID, "a.jpg")
     _photo(lot / "2. PIDS3" / WID, "b.jpg")
     _photo(lot / "Color" / "3. RDL5" / WID, "c.jpg")
     _photo(lot / "1. RDL4_재리뷰" / WID, "d.jpg")
-    scope = TM.default_scope(lot / "1. RDL4" / WID / "a.jpg")
-    assert [p.name for p in scope] == ["1. RDL4_재리뷰", "2. PIDS3", "3. RDL5"]
+    op = TM.open_path(lot / "1. RDL4" / WID / "a.jpg")
+    assert [u.label for u in op.units] == ["1. RDL4", "1. RDL4_재리뷰", "2. PIDS3", "3. RDL5"]
+
+
+def test_above_lot_lists_lots_and_one_lot_opens_it(tmp_path):
+    dev = tmp_path / "고객" / "디바이스"
+    _photo(dev / "3. LOTA (TSC)" / "1. RDL4" / WID, "a.jpg")
+    op = TM.open_path(tmp_path / "고객")
+    assert op.kind == "lot" and op.lot.name == "3. LOTA (TSC)" and op.corrected
+    _photo(dev / "4. LOTB (CTY)" / "1. RDL4" / WID, "b.jpg")
+    op = TM.open_path(dev)
+    assert op.kind == "above" and [p.name for p in op.lots] == ["3. LOTA (TSC)", "4. LOTB (CTY)"]
+    assert TM.lot_summary(op.lots[0]) == (1, 1)
+
+
+def test_lot_tag_recognised_for_every_kind():
+    for tag in ("TSC", "CTY", "UUT", "S", "M", "cty"):
+        assert TM.is_lot_name(f"414. TB500.INT846 ({tag})")
+    assert not TM.is_lot_name("1. RDL4")
+    assert not TM.is_lot_name("TB500 (TSC)")                    # 번호 없음
+
+
+def test_extra_device_folder_expands_to_its_lots(tmp_path):
+    """디바이스 폴더를 더하면 그 아래 LOT 들이 LOT 로 펴진다(예전: LOT 들이 Step 으로 보여 섞였다)."""
+    dev = tmp_path / "고객" / "디바이스"
+    lot_a = dev / "3. LOTA (TSC)"
+    _photo(lot_a / "1. RDL4" / WID, "a.jpg")
+    _photo(lot_a / "2. PIDS3" / WID, "b.jpg")
+    _photo(dev / "4. LOTB (CTY)" / "1. RDL4" / WID, "c.jpg")
+    op = TM.open_path(lot_a)
+    more, skipped = TM.extra_units(dev, op.units)
+    assert [u.label for u in more] == ["4. LOTB (CTY) · 1. RDL4"]
+    assert skipped == 2                                         # 이미 연 LOT 의 Step 은 빼고 센다
+
+
+def test_scanresult_units_are_job_setup_and_labelled(tmp_path):
+    root = tmp_path / "AOI-15" / "Scanresult"
+    _photo(root / "TB500_PIDS3" / "Setup1" / "LOTX" / WID, "a.jpg")
+    _photo(root / "TB500_RDL4" / "Setup1" / "LOTX" / WID, "b.jpg")
+    op = TM.open_path(root / "TB500_PIDS3" / "Setup1" / "LOTX" / WID / "a.jpg")
+    assert op.kind == "scanresult" and [u.label for u in op.units] == ["Scanresult · AOI-15 · TB500_PIDS3"]
+    more, _ = TM.extra_units(root / "TB500_RDL4", op.units)
+    assert [u.label for u in more] == ["Scanresult · AOI-15 · TB500_RDL4"]
+    assert TM.folder_kind(root) == "scanresult"
+
+
+def test_scan_and_alignment_photos_are_not_defects(tmp_path):
+    w = tmp_path / WID
+    _photo(w, "a.jpg")
+    _photo(w, "1500.2300.t.jpeg")                               # Scan 사진
+    _photo(w, "148988.179602.wlup.-12.jpeg")                    # 정렬 사진
+    assert [p.name for p in TM.list_photos(w)] == ["a.jpg"]
+    assert TM.skipped_photos(w) == 2
 
 
 def test_folder_kind(tmp_path):
@@ -73,8 +145,8 @@ def test_folder_kind(tmp_path):
     assert TM.folder_kind(lot) == "lot"
     assert TM.folder_kind(lot / "1. RDL4") == "step"
     assert TM.folder_kind(lot / "1. RDL4" / WID) == "wafer"
+    assert TM.folder_kind(lot.parent) == "above"
     assert TM.folder_kind(tmp_path / "nothing") == ""
-    assert [lbl for lbl, _ in TM.wafer_choices(lot)] == [f"1. RDL4 / {WID}"]
 
 
 # ---------------------------------------------------------------- 웨이퍼 ID
@@ -97,6 +169,15 @@ def test_pair_wafer_dirs_by_name_header_and_ambiguity(tmp_path):
     got = TM.pair_wafer_dirs([WID], [a, b, c, d])
     assert got == [a, b, c]
     assert TM.pair_wafer_dirs(["ZZZ"], [a, d]) == []
+
+
+def test_empty_kla_info_file_is_reported_not_paired_by_name(tmp_path):
+    k = tmp_path / "2026-08-02-23-09_4"
+    k.mkdir()
+    (k / f"4DT-TB500-H-M1_TB500.INT846@6412_{WID}.001").write_bytes(b"")
+    assert TM.empty_info_file(k) is not None
+    assert TM.pair_wafer_dirs([WID], [k]) == []                # 이름 하나만으로 짝짓지 않는다
+    assert TM.wafer_label(k) == f"{k.name} ({WID}?)"
 
 
 # ---------------------------------------------------------------- 후보
@@ -145,7 +226,7 @@ def test_search_camtek_steps_end_to_end(tmp_path):
     _photo(lot / "2. PIDS3" / WID, _live("PIDS3", WID, 5, 5, 100.0, 100.0))
     nocoord = _photo(lot / "2. PIDS3" / WID, "noname.jpg")
     _photo(lot / "3. RDL5" / "OTHER0000001", _live("RDL5", "OTHER0000001", 2, 0, 6112.0, 31800.0))
-    res = TM.search(tgt, TM.default_scope(tgt))
+    res = TM.search(tgt)
     assert [s.number for s in res.steps] == [1, 2, 3]
     assert res.steps[0].is_target
     s2, s3 = res.steps[1], res.steps[2]
@@ -157,10 +238,11 @@ def test_search_camtek_steps_end_to_end(tmp_path):
 def test_search_extra_folder_same_engine(tmp_path):
     lot = _lot(tmp_path)
     tgt = _photo(lot / "1. RDL4" / WID, _live("RDL4", WID, 2, 0, 6112.73, 31800.41))
-    other = tmp_path / "scanresult" / "LOTX"
+    other = tmp_path / "AOI-15" / "Scanresult" / "JOBX" / "Setup1" / "LOTX"
     _photo(other / WID, _live("SCAN", WID, 2, 0, 6100.0, 31800.0))
-    res = TM.search(tgt, TM.build_scope(tgt, [other]))
-    assert [s.name for s in res.steps] == ["1. RDL4", "LOTX"]
+    more, _ = TM.extra_units(other, TM.open_path(tgt).units)
+    res = TM.search(tgt, more)
+    assert [s.name for s in res.steps] == ["1. RDL4", "Scanresult · AOI-15 · JOBX"]
     assert res.steps[1].candidates[0].dist < 20
 
 
@@ -193,7 +275,7 @@ def _kla_vs_camtek_tree(tmp_path, monkeypatch, n_pairs):
 
 def test_offset_applied_only_when_confident(tmp_path, monkeypatch):
     tgt, lot = _kla_vs_camtek_tree(tmp_path, monkeypatch, n_pairs=14)
-    res = TM.search(tgt, TM.default_scope(tgt), tol=60.0)
+    res = TM.search(tgt, tol=60.0)
     s = res.steps[1]
     assert s.offset_applied and s.offset_confident
     assert s.offset == pytest.approx((87.0, -91.0), abs=3)
@@ -203,7 +285,7 @@ def test_offset_applied_only_when_confident(tmp_path, monkeypatch):
 
 def test_offset_zero_and_warning_when_not_confident(tmp_path, monkeypatch):
     tgt, lot = _kla_vs_camtek_tree(tmp_path, monkeypatch, n_pairs=3)     # 근거 부족(지지 8 미만)
-    res = TM.search(tgt, TM.default_scope(tgt), tol=60.0)
+    res = TM.search(tgt, tol=60.0)
     s = res.steps[1]
     assert not s.offset_applied and s.offset == (0.0, 0.0) and not s.offset_confident
     assert TM.W_NO_OFFSET in s.warnings
@@ -216,5 +298,45 @@ def test_same_tool_needs_no_offset(tmp_path, monkeypatch):
     tgt = _photo(lot / "1. RDL4" / WID, "a.jpg")
     _photo(lot / "2. PIDS3" / WID, "b.jpg")
     _fake_resolver(monkeypatch, {"a.jpg": _dc(1, 1, 10.0, 10.0), "b.jpg": _dc(1, 1, 12.0, 10.0)})
-    s = TM.search(tgt, TM.default_scope(tgt)).steps[1]
+    s = TM.search(tgt).steps[1]
     assert s.offset_confident and not s.offset_applied and not s.warnings
+
+
+def test_prepare_once_locate_each_defect(tmp_path, monkeypatch):
+    """좌표 · 보정은 기준 웨이퍼마다 한 번 — 결함을 옮겨 가며 찾을 때 다시 읽지 않는다."""
+    tgt, lot = _kla_vs_camtek_tree(tmp_path, monkeypatch, n_pairs=14)
+    calls = []
+    real = TM._resolve_batch
+    monkeypatch.setattr(TM, "_resolve_batch", lambda paths, progress=None: calls.append(1) or real(paths))
+    op = TM.open_path(tgt)
+    sess = TM.prepare(op.base, op.wafer, op.units, tol=60.0)
+    n = len(calls)
+    for p in sess.photos:
+        res = TM.locate(sess, p)
+        assert res.steps[0].is_target and res.steps[1].offset_applied
+    assert len(calls) == n
+    assert TM.locate(sess, tgt).steps[1].candidates[0].path.name == "c0.jpg"
+
+
+def test_target_from_empty_kla_info_says_why(tmp_path, monkeypatch):
+    lot = _lot(tmp_path)
+    k = lot / "1. RDL4" / "2026-08-02-23-09_4"
+    tgt = _photo(k, "k0.jpg")
+    (k / f"X_{WID}.001").write_bytes(b"")
+    _photo(lot / "2. PIDS3" / WID, "c0.jpg")
+    _fake_resolver(monkeypatch, {})
+    res = TM.search(tgt)
+    assert res.steps[0].warnings == [TM.W_KLA_INFO_EMPTY]
+
+
+def test_kla_date_folder_splits_by_job(tmp_path):
+    """KLA 날짜 폴더를 더하면 Job@setup 마다 한 칸 — 'H' 한 칸에 섞이지 않는다."""
+    day = tmp_path / "H" / "2026-10-03"
+    for job, slot in (("A-RDL4@6412", "2026-10-03-02-08_1"), ("B-PIDS3@6413", "2026-10-03-03-08_1")):
+        d = day / job / slot
+        d.mkdir(parents=True)
+        (d / "W1_2_0_23_2.jpg").write_bytes(b"")
+    units, skipped = TM.extra_units(tmp_path / "H")
+    assert [u.label for u in units] == ["A-RDL4@6412", "B-PIDS3@6413"] and skipped == 0
+    one, _ = TM.extra_units(day / "A-RDL4@6412")
+    assert [u.label for u in one] == ["A-RDL4@6412"]
