@@ -477,6 +477,7 @@ RAIL_GROUP_RECIPE = "레시피 튜닝"
 RAIL_SHORT_NAMES = {
     "match": "매칭", "image_info": "Defect 정보", "wafer_map": "Map",
     "extract": "추출", "gl": "GL", "threshold": "Overkill", "zone_origin": "Zone",
+    "time_machine": "타임머신",
     "update": "업데이트",
 }
 SETUP_SECTION_FOLDER = "1  폴더"
@@ -1880,3 +1881,38 @@ RESUME_BAR_LOAD = "이전 입력값 불러오기"
 RESUME_BAR_CLEAR = "지우기"
 # P21 — 크게 보기 실패
 PHOTO_OPEN_FAILED = "사진을 열지 못했습니다 (파일이 옮겨졌거나 손상됨)"
+
+# Defect 타임머신 — 개발자 모드 전용(사진 한 장의 자리를 같은 웨이퍼의 다른 공정에서 찾는다)
+TM_BUTTON = "Defect 타임머신"
+TM_TITLE = "Defect 타임머신"
+TM_PICK_PHOTO = "사진 고르기"
+TM_PICK_FOLDER = "폴더 고르기"
+TM_ADD_FOLDER = "폴더 추가"
+TM_EMPTY_HINT = "대상 사진 한 장(또는 Conder 폴더)을 끌어다 놓거나 아래 버튼으로 고르세요."
+TM_PICK_TITLE = "대상 사진 고르기"
+TM_PICK_FOLDER_TITLE = "Conder 폴더 고르기"
+TM_ADD_FOLDER_TITLE = "더 찾아볼 폴더 고르기"
+TM_PICK_WAFER = "웨이퍼를 고르세요"
+TM_PICK_PHOTO_FROM = "대상 사진을 고르세요 — {n}장"
+TM_NO_WAFER_IN_FOLDER = "이 폴더에서 사진이 든 웨이퍼 폴더를 찾지 못했습니다."
+TM_SCOPE_FMT = "대상 {name} · 찾는 Step {n}개"
+TM_SCOPE_NONE = "대상 LOT 의 다른 Step 폴더를 못 찾았습니다 — [폴더 추가] 로 찾을 폴더를 더하세요."
+TM_EXTRA_FMT = "추가 폴더 {n}개"
+TM_SEARCH = "다시 찾기"
+TM_LOADING = "다른 공정에서 같은 자리를 찾는 중"
+TM_LOADING_STEP_FMT = "찾는 중 — {name}"
+TM_TARGET_BADGE = "대상"
+TM_OFFSET_FMT = "어긋남 ({dx:+.0f}, {dy:+.0f}) µm 적용"
+TM_NEAR_EXACT = "거의 정확히 매치"
+TM_DIST_FMT = "{d:.0f} µm"
+TM_NO_PAIR = "짝 없음"
+TM_NO_WAFER = "웨이퍼 폴더 없음"
+TM_NO_COORD_FMT = "좌표 없음 {n}장"
+TM_COUNT_FMT = "사진 {n}장"
+TM_WAFER_FMT = "웨이퍼 {name}"
+TM_WARN_AMBIGUOUS = "웨이퍼 폴더가 여러 개 맞습니다 — 모두 보입니다"
+TM_WARN_NO_OFFSET = "어긋남 추정 못 함 — 보정 없이 찾았습니다"
+TM_WARN_NOTCH = "노치가 아래가 아닙니다 — 돌리지 않고 찾았습니다"
+TM_WARN_TARGET_NO_COORD = "대상 사진의 좌표를 읽지 못했습니다"
+TM_WARN_FRAME = "이 Step 을 읽다 실패했습니다"
+TM_FAILED_FMT = "찾기에 실패했습니다: {detail}"

@@ -566,6 +566,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         on = not _prefs.load().dev_mode
         _prefs.patch(dev_mode=on)
         self._dev_btn.setVisible(on)
+        self._setup_page.set_dev_mode(on)       # 타임머신 메뉴 — 다시 켤 필요 없이 바로
         self._sync_statusbar(self._stack.currentWidget())
         if not on and self._stack.currentWidget() is self._setup_page:
             self._setup_page.flash(i18n.KO.DEV_MODE_OFF)     # P14 — 설정 화면은 상태줄이 숨어 안 보인다
