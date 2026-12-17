@@ -163,6 +163,35 @@ def test_unpicked_candidates_are_not_written_as_match(styled_qapp, tmp_path):
         dlg.close()
 
 
+def test_sheet_title_follows_the_base_lot(styled_qapp, tmp_path):
+    """다른 LOT 을 더해 기준을 그 LOT 의 Step 으로 바꾸면 엑셀 제목 · 머리줄도 그 LOT 이름."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    a = _lot(tmp_path / "A")
+    b_root = tmp_path / "B"
+    b = b_root / "7. OTHER (S)"
+    d = b / "1. RDL4" / WID
+    d.mkdir(parents=True)
+    (d / f"R_X_LIVE_RDL4_NMT_{WID}_2_0_6112.7_31800.4_Bump.jpg").write_bytes(b"")
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(a)
+        assert _wait(styled_qapp, lambda: dlg._session is not None)
+        dlg.toggle_take()
+        assert a.name in dlg.build_sheet().title
+        dlg.add_folder(b)
+        assert _wait(styled_qapp, lambda: any(u.lot_dir == b for u in dlg._units))
+        i = next(k for k, u in enumerate(dlg._base_units()) if u.lot_dir == b)
+        dlg._on_base_changed(i)
+        assert _wait(styled_qapp, lambda: dlg._session is not None and dlg._session.base_unit.lot_dir == b)
+        dlg.toggle_take()
+        assert b.name in dlg.build_sheet().title and a.name not in dlg.build_sheet().title
+        assert dlg.loaded_label.text().startswith(b.name)
+    finally:
+        dlg.close()
+
+
 def test_device_folder_shows_lot_tiles(styled_qapp, tmp_path):
     from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
     dev = tmp_path / "113. DEV"

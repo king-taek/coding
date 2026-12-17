@@ -835,13 +835,21 @@ class TimeMachineDialog(QDialog):
         self.film.setVisible(self._session is not None and self.film.count() > 1)
         self._render_cards()
 
+    def _lot_name(self, unit: TM.Unit) -> str:
+        """기준 단위의 LOT 이름 — 더한 LOT 으로 기준을 바꿔도 그 LOT 이름이 나오게(처음 연 LOT 이 아니라)."""
+        if unit.lot_dir is not None:
+            return unit.lot_dir.name
+        op = self._opened
+        if op is not None and op.lot is not None and any(u.key == unit.key for u in op.units):
+            return op.lot.name
+        return ""
+
     def _render_head(self) -> None:
         self.excel_btn.setEnabled(self._session is not None)
         if self._base is None or self._wafer is None:
             self.loaded_label.setText("")
             return
-        op = self._opened
-        top = op.lot.name if op is not None and op.lot is not None else self._base.label
+        top = self._lot_name(self._base) or self._base.label
         text = _KO.TM_BREAD_FMT.format(lot=top, step=self._base.label, wafer=TM.wafer_label(self._wafer))
         n = len([u for u in self._units if u.key not in self._hidden])
         self.loaded_label.setText(f"{text}  ·  {_KO.TM_STEPS_FMT.format(n=n)}")
@@ -1029,7 +1037,7 @@ class TimeMachineDialog(QDialog):
             tc = res.target_coord
             rows.append(TX.Row(TM.wafer_label(sess.base_wafer), tc.col if tc else None, tc.row if tc else None,
                                tc.x if tc else None, tc.y if tc else None, tuple(cells)))
-        lot = self._opened.lot.name if self._opened is not None and self._opened.lot is not None else sess.base_unit.label
+        lot = self._lot_name(sess.base_unit) or sess.base_unit.label
         title = _KO.TM_EXCEL_TITLE_FMT.format(lot=lot, wafer=TM.wafer_label(sess.base_wafer), base=sess.base_unit.label)
         return TX.Sheet(title, heads, rows)
 
@@ -1038,7 +1046,7 @@ class TimeMachineDialog(QDialog):
         if sheet is None:
             self.notice.show_notice(_KO.TM_NOTICE_BASKET_NONE, kind="warn")
             return
-        lot = self._opened.lot.name if self._opened is not None and self._opened.lot is not None else "Defect"
+        lot = (self._lot_name(self._session.base_unit) if self._session is not None else "") or "Defect"
         name = _KO.TM_EXCEL_NAME_FMT.format(lot=lot, ts=datetime.now().strftime("%Y%m%d_%H%M"))
         self._pending_excel = sheet
         self._xlsx_picker.open(_KO.TM_SAVE_XLSX_TITLE, str(paths.results_dir() / name), "Excel (*.xlsx)", "xlsx")
