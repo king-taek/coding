@@ -610,6 +610,7 @@ class TimeMachineDialog(QDialog):
         self.toast = QLabel("", head)                # 정보 알림 — 잠깐 떴다 사라진다(자리를 밀지 않는다)
         self.toast.setProperty("role", "muted")
         hl.addWidget(self.toast)
+        hl.addSpacing(12)                            # 잠깐 뜨는 알림 글이 크기 막대에 붙지 않게
         self.size_row = SizeRow(TILE_MIN, TILE_MAX, TILE_W, label=_KO.TM_SIZE_LABEL, slider_w=110, parent=head)
         self.size_row.valueChanged.connect(self._on_size)
         hl.addWidget(self.size_row)
