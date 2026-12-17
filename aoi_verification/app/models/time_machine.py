@@ -617,6 +617,7 @@ class _UnitTable:
     base: StepResult                                  # 결함과 무관한 칸 정보(경고 · 보정 · 사진 수)
     target_coords: Dict[Path, DefectCoord] = field(default_factory=dict)   # 기준 사진 → 좌표(보정 뒤)
     cells: Dict[Tuple[int, int], List[Tuple[Path, DefectCoord]]] = field(default_factory=dict)
+    hits: set = field(default_factory=set)            # 이 단위에 후보가 있는 기준 사진(아래 줄 숫자 표시용)
 
 
 @dataclass
@@ -644,11 +645,16 @@ def _read_notch(wafer_dir: Path) -> str:
 
 def prepare(base_unit: Unit, base_wafer: Path, units: Sequence[Unit], *, tol: Optional[float] = None,
             progress: Optional[Progress] = None,
-            stop: Optional[Callable[[], bool]] = None) -> Session:
+            stop: Optional[Callable[[], bool]] = None,
+            on_start: Optional[Callable[["Session"], None]] = None,
+            on_table: Optional[Callable[[tuple, "_UnitTable"], None]] = None) -> Session:
     """기준 웨이퍼 ``base_wafer`` 를 두고 ``units`` 의 각 단위에서 짝 웨이퍼 · 좌표 · 보정을 한 번 준비한다.
 
     단위마다: 같은 웨이퍼 폴더 찾기 → 좌표 읽기(기준 웨이퍼 사진과 **한 번의** ``resolve_batch`` — 좌표 틀 통일)
-    → (KLA↔Camtek 이면) 두 단위의 짝 웨이퍼 전체로 보정 추정, 믿을 만할 때만 적용.  ``progress(done, total, 메시지)``."""
+    → (KLA↔Camtek 이면) 두 단위의 짝 웨이퍼 전체로 보정 추정, 믿을 만할 때만 적용.  ``progress(done, total, 메시지)``.
+
+    화면이 기다리지 않게: ``on_start(세션)`` 은 기준 웨이퍼를 읽은 직후(단위 표는 아직 비어 있다),
+    ``on_table(key, 표)`` 는 단위 표가 하나 준비될 때마다 부른다 — 화면은 받은 것부터 그린다."""
     base_wafer = Path(base_wafer)
     tol = float(tol) if tol and tol > 0 else _config.DEFAULT_COORD_TOLERANCE
     ids = wafer_ids(base_wafer)
@@ -674,22 +680,26 @@ def prepare(base_unit: Unit, base_wafer: Path, units: Sequence[Unit], *, tol: Op
                    base_coords, {}, next(iter(kinds)) if len(kinds) == 1 else "/".join(sorted(kinds)))
     if not any(base_coords.values()):
         sess.info_file = empty_info_file(base_wafer)
+    if on_start is not None:
+        on_start(sess)
     for i, u in enumerate(others, start=1):
         if stop is not None and stop():
             break
         say(i - 1, total, u.label)
         try:
-            sess.tables[u.key] = _prepare_unit(u, photos, own_wafers, ids, stop)
+            tab = _prepare_unit(u, photos, own_wafers, ids, stop, tol)
         except Exception:                               # 한 단위가 깨져도 나머지는 계속
             _LOG.warning("타임머신 Step 읽기 실패: %s", u.step_dir, exc_info=True)
-            sess.tables[u.key] = _UnitTable(u, StepResult(u.step_dir, u.label, u.number, unit=u,
-                                                          warnings=[W_FRAME]))
+            tab = _UnitTable(u, StepResult(u.step_dir, u.label, u.number, unit=u, warnings=[W_FRAME]))
+        sess.tables[u.key] = tab
+        if on_table is not None:
+            on_table(u.key, tab)
         say(i, total, u.label)
     return sess
 
 
 def _prepare_unit(u: Unit, base_photos: Sequence[Path], own_wafers: Sequence[Path], ids: Sequence[str],
-                  stop: Optional[Callable[[], bool]]) -> _UnitTable:
+                  stop: Optional[Callable[[], bool]], tol: float = 0.0) -> _UnitTable:
     res = StepResult(step_dir=u.step_dir, name=u.label, number=u.number, unit=u)
     tab = _UnitTable(u, res)
     wafers = list(u.wafer_dirs)
@@ -708,21 +718,34 @@ def _prepare_unit(u: Unit, base_photos: Sequence[Path], own_wafers: Sequence[Pat
     photos = {d: list_photos(d) for d in matched}
     res.n_photos = sum(len(v) for v in photos.values())
 
-    # 기준 단위 ↔ 이 단위에서 WaferID 로 짝이 되는 웨이퍼 전부(보정 추정용).
-    pairs: List[Tuple[Path, Path]] = []
-    for ow in own_wafers:
-        for m in pair_wafer_dirs(wafer_ids(ow), wafers):
-            pairs.append((ow, m))
+    # 좌표는 기준 웨이퍼와 짝 웨이퍼 사진만 한 번에 읽는다(좌표 틀은 이 둘이 같으면 된다).
+    # 다른 웨이퍼까지 읽는 것은 KLA↔Camtek 보정을 추정할 때뿐이다 — 같은 장비끼리는 보정이 필요 없어
+    # 기준 단위 웨이퍼 전부를 읽던 시간이 그대로 낭비였다(합성 7 Step × 25 웨이퍼: 0.66 → 0.11 초).
     batch: List[Path] = list(base_photos)
     for d in matched:
         batch += photos[d]
-    for ow, m in pairs:
-        batch += list_photos(ow) + (photos[m] if m in photos else list_photos(m))
-    batch = list(dict.fromkeys(batch))
-    coords = _resolve_batch(batch)
+    coords = _resolve_batch(list(dict.fromkeys(batch)))
+    pairs: List[Tuple[Path, Path]] = []
 
-    bcoords = {p: coords.get(p) for p in base_photos}
-    step_coords: Dict[Path, Optional[DefectCoord]] = {p: coords.get(p) for d in matched for p in photos[d]}
+    def _split(cs):
+        b = {p: cs.get(p) for p in base_photos}
+        s = {p: cs.get(p) for d in matched for p in photos[d]}
+        return b, s
+
+    bcoords, step_coords = _split(coords)
+    known = [c for c in bcoords.values() if c is not None]
+    if known:
+        t_kla = sum(1 for c in known if c.source == "kla") * 2 > len(known)
+        if (t_kla and any(c is not None and c.source != "kla" for c in step_coords.values())) or (
+                not t_kla and any(c is not None and c.source == "kla" for c in step_coords.values())):
+            # 기준 단위 ↔ 이 단위에서 WaferID 로 짝이 되는 웨이퍼 전부(보정 추정용) — 예전처럼 한 번에 읽는다.
+            for ow in own_wafers:
+                for m in pair_wafer_dirs(wafer_ids(ow), wafers):
+                    pairs.append((ow, m))
+            for ow, m in pairs:
+                batch += list_photos(ow) + (photos[m] if m in photos else list_photos(m))
+            coords = _resolve_batch(list(dict.fromkeys(batch)))
+            bcoords, step_coords = _split(coords)
     res.n_no_coord = sum(1 for c in step_coords.values() if c is None)
     kinds = {_tool_kind(c) for c in step_coords.values() if c is not None}
     res.tool = next(iter(kinds)) if len(kinds) == 1 else ("/".join(sorted(kinds)) if kinds else "")
@@ -767,7 +790,29 @@ def _prepare_unit(u: Unit, base_photos: Sequence[Path], own_wafers: Sequence[Pat
     for p, c in use.items():
         if c is not None:
             tab.cells.setdefault((c.col, c.row), []).append((p, c))
+    tol = tol if tol > 0 else _config.DEFAULT_COORD_TOLERANCE
+    tab.hits = {p for p, t in tab.target_coords.items() if select_candidates(t, tab.cells, tol)[0]}
     return tab
+
+
+def find_base_for(sess: Session, unit_key, photo: Path) -> Optional[Path]:
+    """다른 단위의 사진 ``photo`` 와 짝인 기준 사진 — 그 사진을 후보로 내는 기준 사진 중 가장 가까운 것.
+
+    기준이 아닌 Step 의 사진을 넣었을 때 기준을 바꾸지 않고 그 Defect 로 옮기는 데 쓴다.  없으면 ``None``."""
+    tab = sess.tables.get(unit_key)
+    if tab is None:
+        return None
+    photo = Path(photo)
+    best: Optional[Tuple[float, Path]] = None
+    for p in sess.photos:
+        t = tab.target_coords.get(p)
+        if t is None:
+            continue
+        cands, _ = select_candidates(t, tab.cells, sess.tol)
+        hit = next((c for c in cands if c.path == photo), None)
+        if hit is not None and (best is None or hit.dist < best[0]):
+            best = (hit.dist, p)
+    return best[1] if best else None
 
 
 def locate(sess: Session, photo: Path) -> SearchResult:
