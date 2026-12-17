@@ -137,7 +137,6 @@ def test_flow_prev_next_basket_and_sheet(styled_qapp, tmp_path):
         dlg.open_path(lot)                                  # LOT 폴더를 넣어도 첫 Step 이 기준
         assert _wait(styled_qapp, lambda: _ready(dlg))
         assert len(dlg.photos()) == 3
-        assert dlg.pos_label.text() == i18n.KO.TM_POS_FMT.format(k=1, n=3)
         dlg.next_defect()
         assert dlg._idx == 1
         dlg.toggle_take()
@@ -253,7 +252,10 @@ def test_cancel_leaves_stopped_box_with_retry(styled_qapp, tmp_path):
     try:
         dlg.open_path(lot)
         assert _wait(styled_qapp, lambda: _ready(dlg))
-        dlg.refresh()                                   # 다시 읽기(F5) — 읽은 것을 비우고 처음부터
+        from aoi_verification.app.coords import clear_caches
+        clear_caches()                                  # 읽은 것을 비우고 처음부터 다시 찾기 시작
+        dlg._sess_cache.clear()
+        dlg._start_prepare()
         dlg._cancel()                                   # 결과가 오기 전에 멈춘다
         styled_qapp.processEvents()
         assert dlg.body.currentIndex() == 1 and not dlg.film.isVisible()
@@ -424,4 +426,182 @@ def test_save_during_prepare_can_wait_until_read(styled_qapp, tmp_path, monkeypa
         assert dlg._pending_excel.rows[0].cells[1].status == i18n.KO.TM_EXCEL_ST_UNREAD
     finally:
         dlg._prep = None
+        dlg.close()
+
+
+def test_added_step_still_reading_stays_in_excel(styled_qapp, tmp_path, monkeypatch):
+    """방금 더해 아직 표가 안 온 Step 도 엑셀 열에 남고('읽지 않음'), 저장 전에 묻는다 — 말없이 빠지지 않는다."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(_lot(tmp_path))
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
+        dlg.toggle_take()
+        added = [u for u in dlg._units if u.key != dlg._base.key][0]
+        dlg._session.tables.pop(added.key)                  # 더한 칸 — 표가 오기 전에는 화면 몫 단위에 없다
+        dlg._session.units = [u for u in dlg._session.units if u.key != added.key]
+        dlg._pending.add(added.key)
+        sheet = dlg.build_sheet()
+        assert [h[0] for h in sheet.heads] == [u.label for u in dlg._units]
+        assert sheet.rows[0].cells[1].status == i18n.KO.TM_EXCEL_ST_UNREAD
+        dlg._prep = _FakePrep()
+        asked = _answer(monkeypatch, "cancel")
+        dlg.save_excel()
+        assert asked == [i18n.KO.TM_EXCEL_WAIT_TITLE]
+    finally:
+        dlg._prep = None
+        dlg.close()
+
+
+def test_arrow_keys_move_even_when_focus_is_on_the_left_menu(styled_qapp, tmp_path):
+    """끼운 화면 — 왼쪽 메뉴 버튼에 초점이 남아 있어도 ← → 가 Defect 를 옮긴다(예전엔 안 울렸다)."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    page = _page(styled_qapp, True)
+    try:
+        lot = _lot(tmp_path, n_defects=3)
+        page.show_page("time_machine")
+        dlg = page.tool_dialog("time_machine")
+        dlg.open_path(lot)
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
+        QTest.qWaitForWindowActive(page.window())
+        page.time_machine_btn.setFocus()
+        # 화면 전환 그림이 걷힐 때까지(그동안은 키를 버린다) 누른다
+        assert _wait(styled_qapp, lambda: (QTest.keyClick(page.time_machine_btn, Qt.Key.Key_Right), dlg._idx >= 1)[1])
+        at = dlg._idx
+        QTest.keyClick(page.time_machine_btn, Qt.Key.Key_Left)
+        assert dlg._idx == at - 1
+    finally:
+        page.close()
+        _prefs.patch(dev_mode=False)
+
+
+def test_head_has_size_row_small_star_and_no_offset_on_photo(styled_qapp, tmp_path):
+    """크기 막대는 머리줄 · 오른쪽 아래 '2 / 5 ← →' 글은 없다 · 담기 별은 작게 · 사진 위 글에 보정값이 없다(툴팁에만)."""
+    import dataclasses
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog, pick_of
+    lot = _lot(tmp_path, n_defects=2)
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(lot)
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
+        assert dlg.size_row.parent().property("role") == "ovHeader"
+        assert not hasattr(dlg, "pos_label")
+        assert _star(dlg).width() == 24
+        res = dataclasses.replace(dlg._result.steps[1], offset=(87.0, -91.0), offset_applied=True)
+        cand, state = pick_of(res, None, dlg.tol())
+        assert "87" not in dlg.tile_status(res, cand, state)
+        assert any("87" in line for line in dlg.tile_details(res))
+    finally:
+        dlg.close()
+
+
+def test_photo_opens_large_on_double_click_like_the_rest_of_the_app(styled_qapp, tmp_path, monkeypatch):
+    """다른 화면처럼 두 번 누르면 바로 크게(기다림 없음) — 한 번 누름은 열지 않는다."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from aoi_verification.app.ui.widgets import time_machine_dialog as M
+    opened = []
+    monkeypatch.setattr(M.photo_menu, "open_large", lambda _o, path, **_k: opened.append(path))
+    lot = _lot(tmp_path, n_defects=1)
+    dlg = M.TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(lot)
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
+        base = [t for t in dlg.cards_scroll.widget().findChildren(M._Tile) if t.res is not None and t.res.is_target][0]
+        QTest.mouseClick(base.big, Qt.MouseButton.LeftButton)
+        QTest.qWait(700)                                     # 예전엔 이만큼 기다린 뒤 열렸다
+        assert opened == []
+        QTest.mouseDClick(base.big, Qt.MouseButton.LeftButton)
+        assert opened == [base.big.path]
+    finally:
+        dlg.close()
+
+
+def test_wafers_flow_in_one_strip_and_basket_crosses_them(styled_qapp, tmp_path, monkeypatch):
+    """웨이퍼를 고르지 않는다(사용자 고름 2026-12-17 '1A') — 아래 줄에 웨이퍼가 이어 붙고 ← → 로 넘어가며,
+    넘어가도 담은 Defect 는 그대로 · 엑셀은 웨이퍼마다 제 줄."""
+    from aoi_verification.app.models import time_machine as TM
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    lot = _two_wafer_lot(tmp_path, n=2)
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(lot / "1. RDL4" / WID)
+        assert _wait(styled_qapp, lambda: _ready(dlg) and len(dlg._strip) == 4)
+        asked = _answer(monkeypatch, "cancel")
+        assert dlg.film.count() == 4
+        assert dlg.is_wafer_start(0) and not dlg.is_wafer_start(1) and dlg.is_wafer_start(2)
+        assert dlg.wafer_label.text() == i18n.KO.TM_WAFER_POS_FMT.format(name=WID, k=1, n=2)
+        dlg.toggle_take()                                   # 첫 웨이퍼 첫 Defect 담기
+        dlg.next_defect()
+        dlg.next_defect()                                   # 둘째 웨이퍼 첫 Defect 로 넘어간다
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._wafer.name == "S3RNW099XMC6")
+        assert dlg._idx == 0 and dlg.film.currentRow() == 2
+        assert len(dlg._basket) == 1 and asked == []        # 웨이퍼를 넘어도 묻지 않고 담은 것은 남는다
+        dlg.toggle_take()
+        sheet = dlg.build_sheet()
+        assert [r.wafer for r in sheet.rows] == [WID, "S3RNW099XMC6"]
+        assert i18n.KO.TM_EXCEL_WAFERS_FMT.format(n=2) in sheet.title
+        assert dlg.film_badge(0) == (1, True) and dlg.film_badge(2) == (1, True)
+        calls = []
+        real = TM.prepare
+        monkeypatch.setattr(TM, "prepare", lambda *a, **k: (calls.append(a[1]), real(*a, **k))[1])
+        dlg.prev_defect()                                   # 앞 웨이퍼 마지막 Defect — 읽어 둔 것을 다시 쓴다
+        styled_qapp.processEvents()
+        assert dlg._wafer.name == WID and dlg._idx == 1 and calls == []
+    finally:
+        dlg.close()
+
+
+def _review_lot(root):
+    lot = root / "3. LOT (S)"
+    for step, name in (("1. RDL4", "RDL4"), ("2. PIDS3", "PIDS3"), ("3. PIDS3 재리뷰", "PIDS3")):
+        d = lot / step / WID
+        d.mkdir(parents=True)
+        (d / f"R_X_LIVE_{name}_NMT_{WID}_2_0_6112.7_31800.4_Bump.jpg").write_bytes(b"")
+    return lot
+
+
+def test_side_list_and_first_or_rereview_buttons(styled_qapp, tmp_path):
+    """왼쪽 Step 목록(2A) — 줄을 누르면 숨김, 위 [전체 · 1차 · 재리뷰](3A) 는 한 번에 고른다(기준은 늘 보인다)."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from aoi_verification.app.ui.widgets import time_machine_dialog as M
+    lot = _review_lot(tmp_path)
+    dlg = M.TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(lot)
+        assert _wait(styled_qapp, lambda: _ready(dlg))
+        rows = [r for r in dlg._side.findChildren(M._StepRow) if not r.isHidden()]
+        assert len(rows) == 3 and dlg._side.isVisible() and dlg._seg_host.isVisible()
+        assert [r.chip for r in rows] == [i18n.KO.TM_CHIP_BASE, "", i18n.KO.TM_CHIP_RE]
+        first, re_ = rows[1].key, rows[2].key
+        assert dlg.seg_mode() == M.SEG_ALL and dlg.seg_btns[M.SEG_ALL].isChecked()
+        dlg.seg_btns[M.SEG_FIRST].click()
+        assert dlg._hidden == {re_} and dlg.seg_btns[M.SEG_FIRST].isChecked()
+        dlg.seg_btns[M.SEG_RE].click()
+        assert dlg._hidden == {first} and dlg.seg_mode() == M.SEG_RE
+        dlg.seg_btns[M.SEG_ALL].click()
+        assert dlg._hidden == set()
+        styled_qapp.processEvents()                              # 새 줄은 다음 이벤트에 보인다
+        rows = [r for r in dlg._side.findChildren(M._StepRow) if not r.isHidden()]
+        QTest.mouseClick(rows[0], Qt.MouseButton.LeftButton)     # 기준 줄은 눌러도 그대로
+        assert dlg._hidden == set()
+        styled_qapp.processEvents()                              # 새 줄은 다음 이벤트에 보인다
+        rows = [r for r in dlg._side.findChildren(M._StepRow) if not r.isHidden()]
+        QTest.mouseClick(rows[1], Qt.MouseButton.LeftButton)     # 줄 전체가 누르는 자리
+        assert dlg._hidden == {first}
+        assert dlg.seg_mode() == M.SEG_RE                        # 1차 칸을 다 숨겼다 = 재리뷰만
+        assert not any(b.isChecked() for m, b in dlg.seg_btns.items() if m != M.SEG_RE)
+    finally:
         dlg.close()

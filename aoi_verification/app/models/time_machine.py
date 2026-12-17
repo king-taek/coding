@@ -242,6 +242,11 @@ class Unit:
         return (str(self.step_dir), self.gubun)
 
 
+def is_rereview_unit(u: Unit) -> bool:
+    """재리뷰 단위인가 — Step 폴더 이름이나 구분 이름에 재리뷰 · 재재 · re-review 가 들어 있다."""
+    return is_rereview(u.step_dir.name) or any(is_rereview(g) for g in u.gubun)
+
+
 def _unit_sort_key(u: Unit):
     return (u.number if u.number is not None else 10 ** 6, is_rereview(u.step_dir.name),
             u.step_dir.name.lower(), tuple(g.lower() for g in u.gubun))

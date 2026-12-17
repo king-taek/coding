@@ -37,6 +37,35 @@ QMenu, QComboBox QAbstractItemView {
 QMenu::item:selected {
     background-color: $accent_tint;
 }
+/* 앱 공통 메뉴(widgets/menus.py) — 둥근 판 · 넉넉한 줄 · 고른 줄은 남색 글자(사용자 고름 2026-12-17 'B안').
+   창 테두리 · 그림자를 뺀 투명 창이라 여기 둥근 모서리가 그대로 보인다. */
+QMenu[role="appMenu"] {
+    background-color: $elev;
+    border: 1px solid $line2;
+    border-radius: 10px;
+    padding: 6px;
+}
+QMenu[role="appMenu"]::item {
+    padding: 8px 28px 8px 12px;
+    border-radius: 6px;
+    color: $ink;
+    font-size: 13px;
+}
+QMenu[role="appMenu"]::item:selected {
+    background-color: $accent_tint;
+    color: $accent;
+}
+QMenu[role="appMenu"]::item:disabled {
+    color: $line2;
+}
+QMenu[role="appMenu"]::icon {
+    padding-left: 10px;
+}
+QMenu[role="appMenu"]::separator {
+    height: 1px;
+    background: $line2;
+    margin: 5px 8px;
+}
 
 /* 상단 앱 로고 — 각 페이지가 자기 콘텐츠 맨 위에 놓는다(widgets/app_logo.py).
    스크롤이 있는 화면에서는 함께 밀려 올라간다(고정 칸이 아니다). */
@@ -2083,6 +2112,21 @@ QComboBox[role="tmCrumb"]:hover {
 QComboBox[role="tmCrumb"]::drop-down {
     border-left: none;
     width: 22px;
+}
+QLabel[role="tmWafer"] {
+    font-weight: 600;
+    padding: 0px 8px;
+}
+QFrame[role="tmSide"] {
+    background-color: $panel;
+    border-right: 1px solid $line;
+}
+QFrame[role="tmSide"] QPushButton[role="segment"] {
+    padding: 4px 2px;           /* 좁은 목록 폭(212px)에 세 칸이 들어가게 */
+}
+QFrame[role="tmSide"] QScrollArea,
+QFrame[role="tmSide"] QScrollArea > QWidget > QWidget {
+    background: transparent;
 }
 QFrame[role="tmFoot"] {
     border-top: 1px solid $line;

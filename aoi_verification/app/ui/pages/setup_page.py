@@ -2025,7 +2025,6 @@ class SetupPage(QWidget):
         elif key == "time_machine":
             from ..widgets.time_machine_dialog import TimeMachineDialog
             dlg = TimeMachineDialog(self)
-            dlg.open_info_requested.connect(self._open_info_for)
         else:
             from ..widgets.gl_viewer_dialog import GlViewerDialog
             dlg = GlViewerDialog(self)
@@ -2788,13 +2787,6 @@ class SetupPage(QWidget):
     def _open_image_info(self) -> None:
         """단일 사진 정보 — 사진 1장의 결함 좌표/measurement 확인(화면 이동)."""
         self.show_page("image_info")
-
-    def _open_info_for(self, path) -> None:
-        """타임머신에서 사진을 두 번 누르면 Defect 정보 화면으로."""
-        self.show_page("image_info")
-        dlg = self.tool_dialog("image_info")
-        if dlg is not None:
-            dlg.show_image(Path(path))
 
     def _open_gl_viewer(self) -> None:
         """GL 히스토그램 — 빈 화면으로 열고 사진은 안에서 고른다(화면 이동)."""
