@@ -29,10 +29,10 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import (QColor, QDesktopServices, QFontMetrics, QIcon, QImage, QImageReader, QKeySequence,
-                         QPainter, QPen, QPixmap, QPolygonF, QShortcut)
+from PyQt6.QtGui import (QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QImage, QImageReader,
+                         QKeySequence, QPainter, QPen, QPixmap, QPolygonF, QShortcut)
 from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                             QListView, QListWidget, QListWidgetItem, QMenu, QProgressBar, QPushButton,
+                             QListView, QListWidget, QListWidgetItem, QProgressBar, QPushButton,
                              QScrollArea, QStackedWidget, QStyledItemDelegate, QVBoxLayout, QWidget)
 
 from ... import i18n
@@ -47,6 +47,7 @@ from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FolderPicker, SavePicker, start_for_scan_folder
 from ..teardown import tolerate_teardown
+from . import menus
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
@@ -54,7 +55,6 @@ from .neon_button import NeonButton
 from .no_wheel_slider import SizeRow
 from .notice_bar import NoticeBar
 from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
-from .zone_origin_dialog import _FlowLayout
 
 _LOG = logging.getLogger("aoi.time_machine")
 _KO = i18n.KO
@@ -67,8 +67,10 @@ TILE_MIN, TILE_MAX = 160, 420
 BIG_PX = 320                       # 큰 사진을 줄여 읽는 긴 변(칸 폭이 바뀌어도 같은 그림을 다시 쓴다)
 SMALL_PX = 52
 FILM_PX = 72
-FILM_MAX = 300                     # 아래 줄에 올리는 결함 수 — 넘으면 알린다(← → 는 전부 옮긴다)
+FILM_MAX = 3000                    # 아래 줄에 올리는 결함 수(웨이퍼를 이어 붙인 전체) — 넘으면 알린다(← → 는 전부 옮긴다)
+FILM_DIV = 22                      # 웨이퍼가 바뀌는 칸 앞의 띠(웨이퍼 이름) 폭
 GRID_GAP = 10
+SIDE_W = 212                       # 왼쪽 Step 목록 폭
 THUMB_JOBS = 3                     # 사진 일꾼 수 — 한 장씩 차례로 읽던 것을 나눠 읽는다
 IMAGE_CACHE = 300                  # 줄여 읽은 그림 기억 개수(오래 안 본 것부터 버린다)
 _STAR_ON = "#F2C14E"               # 담은 별 — 사진(어두운 바탕) 위라 테마와 무관하게 같은 노랑
@@ -80,6 +82,8 @@ _WARN_TEXT = {TM.W_AMBIGUOUS: _KO.TM_WARN_AMBIGUOUS, TM.W_NO_OFFSET: _KO.TM_WARN
 
 # Step 줄 점의 상태
 ST_BASE, ST_OK, ST_NONE, ST_PENDING = "base", "ok", "none", "pending"
+# 왼쪽 목록 위 [전체 · 1차 · 재리뷰]
+SEG_ALL, SEG_FIRST, SEG_RE = "all", "first", "re"
 
 
 def _nf(b):
@@ -368,63 +372,86 @@ class _Tile(QFrame):
                               else self.big)
 
 
-class _StepDot(QWidget):
-    """Step 줄의 점 하나 — 위에 점(기준 남색 · 짝 있음 초록 · 짝 없음 흰 점 · 숨김 흐림), 아래에 이름.
+class _StepRow(QWidget):
+    """왼쪽 Step 목록의 줄 하나 — 체크(보임) · 상태 점(기준 남색 · 짝 있음 초록 · 짝 없음 흰 점 · 읽는 중 점선) · 이름.
 
-    점끼리 선으로 이어 공정 순서를 보인다.  누르면 숨기기/다시 보이기, 오른쪽 버튼은 메뉴(더한 칸 빼기)."""
+    줄 전체를 누르면 숨기기/다시 보이기(기준은 늘 보인다), 오른쪽 버튼은 메뉴(숨기기 · 더한 칸 빼기).
+    사용자 고름 2026-12-17 '2A' — 위 점 줄은 숨긴 줄을 알아보기 어려웠다."""
     toggled = pyqtSignal(object)
     menu_requested = pyqtSignal(object, object)
 
-    DOT = 12
+    H = 30
 
-    def __init__(self, key, name: str, state: str, hidden: bool, first: bool, last: bool,
-                 tip: str, parent=None) -> None:
+    def __init__(self, key, name: str, state: str, hidden: bool, chip: str, tip: str, parent=None) -> None:
         super().__init__(parent)
-        self.key, self.name, self.state, self.hidden = key, name, state, hidden
-        self._first, self._last = first, last
+        self.key, self.name, self.state, self.hidden, self.chip = key, name, state, hidden, chip
         self.setToolTip(tip)
+        self.setFixedHeight(self.H)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         if state != ST_BASE:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
-        fm = QFontMetrics(self.font())
-        self._w = max(64, min(160, fm.horizontalAdvance(name) + 16))
-        self.setFixedSize(self._w, self.DOT + 6 + fm.height() + 2)
 
-    def sizeHint(self):     # noqa: N802
-        return QSize(self._w, self.height())
-
-    def _text(self) -> str:
-        fm = QFontMetrics(self.font())
-        return fm.elidedText(self.name, Qt.TextElideMode.ElideMiddle, self._w - 6)
+    def event(self, e):     # 마우스가 올라오고 나갈 때 바탕을 다시 칠한다
+        if e.type() in (QEvent.Type.HoverEnter, QEvent.Type.HoverLeave):
+            self.update()
+        return super().event(e)
 
     def paintEvent(self, e):    # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        cy = self.DOT / 2 + 2
-        cx = self.width() / 2
-        line = QColor(theme.LINE)
-        p.setPen(QPen(line, 2))
-        if not self._first:
-            p.drawLine(0, int(cy), int(cx), int(cy))
-        if not self._last:
-            p.drawLine(int(cx), int(cy), self.width(), int(cy))
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        if self.underMouse() and self.state != ST_BASE:
+            hover = QColor(theme.ACCENT)
+            hover.setAlpha(26)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(hover)
+            p.drawRoundedRect(r, 6, 6)
+        cy = r.center().y()
+        box = QRectF(8, cy - 7, 14, 14)              # 체크 — 채우면 보임, 비우면 숨김
+        on = not self.hidden
+        p.setOpacity(0.45 if self.state == ST_BASE else 1.0)
+        p.setPen(QPen(QColor(theme.ACCENT if on else theme.MUTE), 1.5))
+        p.setBrush(QColor(theme.ACCENT) if on else Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(box, 3, 3)
+        if on:
+            pen = QPen(QColor(theme.ON_ACCENT), 2)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            p.drawPolyline(QPolygonF([QPointF(box.left() + 3.2, cy), QPointF(box.left() + 6, cy + 3),
+                                      QPointF(box.right() - 3, cy - 3.5)]))
+        p.setOpacity(0.4 if self.hidden else 1.0)
         fill = {ST_BASE: theme.ACCENT, ST_OK: theme.PASS, ST_NONE: theme.PANEL, ST_PENDING: theme.LINE}[self.state]
-        edge = {ST_BASE: theme.ACCENT, ST_OK: theme.PASS, ST_NONE: theme.MUTE, ST_PENDING: theme.LINE}[self.state]
-        if self.hidden:
-            p.setOpacity(0.35)
-        pen = QPen(QColor(edge), 2)
+        edge = {ST_BASE: theme.ACCENT, ST_OK: theme.PASS, ST_NONE: theme.MUTE, ST_PENDING: theme.MUTE}[self.state]
+        pen = QPen(QColor(edge), 1.5)
         if self.state == ST_PENDING:
             pen.setStyle(Qt.PenStyle.DotLine)
         p.setPen(pen)
         p.setBrush(QColor(fill))
-        r = self.DOT / 2
-        p.drawEllipse(QRectF(cx - r, cy - r, self.DOT, self.DOT))
-        p.setPen(QColor(theme.MUTE if self.state in (ST_NONE, ST_PENDING) else theme.INK))
+        p.drawEllipse(QRectF(30, cy - 4.5, 9, 9))
         f = p.font()
+        right = r.right() - 4
+        if self.chip:
+            cf = QFont(f)
+            cf.setPointSizeF(max(7.0, f.pointSizeF() * 0.8))
+            cf.setBold(True)
+            cw = QFontMetrics(cf).horizontalAdvance(self.chip) + 10
+            chip = QRectF(right - cw, cy - 8, cw, 16)
+            base = self.state == ST_BASE
+            p.setPen(QPen(QColor(theme.ACCENT if base else theme.MUTE), 1))
+            tint = QColor(theme.ACCENT)
+            tint.setAlpha(28)  # theme.ACCENT_TINT 는 rgba() 문자열이라 QColor 가 검게 읽는다
+            p.setBrush(tint if base else Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(chip, 8, 8)
+            p.setFont(cf)
+            p.setPen(QColor(theme.ACCENT if base else theme.MUTE))
+            p.drawText(chip, Qt.AlignmentFlag.AlignCenter, self.chip)
+            right = chip.left() - 6
         f.setBold(self.state == ST_BASE)
-        f.setStrikeOut(self.hidden)
         p.setFont(f)
-        p.drawText(QRect(0, self.DOT + 6, self.width(), self.height() - self.DOT - 6),
-                   Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, self._text())
+        p.setPen(QColor(theme.MUTE if self.hidden or self.state == ST_PENDING else theme.INK))
+        text_r = QRectF(46, r.top(), max(0.0, right - 46), r.height())
+        name = QFontMetrics(f).elidedText(self.name, Qt.TextElideMode.ElideMiddle, int(text_r.width()))
+        p.drawText(text_r, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, name)
         p.end()
 
     def mousePressEvent(self, e):       # noqa: N802
@@ -451,6 +478,24 @@ class _FilmDelegate(QStyledItemDelegate):
         r = QRectF(option.rect).adjusted(3, 3, -3, -3)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._dlg.is_wafer_start(index.row()):    # 웨이퍼가 바뀌는 자리 — 남색 띠 + 세로 웨이퍼 이름
+            div = QRectF(option.rect.left(), option.rect.top() + 2, FILM_DIV - 4, option.rect.height() - 4)
+            painter.fillRect(QRectF(div.left() + 1, div.top(), 2, div.height()), QColor(theme.ACCENT))
+            w = self._dlg.wafer_of(self._dlg._strip[index.row()][1])
+            f = painter.font()
+            f.setPointSizeF(max(7.0, f.pointSizeF() * 0.8))
+            f.setBold(True)
+            painter.setFont(f)
+            painter.setPen(QColor(theme.ACCENT))
+            painter.save()
+            painter.translate(div.left() + 5, div.bottom())
+            painter.rotate(-90)
+            txt = QRectF(0, 0, div.height(), div.width() - 5)
+            name = QFontMetrics(f).elidedText(TM.wafer_label(w) if w else "", Qt.TextElideMode.ElideLeft,
+                                              int(txt.width()))
+            painter.drawText(txt, Qt.AlignmentFlag.AlignCenter, name)
+            painter.restore()
+            r = r.adjusted(FILM_DIV, 0, 0, 0)
         icon = index.data(Qt.ItemDataRole.DecorationRole)
         if isinstance(icon, QIcon) and not icon.isNull():
             pm = icon.pixmap(FILM_PX, FILM_PX)
@@ -486,7 +531,8 @@ class _FilmDelegate(QStyledItemDelegate):
         painter.restore()
 
     def sizeHint(self, option, index):           # noqa: N802
-        return QSize(FILM_PX + 8, int(FILM_PX * 0.8) + 8)
+        extra = FILM_DIV if self._dlg.is_wafer_start(index.row()) else 0
+        return QSize(FILM_PX + 8 + extra, int(FILM_PX * 0.8) + 8)
 
 
 class TimeMachineDialog(QDialog):
@@ -507,6 +553,12 @@ class TimeMachineDialog(QDialog):
         self._start_photo: Optional[Path] = None
         self._session: Optional[TM.Session] = None
         self._sess_cache: Dict[tuple, TM.Session] = {}   # (기준 key, 웨이퍼) → 준비한 세션(같은 LOT 동안)
+        # 아래 줄 — 기준 단위의 웨이퍼를 차례로 이어 붙인 결함 (웨이퍼, 사진).  웨이퍼마다 사진 목록은 일꾼이 읽는다.
+        self._strip: List[Tuple[Path, Path]] = []
+        self._strip_row: Dict[Path, int] = {}
+        self._wafer_photos: Dict[Path, List[Path]] = {}
+        self._strip_gen = 0
+        self._strip_bg: Optional[BgCall] = None
         self._pending: set = set()                   # 표를 기다리는 단위 key
         self._halted: set = set()                    # 멈춰서 표가 오지 않을 단위 key
         self._idx = 0
@@ -591,12 +643,11 @@ class TimeMachineDialog(QDialog):
         self._sep2 = QLabel("›", head)
         self._sep2.setProperty("role", "muted")
         hl.addWidget(self._sep2)
-        self.wafer_combo = QComboBox(head)
-        self.wafer_combo.setProperty("role", "tmCrumb")
-        self.wafer_combo.setToolTip(_KO.TM_WAFER_TIP)
-        self.wafer_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self.wafer_combo.activated.connect(self._on_wafer_changed)
-        hl.addWidget(self.wafer_combo)
+        # 웨이퍼는 고르지 않는다 — 아래 줄에 이어 붙어 있고 ← → 로 넘어간다(사용자 고름 2026-12-17 '1A').
+        self.wafer_label = QLabel("", head)
+        self.wafer_label.setProperty("role", "tmWafer")
+        self.wafer_label.setToolTip(_KO.TM_WAFER_TIP)
+        hl.addWidget(self.wafer_label)
         self.prep_label = QLabel("", head)
         self.prep_label.setProperty("role", "muted")
         hl.addWidget(self.prep_label)
@@ -661,10 +712,50 @@ class TimeMachineDialog(QDialog):
         ml = QVBoxLayout(main)
         ml.setContentsMargins(0, 0, 0, 0)
         ml.setSpacing(0)
-        self._steps_host = QWidget(main)             # Step 줄 — 공정 순서 점
-        self._steps = _FlowLayout(self._steps_host)
-        self._steps.setContentsMargins(16, 8, 16, 4)
-        ml.addWidget(self._steps_host)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        ml.addLayout(row, 1)
+        # 왼쪽 Step 목록(사용자 고름 2026-12-17 '2A · 3A') — 위 [전체 · 1차 · 재리뷰], 아래 Step 체크 줄(공정 순서)
+        self._side = QFrame(main)
+        self._side.setProperty("role", "tmSide")
+        self._side.setFixedWidth(SIDE_W)
+        sl = QVBoxLayout(self._side)
+        sl.setContentsMargins(8, 10, 8, 8)
+        sl.setSpacing(6)
+        side_title = QLabel(_KO.TM_SIDE_TITLE, self._side)
+        side_title.setProperty("role", "muted")
+        side_title.setContentsMargins(4, 0, 0, 0)
+        sl.addWidget(side_title)
+        self._seg_host = QWidget(self._side)
+        seg = QHBoxLayout(self._seg_host)
+        seg.setContentsMargins(0, 0, 0, 2)
+        seg.setSpacing(4)
+        self.seg_btns: Dict[str, QPushButton] = {}
+        for mode, text, tip in ((SEG_ALL, _KO.TM_SEG_ALL, _KO.TM_SEG_ALL_TIP),
+                                (SEG_FIRST, _KO.TM_SEG_FIRST, _KO.TM_SEG_FIRST_TIP),
+                                (SEG_RE, _KO.TM_SEG_RE, _KO.TM_SEG_RE_TIP)):
+            b = _nf(QPushButton(text, self._seg_host))
+            b.setProperty("role", "segment")
+            b.setCheckable(True)
+            b.setToolTip(tip)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _c=False, m=mode: self.set_seg(m))
+            seg.addWidget(b, 1)
+            self.seg_btns[mode] = b
+        sl.addWidget(self._seg_host)
+        rows_scroll = QScrollArea(self._side)
+        rows_scroll.setWidgetResizable(True)
+        rows_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        rows_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        rows_box = QWidget()
+        self._steps = QVBoxLayout(rows_box)
+        self._steps.setContentsMargins(0, 0, 0, 0)
+        self._steps.setSpacing(1)
+        self._steps.addStretch(1)
+        rows_scroll.setWidget(rows_box)
+        sl.addWidget(rows_scroll, 1)
+        row.addWidget(self._side)
 
         self.body = QStackedWidget(main)
         self.cards_scroll = QScrollArea(self.body)
@@ -685,7 +776,7 @@ class TimeMachineDialog(QDialog):
         sv.addWidget(self.retry_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         sv.addStretch(1)
         self.body.addWidget(stop)
-        ml.addWidget(self.body, 1)
+        row.addWidget(self.body, 1)
 
         self._foot = QFrame(main)
         self._foot.setProperty("role", "tmFoot")
@@ -826,17 +917,34 @@ class TimeMachineDialog(QDialog):
         return same[0] if same else u.wafer_dirs[0]
 
     def _switch(self, unit: TM.Unit, wafer: Path, photo: Optional[Path]) -> None:
-        """기준 · 웨이퍼를 바꾼다 — 더한 칸 · 숨김은 그대로, 담은 Defect 는 사라지기 전에 묻는다."""
-        if self._base is not None and unit.key == self._base.key and wafer == self._wafer:
-            if photo is not None and self._session is not None and photo in self._session.photos:
-                self._show(self._session.photos.index(photo))
+        """기준 · 웨이퍼를 바꾼다 — 더한 칸 · 숨김은 그대로.  같은 기준의 다른 웨이퍼는 아래 줄을 따라
+        넘어가는 것이라 담은 Defect 를 그대로 두고, 기준이 바뀔 때만 사라지기 전에 묻는다."""
+        if self._base is not None and unit.key == self._base.key:
+            self._goto_wafer(wafer, photo)
             return
         if not self._basket_ok():
             self._render_head()
             return
         self._base, self._wafer, self._start_photo = unit, wafer, photo
         self._hidden.discard(unit.key)
+        self._excel_after_prep = False           # 기준이 바뀌었다 — 기다리던 저장은 옛 Defect 몫
         self._reset_defects()
+        self._new_strip()
+        self._start_prepare()
+
+    def _goto_wafer(self, wafer: Path, photo: Optional[Path]) -> None:
+        """같은 기준의 다른 웨이퍼로 — 읽어 둔 것은 다시 쓰고, 담은 Defect · 고른 후보는 그대로 둔다."""
+        sess = self._session
+        if wafer == self._wafer:
+            if sess is None:                     # 그 웨이퍼를 읽는 중 — 다 읽으면 이 Defect 로 간다
+                if photo is not None:
+                    self._start_photo = photo
+                    self._select_film(photo)
+            elif photo is not None and photo in sess.photos:
+                self._show(sess.photos.index(photo))
+            return
+        self._wafer, self._start_photo = wafer, photo
+        self._select_film(photo)
         self._start_prepare()
 
     def _basket_ok(self) -> bool:
@@ -889,7 +997,9 @@ class TimeMachineDialog(QDialog):
         self._units = list(op.units)
         self._extra, self._hidden = set(), set()
         self._base, self._wafer, self._start_photo = op.base, op.wafer, op.photo
+        self._excel_after_prep = False
         self._reset_defects()
+        self._new_strip()
         if op.corrected and op.lot is not None:
             self._say(_KO.TM_NOTICE_CORRECTED_FMT.format(lot=op.lot.name))
         self._start_prepare(overlay=True)
@@ -934,7 +1044,6 @@ class TimeMachineDialog(QDialog):
             units = list(merge) + carry          # 멈춘 앞 준비가 못 다 읽은 칸도 이어 읽는다
         else:
             self._halted = set()
-            self._excel_after_prep = False           # 기준 · 웨이퍼가 바뀌었다 — 기다리던 저장은 옛 Defect 몫
             cached = self._sess_cache.get((self._base.key, str(self._wafer)))
             if cached is not None:                   # 이 기준 · 웨이퍼는 이미 읽었다 — 다시 쓰고, 없는 칸만 더 읽는다
                 self._loading.hide_overlay()
@@ -1049,12 +1158,11 @@ class TimeMachineDialog(QDialog):
         photos = sess.photos
         self._idx = photos.index(self._start_photo) if self._start_photo in photos else 0
         self._start_photo = None
-        self._basket = [p for p in self._basket if p in photos]
         if sess.n_skipped:
             self._say(_KO.TM_NOTICE_SKIPPED_FMT.format(n=sess.n_skipped))
-        elif len(photos) > FILM_MAX:
-            self._say(_KO.TM_NOTICE_FIRST_N_FMT.format(n=len(photos), k=FILM_MAX))
-        self._fill_film()
+        if self._wafer_photos.get(sess.base_wafer) != photos or not self._strip:
+            self._wafer_photos[sess.base_wafer] = list(photos)
+            self._rebuild_strip()
         self._show(self._idx)
 
     def _on_table(self, gen: int, key, tab) -> None:
@@ -1102,11 +1210,6 @@ class TimeMachineDialog(QDialog):
             return
         self._switch(units[i], self._same_wafer(units[i]), None)
 
-    def _on_wafer_changed(self, i: int) -> None:
-        if self._base is None or not 0 <= i < len(self._base.wafer_dirs):
-            return
-        self._switch(self._base, self._base.wafer_dirs[i], None)
-
     def toggle_unit(self, key) -> None:
         """Step 줄 점 — 칸을 숨기거나 다시 보인다(다시 찾지 않는다)."""
         if key in self._hidden:
@@ -1119,7 +1222,7 @@ class TimeMachineDialog(QDialog):
     def _step_menu(self, key, pos) -> None:
         if self._base is not None and key == self._base.key:
             return
-        menu = QMenu(self)
+        menu = menus.make(self)
         hide = menu.addAction(_KO.TM_TL_SHOW if key in self._hidden else _KO.TM_TL_HIDE)
         drop = menu.addAction(_KO.TM_TL_REMOVE) if key in self._extra else None
         chosen = menu.exec(pos)
@@ -1221,17 +1324,46 @@ class TimeMachineDialog(QDialog):
     def tile_w(self) -> int:
         return self._tile_w
 
+    def _here(self) -> Optional[Path]:
+        """지금 Defect — 웨이퍼를 읽는 중이면 다 읽은 뒤 보일 Defect."""
+        sess = self._session
+        if sess is not None:
+            return sess.photos[self._idx] if sess.photos else None
+        return self._start_photo
+
     def prev_defect(self) -> None:
-        if self._session is not None and self._idx > 0:
-            self._show(self._idx - 1)
+        row = self._strip_row.get(self._here(), -1)
+        if row > 0:
+            self._go_row(row - 1)
 
     def next_defect(self) -> None:
-        if self._session is not None and self._idx + 1 < len(self._session.photos):
-            self._show(self._idx + 1)
+        here = self._here()
+        row = self._strip_row.get(here, -1) if here is not None else -1
+        if here is None and self._session is not None:      # Defect 없는 웨이퍼 — 다음 웨이퍼 첫 Defect 로
+            row = self._wafer_end_row(self._session.base_wafer)
+        if row + 1 < len(self._strip):
+            self._go_row(row + 1)
+
+    def _wafer_end_row(self, wafer: Path) -> int:
+        """``wafer`` 보다 앞 웨이퍼들의 마지막 줄(없으면 -1) — 빈 웨이퍼에서 앞으로 넘어갈 때."""
+        order = self._wafer_order()
+        before = order[:order.index(wafer)] if wafer in order else []
+        return sum(len(self._wafer_photos.get(w, ())) for w in before) - 1
+
+    def _go_row(self, row: int) -> None:
+        """아래 줄 ``row`` 의 Defect 로 — 다른 웨이퍼면 그 웨이퍼로 넘어간다(담은 Defect 는 그대로)."""
+        if not 0 <= row < len(self._strip):
+            return
+        wafer, photo = self._strip[row]
+        sess = self._session
+        if sess is not None and wafer == sess.base_wafer and photo in sess.photos:
+            self._show(sess.photos.index(photo))
+        else:
+            self._goto_wafer(wafer, photo)
 
     def _on_film_row(self, row: int) -> None:
-        if row >= 0 and row != self._idx and self._session is not None:
-            self._show(row)
+        if row >= 0 and row != self._strip_row.get(self._here(), -1):
+            self._go_row(row)
 
     def _show(self, i: int) -> None:
         sess = self._session
@@ -1241,11 +1373,7 @@ class TimeMachineDialog(QDialog):
             return
         self._idx = max(0, min(i, len(sess.photos) - 1))
         self._result = TM.locate(sess, sess.photos[self._idx])
-        if self._idx < self.film.count() and self.film.currentRow() != self._idx:
-            self.film.blockSignals(True)
-            self.film.setCurrentRow(self._idx)
-            self.film.blockSignals(False)
-            self.film.scrollToItem(self.film.item(self._idx))
+        self._select_film(sess.photos[self._idx])
         self._render()
 
     def is_taken(self) -> bool:
@@ -1334,7 +1462,8 @@ class TimeMachineDialog(QDialog):
         self._render_steps()
         self._render_alert()
         self.body.setCurrentIndex(1 if self._stopped else 0)
-        self._foot.setVisible(self._session is not None and not self._stopped and bool(self._session.photos))
+        # 아래 줄은 다른 웨이퍼를 읽는 동안에도 남긴다(웨이퍼를 이어 붙인 줄 — 사용자 고름 '1A')
+        self._foot.setVisible(not self._stopped and bool(self._strip))
         self.film.setVisible(self.film.count() > 1)
         self._render_cards()
 
@@ -1350,7 +1479,7 @@ class TimeMachineDialog(QDialog):
     def _render_head(self) -> None:
         self.excel_btn.setEnabled(self._session is not None)
         has = self._base is not None and self._wafer is not None
-        for w in (self._sep1, self.base_combo, self._sep2, self.wafer_combo):
+        for w in (self._sep1, self.base_combo, self._sep2, self.wafer_label):
             w.setVisible(has)
         self.basket_label.setText(_KO.TM_BASKET_TOP_FMT.format(n=len(self._basket)) if self._basket else "")
         self.basket_label.setVisible(bool(self._basket))
@@ -1369,13 +1498,10 @@ class TimeMachineDialog(QDialog):
         k = next((n for n, u in enumerate(units) if u.key == self._base.key), -1)
         self.base_combo.setCurrentIndex(k)
         self.base_combo.blockSignals(False)
-        self.wafer_combo.blockSignals(True)
-        self.wafer_combo.clear()
-        for w in self._base.wafer_dirs:
-            self.wafer_combo.addItem(TM.wafer_label(w))
-        if self._wafer in self._base.wafer_dirs:
-            self.wafer_combo.setCurrentIndex(self._base.wafer_dirs.index(self._wafer))
-        self.wafer_combo.blockSignals(False)
+        order = self._wafer_order()
+        name = TM.wafer_label(self._wafer)
+        self.wafer_label.setText(_KO.TM_WAFER_POS_FMT.format(name=name, k=order.index(self._wafer) + 1, n=len(order))
+                                 if len(order) > 1 else name)
 
     def step_state(self, u: TM.Unit) -> Tuple[str, str]:
         """Step 줄 점 하나의 ``(상태, 툴팁)``."""
@@ -1395,22 +1521,61 @@ class TimeMachineDialog(QDialog):
         return ST_NONE, "\n".join([none_reason(res), *notes])
 
     def _render_steps(self) -> None:
-        _clear(self._steps)
+        """왼쪽 Step 목록 — 공정 순서대로 체크 줄, 위 [전체 · 1차 · 재리뷰] 는 지금 숨김에 맞춰 눌림을 보인다."""
+        while self._steps.count() > 1:               # 맨 끝 늘림은 남긴다
+            w = self._steps.takeAt(0).widget()
+            if w is not None:
+                w.hide()
+                w.deleteLater()
         units = list(self._units) if self._session is not None or self._base is not None else []
-        self._steps_host.setVisible(len(units) > 1)
+        self._side.setVisible(len(units) > 1)
         for i, u in enumerate(units):
             state, tip = self.step_state(u)
             hidden = u.key in self._hidden
             if state != ST_BASE:
                 act = _KO.TM_TL_SHOW if hidden else _KO.TM_TL_HIDE
                 tip = f"{u.label}\n{tip}\n{act}" + (f" · {_KO.TM_TL_REMOVE_HINT}" if u.key in self._extra else "")
+                chip = _KO.TM_CHIP_RE if TM.is_rereview_unit(u) else ""
             else:
                 tip = f"{u.label}\n{tip}"
-            dot = _StepDot(u.key, u.label, state, hidden, i == 0, i == len(units) - 1, tip, self._steps_host)
-            dot.toggled.connect(self.toggle_unit)
-            dot.menu_requested.connect(self._step_menu)
-            self._steps.addWidget(dot)
-        self._steps_host.updateGeometry()
+                chip = _KO.TM_CHIP_BASE
+            r = _StepRow(u.key, u.label, state, hidden, chip, tip)
+            r.toggled.connect(self.toggle_unit)
+            r.menu_requested.connect(self._step_menu)
+            self._steps.insertWidget(i, r)
+        first, re_ = self._seg_groups()
+        self._seg_host.setVisible(bool(first) and bool(re_))
+        mode = self.seg_mode()
+        for m, b in self.seg_btns.items():
+            b.setChecked(m == mode)
+
+    def _seg_groups(self) -> Tuple[set, set]:
+        """기준 아닌 칸을 ``(1차 key, 재리뷰 key)`` 로 나눈다."""
+        base = self._base.key if self._base is not None else None
+        first, re_ = set(), set()
+        for u in self._units:
+            if u.key != base:
+                (re_ if TM.is_rereview_unit(u) else first).add(u.key)
+        return first, re_
+
+    def seg_mode(self) -> Optional[str]:
+        """지금 숨김이 [전체 · 1차 · 재리뷰] 중 하나와 같으면 그 이름 — 손으로 섞어 숨겼으면 ``None``."""
+        first, re_ = self._seg_groups()
+        hidden = self._hidden & (first | re_)
+        if not hidden:
+            return SEG_ALL
+        if first and re_ and hidden == re_:
+            return SEG_FIRST
+        if first and re_ and hidden == first:
+            return SEG_RE
+        return None
+
+    def set_seg(self, mode: str) -> None:
+        """[전체] 모두 보이기 · [1차] 재리뷰 칸 숨기기 · [재리뷰] 1차 칸 숨기기(기준은 늘 보인다)."""
+        first, re_ = self._seg_groups()
+        self._hidden = {SEG_ALL: set(), SEG_FIRST: set(re_), SEG_RE: set(first)}[mode]
+        self._render()
+        self.film.viewport().update()
 
     def _render_alert(self) -> None:
         text = ""
@@ -1449,40 +1614,115 @@ class TimeMachineDialog(QDialog):
         self._prefetch()
         self._want_visible_film()
 
+    # ------------------------------------------------------------------ 아래 줄(웨이퍼를 이어 붙인 결함)
+    def _wafer_order(self) -> List[Path]:
+        order = list(self._base.wafer_dirs) if self._base is not None else []
+        if self._wafer is not None and self._wafer not in order:
+            order.append(self._wafer)
+        return order
+
+    def _new_strip(self) -> None:
+        """기준이 바뀌었다 — 아래 줄을 비우고 기준 단위 웨이퍼들의 사진 목록을 일꾼이 읽게 한다."""
+        self._strip, self._strip_row, self._wafer_photos = [], {}, {}
+        self._strip_gen += 1
+        self._fill_film()
+        order = self._wafer_order()
+        if len(order) <= 1:
+            return
+
+        def work():
+            return [(w, TM.list_photos(w)) for w in order]
+        bg = BgCall(work, gen=self._strip_gen, failed=[])
+        bg.done.connect(self._on_strip)
+        self._strip_bg = bg
+        start_detached(bg, _LIVE)
+
+    def _on_strip(self, gen: int, result, err: str) -> None:
+        if gen != self._strip_gen or not result:
+            return
+        for w, photos in result:
+            self._wafer_photos.setdefault(w, list(photos))     # 이미 읽은 웨이퍼는 그 세션 사진 그대로
+        self._rebuild_strip()
+
+    def _rebuild_strip(self) -> None:
+        strip = [(w, ph) for w in self._wafer_order() for ph in self._wafer_photos.get(w, ())]
+        if strip == self._strip:
+            return
+        self._strip = strip
+        self._strip_row = {ph: i for i, (_w, ph) in enumerate(strip)}
+        if len(strip) > FILM_MAX:
+            self._say(_KO.TM_NOTICE_FIRST_N_FMT.format(n=len(strip), k=FILM_MAX))
+        self._fill_film()
+        self._render_head()
+
+    def wafer_of(self, photo: Path) -> Optional[Path]:
+        row = self._strip_row.get(photo)
+        if row is not None:
+            return self._strip[row][0]
+        sess = self._session
+        return sess.base_wafer if sess is not None and photo in sess.photos else None
+
+    def session_of(self, wafer: Optional[Path]) -> Optional[TM.Session]:
+        """웨이퍼의 준비한 세션 — 지금 것 또는 읽어 둔 것(없으면 ``None``)."""
+        sess = self._session
+        if wafer is None:
+            return None
+        if sess is not None and wafer == sess.base_wafer:
+            return sess
+        return self._sess_cache.get((self._base.key, str(wafer))) if self._base is not None else None
+
+    def is_wafer_start(self, row: int) -> bool:
+        """아래 줄 ``row`` 가 웨이퍼의 첫 칸인가(웨이퍼가 둘 이상일 때만 띠를 그린다)."""
+        if not 0 <= row < len(self._strip) or len(self._wafer_photos) < 2:
+            return False
+        return row == 0 or self._strip[row - 1][0] != self._strip[row][0]
+
     def _fill_film(self) -> None:
         self.film.blockSignals(True)
         self.film.clear()
-        for p in self.photos()[:FILM_MAX]:
+        for w, ph in self._strip[:FILM_MAX]:
             it = QListWidgetItem()
-            it.setToolTip(p.name)
+            it.setToolTip(f"{TM.wafer_label(w)}\n{ph.name}")
             self.film.addItem(it)
         self.film.blockSignals(False)
         self.film.setVisible(self.film.count() > 1)
+        here = self._here()
+        if here is not None:
+            self._select_film(here)
         self._film_timer.start()
 
+    def _select_film(self, photo: Optional[Path]) -> None:
+        row = self._strip_row.get(photo, -1) if photo is not None else -1
+        if 0 <= row < self.film.count() and self.film.currentRow() != row:
+            self.film.blockSignals(True)
+            self.film.setCurrentRow(row)
+            self.film.blockSignals(False)
+            self.film.scrollToItem(self.film.item(row))
+
     def film_badge(self, row: int) -> Tuple[Optional[int], bool]:
-        """아래 줄 ``row`` 의 ``(짝 있는 Step 수 — 표가 하나도 없으면 None, 담았나)``."""
-        sess = self._session
-        if sess is None or not 0 <= row < len(sess.photos):
+        """아래 줄 ``row`` 의 ``(짝 있는 Step 수 — 그 웨이퍼 표가 하나도 없으면 None, 담았나)``."""
+        if not 0 <= row < len(self._strip):
             return None, False
-        p = sess.photos[row]
-        keys = {u.key for u in sess.units} - self._hidden
+        w, p = self._strip[row]
+        sess = self.session_of(w)
+        if sess is None:
+            return None, p in self._basket
+        keys = {u.key for u in self._units} - self._hidden
         tabs = [t for k, t in sess.tables.items() if k in keys]
         n = sum(1 for t in tabs if p in t.hits) if tabs else None
         return n, p in self._basket
 
     def _want_visible_film(self) -> None:
         """아래 줄은 화면에 보이는 사진만 읽는다(옆으로 넘기면 그때 읽는다)."""
-        if not self.film.isVisible() or self._session is None:
+        if not self.film.isVisible() or not self._strip:
             self._flush_thumbs()
             return
         vp = self.film.viewport().rect().adjusted(-FILM_PX * 3, 0, FILM_PX * 3, 0)
-        photos = self._session.photos
         for row in range(self.film.count()):
             it = self.film.item(row)
             if not it.icon().isNull() or not self.film.visualItemRect(it).intersects(vp):
                 continue
-            self.want(photos[row], FILM_PX, lambda img, item=it: self._set_film_icon(item, img), film=True)
+            self.want(self._strip[row][1], FILM_PX, lambda img, item=it: self._set_film_icon(item, img), film=True)
         self._flush_thumbs()
 
     def _set_film_icon(self, item: QListWidgetItem, img: QImage) -> None:
@@ -1568,26 +1808,43 @@ class TimeMachineDialog(QDialog):
             fn(img)
 
     # ------------------------------------------------------------------ 엑셀
-    def _excel_units(self) -> List[TM.Unit]:
+    def _basket_rows(self) -> List[Tuple[Path, TM.Session]]:
+        """담은 Defect 를 아래 줄 순서로 ``(사진, 그 웨이퍼 세션)`` — 웨이퍼를 넘어 담은 것도 함께."""
+        out = []
+        for p in sorted(self._basket, key=lambda q: self._strip_row.get(q, len(self._strip))):
+            sess = self.session_of(self.wafer_of(p))
+            if sess is not None:
+                out.append((p, sess))
+        return out
+
+    def _excel_units(self, sessions=None) -> List[TM.Unit]:
         """엑셀 열 — 보이는 칸을 화면 순서로.  방금 더해 표가 아직 없는 칸(화면 몫 단위에 아직 없다)도 넣는다."""
         sess = self._session
         keys = {u.key for u in sess.units} | self._pending | self._halted
+        for other in sessions or ():
+            keys |= {u.key for u in other.units}
         return [u for u in self._units
                 if u.key in keys and (u.key == sess.base_unit.key or u.key not in self._hidden)]
 
     def build_sheet(self) -> Optional[TX.Sheet]:
-        """담은 결함 → 엑셀 데이터(보이는 칸 순서 · 고른 후보 · 상태, 거리는 적지 않는다)."""
+        """담은 결함 → 엑셀 데이터(보이는 칸 순서 · 고른 후보 · 상태, 거리는 적지 않는다).
+
+        웨이퍼를 넘어 담은 Defect 는 줄마다 그 웨이퍼 세션으로 찾는다(웨이퍼 열이 줄마다 다르다)."""
         sess = self._session
         if sess is None or not self._basket:
             return None
-        unread = self._pending | self._halted                # 표가 아직 없는 칸 — 짝이 없는지 모른다
-        units = self._excel_units()
+        picked = self._basket_rows()
+        if not picked:
+            return None
+        units = self._excel_units([s for _p, s in picked])
         heads = [(u.label, u.key == sess.base_unit.key) for u in units]
         status = {"base": _KO.TM_EXCEL_ST_BASE, "match": _KO.TM_EXCEL_ST_MATCH, "picked": _KO.TM_EXCEL_ST_PICKED}
-        rows = []
-        order = [p for p in sess.photos if p in self._basket]
-        for p in order:
-            res = TM.locate(sess, p)
+        every = {u.key for u in self._units}
+        rows, wafers = [], []
+        for p, ws in picked:
+            # 표가 아직 없는 칸 — 짝이 없는지 모른다.  지금 웨이퍼는 읽는 중 · 멈춘 칸, 읽어 둔 웨이퍼는 표 없는 칸.
+            unread = (self._pending | self._halted) if ws is sess else every - set(ws.tables)
+            res = TM.locate(ws, p)
             by = {s.unit.key: s for s in res.steps if s.unit is not None}
             cells = []
             for u in units:
@@ -1595,19 +1852,23 @@ class TimeMachineDialog(QDialog):
                 if s is None:
                     cells.append(TX.Cell(None, _KO.TM_EXCEL_ST_UNREAD if u.key in unread else _KO.TM_EXCEL_ST_NONE))
                     continue
-                cand, st = pick_of(s, self._choices.get((p, u.key)), sess.tol)
+                cand, st = pick_of(s, self._choices.get((p, u.key)), ws.tol)
                 if st in status and cand is not None:
                     cells.append(TX.Cell(cand.path, status[st]))
                 elif st == "cands" and cand is not None:        # 고르지 않은 칸 — 가장 가까운 후보, '매칭' 으로 적지 않는다
-                    cells.append(TX.Cell(cand.path, _KO.TM_EXCEL_ST_UNPICKED if cand.dist <= sess.tol
+                    cells.append(TX.Cell(cand.path, _KO.TM_EXCEL_ST_UNPICKED if cand.dist <= ws.tol
                                          else _KO.TM_EXCEL_ST_CAND))
                 else:
                     cells.append(TX.Cell(None, _KO.TM_EXCEL_ST_NONE))
             tc = res.target_coord
-            rows.append(TX.Row(TM.wafer_label(sess.base_wafer), tc.col if tc else None, tc.row if tc else None,
+            label = TM.wafer_label(ws.base_wafer)
+            if label not in wafers:
+                wafers.append(label)
+            rows.append(TX.Row(label, tc.col if tc else None, tc.row if tc else None,
                                tc.x if tc else None, tc.y if tc else None, tuple(cells)))
         lot = self._lot_name(sess.base_unit) or sess.base_unit.label
-        title = _KO.TM_EXCEL_TITLE_FMT.format(lot=lot, wafer=TM.wafer_label(sess.base_wafer), base=sess.base_unit.label)
+        wafer = wafers[0] if len(wafers) == 1 else _KO.TM_EXCEL_WAFERS_FMT.format(n=len(wafers))
+        title = _KO.TM_EXCEL_TITLE_FMT.format(lot=lot, wafer=wafer, base=sess.base_unit.label)
         return TX.Sheet(title, heads, rows)
 
     def save_excel(self) -> None:

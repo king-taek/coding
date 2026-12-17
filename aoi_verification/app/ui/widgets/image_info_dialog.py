@@ -69,6 +69,7 @@ from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker
 from ..deferred import call_later
 from ..detached import BgCall, start_detached
+from . import menus
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
@@ -967,7 +968,7 @@ class ImageInfoDialog(QDialog):
 
     def _open_group_menu(self) -> None:
         """폴더 목록 — 표준 메뉴를 막지 않고(``popup``) 연다."""
-        menu = QMenu(self)                  # 사진 메뉴 아님 — 폴더 고르기 목록
+        menu = menus.make(self)             # 사진 메뉴 아님 — 폴더 고르기 목록
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         act = menu.addAction(self._all_label())
         act.setCheckable(True)

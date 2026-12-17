@@ -22,7 +22,7 @@ from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (QComboBox, QDialog,
                              QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                             QMenu, QPushButton, QSpinBox, QSplitter, QToolButton, QVBoxLayout,
+                             QPushButton, QSpinBox, QSplitter, QToolButton, QVBoxLayout,
                              QWidget)
 
 from ... import i18n
@@ -37,6 +37,7 @@ from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker, SavePicker
 from . import sheet_host as sheets
+from . import menus
 from .gl_canvas import TOOLS, GlCanvas
 from .gl_charts import ALL_ROW, HistogramChart
 from .loading_overlay import LoadingOverlay
@@ -270,7 +271,7 @@ class GlViewerDialog(QDialog):
         self.xlsx_btn = NeonButton(_KO.GL_SAVE_XLSX, role="primary")
         self.xlsx_btn.clicked.connect(self._on_save_xlsx)
         self.png_btn = NeonButton(_KO.GL_SAVE_PNG_SHORT, role="primary")
-        menu = QMenu(self.png_btn)
+        menu = menus.make(self.png_btn)
         menu.addAction(_KO.GL_SAVE_PNG, self._on_save_png)
         menu.addSeparator()
         self.png_rois = menu.addAction(_KO.GL_PNG_ROIS)
