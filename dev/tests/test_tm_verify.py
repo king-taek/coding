@@ -34,8 +34,11 @@ def test_judge_flags_only_the_two_disagreements():
 class _NameScorer:
     """점수 = 이름 끝 숫자/100 (``x_70.jpg`` → 0.70) — cv2 없이 판정 배선만 본다."""
 
-    def __init__(self, workers):
-        pass
+    def __init__(self, workers, stop=None):
+        self._stop = stop or (lambda: False)
+
+    def stopped(self):
+        return self._stop()
 
     def close(self):
         pass
@@ -86,6 +89,7 @@ def test_report_has_three_sheets_and_no_info_columns(tmp_path, monkeypatch):
     wb = openpyxl.load_workbook(out)
     assert wb.sheetnames == ["요약", "의심", "전체"]
     assert wb["의심"].max_row == 3 and wb["전체"].max_row == 3
+    assert not wb["의심"]._images and "내 판정" in [c.value for c in wb["의심"][1]]
     heads = [c.value for c in wb["전체"][1]]
     assert not {"type", "classify", "Defect Event"} & {str(h).lower() for h in heads}
 
@@ -95,4 +99,30 @@ def test_dialog_opens_with_the_three_default_lots(styled_qapp):
     from aoi_verification.app.ui.widgets.tm_verify_dialog import DEFAULT_LOTS, TimeMachineVerifyDialog
     dlg = TimeMachineVerifyDialog()
     assert dlg.edit.toPlainText().splitlines() == list(DEFAULT_LOTS) and len(DEFAULT_LOTS) == 3
-    assert dlg.high.value() == pytest.approx(0.55)
+    assert dlg.high.value() == pytest.approx(0.70) and dlg.low.value() == pytest.approx(0.40)
+
+
+def test_flagged_order_and_subject(tmp_path, monkeypatch):
+    lot = _tree(tmp_path, monkeypatch)
+    rep = V.verify_lots([lot], high=0.55, low=0.55)
+    fl = V.flagged(rep)
+    assert [r.flag for r in fl] == [V.FLAG_MISSED, V.FLAG_LOWSIM]            # 놓침 먼저
+    assert fl[0].subject.name == "twin_90.jpg" and fl[1].subject.name == "mate_10.jpg"
+    fl[0].answer = V.ANS_MATCH
+    openpyxl = pytest.importorskip("openpyxl")
+    wb = openpyxl.load_workbook(V.write_report(rep, tmp_path / "a.xlsx"))
+    col = [c.value for c in wb["의심"][1]].index("내 판정")
+    assert [r[col].value for r in list(wb["의심"].iter_rows(min_row=2))] == ["매치", None]
+
+
+def test_stop_mid_scoring_leaves_no_partial_row(tmp_path, monkeypatch):
+    lot = _tree(tmp_path, monkeypatch)
+    flag = {"stop": False}
+
+    class _Stopping(_NameScorer):
+        def score_all(self, base, pool):
+            flag["stop"] = True                      # 채점 도중 멈춤이 눌렸다
+            return super().score_all(base, pool)
+    monkeypatch.setattr(V, "_Scorer", _Stopping)
+    rep = V.verify_lots([lot], high=0.55, low=0.55, stop=lambda: flag["stop"])
+    assert rep.rows == []
