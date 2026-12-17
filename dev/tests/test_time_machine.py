@@ -340,3 +340,54 @@ def test_kla_date_folder_splits_by_job(tmp_path):
     assert [u.label for u in units] == ["A-RDL4@6412", "B-PIDS3@6413"] and skipped == 0
     one, _ = TM.extra_units(day / "A-RDL4@6412")
     assert [u.label for u in one] == ["A-RDL4@6412"]
+
+
+def test_prepare_reads_only_the_base_and_its_paired_wafers(tmp_path, monkeypatch):
+    """같은 장비끼리는 기준 웨이퍼와 짝 웨이퍼 사진만 좌표를 읽는다(다른 웨이퍼 사진은 건드리지 않는다)."""
+    lot = _lot(tmp_path)
+    other = "S3RNW099XMC6"
+    tgt = _photo(lot / "1. RDL4" / WID, _live("RDL4", WID, 2, 0, 6112.73, 31800.41))
+    _photo(lot / "1. RDL4" / other, _live("RDL4", other, 2, 0, 6112.73, 31800.41))
+    _photo(lot / "2. PIDS3" / WID, _live("PIDS3", WID, 2, 0, 6120.0, 31805.0))
+    for k in range(5):
+        _photo(lot / "2. PIDS3" / other, _live("PIDS3", other, 2, k, 6120.0, 31805.0))
+    seen: list = []
+    real = TM._resolve_batch
+    monkeypatch.setattr(TM, "_resolve_batch", lambda paths, progress=None: seen.extend(paths) or real(paths))
+    op = TM.open_path(tgt)
+    sess = TM.prepare(op.base, op.wafer, op.units)
+    assert seen and all(other not in str(p) for p in seen)
+    assert TM.locate(sess, tgt).steps[1].candidates
+
+
+def test_prepare_reports_each_table_and_hits(tmp_path):
+    """기준 웨이퍼를 읽자마자 ``on_start``, Step 표마다 ``on_table`` — 표는 짝 있는 기준 사진(``hits``)을 안다."""
+    lot = _lot(tmp_path)
+    tgt = _photo(lot / "1. RDL4" / WID, _live("RDL4", WID, 2, 0, 6112.73, 31800.41))
+    lone = _photo(lot / "1. RDL4" / WID, _live("RDL4", WID, 9, 9, 100.0, 100.0))
+    _photo(lot / "2. PIDS3" / WID, _live("PIDS3", WID, 2, 0, 6120.0, 31805.0))
+    _photo(lot / "3. RDL5" / WID, _live("RDL5", WID, 2, 0, 6112.0, 31800.0))
+    op = TM.open_path(tgt)
+    events: list = []
+    sess = TM.prepare(op.base, op.wafer, op.units,
+                      on_start=lambda s: events.append(("start", len(s.tables))),
+                      on_table=lambda k, t: events.append(("table", t.unit.label)))
+    assert events[0] == ("start", 0) and [e[0] for e in events[1:]] == ["table", "table"]
+    for tab in sess.tables.values():
+        assert tab.hits == {tgt} and lone not in tab.hits
+
+
+def test_find_base_for_returns_the_paired_base_photo(tmp_path):
+    """다른 Step 의 사진 → 그 사진을 후보로 가진 기준 Defect(가장 가까운 것), 없으면 None."""
+    lot = _lot(tmp_path)
+    a = _photo(lot / "1. RDL4" / WID, _live("RDL4", WID, 2, 0, 6112.73, 31800.41))
+    b = _photo(lot / "1. RDL4" / WID, _live("RDL4", WID, 5, 5, 3000.0, 3000.0))
+    pa = _photo(lot / "2. PIDS3" / WID, _live("PIDS3", WID, 2, 0, 6120.0, 31805.0))
+    pb = _photo(lot / "2. PIDS3" / WID, _live("PIDS3", WID, 5, 5, 3010.0, 3000.0))
+    far = _photo(lot / "2. PIDS3" / WID, _live("PIDS3", WID, 9, 9, 100.0, 100.0))
+    op = TM.open_path(a)
+    sess = TM.prepare(op.base, op.wafer, op.units)
+    key = next(k for k in sess.tables if k != op.base.key)
+    assert TM.find_base_for(sess, key, pa) == a
+    assert TM.find_base_for(sess, key, pb) == b
+    assert TM.find_base_for(sess, key, far) is None

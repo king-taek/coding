@@ -75,6 +75,11 @@ def _wait(qapp, cond, ms=15000):
     return cond()
 
 
+def _ready(dlg):
+    """기준 사진이 보이고(준비된 Step 부터 보인다) 모든 Step 표까지 다 왔다."""
+    return dlg._session is not None and dlg._prep is None
+
+
 def _lot(root, n_defects=1):
     lot = root / "3. LOT (S)"
     for step, name in (("1. RDL4", "RDL4"), ("2. PIDS3", "PIDS3")):
@@ -85,6 +90,24 @@ def _lot(root, n_defects=1):
     return lot
 
 
+def _star(dlg):
+    from aoi_verification.app.ui.widgets.time_machine_dialog import _Tile
+    base = [t for t in dlg.cards_scroll.widget().findChildren(_Tile) if t.res is not None and t.res.is_target]
+    return base[0].star
+
+
+def _answer(monkeypatch, key):
+    """묻는 창에 ``key`` 로 답하고, 물은 제목을 모은다."""
+    from aoi_verification.app.ui.widgets import time_machine_dialog as M
+    asked = []
+
+    def choose(_parent, title, *_a, **_k):
+        asked.append(title)
+        return key
+    monkeypatch.setattr(M.sheets, "choose", choose)
+    return asked
+
+
 def test_page_searches_and_renders_columns(styled_qapp, tmp_path):
     page = _page(styled_qapp, True)
     try:
@@ -93,11 +116,11 @@ def test_page_searches_and_renders_columns(styled_qapp, tmp_path):
         dlg = page.tool_dialog("time_machine")
         first = sorted((lot / "1. RDL4" / WID).iterdir())[0]
         dlg.open_path(first)
-        assert _wait(styled_qapp, lambda: dlg._result is not None)
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
         assert len(dlg._result.steps) == 2
         assert dlg._result.steps[1].candidates
-        from aoi_verification.app.ui.widgets.time_machine_dialog import _Card
-        assert len(dlg.cards_scroll.widget().findChildren(_Card)) == 2
+        from aoi_verification.app.ui.widgets.time_machine_dialog import _Tile
+        assert len(dlg.cards_scroll.widget().findChildren(_Tile)) == 2
     finally:
         page.close()
         _prefs.patch(dev_mode=False)
@@ -112,24 +135,27 @@ def test_flow_prev_next_basket_and_sheet(styled_qapp, tmp_path):
     dlg.show()
     try:
         dlg.open_path(lot)                                  # LOT 폴더를 넣어도 첫 Step 이 기준
-        assert _wait(styled_qapp, lambda: dlg._session is not None)
+        assert _wait(styled_qapp, lambda: _ready(dlg))
         assert len(dlg.photos()) == 3
         assert dlg.pos_label.text() == i18n.KO.TM_POS_FMT.format(k=1, n=3)
         dlg.next_defect()
         assert dlg._idx == 1
         dlg.toggle_take()
-        assert dlg.take_btn.text() == i18n.KO.TM_ADDED
+        assert dlg.is_taken() and _star(dlg).isChecked()
+        assert dlg.basket_label.text() == i18n.KO.TM_BASKET_TOP_FMT.format(n=1)
+        assert dlg.film_badge(1) == (1, True)               # 아래 줄 — 짝 있는 Step 수 · ★
         dlg.prev_defect()
-        assert dlg._idx == 0 and dlg.take_btn.text() == i18n.KO.TM_ADD
+        assert dlg._idx == 0 and not dlg.is_taken() and not _star(dlg).isChecked()
         sheet = dlg.build_sheet()
         assert sheet is not None and len(sheet.rows) == 1
         assert [h[1] for h in sheet.heads] == [True, False]
         assert sheet.rows[0].cells[0].status == i18n.KO.TM_EXCEL_ST_BASE
-        # 비교 칩으로 숨긴 칸은 카드에도 엑셀에도 없다
+        # Step 줄로 숨긴 칸은 사진 칸에도 엑셀에도 없고, 아래 줄 짝 수에서도 빠진다
         other = [u for u in dlg._units if u.key != dlg._base.key][0]
         dlg.toggle_unit(other.key)
         assert len(dlg.visible_steps()) == 1
         assert len(dlg.build_sheet().heads) == 1
+        assert dlg.film_badge(1) == (None, True)
     finally:
         dlg.close()
 
@@ -150,7 +176,7 @@ def test_unpicked_candidates_are_not_written_as_match(styled_qapp, tmp_path):
     dlg.show()
     try:
         dlg.open_path(lot)
-        assert _wait(styled_qapp, lambda: dlg._result is not None)
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
         step = [s for s in dlg._result.steps if not s.is_target][0]
         assert len(step.candidates) == 2 and not step.near_exact
         dlg.toggle_take()
@@ -163,7 +189,7 @@ def test_unpicked_candidates_are_not_written_as_match(styled_qapp, tmp_path):
         dlg.close()
 
 
-def test_sheet_title_follows_the_base_lot(styled_qapp, tmp_path):
+def test_sheet_title_follows_the_base_lot(styled_qapp, tmp_path, monkeypatch):
     """다른 LOT 을 더해 기준을 그 LOT 의 Step 으로 바꾸면 엑셀 제목 · 머리줄도 그 LOT 이름."""
     from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
     a = _lot(tmp_path / "A")
@@ -177,14 +203,16 @@ def test_sheet_title_follows_the_base_lot(styled_qapp, tmp_path):
     dlg.show()
     try:
         dlg.open_path(a)
-        assert _wait(styled_qapp, lambda: dlg._session is not None)
+        assert _wait(styled_qapp, lambda: _ready(dlg))
         dlg.toggle_take()
         assert a.name in dlg.build_sheet().title
+        asked = _answer(monkeypatch, "drop")                # 담은 Defect 가 사라지기 전에 묻는다
         dlg.add_folder(b)
         assert _wait(styled_qapp, lambda: any(u.lot_dir == b for u in dlg._units))
         i = next(k for k, u in enumerate(dlg._base_units()) if u.lot_dir == b)
         dlg._on_base_changed(i)
-        assert _wait(styled_qapp, lambda: dlg._session is not None and dlg._session.base_unit.lot_dir == b)
+        assert asked == [i18n.KO.TM_BASKET_ASK_TITLE]
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._session.base_unit.lot_dir == b)
         dlg.toggle_take()
         assert b.name in dlg.build_sheet().title and a.name not in dlg.build_sheet().title
         assert dlg.loaded_label.text().startswith(b.name)
@@ -209,7 +237,7 @@ def test_device_folder_shows_lot_tiles(styled_qapp, tmp_path):
         tiles = [b for b in dlg._lots_scroll.widget().findChildren(QPushButton)]
         assert len(tiles) == 2
         tiles[1].click()
-        assert _wait(styled_qapp, lambda: dlg._session is not None)
+        assert _wait(styled_qapp, lambda: _ready(dlg))
         assert dlg._opened.lot.name == "2. BBB (S)"
     finally:
         dlg.close()
@@ -224,13 +252,84 @@ def test_cancel_leaves_stopped_box_with_retry(styled_qapp, tmp_path):
     dlg.show()
     try:
         dlg.open_path(lot)
-        assert _wait(styled_qapp, lambda: dlg._session is not None)
-        dlg._start_prepare()
+        assert _wait(styled_qapp, lambda: _ready(dlg))
+        dlg.refresh()                                   # 다시 읽기(F5) — 읽은 것을 비우고 처음부터
         dlg._cancel()                                   # 결과가 오기 전에 멈춘다
         styled_qapp.processEvents()
         assert dlg.body.currentIndex() == 1 and not dlg.film.isVisible()
         dlg.retry_btn.click()
-        assert _wait(styled_qapp, lambda: dlg._session is not None)
+        assert _wait(styled_qapp, lambda: _ready(dlg))
         assert dlg.body.currentIndex() == 0
+    finally:
+        dlg.close()
+
+
+def _two_wafer_lot(root, n=2):
+    lot = root / "3. LOT (S)"
+    for wid in (WID, "S3RNW099XMC6"):
+        for step, name in (("1. RDL4", "RDL4"), ("2. PIDS3", "PIDS3")):
+            d = lot / step / wid
+            d.mkdir(parents=True)
+            for k in range(n):
+                (d / f"R_X_LIVE_{name}_NMT_{wid}_{2 + 3 * k}_0_{6112.7 + k:.1f}_31800.4_Bump.jpg").write_bytes(b"")
+    return lot
+
+
+def test_route_inside_the_lot_moves_without_reopening(styled_qapp, tmp_path, monkeypatch):
+    """지금 연 LOT 안의 사진 · 웨이퍼를 넣으면 다시 열지 않고 그 자리로 — 다른 Step 사진은 짝인 기준 Defect 로."""
+    from aoi_verification.app.models import time_machine as TM
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    lot = _two_wafer_lot(tmp_path, n=3)
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(lot)
+        assert _wait(styled_qapp, lambda: _ready(dlg))
+        asked = _answer(monkeypatch, "cancel")
+        opened = []
+        monkeypatch.setattr(dlg, "open_path", lambda p: opened.append(p))
+        third = dlg.photos()[2]
+        dlg.route([third])                                  # 보던 웨이퍼의 Defect — 그 Defect 로
+        assert dlg._idx == 2
+        other = sorted((lot / "2. PIDS3" / WID).iterdir())[1]
+        dlg.route([other])                                  # 다른 Step 의 사진 — 짝인 기준 Defect 로
+        assert dlg._result.target.name.split("_")[6:8] == other.name.split("_")[6:8]
+        dlg.route([lot])                                    # LOT 자체 — 이미 연 LOT
+        assert opened == [] and asked == []
+        calls = []
+        real = TM.prepare
+        monkeypatch.setattr(TM, "prepare", lambda *a, **k: (calls.append(a[1]), real(*a, **k))[1])
+        dlg.route([lot / "1. RDL4" / "S3RNW099XMC6"])       # 같은 Step 의 다른 웨이퍼 — 웨이퍼만 바꾼다
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._wafer.name == "S3RNW099XMC6")
+        assert len(calls) == 1
+        dlg.route([lot / "1. RDL4" / WID])                  # 돌아가면 읽은 것을 다시 쓴다(준비 없음)
+        styled_qapp.processEvents()
+        assert dlg._wafer.name == WID and len(calls) == 1 and _ready(dlg)
+        assert opened == [] and asked == []
+    finally:
+        dlg.close()
+
+
+def test_route_outside_asks_base_or_add(styled_qapp, tmp_path, monkeypatch):
+    """LOT 밖의 폴더는 '기준으로 열기 / 비교에 더하기' 를 묻는다 — 더하면 새 칸만 준비해 합친다."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    a = _lot(tmp_path / "A")
+    b = tmp_path / "B" / "7. OTHER (S)"
+    d = b / "1. RDL4" / WID
+    d.mkdir(parents=True)
+    (d / f"R_X_LIVE_RDL4_NMT_{WID}_2_0_6112.7_31800.4_Bump.jpg").write_bytes(b"")
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(a)
+        assert _wait(styled_qapp, lambda: _ready(dlg))
+        asked = _answer(monkeypatch, "add")
+        dlg.route([b])
+        assert asked == [i18n.KO.TM_ROUTE_TITLE]
+        assert _wait(styled_qapp, lambda: _ready(dlg) and any(u.lot_dir == b for u in dlg._units))
+        assert dlg._opened.lot == a                         # 기준 LOT 은 그대로
+        assert len(dlg._result.steps) == 3
     finally:
         dlg.close()
