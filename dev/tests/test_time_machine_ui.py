@@ -134,6 +134,35 @@ def test_flow_prev_next_basket_and_sheet(styled_qapp, tmp_path):
         dlg.close()
 
 
+def test_unpicked_candidates_are_not_written_as_match(styled_qapp, tmp_path):
+    """허용오차 안 후보가 둘이고 고르지 않았으면 엑셀에 '매칭' 이 아니라 '후보(고르지 않음)' — 고르면 '고른 후보'."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    lot = tmp_path / "3. LOT (S)"
+    base = lot / "1. RDL4" / WID
+    base.mkdir(parents=True)
+    (base / f"R_X_LIVE_RDL4_NMT_{WID}_2_0_6112.7_31800.4_Bump.jpg").write_bytes(b"")
+    val = lot / "2. PIDS3" / WID
+    val.mkdir(parents=True)
+    for x in (6162.7, 6172.7):                              # 50 · 60 µm — 둘 다 허용오차 안
+        (val / f"R_X_LIVE_PIDS3_NMT_{WID}_2_0_{x:.1f}_31800.4_Bump.jpg").write_bytes(b"")
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(lot)
+        assert _wait(styled_qapp, lambda: dlg._result is not None)
+        step = [s for s in dlg._result.steps if not s.is_target][0]
+        assert len(step.candidates) == 2 and not step.near_exact
+        dlg.toggle_take()
+        cell = dlg.build_sheet().rows[0].cells[1]
+        assert cell.status == i18n.KO.TM_EXCEL_ST_UNPICKED
+        dlg.choose(step, step.candidates[1].path)
+        cell = dlg.build_sheet().rows[0].cells[1]
+        assert cell.status == i18n.KO.TM_EXCEL_ST_PICKED and cell.photo == step.candidates[1].path
+    finally:
+        dlg.close()
+
+
 def test_device_folder_shows_lot_tiles(styled_qapp, tmp_path):
     from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
     dev = tmp_path / "113. DEV"

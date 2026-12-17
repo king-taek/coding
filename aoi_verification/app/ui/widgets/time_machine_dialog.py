@@ -1021,8 +1021,8 @@ class TimeMachineDialog(QDialog):
                 cand, st = pick_of(s, self._choices.get((p, u.key)), sess.tol)
                 if st in status and cand is not None:
                     cells.append(TX.Cell(cand.path, status[st]))
-                elif st == "cands" and cand is not None:        # 고르지 않은 칸 — 가장 가까운 후보
-                    cells.append(TX.Cell(cand.path, _KO.TM_EXCEL_ST_MATCH if cand.dist <= sess.tol
+                elif st == "cands" and cand is not None:        # 고르지 않은 칸 — 가장 가까운 후보, '매칭' 으로 적지 않는다
+                    cells.append(TX.Cell(cand.path, _KO.TM_EXCEL_ST_UNPICKED if cand.dist <= sess.tol
                                          else _KO.TM_EXCEL_ST_CAND))
                 else:
                     cells.append(TX.Cell(None, _KO.TM_EXCEL_ST_NONE))
