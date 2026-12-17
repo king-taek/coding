@@ -873,7 +873,8 @@ class TimeMachineDialog(QDialog):
             return
         p = paths_[0]
         if self._base is None or self._session is None:
-            self.open_path(p)
+            if self._basket_ok():                # 기준을 바꿔 읽는 중에도 담은 것이 남아 있다 — 다른 자재면 묻는다
+                self.open_path(p)
             return
         if self._go_inside(p):
             return
@@ -887,6 +888,8 @@ class TimeMachineDialog(QDialog):
 
     def _route_many(self, paths_: List[Path]) -> None:
         if self._base is None or self._session is None:
+            if not self._basket_ok():
+                return
             self._later_add = paths_[1:]
             self.open_path(paths_[0])
             return
@@ -1510,7 +1513,7 @@ class TimeMachineDialog(QDialog):
         return ""
 
     def _render_head(self) -> None:
-        self.excel_btn.setEnabled(self._session is not None)
+        self.excel_btn.setEnabled(self._session is not None or bool(self._basket))
         has = self._base is not None and self._wafer is not None
         for w in (self._sep1, self.base_combo, self._sep2, self.wafer_label):
             w.setVisible(has)
@@ -1926,9 +1929,9 @@ class TimeMachineDialog(QDialog):
 
     def _excel_units(self, sessions=None) -> List[TM.Unit]:
         """엑셀 열 — 보이는 칸을 화면 순서로.  방금 더해 표가 아직 없는 칸(화면 몫 단위에 아직 없다)도 넣는다."""
-        sess = self._session
-        keys = {u.key for u in sess.units} | self._pending | self._halted
-        bases = {sess.base_unit.key}
+        sess = self._session                             # 새 기준을 읽는 중이면 없다 — 담은 줄의 세션만으로 만든다
+        keys = ({u.key for u in sess.units} if sess is not None else set()) | self._pending | self._halted
+        bases = {sess.base_unit.key} if sess is not None else set()
         for other in sessions or ():
             keys |= {u.key for u in other.units}
             bases.add(other.base_unit.key)               # 다른 기준에서 담은 줄 — 그 기준 칸은 숨겨도 넣는다
@@ -1940,7 +1943,7 @@ class TimeMachineDialog(QDialog):
 
         웨이퍼를 넘어 담은 Defect 는 줄마다 그 웨이퍼 세션으로 찾는다(웨이퍼 열이 줄마다 다르다)."""
         sess = self._session
-        if sess is None or not self._basket:
+        if not self._basket:                     # 새 기준을 읽는 중(세션 없음)이어도 담은 줄은 자기 세션으로 낸다
             return None
         picked = self._basket_rows()
         if not picked:
@@ -1998,7 +2001,9 @@ class TimeMachineDialog(QDialog):
                 self._say(_KO.TM_EXCEL_WAIT_NOTICE)
             if choice != "now":
                 return
-        lot = (self._lot_name(self._session.base_unit) if self._session is not None else "") or "Defect"
+        rows = self._basket_rows()
+        unit = self._session.base_unit if self._session is not None else (rows[0][1].base_unit if rows else None)
+        lot = (self._lot_name(unit) if unit is not None else "") or "Defect"
         name = _KO.TM_EXCEL_NAME_FMT.format(lot=lot, ts=datetime.now().strftime("%Y%m%d_%H%M"))
         self._pending_excel = sheet
         self._xlsx_picker.open(_KO.TM_SAVE_XLSX_TITLE, str(paths.results_dir() / name), "Excel (*.xlsx)", "xlsx")

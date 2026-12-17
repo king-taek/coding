@@ -252,6 +252,34 @@ def test_opening_another_lot_asks_before_dropping_the_basket(styled_qapp, tmp_pa
         dlg.close()
 
 
+def test_basket_survives_while_the_new_base_is_still_loading(styled_qapp, tmp_path, monkeypatch):
+    """기준을 바꿔 읽는 중(세션 없음)에도 담은 Defect 를 출력할 수 있고, 다른 자재를 열면 먼저 묻는다."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    from aoi_verification.app.ui.widgets import time_machine_dialog as M
+    a = _lot(tmp_path / "A")
+    b = _lot(tmp_path / "B")
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(a)
+        assert _wait(styled_qapp, lambda: _ready(dlg))
+        dlg.toggle_take()
+        others = [i for i, u in enumerate(dlg._base_units()) if u.key != dlg._base.key]
+        dlg._on_base_changed(others[0])
+        assert dlg._session is None and len(dlg._basket) == 1      # 새 기준을 아직 읽는 중
+        assert dlg.build_sheet() is not None
+        dlg._render_head()
+        assert dlg.excel_btn.isEnabled()
+        asked = []
+        monkeypatch.setattr(M.sheets, "choose", lambda _p, title, *_a, **_k: (asked.append(title), "cancel")[1])
+        dlg.route([b])
+        assert asked == [i18n.KO.TM_BASKET_ASK_TITLE]
+        assert len(dlg._basket) == 1
+    finally:
+        dlg.close()
+
+
 def test_device_folder_shows_lot_tiles(styled_qapp, tmp_path):
     from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
     dev = tmp_path / "113. DEV"
@@ -645,7 +673,7 @@ def test_film_scroll_does_not_become_a_long_wait(styled_qapp, tmp_path):
         dlg._film_timer.stop()
         sb.setValue(sb.maximum())
         assert dlg._film_timer.isActive() and dlg._film_timer.interval() == 40
-        assert dlg._film_timer.remainingTime() <= 40
+        assert dlg._film_timer.remainingTime() < 200          # 타이머 반올림 여유 — 버그면 스크롤 값(>500)이 들어간다
     finally:
         dlg.close()
 
