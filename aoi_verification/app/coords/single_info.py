@@ -264,7 +264,10 @@ def geometry_lines(image_path: Path) -> list[str]:
     """
     status, ms = geometry_measures(Path(image_path))
     if status == "ok":
-        return [m.line for m in ms]
+        # type · Defect · classify 는 정보 화면에만 보이고 엑셀에는 적지 않는다(사용자 결정 2026-12-17).
+        skip = {i18n.KO.DEFECT_TYPE_LABEL, i18n.KO.DEFECT_TYPE_NAME_LABEL,
+                i18n.KO.DEFECT_CLASS_LABEL}
+        return [m.line for m in ms if m.label not in skip]
     if status == "disabled":
         return []
     if status == "no_flt":
