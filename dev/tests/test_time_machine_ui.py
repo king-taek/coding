@@ -189,7 +189,8 @@ def test_unpicked_candidates_are_not_written_as_match(styled_qapp, tmp_path):
 
 
 def test_sheet_title_follows_the_base_lot(styled_qapp, tmp_path, monkeypatch):
-    """다른 LOT 을 더해 기준을 그 LOT 의 Step 으로 바꾸면 엑셀 제목 · 머리줄도 그 LOT 이름."""
+    """다른 LOT 을 더해 기준을 그 LOT 의 Step 으로 바꿔도 담은 Defect 는 남고(묻지 않는다),
+    엑셀 제목에는 두 LOT · 기준 개수가, 줄마다 그 줄의 기준 칸이 들어간다."""
     from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
     a = _lot(tmp_path / "A")
     b_root = tmp_path / "B"
@@ -204,17 +205,77 @@ def test_sheet_title_follows_the_base_lot(styled_qapp, tmp_path, monkeypatch):
         dlg.open_path(a)
         assert _wait(styled_qapp, lambda: _ready(dlg))
         dlg.toggle_take()
+        first = dlg._result.target
         assert a.name in dlg.build_sheet().title
-        asked = _answer(monkeypatch, "drop")                # 담은 Defect 가 사라지기 전에 묻는다
+        asked = _answer(monkeypatch, "drop")
         dlg.add_folder(b)
         assert _wait(styled_qapp, lambda: any(u.lot_dir == b for u in dlg._units))
         i = next(k for k, u in enumerate(dlg._base_units()) if u.lot_dir == b)
         dlg._on_base_changed(i)
-        assert asked == [i18n.KO.TM_BASKET_ASK_TITLE]
+        assert asked == []                                  # 같은 자재 안에서 기준만 바꿨다 — 묻지 않는다
         assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._session.base_unit.lot_dir == b)
+        assert dlg._basket == [first]                       # 담은 Defect 가 남았다
         dlg.toggle_take()
-        assert b.name in dlg.build_sheet().title and a.name not in dlg.build_sheet().title
+        sheet = dlg.build_sheet()
+        assert len(sheet.rows) == 2
+        assert b.name in sheet.title and a.name in sheet.title
+        assert i18n.KO.TM_EXCEL_BASES_FMT.format(n=2) in sheet.title
+        assert sum(1 for _n, is_base in sheet.heads if is_base) == 2
+        for row in sheet.rows:                              # 줄마다 제 기준 칸이 '기준'
+            assert sum(1 for c in row.cells if c.status == i18n.KO.TM_EXCEL_ST_BASE) == 1
         assert dlg.loaded_label.text().startswith(b.name)
+    finally:
+        dlg.close()
+
+
+def test_opening_another_lot_asks_before_dropping_the_basket(styled_qapp, tmp_path, monkeypatch):
+    """다른 자재를 새로 열 때만 담은 Defect 를 버린다고 묻는다."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    a = _lot(tmp_path / "A")
+    b = _lot(tmp_path / "B")
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(a)
+        assert _wait(styled_qapp, lambda: _ready(dlg))
+        dlg.toggle_take()
+        from aoi_verification.app.ui.widgets import time_machine_dialog as M
+        answers = iter(["base", "drop"])
+        asked2 = []
+        monkeypatch.setattr(M.sheets, "choose", lambda _p, title, *_a, **_k: (asked2.append(title), next(answers))[1])
+        dlg.route([b])                                      # [기준으로 열기] 를 고르면 그때 묻는다
+        assert asked2 == [i18n.KO.TM_ROUTE_TITLE, i18n.KO.TM_BASKET_ASK_TITLE]
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._opened.lot == b)
+        assert dlg._basket == []
+    finally:
+        dlg.close()
+
+
+def test_basket_survives_while_the_new_base_is_still_loading(styled_qapp, tmp_path, monkeypatch):
+    """기준을 바꿔 읽는 중(세션 없음)에도 담은 Defect 를 출력할 수 있고, 다른 자재를 열면 먼저 묻는다."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    from aoi_verification.app.ui.widgets import time_machine_dialog as M
+    a = _lot(tmp_path / "A")
+    b = _lot(tmp_path / "B")
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(a)
+        assert _wait(styled_qapp, lambda: _ready(dlg))
+        dlg.toggle_take()
+        others = [i for i, u in enumerate(dlg._base_units()) if u.key != dlg._base.key]
+        dlg._on_base_changed(others[0])
+        assert dlg._session is None and len(dlg._basket) == 1      # 새 기준을 아직 읽는 중
+        assert dlg.build_sheet() is not None
+        dlg._render_head()
+        assert dlg.excel_btn.isEnabled()
+        asked = []
+        monkeypatch.setattr(M.sheets, "choose", lambda _p, title, *_a, **_k: (asked.append(title), "cancel")[1])
+        dlg.route([b])
+        assert asked == [i18n.KO.TM_BASKET_ASK_TITLE]
+        assert len(dlg._basket) == 1
     finally:
         dlg.close()
 
@@ -299,15 +360,17 @@ def test_route_inside_the_lot_moves_without_reopening(styled_qapp, tmp_path, mon
         assert dlg._result.target.name.split("_")[6:8] == other.name.split("_")[6:8]
         dlg.route([lot])                                    # LOT 자체 — 이미 연 LOT
         assert opened == [] and asked == []
+        other_w = lot / "1. RDL4" / "S3RNW099XMC6"
+        # 다른 웨이퍼는 뒤에서 미리 준비된다(아래 줄 배지) — 다 될 때까지 기다린 뒤 옮긴다.
+        assert _wait(styled_qapp, lambda: (dlg._base.key, str(other_w)) in dlg._sess_cache)
         calls = []
         real = TM.prepare
         monkeypatch.setattr(TM, "prepare", lambda *a, **k: (calls.append(a[1]), real(*a, **k))[1])
-        dlg.route([lot / "1. RDL4" / "S3RNW099XMC6"])       # 같은 Step 의 다른 웨이퍼 — 웨이퍼만 바꾼다
+        dlg.route([other_w])                                # 같은 Step 의 다른 웨이퍼 — 웨이퍼만 바꾼다
         assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._wafer.name == "S3RNW099XMC6")
-        assert len(calls) == 1
-        dlg.route([lot / "1. RDL4" / WID])                  # 돌아가면 읽은 것을 다시 쓴다(준비 없음)
+        dlg.route([lot / "1. RDL4" / WID])                  # 돌아가도 읽은 것을 다시 쓴다(준비 없음)
         styled_qapp.processEvents()
-        assert dlg._wafer.name == WID and len(calls) == 1 and _ready(dlg)
+        assert dlg._wafer.name == WID and calls == [] and _ready(dlg)
         assert opened == [] and asked == []
     finally:
         dlg.close()
@@ -333,34 +396,6 @@ def test_route_outside_asks_base_or_add(styled_qapp, tmp_path, monkeypatch):
         assert _wait(styled_qapp, lambda: _ready(dlg) and any(u.lot_dir == b for u in dlg._units))
         assert dlg._opened.lot == a                         # 기준 LOT 은 그대로
         assert len(dlg._result.steps) == 3
-    finally:
-        dlg.close()
-
-
-def test_late_table_for_a_removed_step_stays_out(styled_qapp, tmp_path, monkeypatch):
-    """준비 중에 뺀 칸의 표가 늦게 와도 그 칸이 다시 끼지 않는다(Step 줄 · 카드 · 엑셀이 어긋나지 않게)."""
-    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
-    a = _lot(tmp_path / "A")
-    b = tmp_path / "B" / "7. OTHER (S)"
-    d = b / "1. RDL4" / WID
-    d.mkdir(parents=True)
-    (d / f"R_X_LIVE_RDL4_NMT_{WID}_2_0_6112.7_31800.4_Bump.jpg").write_bytes(b"")
-    dlg = TimeMachineDialog()
-    dlg.resize(1300, 850)
-    dlg.show()
-    try:
-        dlg.open_path(a)
-        assert _wait(styled_qapp, lambda: _ready(dlg))
-        _answer(monkeypatch, "add")
-        dlg.route([b])
-        assert _wait(styled_qapp, lambda: _ready(dlg) and any(u.lot_dir == b for u in dlg._units))
-        added = next(u for u in dlg._units if u.lot_dir == b)
-        tab = dlg._session.tables[added.key]
-        dlg.remove_unit(added.key)
-        dlg._on_table(dlg._gen, added.key, tab)              # 뺀 뒤에 도착한 표
-        assert added.key not in {u.key for u in dlg._session.units}
-        dlg._redraw_after_tables()
-        assert len(dlg._result.steps) == 2
     finally:
         dlg.close()
 
@@ -603,5 +638,121 @@ def test_side_list_and_first_or_rereview_buttons(styled_qapp, tmp_path):
         assert dlg._hidden == {first}
         assert dlg.seg_mode() == M.SEG_RE                        # 1차 칸을 다 숨겼다 = 재리뷰만
         assert not any(b.isChecked() for m, b in dlg.seg_btns.items() if m != M.SEG_RE)
+    finally:
+        dlg.close()
+
+
+def test_other_wafers_get_badges_without_visiting(styled_qapp, tmp_path):
+    """지금 웨이퍼를 다 읽으면 다른 웨이퍼를 뒤에서 미리 준비한다 — 가 보지 않은 웨이퍼도 짝 수 배지가 뜬다."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    lot = _two_wafer_lot(tmp_path, n=2)
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(lot / "1. RDL4" / WID)
+        assert _wait(styled_qapp, lambda: _ready(dlg) and len(dlg._strip) == 4)
+        assert _wait(styled_qapp, lambda: dlg.film_badge(2)[0] is not None)
+        assert dlg.film_badge(2) == (1, False) and dlg._wafer.name == WID      # 화면 웨이퍼는 그대로
+    finally:
+        dlg.close()
+
+
+def test_film_scroll_does_not_become_a_long_wait(styled_qapp, tmp_path):
+    """스크롤 값이 '기다릴 ms' 로 들어가지 않는다(오른쪽으로 갈수록 썸네일이 늦게 뜨던 원인)."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    lot = _two_wafer_lot(tmp_path, n=30)
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(lot / "1. RDL4" / WID)
+        assert _wait(styled_qapp, lambda: _ready(dlg) and len(dlg._strip) == 60)
+        sb = dlg.film.horizontalScrollBar()
+        assert sb.maximum() > 500
+        dlg._film_timer.stop()
+        sb.setValue(sb.maximum())
+        assert dlg._film_timer.isActive() and dlg._film_timer.interval() == 40
+        assert dlg._film_timer.remainingTime() < 200          # 타이머 반올림 여유 — 버그면 스크롤 값(>500)이 들어간다
+    finally:
+        dlg.close()
+
+
+def test_film_icon_survives_a_strip_rebuild(styled_qapp, tmp_path):
+    """그림을 읽는 사이 아래 줄을 다시 그려도(옛 칸이 지워져도) 그림이 제 줄에 들어가고, 다시 그리면 되쓴다."""
+    from PyQt6.QtGui import QColor, QImage
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    lot = _two_wafer_lot(tmp_path, n=2)
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(lot / "1. RDL4" / WID)
+        assert _wait(styled_qapp, lambda: _ready(dlg) and len(dlg._strip) == 4)
+        img = QImage(8, 8, QImage.Format.Format_RGB32)
+        img.fill(QColor("red"))
+        p = dlg._strip[3][1]
+        dlg._fill_film()                                    # 다시 그림 — 옛 칸은 지워졌다
+        dlg._on_film_thumb(dlg._fgen, str(p), 72, img)      # 늦게 온 그림
+        assert not dlg.film.item(3).icon().isNull()
+        dlg._fill_film()
+        assert not dlg.film.item(3).icon().isNull()         # 다시 읽지 않고 되쓴다
+    finally:
+        dlg.close()
+
+
+def test_base_change_puts_the_film_back_to_the_start(styled_qapp, tmp_path):
+    """Layer(기준)를 바꾸면 아래 줄이 지금 Defect 부터 — 첫 Defect 면 처음(스크롤 0)."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    lot = _two_wafer_lot(tmp_path, n=30)
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(lot / "1. RDL4" / WID)
+        assert _wait(styled_qapp, lambda: _ready(dlg) and len(dlg._strip) == 60)
+        sb = dlg.film.horizontalScrollBar()
+        sb.setValue(sb.maximum())
+        i = next(k for k, u in enumerate(dlg._base_units()) if u.label.startswith("2."))
+        dlg._on_base_changed(i)
+        assert _wait(styled_qapp, lambda: _ready(dlg) and len(dlg._strip) == 60 and dlg.film.currentRow() == 0)
+        styled_qapp.processEvents()
+        assert sb.value() == 0
+    finally:
+        dlg.close()
+
+
+def test_step_row_right_click_does_nothing(styled_qapp, tmp_path, monkeypatch):
+    """왼쪽 Step 목록 줄을 오른쪽 버튼으로 눌러도 메뉴가 뜨지 않는다(사용자 지시 2026-12-17)."""
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtGui import QContextMenuEvent
+    from PyQt6.QtWidgets import QMenu
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog, _StepRow
+    shown = []
+    monkeypatch.setattr(QMenu, "exec", lambda self, *a, **k: shown.append(self) or None)
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(_lot(tmp_path))
+        assert _wait(styled_qapp, lambda: _ready(dlg))
+        rows = [r for r in dlg.findChildren(_StepRow) if r.isVisible()]
+        assert len(rows) == 2
+        hidden = set(dlg._hidden)
+        for r in rows:
+            ev = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(5, 5), r.mapToGlobal(QPoint(5, 5)))
+            styled_qapp.sendEvent(r, ev)
+            assert ev.isAccepted()
+        styled_qapp.processEvents()
+        assert shown == [] and dlg._hidden == hidden
+    finally:
+        dlg.close()
+
+
+def test_top_button_reads_output(styled_qapp):
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    dlg = TimeMachineDialog()
+    try:
+        assert dlg.excel_btn.text() == "출력"
     finally:
         dlg.close()

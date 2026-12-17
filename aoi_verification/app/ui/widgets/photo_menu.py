@@ -40,8 +40,8 @@ def build(owner: QWidget, path=None,
           hide: Iterable[str] = ()) -> tuple[QMenu, dict]:
     """메뉴와 ``{"view"|"info"|"gl"|extra 이름: QAction}`` — 테스트가 항목을 본다."""
     menu = menus.make(owner)
-    # 아이콘 + 크게 보기 옆 단축 안내(두 번 누르면 같은 창) — 사용자 고름 2026-12-17 'B안'.
-    acts = {"view": menu.addAction(rail_icon("search"), f"{i18n.KO.CTX_VIEW_LARGER}\t{i18n.KO.CTX_VIEW_LARGER_HINT}"),
+    # 아이콘 메뉴 — 사용자 고름 2026-12-17 'B안'.  '두 번 누름' 안내는 빼 달라고 했다(같은 날).
+    acts = {"view": menu.addAction(rail_icon("search"), i18n.KO.CTX_VIEW_LARGER),
             "info": menu.addAction(rail_icon("doc"), i18n.KO.CTX_PHOTO_INFO),
             "gl": menu.addAction(rail_icon("bars"), i18n.KO.CTX_PHOTO_GL)}
     for key in ("info", "gl"):
