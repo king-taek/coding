@@ -1404,8 +1404,7 @@ def test_open_tile_has_three_px_ring_and_band_caret_points_at_it(styled_qapp, tm
 def _ask_first_action(monkeypatch, T, seen):
     """우클릭 메뉴를 띄우지 않고 첫 항목을 고른 것으로 한다."""
     def fake_exec(self, *a, **k):
-        # 메뉴 글자 뒤 탭(\t) 다음은 단축 안내라 이름만 본다
-        seen.extend(x.text().split("\t")[0] for x in self.actions())
+        seen.extend(x.text() for x in self.actions())
         return self.actions()[0]
     from PyQt6.QtWidgets import QMenu
     monkeypatch.setattr(QMenu, "exec", fake_exec)

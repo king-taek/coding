@@ -38,7 +38,7 @@ def test_menu_is_frameless_and_styled(styled_qapp):
     w.deleteLater()
 
 
-def test_photo_menu_has_icons_and_double_click_hint(styled_qapp):
+def test_photo_menu_has_icons_and_no_hint(styled_qapp):
     from PyQt6.QtWidgets import QWidget
     from aoi_verification.app import i18n
     from aoi_verification.app.ui.widgets import photo_menu
@@ -46,5 +46,5 @@ def test_photo_menu_has_icons_and_double_click_hint(styled_qapp):
     menu, acts = photo_menu.build(w, Path("/tmp/a.jpg"))
     assert menu.property("role") == "appMenu"
     assert all(not acts[k].icon().isNull() for k in ("view", "info", "gl"))
-    assert acts["view"].text().endswith("\t" + i18n.KO.CTX_VIEW_LARGER_HINT)
+    assert acts["view"].text() == i18n.KO.CTX_VIEW_LARGER          # '두 번 누름' 같은 안내는 붙이지 않는다
     w.deleteLater()

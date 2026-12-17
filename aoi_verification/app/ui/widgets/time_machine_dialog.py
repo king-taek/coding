@@ -47,7 +47,6 @@ from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FolderPicker, SavePicker, start_for_scan_folder
 from ..teardown import tolerate_teardown
-from . import menus
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
@@ -72,6 +71,8 @@ FILM_DIV = 22                      # 웨이퍼가 바뀌는 칸 앞의 띠(웨�
 GRID_GAP = 10
 SIDE_W = 212                       # 왼쪽 Step 목록 폭
 THUMB_JOBS = 3                     # 사진 일꾼 수 — 한 장씩 차례로 읽던 것을 나눠 읽는다
+FILM_JOBS = 2                      # 아래 줄 일꾼 수 — 칸 사진과 따로 돌아 Defect 를 넘겨도 멈추지 않는다
+FILM_CHUNK = 6                     # 아래 줄 일꾼 하나가 한 번에 맡는 장수(작게 — 옆으로 넘기면 새로 보이는 것부터)
 IMAGE_CACHE = 300                  # 줄여 읽은 그림 기억 개수(오래 안 본 것부터 버린다)
 _STAR_ON = "#F2C14E"               # 담은 별 — 사진(어두운 바탕) 위라 테마와 무관하게 같은 노랑
 
@@ -203,6 +204,29 @@ class _Prepare(QThread):
         except Exception as exc:
             _LOG.warning("타임머신 준비 실패", exc_info=True)
             sig.failed.emit(g, str(exc) or exc.__class__.__name__)
+
+
+class _BgPrepare(QThread):
+    """지금 웨이퍼를 다 읽은 뒤 기준 단위의 다른 웨이퍼들을 차례로 미리 준비한다 — 아래 줄의 짝 수 배지가
+    가 보지 않은 웨이퍼에도 뜨게.  화면 세션은 건드리지 않고 다 된 세션만 ``ready`` 로 올린다."""
+    ready = pyqtSignal(int, object)          # 세대, 세션
+
+    def __init__(self, gen: int, base: TM.Unit, wafers: list, units: list) -> None:
+        super().__init__()
+        self._gen, self._base, self._wafers, self._units = gen, base, list(wafers), list(units)
+
+    def run(self) -> None:      # type: ignore[override]
+        for w in self._wafers:
+            if self.isInterruptionRequested():
+                return
+            try:
+                sess = TM.prepare(self._base, w, self._units, stop=self.isInterruptionRequested)
+            except Exception:
+                _LOG.debug("타임머신 미리 준비 실패: %s", w, exc_info=True)
+                continue
+            if self.isInterruptionRequested():
+                return                          # 멈추라 했다 — 덜 찬 표는 올리지 않는다
+            self.ready.emit(self._gen, sess)
 
 
 class _Pic(QLabel):
@@ -375,10 +399,9 @@ class _Tile(QFrame):
 class _StepRow(QWidget):
     """왼쪽 Step 목록의 줄 하나 — 체크(보임) · 상태 점(기준 남색 · 짝 있음 초록 · 짝 없음 흰 점 · 읽는 중 점선) · 이름.
 
-    줄 전체를 누르면 숨기기/다시 보이기(기준은 늘 보인다), 오른쪽 버튼은 메뉴(숨기기 · 더한 칸 빼기).
-    사용자 고름 2026-12-17 '2A' — 위 점 줄은 숨긴 줄을 알아보기 어려웠다."""
+    줄 전체를 누르면 숨기기/다시 보이기(기준은 늘 보인다).  오른쪽 버튼은 아무것도 하지 않는다
+    (사용자 지시 2026-12-17 — 메뉴가 쓸모없었다).  사용자 고름 2026-12-17 '2A' — 위 점 줄은 숨긴 줄을 알아보기 어려웠다."""
     toggled = pyqtSignal(object)
-    menu_requested = pyqtSignal(object, object)
 
     H = 30
 
@@ -462,7 +485,7 @@ class _StepRow(QWidget):
         super().mousePressEvent(e)
 
     def contextMenuEvent(self, e):      # noqa: N802
-        self.menu_requested.emit(self.key, e.globalPos())
+        e.accept()                      # 메뉴 없음 — 위 창으로도 넘기지 않는다
 
 
 class _FilmDelegate(QStyledItemDelegate):
@@ -546,7 +569,6 @@ class TimeMachineDialog(QDialog):
         install_paste(self, self._on_paths, self._on_no_path)
         self._opened: Optional[TM.Opened] = None
         self._units: List[TM.Unit] = []              # 보일 칸(기준 LOT 의 단위 + 더한 단위)
-        self._extra: set = set()                     # 더한 단위의 key — Step 줄 메뉴에서 뺀다
         self._hidden: set = set()                    # Step 줄로 숨긴 단위 key
         self._base: Optional[TM.Unit] = None
         self._wafer: Optional[Path] = None
@@ -559,13 +581,23 @@ class TimeMachineDialog(QDialog):
         self._wafer_photos: Dict[Path, List[Path]] = {}
         self._strip_gen = 0
         self._strip_bg: Optional[BgCall] = None
+        self._strip_done = False                     # 기준 단위 웨이퍼들의 사진 목록이 다 왔나
+        self._film_reset = False                     # 기준을 바꿨다 — 아래 줄을 지금 Defect 가 맨 앞에 오게
+        # 아래 줄 그림 — 칸 사진과 따로 읽는다(세대 · 일꾼 · 줄).  다시 그려도 그림은 이 사전에서 되쓴다.
+        self._film_icons: Dict[Path, QIcon] = {}
+        self._film_busy: set = set()                 # 일꾼이 맡은 사진(다시 걸지 않는다)
+        self._film_q: List[Path] = []
+        self._film_jobs: List[_ThumbJob] = []
+        self._fgen = 0
+        self._bgprep: Optional[_BgPrepare] = None    # 다른 웨이퍼 미리 준비(배지)
+        self._bgprep_gen = 0
         self._pending: set = set()                   # 표를 기다리는 단위 key
         self._halted: set = set()                    # 멈춰서 표가 오지 않을 단위 key
         self._idx = 0
         self._result: Optional[TM.SearchResult] = None
-        self._basket: List[Path] = []                # 담은 기준 사진(담은 순서)
+        self._basket: List[Path] = []                # 담은 기준 사진(담은 순서) — 기준을 바꿔도 남는다
+        self._basket_of: Dict[Path, tuple] = {}      # 담은 사진 → 담을 때의 (기준 key, 웨이퍼) — 세션 찾기
         self._choices: Dict[Tuple[Path, tuple], Path] = {}   # (기준 사진, 단위 key) → 고른 후보
-        self._undo_snap: Optional[Tuple[int, TM.Unit]] = None
         self._stopped = False
         self._gen = 0                                # 열기 · 준비 세대 — 늦게 온 옛 결과는 버린다
         self._merge = False                          # 준비 중인 것이 '더한 단위'(지금 세션에 합친다)
@@ -579,7 +611,6 @@ class TimeMachineDialog(QDialog):
         self._setters: dict = {}                     # (경로, px) → [설정 함수]
         self._q_now: list = []                       # 지금 보이는 칸
         self._q_pre: list = []                       # 앞뒤 Defect 미리 읽기
-        self._q_film: list = []                      # 아래 줄
         self._last_cols = 0
         self._exporter = None
         self._pending_excel: Optional[TX.Sheet] = None
@@ -683,9 +714,8 @@ class TimeMachineDialog(QDialog):
         self.prep_bar.setVisible(False)
         root.addWidget(self.prep_bar)
 
-        self.notice = NoticeBar(self, on_undo=self._undo, ms=NOTICE_MS, margins=(16, 4, 8, 4),
-                                frame_css=_INNER_BAR,
-                                undo_btn=_nf(NeonButton(_KO.OVERKILL_UNDO, role="ghost")))
+        self.notice = NoticeBar(self, on_undo=self._no_undo, ms=NOTICE_MS, margins=(16, 4, 8, 4),
+                                frame_css=_INNER_BAR)
         root.addWidget(self.notice)
         self.alert = QFrame(self)
         self.alert.setObjectName("alert")
@@ -796,7 +826,9 @@ class TimeMachineDialog(QDialog):
         self.film.setProperty("role", "tmFilm")
         self.film.setItemDelegate(_FilmDelegate(self))
         self.film.currentRowChanged.connect(self._on_film_row)
-        self.film.horizontalScrollBar().valueChanged.connect(self._film_timer.start)
+        # ⚠ valueChanged(int) 를 QTimer.start 에 바로 이으면 스크롤 값이 '기다릴 ms' 로 들어간다 — 오른쪽으로
+        # 갈수록 썸네일이 늦게 뜨던 원인(3560 px → 3.6 초).  인자 없는 슬롯을 거친다.
+        self.film.horizontalScrollBar().valueChanged.connect(self._kick_film)
         self.film.viewport().installEventFilter(self)
         fl.addWidget(self.film, 1)
         ml.addWidget(self._foot)
@@ -811,13 +843,16 @@ class TimeMachineDialog(QDialog):
             QShortcut(QKeySequence(key), self, fn)
 
     # ------------------------------------------------------------------ 알림
-    def _say(self, text: str, *, kind: str = "info", undo: bool = False) -> None:
-        """정보 알림은 머리줄에 잠깐 뜨는 글(자리를 밀지 않는다) — 경고 · 되돌리기만 알림 줄에 남긴다."""
-        if kind == "info" and not undo:
+    def _say(self, text: str, *, kind: str = "info") -> None:
+        """정보 알림은 머리줄에 잠깐 뜨는 글(자리를 밀지 않는다) — 경고만 알림 줄에 남긴다."""
+        if kind == "info":
             from .. import motion
             motion.flash_text(self.toast, text, hold_ms=TOAST_MS)
             return
-        self.notice.show_notice(text, kind=kind, undo=undo)
+        self.notice.show_notice(text, kind=kind)
+
+    def _no_undo(self) -> None:
+        """알림 줄의 [되돌리기] 는 이 창에서 쓰지 않는다(되돌릴 일이 없다 — 늘 숨어 있다)."""
 
     # ------------------------------------------------------------------ 열기 · 넣기(하나의 입구)
     def _on_pick(self) -> None:
@@ -917,18 +952,15 @@ class TimeMachineDialog(QDialog):
         return same[0] if same else u.wafer_dirs[0]
 
     def _switch(self, unit: TM.Unit, wafer: Path, photo: Optional[Path]) -> None:
-        """기준 · 웨이퍼를 바꾼다 — 더한 칸 · 숨김은 그대로.  같은 기준의 다른 웨이퍼는 아래 줄을 따라
-        넘어가는 것이라 담은 Defect 를 그대로 두고, 기준이 바뀔 때만 사라지기 전에 묻는다."""
+        """기준 · 웨이퍼를 바꾼다 — 더한 칸 · 숨김 · 담은 Defect 는 그대로(같은 자재 안이라 묻지 않는다).
+        담은 Defect 는 담을 때의 기준 세션으로 엑셀에 들어간다(:meth:`_basket_rows`)."""
         if self._base is not None and unit.key == self._base.key:
             self._goto_wafer(wafer, photo)
-            return
-        if not self._basket_ok():
-            self._render_head()
             return
         self._base, self._wafer, self._start_photo = unit, wafer, photo
         self._hidden.discard(unit.key)
         self._excel_after_prep = False           # 기준이 바뀌었다 — 기다리던 저장은 옛 Defect 몫
-        self._reset_defects()
+        self._reset_defects(keep_basket=True)
         self._new_strip()
         self._start_prepare()
 
@@ -948,7 +980,7 @@ class TimeMachineDialog(QDialog):
         self._start_prepare()
 
     def _basket_ok(self) -> bool:
-        """담은 Defect 를 비우기 전에 묻는다 — 계속하면 ``True``.  [엑셀로 먼저 저장] 은 멈추고 저장을 연다."""
+        """다른 자재를 열어 담은 Defect 를 비우기 전에 묻는다 — 계속하면 ``True``.  [먼저 출력] 은 멈추고 저장을 연다."""
         if not self._basket:
             return True
         choice = sheets.choose(self, _KO.TM_BASKET_ASK_TITLE, _KO.TM_BASKET_ASK_FMT.format(n=len(self._basket)),
@@ -995,7 +1027,7 @@ class TimeMachineDialog(QDialog):
         self._sess_cache.clear()
         self._opened = op
         self._units = list(op.units)
-        self._extra, self._hidden = set(), set()
+        self._hidden = set()
         self._base, self._wafer, self._start_photo = op.base, op.wafer, op.photo
         self._excel_after_prep = False
         self._reset_defects()
@@ -1027,10 +1059,12 @@ class TimeMachineDialog(QDialog):
         self.loaded_label.setText("")
 
     # ------------------------------------------------------------------ 준비
-    def _reset_defects(self) -> None:
+    def _reset_defects(self, keep_basket: bool = False) -> None:
+        """보던 Defect 를 비운다.  ``keep_basket`` 이면 담은 Defect · 고른 후보는 둔다(같은 자재 안 기준 바꾸기)."""
         self._session, self._result = None, None
         self._idx = 0
-        self._basket, self._choices = [], {}
+        if not keep_basket:
+            self._basket, self._basket_of, self._choices = [], {}, {}
 
     def _start_prepare(self, merge: Optional[List[TM.Unit]] = None, overlay: bool = False) -> None:
         if self._base is None or self._wafer is None:
@@ -1074,10 +1108,51 @@ class TimeMachineDialog(QDialog):
             self._render()
 
     def _stop_prep(self) -> None:
+        self._stop_bgprep()
         if self._prep is not None and self._prep.isRunning():
             self._prep.requestInterruption()
         self._prep = None
         self._set_prep(None, None)
+
+    def _stop_bgprep(self) -> None:
+        self._bgprep_gen += 1
+        if self._bgprep is not None:
+            self._bgprep.requestInterruption()
+        self._bgprep = None
+
+    def _start_bgprep(self) -> None:
+        """지금 웨이퍼 준비가 끝났다 — 아직 안 읽은 다른 웨이퍼를 보이는 것부터 미리 준비한다."""
+        self._stop_bgprep()
+        base = self._base
+        if base is None or self._prep is not None or len(self._wafer_order()) < 2:
+            return
+        todo = [w for w in self._wafer_order() if (base.key, str(w)) not in self._sess_cache and w != self._wafer]
+        if not todo:
+            return
+        seen = self._film_wafers_in_view()
+        todo.sort(key=lambda w: (w not in seen, self._wafer_order().index(w)))
+        job = _BgPrepare(self._bgprep_gen, base, todo, list(self._units))
+        job.ready.connect(self._on_bgprep)
+        self._bgprep = job
+        start_detached(job, _LIVE)
+
+    def _on_bgprep(self, gen: int, sess: TM.Session) -> None:
+        if gen != self._bgprep_gen or self._base is None or sess.base_unit.key != self._base.key:
+            return
+        key = (sess.base_unit.key, str(sess.base_wafer))
+        if key in self._sess_cache:
+            return
+        sess.units = list(self._units)
+        self._sess_cache[key] = sess
+        self.film.viewport().update()
+
+    def _film_wafers_in_view(self) -> set:
+        vp = self.film.viewport().rect()
+        out = set()
+        for row in range(min(self.film.count(), len(self._strip))):
+            if self.film.visualItemRect(self.film.item(row)).intersects(vp):
+                out.add(self._strip[row][0])
+        return out
 
     def _set_prep(self, done: Optional[int], total: Optional[int]) -> None:
         """머리줄 아래 얇은 막대 — ``total > 0`` 이면 결정형, ``total <= 0`` 이면 busy(움직이는 표시), ``None`` 이면 감춘다."""
@@ -1168,10 +1243,10 @@ class TimeMachineDialog(QDialog):
     def _on_table(self, gen: int, key, tab) -> None:
         if gen != self._gen or self._session is None:
             return
-        self._session.tables[key] = tab           # 뺀 칸이어도 표는 둔다 — [되돌리기] 가 다시 쓴다
+        self._session.tables[key] = tab
         self._pending.discard(key)
         u = next((x for x in self._units if x.key == key), None)
-        if u is None:                             # 준비 중에 뺀 칸 — 다시 끼우지 않는다
+        if u is None:                             # 칸 목록에 없는 표 — 끼우지 않는다
             return
         if key not in {x.key for x in self._session.units}:
             self._session.units.append(u)
@@ -1193,6 +1268,8 @@ class TimeMachineDialog(QDialog):
         self._loading.hide_overlay()
         self._table_timer.stop()
         self._redraw_after_tables()
+        if not self._later_add:
+            self._start_bgprep()
         if self._excel_after_prep:
             self._excel_after_prep = False
             self.save_excel()
@@ -1218,19 +1295,6 @@ class TimeMachineDialog(QDialog):
             self._hidden.add(key)
         self._render()
         self.film.viewport().update()
-
-    def _step_menu(self, key, pos) -> None:
-        if self._base is not None and key == self._base.key:
-            return
-        menu = menus.make(self)
-        hide = menu.addAction(_KO.TM_TL_SHOW if key in self._hidden else _KO.TM_TL_HIDE)
-        drop = menu.addAction(_KO.TM_TL_REMOVE) if key in self._extra else None
-        chosen = menu.exec(pos)
-        menu.deleteLater()
-        if chosen is hide:
-            self.toggle_unit(key)
-        elif drop is not None and chosen is drop:
-            self.remove_unit(key)
 
     def add_folder(self, folder: Path) -> None:
         """찾을 폴더를 비교에 더한다(다른 LOT · 디바이스 · Scanresult · KLA) — 새 칸만 준비해 합친다."""
@@ -1272,46 +1336,11 @@ class TimeMachineDialog(QDialog):
             self._say(_KO.TM_NOTICE_ADDED_NONE, kind="warn")
             return
         self._units += more
-        self._extra |= {u.key for u in more}
         self._say(_KO.TM_NOTICE_ADDED_FMT.format(n=len(more)))
         if self._session is None:
             self._start_prepare()
         else:
             self._start_prepare(merge=more)
-            self._render()
-
-    def remove_unit(self, key) -> None:
-        """더한 칸 빼기 — [되돌리기] 로 되살린다(이미 읽은 표는 버리지 않는다)."""
-        i = next((n for n, u in enumerate(self._units) if u.key == key), None)
-        if i is None:
-            return
-        u = self._units.pop(i)
-        self._extra.discard(key)
-        self._hidden.discard(key)
-        if self._session is not None:
-            self._session.units = [x for x in self._session.units if x.key != key]
-        self._undo_snap = (i, u)
-        self._say(_KO.TM_NOTICE_REMOVED_FMT.format(name=u.label), undo=True)
-        self._render()
-        self.film.viewport().update()
-
-    def _undo(self) -> None:
-        if self._undo_snap is None:
-            return
-        i, u = self._undo_snap
-        self._undo_snap = None
-        self.notice.setVisible(False)
-        self._units.insert(min(i, len(self._units)), u)
-        self._extra.add(u.key)
-        if self._session is not None:
-            if u.key in self._session.tables:
-                self._session.units = [x for x in self._units]
-                self._render()
-                self.film.viewport().update()
-            else:
-                self._start_prepare(merge=[u])
-                self._render()
-        else:
             self._render()
 
     # ------------------------------------------------------------------ 결함 옮기기 · 담기
@@ -1386,8 +1415,12 @@ class TimeMachineDialog(QDialog):
         p = self._result.target
         if p in self._basket:
             self._basket.remove(p)
+            self._basket_of.pop(p, None)
         else:
             self._basket.append(p)
+            sess = self._session
+            if sess is not None:
+                self._basket_of[p] = (sess.base_unit.key, str(sess.base_wafer))
         self._render_head()
         for t in self.cards_scroll.widget().findChildren(_Tile) if self.cards_scroll.widget() else ():
             t.sync_star()
@@ -1534,14 +1567,13 @@ class TimeMachineDialog(QDialog):
             hidden = u.key in self._hidden
             if state != ST_BASE:
                 act = _KO.TM_TL_SHOW if hidden else _KO.TM_TL_HIDE
-                tip = f"{u.label}\n{tip}\n{act}" + (f" · {_KO.TM_TL_REMOVE_HINT}" if u.key in self._extra else "")
+                tip = f"{u.label}\n{tip}\n{act}"
                 chip = _KO.TM_CHIP_RE if TM.is_rereview_unit(u) else ""
             else:
                 tip = f"{u.label}\n{tip}"
                 chip = _KO.TM_CHIP_BASE
             r = _StepRow(u.key, u.label, state, hidden, chip, tip)
             r.toggled.connect(self.toggle_unit)
-            r.menu_requested.connect(self._step_menu)
             self._steps.insertWidget(i, r)
         first, re_ = self._seg_groups()
         self._seg_host.setVisible(bool(first) and bool(re_))
@@ -1612,6 +1644,7 @@ class TimeMachineDialog(QDialog):
             grid.addWidget(t, i // cols, i % cols, Qt.AlignmentFlag.AlignTop)
         self.cards_scroll.setWidget(box)
         self._prefetch()
+        self._flush_thumbs()
         self._want_visible_film()
 
     # ------------------------------------------------------------------ 아래 줄(웨이퍼를 이어 붙인 결함)
@@ -1625,9 +1658,13 @@ class TimeMachineDialog(QDialog):
         """기준이 바뀌었다 — 아래 줄을 비우고 기준 단위 웨이퍼들의 사진 목록을 일꾼이 읽게 한다."""
         self._strip, self._strip_row, self._wafer_photos = [], {}, {}
         self._strip_gen += 1
+        self._new_film_gen()
+        self._film_reset = True
         self._fill_film()
+        self.film.horizontalScrollBar().setValue(0)
         order = self._wafer_order()
-        if len(order) <= 1:
+        self._strip_done = len(order) <= 1
+        if self._strip_done:
             return
 
         def work():
@@ -1640,6 +1677,7 @@ class TimeMachineDialog(QDialog):
     def _on_strip(self, gen: int, result, err: str) -> None:
         if gen != self._strip_gen or not result:
             return
+        self._strip_done = True
         for w, photos in result:
             self._wafer_photos.setdefault(w, list(photos))     # 이미 읽은 웨이퍼는 그 세션 사진 그대로
         self._rebuild_strip()
@@ -1647,6 +1685,7 @@ class TimeMachineDialog(QDialog):
     def _rebuild_strip(self) -> None:
         strip = [(w, ph) for w in self._wafer_order() for ph in self._wafer_photos.get(w, ())]
         if strip == self._strip:
+            self._select_film(self._here())
             return
         self._strip = strip
         self._strip_row = {ph: i for i, (_w, ph) in enumerate(strip)}
@@ -1683,6 +1722,9 @@ class TimeMachineDialog(QDialog):
         for w, ph in self._strip[:FILM_MAX]:
             it = QListWidgetItem()
             it.setToolTip(f"{TM.wafer_label(w)}\n{ph.name}")
+            icon = self._film_icons.get(ph)
+            if icon is not None and not icon.isNull():
+                it.setIcon(icon)                          # 다시 그려도 읽은 그림은 그대로(다시 읽지 않는다)
             self.film.addItem(it)
         self.film.blockSignals(False)
         self.film.setVisible(self.film.count() > 1)
@@ -1693,7 +1735,18 @@ class TimeMachineDialog(QDialog):
 
     def _select_film(self, photo: Optional[Path]) -> None:
         row = self._strip_row.get(photo, -1) if photo is not None else -1
-        if 0 <= row < self.film.count() and self.film.currentRow() != row:
+        if not 0 <= row < self.film.count():
+            return
+        if self._film_reset:                     # 기준을 바꿨다 — 지금 Defect 가 맨 앞(첫 Defect 면 처음)
+            self.film.blockSignals(True)
+            self.film.setCurrentRow(row)
+            self.film.blockSignals(False)
+            # 가로 줄은 scrollToItem 의 PositionAtTop 이 왼쪽 끝으로 가지 않는다(오른쪽 끝에 붙는다) — 직접 민다.
+            sb = self.film.horizontalScrollBar()
+            sb.setValue(sb.value() + self.film.visualItemRect(self.film.item(row)).left() - self.film.spacing())
+            if self._strip_done:
+                self._film_reset = False
+        elif self.film.currentRow() != row:
             self.film.blockSignals(True)
             self.film.setCurrentRow(row)
             self.film.blockSignals(False)
@@ -1713,21 +1766,71 @@ class TimeMachineDialog(QDialog):
         return n, p in self._basket
 
     def _want_visible_film(self) -> None:
-        """아래 줄은 화면에 보이는 사진만 읽는다(옆으로 넘기면 그때 읽는다)."""
-        if not self.film.isVisible() or not self._strip:
-            self._flush_thumbs()
-            return
-        vp = self.film.viewport().rect().adjusted(-FILM_PX * 3, 0, FILM_PX * 3, 0)
-        for row in range(self.film.count()):
-            it = self.film.item(row)
-            if not it.icon().isNull() or not self.film.visualItemRect(it).intersects(vp):
-                continue
-            self.want(self._strip[row][1], FILM_PX, lambda img, item=it: self._set_film_icon(item, img), film=True)
-        self._flush_thumbs()
+        """아래 줄은 화면에 보이는 사진만 읽는다(옆으로 넘기면 그때 읽는다).
 
-    def _set_film_icon(self, item: QListWidgetItem, img: QImage) -> None:
-        if self.film.row(item) >= 0:
-            item.setIcon(QIcon(QPixmap.fromImage(img)))
+        칸 사진과 따로 읽어 Defect 를 넘겨도 끊기지 않는다.  이미 읽은 그림 · 일꾼이 맡은 사진은 다시 걸지
+        않고, 줄은 늘 '지금 보이는 것 → 가운데에서 가까운 것' 순으로 새로 짠다(빨리 넘기면 지나간 것은 버린다)."""
+        if not self.film.isVisible() or not self._strip:
+            return
+        vp = self.film.viewport().rect()
+        mid = vp.center().x()
+        near = vp.adjusted(-FILM_PX * 3, 0, FILM_PX * 3, 0)
+        want = []
+        for row in range(min(self.film.count(), len(self._strip))):
+            it = self.film.item(row)
+            r = self.film.visualItemRect(it)
+            if not r.intersects(near):
+                continue
+            p = self._strip[row][1]
+            icon = self._film_icons.get(p)
+            if icon is not None:
+                if it.icon().isNull() and not icon.isNull():
+                    it.setIcon(icon)
+                continue
+            if p not in self._film_busy:
+                want.append((not r.intersects(vp), abs(r.center().x() - mid), row, p))
+        self._film_q = [p for *_k, p in sorted(want)]
+        self._run_film()
+
+    def _kick_film(self, *_a) -> None:
+        """아래 줄을 옮겼다 — 40 ms 뒤 보이는 사진을 건다.  계속 넘기는 동안에도 40 ms 마다 걸리게
+        이미 걸려 있으면 다시 늦추지 않는다(멈출 때까지 기다리지 않는다)."""
+        if not self._film_timer.isActive():
+            self._film_timer.start()
+
+    def _new_film_gen(self) -> None:
+        """기준이 바뀌었다 — 아래 줄 일꾼을 멈추고 그림을 비운다(다른 사진들이다)."""
+        self._fgen += 1
+        for job in self._film_jobs:
+            job.requestInterruption()
+        self._film_jobs, self._film_q, self._film_busy, self._film_icons = [], [], set(), {}
+
+    def _run_film(self) -> None:
+        while self._film_q and len(self._film_jobs) < FILM_JOBS:
+            chunk, self._film_q = self._film_q[:FILM_CHUNK], self._film_q[FILM_CHUNK:]
+            self._film_busy.update(chunk)
+            job = _ThumbJob(self._fgen, [(str(p), FILM_PX) for p in chunk])
+            job.ready.connect(self._on_film_thumb)
+            job.finished.connect(self._on_film_job_done)
+            self._film_jobs.append(job)
+            start_detached(job, _LIVE)
+
+    def _on_film_job_done(self) -> None:
+        job = self.sender()
+        if job in self._film_jobs:
+            self._film_jobs.remove(job)
+        self._run_film()
+
+    def _on_film_thumb(self, gen: int, path: str, _px: int, img: QImage) -> None:
+        if gen != self._fgen:
+            return
+        p = Path(path)
+        self._film_busy.discard(p)
+        icon = QIcon(QPixmap.fromImage(img)) if not img.isNull() else QIcon()
+        self._film_icons[p] = icon                   # 못 읽은 사진도 적어 둔다(넘길 때마다 다시 읽지 않게)
+        row = self._strip_row.get(p)
+        if row is not None and row < self.film.count() and not icon.isNull():
+            self.film.item(row).setIcon(icon)        # 줄 번호로 찾는다 — 다시 그려 옛 칸이 지워졌어도 안전
 
     def _prefetch(self) -> None:
         """앞뒤 Defect 의 칸 사진을 미리 읽어 둔다 — 넘기면 기다림 없이 보인다."""
@@ -1757,12 +1860,12 @@ class TimeMachineDialog(QDialog):
         for job in self._thumb_jobs:
             job.requestInterruption()
         self._thumb_jobs = []
-        # 아래 줄 그림은 다시 원할 때 다시 건다(보이는 것만) — 칸 · 미리 읽기는 새 화면 몫만 남긴다.
+        # 칸 · 미리 읽기는 새 화면 몫만 남긴다(아래 줄은 따로 읽는다 — :meth:`_want_visible_film`).
         self._setters = {}
-        self._q_now, self._q_pre, self._q_film = [], [], []
+        self._q_now, self._q_pre = [], []
 
     def want(self, path: Path, px: int, setter: Optional[Callable[[QImage], None]], *,
-             pre: bool = False, film: bool = False) -> None:
+             pre: bool = False) -> None:
         key = (str(path), px)
         img = self._images.get(key)
         if img is not None:
@@ -1772,16 +1875,16 @@ class TimeMachineDialog(QDialog):
             return
         if setter is not None:
             self._setters.setdefault(key, []).append(setter)
-        q = self._q_film if film else (self._q_pre if pre else self._q_now)
-        if key not in self._q_now and key not in self._q_pre and key not in self._q_film:
+        q = self._q_pre if pre else self._q_now
+        if key not in self._q_now and key not in self._q_pre:
             q.append(key)
-        elif not pre and not film and key in self._q_pre:     # 미리 읽기로 걸었던 것이 지금 보이면 앞으로
+        elif not pre and key in self._q_pre:     # 미리 읽기로 걸었던 것이 지금 보이면 앞으로
             self._q_pre.remove(key)
             self._q_now.append(key)
 
     def _flush_thumbs(self) -> None:
-        q = self._q_now + self._q_pre + self._q_film     # 지금 칸 → 앞뒤 Defect → 아래 줄
-        self._q_now, self._q_pre, self._q_film = [], [], []
+        q = self._q_now + self._q_pre                    # 지금 칸 → 앞뒤 Defect
+        self._q_now, self._q_pre = [], []
         if not q:
             return
         n = min(THUMB_JOBS, len(q))
@@ -1809,10 +1912,14 @@ class TimeMachineDialog(QDialog):
 
     # ------------------------------------------------------------------ 엑셀
     def _basket_rows(self) -> List[Tuple[Path, TM.Session]]:
-        """담은 Defect 를 아래 줄 순서로 ``(사진, 그 웨이퍼 세션)`` — 웨이퍼를 넘어 담은 것도 함께."""
+        """담은 Defect 를 아래 줄 순서로 ``(사진, 그 웨이퍼 세션)`` — 웨이퍼 · 기준을 넘어 담은 것도 함께.
+        다른 기준에서 담은 것은 아래 줄에 없으니 담은 순서대로 뒤에 붙는다."""
         out = []
         for p in sorted(self._basket, key=lambda q: self._strip_row.get(q, len(self._strip))):
-            sess = self.session_of(self.wafer_of(p))
+            key = self._basket_of.get(p)
+            sess = self._sess_cache.get(key) if key is not None else None
+            if sess is None:
+                sess = self.session_of(self.wafer_of(p))
             if sess is not None:
                 out.append((p, sess))
         return out
@@ -1821,10 +1928,12 @@ class TimeMachineDialog(QDialog):
         """엑셀 열 — 보이는 칸을 화면 순서로.  방금 더해 표가 아직 없는 칸(화면 몫 단위에 아직 없다)도 넣는다."""
         sess = self._session
         keys = {u.key for u in sess.units} | self._pending | self._halted
+        bases = {sess.base_unit.key}
         for other in sessions or ():
             keys |= {u.key for u in other.units}
+            bases.add(other.base_unit.key)               # 다른 기준에서 담은 줄 — 그 기준 칸은 숨겨도 넣는다
         return [u for u in self._units
-                if u.key in keys and (u.key == sess.base_unit.key or u.key not in self._hidden)]
+                if u.key in keys and (u.key in bases or u.key not in self._hidden)]
 
     def build_sheet(self) -> Optional[TX.Sheet]:
         """담은 결함 → 엑셀 데이터(보이는 칸 순서 · 고른 후보 · 상태, 거리는 적지 않는다).
@@ -1837,7 +1946,8 @@ class TimeMachineDialog(QDialog):
         if not picked:
             return None
         units = self._excel_units([s for _p, s in picked])
-        heads = [(u.label, u.key == sess.base_unit.key) for u in units]
+        bases = {s.base_unit.key for _p, s in picked}
+        heads = [(u.label, u.key in bases) for u in units]
         status = {"base": _KO.TM_EXCEL_ST_BASE, "match": _KO.TM_EXCEL_ST_MATCH, "picked": _KO.TM_EXCEL_ST_PICKED}
         every = {u.key for u in self._units}
         rows, wafers = [], []
@@ -1866,9 +1976,11 @@ class TimeMachineDialog(QDialog):
                 wafers.append(label)
             rows.append(TX.Row(label, tc.col if tc else None, tc.row if tc else None,
                                tc.x if tc else None, tc.y if tc else None, tuple(cells)))
-        lot = self._lot_name(sess.base_unit) or sess.base_unit.label
+        lots = list(dict.fromkeys(self._lot_name(ws.base_unit) or ws.base_unit.label for _p, ws in picked))
+        lot = " · ".join(lots)                           # 다른 LOT 을 기준으로 담은 줄이 섞이면 둘 다
         wafer = wafers[0] if len(wafers) == 1 else _KO.TM_EXCEL_WAFERS_FMT.format(n=len(wafers))
-        title = _KO.TM_EXCEL_TITLE_FMT.format(lot=lot, wafer=wafer, base=sess.base_unit.label)
+        base = picked[0][1].base_unit.label if len(bases) == 1 else _KO.TM_EXCEL_BASES_FMT.format(n=len(bases))
+        title = _KO.TM_EXCEL_TITLE_FMT.format(lot=lot, wafer=wafer, base=base)
         return TX.Sheet(title, heads, rows)
 
     def save_excel(self) -> None:
@@ -1992,7 +2104,8 @@ class TimeMachineDialog(QDialog):
     def done(self, r: int) -> None:     # type: ignore[override]
         """창을 닫으면 도는 찾기 · 사진 읽기 · 엑셀 저장도 멈춘다."""
         self._stop_excel()
-        for th in (self._prep, *self._thumb_jobs):
+        self._stop_bgprep()
+        for th in (self._prep, *self._thumb_jobs, *self._film_jobs):
             if th is not None:
                 th.requestInterruption()
         super().done(r)
