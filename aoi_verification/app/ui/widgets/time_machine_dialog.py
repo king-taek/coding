@@ -550,6 +550,7 @@ class TimeMachineDialog(QDialog):
         self._last_cols = 0
         self._exporter = None
         self._pending_excel: Optional[TX.Sheet] = None
+        self._excel_after_prep = False                # [다 읽은 뒤 저장] — 준비가 끝나면 저장 창을 연다
         self._last_excel = None
         self._saved: Optional[Path] = None
         self._picker = FolderPicker(self, purpose="time_machine")
@@ -975,6 +976,7 @@ class TimeMachineDialog(QDialog):
             units = list(merge) + carry          # 멈춘 앞 준비가 못 다 읽은 칸도 이어 읽는다
         else:
             self._halted = set()
+            self._excel_after_prep = False           # 기준 · 웨이퍼가 바뀌었다 — 기다리던 저장은 옛 Defect 몫
             cached = self._sess_cache.get((self._base.key, str(self._wafer)))
             if cached is not None:                   # 이 기준 · 웨이퍼는 이미 읽었다 — 다시 쓰고, 없는 칸만 더 읽는다
                 self._loading.hide_overlay()
@@ -1034,6 +1036,7 @@ class TimeMachineDialog(QDialog):
             self._loading.hide_overlay()
             return
         preparing = self._prep is not None
+        self._excel_after_prep = False
         self._gen += 1
         self._stop_prep()
         self._loading.hide_overlay()
@@ -1065,6 +1068,7 @@ class TimeMachineDialog(QDialog):
         if gen != self._gen:
             return
         self._prep = None
+        self._excel_after_prep = False
         self._pending = set()
         self._set_prep(None, None)
         self._loading.hide_overlay()
@@ -1123,6 +1127,9 @@ class TimeMachineDialog(QDialog):
         self._loading.hide_overlay()
         self._table_timer.stop()
         self._redraw_after_tables()
+        if self._excel_after_prep:
+            self._excel_after_prep = False
+            self.save_excel()
         if self._later_add:
             more, self._later_add = self._later_add, []
             self.add_folders(more)
@@ -1618,6 +1625,7 @@ class TimeMachineDialog(QDialog):
         units = [u for u in sess.units if u.key == sess.base_unit.key or u.key not in self._hidden]
         heads = [(u.label, u.key == sess.base_unit.key) for u in units]
         status = {"base": _KO.TM_EXCEL_ST_BASE, "match": _KO.TM_EXCEL_ST_MATCH, "picked": _KO.TM_EXCEL_ST_PICKED}
+        unread = self._pending | self._halted                # 표가 아직 없는 칸 — 짝이 없는지 모른다
         rows = []
         order = [p for p in sess.photos if p in self._basket]
         for p in order:
@@ -1627,7 +1635,7 @@ class TimeMachineDialog(QDialog):
             for u in units:
                 s = by.get(u.key)
                 if s is None:
-                    cells.append(TX.Cell(None, _KO.TM_EXCEL_ST_NONE))
+                    cells.append(TX.Cell(None, _KO.TM_EXCEL_ST_UNREAD if u.key in unread else _KO.TM_EXCEL_ST_NONE))
                     continue
                 cand, st = pick_of(s, self._choices.get((p, u.key)), sess.tol)
                 if st in status and cand is not None:
@@ -1649,6 +1657,16 @@ class TimeMachineDialog(QDialog):
         if sheet is None:
             self._say(_KO.TM_NOTICE_BASKET_NONE, kind="warn")
             return
+        reading = [u for u in self._session.units if u.key in self._pending and u.key not in self._hidden]
+        if self._prep is not None and reading:
+            choice = sheets.choose(self, _KO.TM_EXCEL_WAIT_TITLE, _KO.TM_EXCEL_WAIT_FMT.format(n=len(reading)),
+                                   [("after", _KO.TM_EXCEL_WAIT_AFTER, "primary"), ("now", _KO.TM_EXCEL_WAIT_NOW, "ghost"),
+                                    ("cancel", _KO.BTN_CANCEL, "ghost")], default="after")
+            if choice == "after":
+                self._excel_after_prep = True
+                self._say(_KO.TM_EXCEL_WAIT_NOTICE)
+            if choice != "now":
+                return
         lot = (self._lot_name(self._session.base_unit) if self._session is not None else "") or "Defect"
         name = _KO.TM_EXCEL_NAME_FMT.format(lot=lot, ts=datetime.now().strftime("%Y%m%d_%H%M"))
         self._pending_excel = sheet

@@ -361,3 +361,67 @@ def test_late_table_for_a_removed_step_stays_out(styled_qapp, tmp_path, monkeypa
         assert len(dlg._result.steps) == 2
     finally:
         dlg.close()
+
+
+def test_excel_marks_unread_steps_not_as_no_pair(styled_qapp, tmp_path):
+    """멈춰서 표가 오지 않은 Step 은 엑셀에 '짝 없음' 이 아니라 '읽지 않음' — 짝이 없다고 단정하지 않는다."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    try:
+        dlg.open_path(_lot(tmp_path))
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
+        dlg.toggle_take()
+        other = [u for u in dlg._units if u.key != dlg._base.key][0]
+        dlg._session.tables.pop(other.key)                  # [취소] 로 멈춰 이 칸의 표가 오지 않았다
+        dlg._halted.add(other.key)
+        cell = dlg.build_sheet().rows[0].cells[1]
+        assert cell.status == i18n.KO.TM_EXCEL_ST_UNREAD and cell.photo is None
+        dlg._halted.discard(other.key)                      # 다 읽고도 짝이 없으면 그대로 '짝 없음'
+        assert dlg.build_sheet().rows[0].cells[1].status == i18n.KO.TM_EXCEL_ST_NONE
+    finally:
+        dlg.close()
+
+
+class _FakePrep:
+    def isRunning(self):
+        return False
+
+    def requestInterruption(self):
+        pass
+
+
+def test_save_during_prepare_can_wait_until_read(styled_qapp, tmp_path, monkeypatch):
+    """아직 읽는 Step 이 있을 때 저장하면 묻는다 — [다 읽은 뒤 저장] 이면 준비가 끝난 뒤 저장 창을 연다."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    opened = []
+    try:
+        dlg.open_path(_lot(tmp_path))
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
+        dlg.toggle_take()
+        monkeypatch.setattr(dlg._xlsx_picker, "open", lambda *a, **k: opened.append(a))
+        other = [u for u in dlg._units if u.key != dlg._base.key][0]
+        dlg._session.tables.pop(other.key)
+        dlg._pending.add(other.key)                         # 준비가 아직 이 칸을 읽는 중
+        dlg._prep = _FakePrep()
+        asked = _answer(monkeypatch, "cancel")
+        dlg.save_excel()
+        assert asked == [i18n.KO.TM_EXCEL_WAIT_TITLE] and not opened
+        _answer(monkeypatch, "after")
+        dlg.save_excel()
+        assert not opened                                   # 아직 저장 창을 열지 않는다
+        dlg._on_prepared(dlg._gen)
+        assert len(opened) == 1                             # 다 읽은 뒤 연다
+        _answer(monkeypatch, "now")                         # 지금 저장 — 안 읽은 칸은 '읽지 않음'
+        dlg._prep = _FakePrep()
+        dlg._pending.add(other.key)
+        dlg.save_excel()
+        assert len(opened) == 2
+        assert dlg._pending_excel.rows[0].cells[1].status == i18n.KO.TM_EXCEL_ST_UNREAD
+    finally:
+        dlg._prep = None
+        dlg.close()
