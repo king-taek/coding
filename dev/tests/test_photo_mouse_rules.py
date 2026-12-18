@@ -69,7 +69,7 @@ def test_menu_has_the_three_items_in_order(styled_qapp):
     w = QWidget()
     menu, acts = photo_menu.build(w, Path("/tmp/a.jpg"))
     # 크게 보기 옆에는 \t 뒤 '두 번 누름' 안내가 붙는다(B안 메뉴)
-    assert [a.text().split("\t")[0] for a in menu.actions()] == ["크게 보기", "Defect 정보", "GL 히스토그램"]
+    assert [a.text() for a in menu.actions()] == ["크게 보기", "Defect 정보", "GL 히스토그램"]
     assert all(a.isEnabled() for a in menu.actions())
     # 경로를 모르는 그림(Scan Crop)은 두 도구가 꺼진다 — 크게 보기는 남는다.
     menu2, acts2 = photo_menu.build(w, None)
