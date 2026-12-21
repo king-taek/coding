@@ -21,6 +21,14 @@
 
 ENTRIES = [
     {
+        "id": "2026-12-22-time-machine",
+        "date": "2026-12-22",
+        "headline": "Defect 타임머신\n같은 자리를 다른 Step 스캔과 비교합니다",
+        "summary": "Conder scan 의 폴더나 사진을 넣으면 그 LOT 의 다른 Step 스캔에서 같은 자리를 찾아 나란히 보여 줍니다.\n"
+                   "담은 Defect 는 [출력] 으로 엑셀에 저장합니다.",
+        "others": [],
+    },
+    {
         "id": "2026-12-16-func-ui",
         "date": "2026-12-16",
         "headline": "되돌아가기 · 고르기 버튼이\n하는 일과 이름이 맞게 고쳤습니다",

@@ -209,15 +209,12 @@ def cap_time(win, d: Path):
         for k in range(6):
             name = f"R_X_LIVE_{tag}_NMT_{wid}_{2 + k}_{3 + k % 3}_{6112.7 + 3 * m:.1f}_{31800.4 + k:.1f}_Bump.jpg"
             defect_image(k + 7 * m, machine=m % 2, px=500).save(w / name, quality=85)
-    prefs.patch(dev_mode=True)
     sp = win._setup_page
-    sp.set_dev_mode(True)
     sp.show_page("time_machine")
     wait(800)
     dlg = sp.tool_dialog("time_machine")
     dlg.open_path(lot / "1. RDL4" / wid)
     wait(4000)
-    prefs.patch(dev_mode=False)
 
 
 CAPTURES = {"info": cap_info, "map": cap_map, "gl": cap_gl, "overkill": cap_overkill, "zone": cap_zone,

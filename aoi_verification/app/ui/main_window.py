@@ -230,7 +230,7 @@ class MainWindow(MultiValFlow, QMainWindow):
     # 발생하지 않게 상하 스크롤만으로 충분한 상태).  Stage 1/2 페이지는
     # 폭이 좁아지면 H-splitter 가 V-splitter 로 자동 전환되어 reflow.
     _MIN_W = 800
-    _MIN_H = 600
+    _MIN_H = 640      # 왼쪽 메뉴 9줄이 겹치지 않는 높이
 
     # 자동 업데이트 — 백그라운드 스레드에서 메인 스레드로 결과를 넘기는 시그널.
     _update_found = pyqtSignal(dict)
@@ -574,7 +574,6 @@ class MainWindow(MultiValFlow, QMainWindow):
         _prefs.patch(dev_mode=on)
         self._dev_btn.setVisible(on)
         self._tmv_btn.setVisible(on)
-        self._setup_page.set_dev_mode(on)       # 타임머신 메뉴 — 다시 켤 필요 없이 바로
         self._sync_statusbar(self._stack.currentWidget())
         if not on and self._stack.currentWidget() is self._setup_page:
             self._setup_page.flash(i18n.KO.DEV_MODE_OFF)     # P14 — 설정 화면은 상태줄이 숨어 안 보인다

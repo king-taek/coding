@@ -1,4 +1,4 @@
-"""Defect 타임머신 화면(개발자 모드) — 기준 Step 웨이퍼의 결함을 하나씩 넘기며 다른 Step 의 같은 자리를 본다.
+"""Defect 타임머신 화면 — 기준 Step 웨이퍼의 결함을 하나씩 넘기며 다른 Step 의 같은 자리를 본다.
 
 흐름은 Defect Tracking 과 같다: [열기] · 끌어 놓기(어디를 넣어도 LOT 로 맞춘다) → 머리줄에서 기준 Step · 웨이퍼 →
 결함을 아래 줄 · 키보드 ← → 로 옮기며 사진 칸(Step 하나 = 칸 하나)으로 본다 → 기준 사진의 ☆(Space) 로 담기 →
@@ -637,6 +637,7 @@ class TimeMachineDialog(QDialog):
         for b in self.findChildren(QPushButton):
             b.setAutoDefault(False)
         self._empty_open = EmptyOpen(self, _KO.TM_PICK, self._on_pick, _KO.EMPTY_DROP_HINT, preview="time")
+        self._empty_open.set_empty(True)
         self._loading = LoadingOverlay(self)
         self._loading.cancel_requested.connect(self._cancel)
         self._render_head()
@@ -845,6 +846,9 @@ class TimeMachineDialog(QDialog):
     # ------------------------------------------------------------------ 알림
     def _say(self, text: str, *, kind: str = "info") -> None:
         """정보 알림은 머리줄에 잠깐 뜨는 글(자리를 밀지 않는다) — 경고만 알림 줄에 남긴다."""
+        if not self._empty_open.isHidden():      # 빈 화면이 덮는 동안은 아래 알림이 안 보인다
+            self._empty_open.flash(text, 4000)
+            return
         if kind == "info":
             from .. import motion
             motion.flash_text(self.toast, text, hold_ms=TOAST_MS)
