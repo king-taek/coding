@@ -1,4 +1,4 @@
-"""Defect 타임머신 화면 — 개발자 모드일 때만 메뉴가 보이고, 화면이 헤드리스로 서고 한 번 찾아 그린다."""
+"""Defect 타임머신 화면 — 메뉴가 늘 보이고, 화면이 헤드리스로 서고 한 번 찾아 그린다."""
 from __future__ import annotations
 
 import pytest
@@ -24,40 +24,35 @@ def _page(qapp, dev: bool):
     return page
 
 
-def test_rail_item_follows_dev_mode(styled_qapp):
+def test_rail_item_is_always_shown(styled_qapp):
     page = _page(styled_qapp, False)
     try:
-        assert not page.time_machine_btn.isVisible()
-        ys = {k: b.mapTo(page, QPoint(0, 0)).y() for k, b in page._nav_buttons.items() if b.isVisible()}
-        page.set_dev_mode(True)
-        for _ in range(4):
-            styled_qapp.processEvents()
         assert page.time_machine_btn.isVisible()
         assert page.time_machine_btn.text() == i18n.KO.TM_BUTTON
-        # 켜면 그 줄 아래만 밀리고 위쪽 줄은 그대로 · 끄면 원래 자리로(빈칸이 남지 않는다)
-        zy = page.zone_origin_btn.mapTo(page, QPoint(0, 0)).y()
-        assert zy == ys["zone_origin"]
-        page.set_dev_mode(False)
-        for _ in range(4):
-            styled_qapp.processEvents()
-        assert not page.time_machine_btn.isVisible()
-        assert {k: b.mapTo(page, QPoint(0, 0)).y() for k, b in page._nav_buttons.items() if b.isVisible()} == ys
     finally:
         page.close()
-        _prefs.patch(dev_mode=False)
 
 
-def test_turning_dev_mode_off_leaves_the_page(styled_qapp):
-    page = _page(styled_qapp, True)
+def test_empty_screen_shows_before_anything_is_opened(styled_qapp):
+    page = _page(styled_qapp, False)
     try:
         page.show_page("time_machine")
-        assert page.current_page() == "time_machine"
-        assert page.tool_dialog("time_machine") is not None
-        page.set_dev_mode(False)
-        assert page.current_page() == "match"
+        for _ in range(4):
+            styled_qapp.processEvents()
+        assert page.tool_dialog("time_machine")._empty_open.isVisible()
     finally:
         page.close()
-        _prefs.patch(dev_mode=False)
+
+
+def test_open_failure_is_said_on_the_empty_screen(styled_qapp):
+    page = _page(styled_qapp, False)
+    try:
+        page.show_page("time_machine")
+        dlg = page.tool_dialog("time_machine")
+        dlg._say(i18n.KO.TM_NOTHING, kind="warn")
+        assert dlg._empty_open.note.text() == i18n.KO.TM_NOTHING
+    finally:
+        page.close()
 
 
 def _wait(qapp, cond, ms=15000):

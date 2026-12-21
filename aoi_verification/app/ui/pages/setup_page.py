@@ -1626,17 +1626,16 @@ class SetupPage(QWidget):
         # LOT · 웨이퍼 폴더의 Defect 를 분류 정보(분류 · 검출 종류 · Zone …)로 골라 사진으로 훑는 도구(현택님 2026-11-23).
         self.zone_origin_btn = NeonButton(i18n.KO.ZO_BUTTON, role="ghost")
         self.zone_origin_btn.clicked.connect(lambda: self.show_page("zone_origin"))
-        # Defect 타임머신 — 개발자 모드(Ctrl+Shift+D)일 때만 보인다(`set_dev_mode`).
+        # Defect 타임머신 — 기준 Defect 자리를 같은 웨이퍼의 다른 공정 사진에서 찾는 도구.
         self.time_machine_btn = NeonButton(i18n.KO.TM_BUTTON, role="ghost")
         self.time_machine_btn.clicked.connect(lambda: self.show_page("time_machine"))
         self.update_btn = NeonButton(i18n.KO.MENU_CHECK_UPDATE, role="ghost")
         self.update_btn.clicked.connect(self.update_check_requested.emit)
-        self._nav_all = {"match": self.match_btn, "image_info": self.image_info_btn,
-                             "wafer_map": self.wafer_map_btn, "extract": self.extract_btn,
-                             "gl": self.gl_btn, "threshold": self.threshold_btn,
-                             "zone_origin": self.zone_origin_btn,
-                             "time_machine": self.time_machine_btn}
-        self._nav_buttons = self._nav_all      # 보이는 메뉴만(`set_dev_mode` 가 다시 만든다) — 숨은 타임머신은 뺀다
+        self._nav_buttons = {"match": self.match_btn, "image_info": self.image_info_btn,
+                                 "wafer_map": self.wafer_map_btn, "extract": self.extract_btn,
+                                 "gl": self.gl_btn, "threshold": self.threshold_btn,
+                                 "zone_origin": self.zone_origin_btn,
+                                 "time_machine": self.time_machine_btn}
         # 묶음마다 왼쪽 작은 제목 + 오른쪽으로 이어지는 선, 묶음 안 줄 간격은 붙인다(현택님 2026-12-13 안 2).
         groups = ((i18n.KO.RAIL_GROUP_WORK, ("match", "extract")),
                   (i18n.KO.RAIL_GROUP_VIEW, ("image_info", "wafer_map", "zone_origin", "time_machine", "gl")),
@@ -1647,7 +1646,7 @@ class SetupPage(QWidget):
             self._rail_group_heads.append(head)
             col.addWidget(head)
             for k in group:
-                b = self._nav_all[k]
+                b = self._nav_buttons[k]
                 b.setProperty("grade", "rail")
                 b.setCheckable(True)
                 b.setFixedHeight(self._RAIL_ROW_H)
@@ -1665,13 +1664,13 @@ class SetupPage(QWidget):
             icon.addPixmap(icon.pixmap(QSize(20, 20)), QIcon.Mode.Disabled)
             self.gl_btn.setIcon(icon)
             self.gl_btn.setEnabled(False)
-        for b in (*self._nav_all.values(), self.update_btn):
+        for b in (*self._nav_buttons.values(), self.update_btn):
             b.setIconSize(QSize(20, 20))
             b.setProperty("_railText", b.text())
             b.setProperty("_railTip", b.toolTip())
         # 접힌 메뉴의 짧은 이름 — 버튼 맨 아래에 얹는다.  버튼 높이·아이콘 자리는 그대로(아이콘은
         # 위아래 가운데, 이름은 그 아래 빈 자리)라 접힘·펼침에서 아이콘 y 가 달라지지 않는다.
-        for key, b in (*self._nav_all.items(), ("update", self.update_btn)):
+        for key, b in (*self._nav_buttons.items(), ("update", self.update_btn)):
             lay = QVBoxLayout(b)
             lay.setContentsMargins(0, 0, 0, self._RAIL_SHORT_BOTTOM)
             lay.addStretch(1)
@@ -1696,15 +1695,12 @@ class SetupPage(QWidget):
         self._tool_buttons = [self.match_btn, self.image_info_btn, self.wafer_map_btn,
                               self.extract_btn, self.gl_btn, self.threshold_btn, self.zone_origin_btn]
         self._tool_rail = host
-        # 숨은 줄은 레이아웃 자리를 차지하지 않는다 — 다른 줄의 위치는 그대로(`_tool_buttons` 계약 밖).
-        self.time_machine_btn.setVisible(_prefs.load().dev_mode)
-        self._sync_nav_visible()
         # 접힘 상태 — 상황마다 따로 기억한다(`_rail_should_fold`).  매칭 화면에서 고른 것
         # (`_rail_user_folded`)은 도구 화면·좁은 창에서 잠깐 펼쳐도 바뀌지 않는다.
         self._rail_t = 1.0
         # 서랍이 좁아지는 동안 버튼·글자가 칸을 밀어내지 않고 **가려지게** — 최소 폭을
         # 글자 폭이 아니라 아이콘 칸으로 낮춘다.
-        for b in (*self._nav_all.values(), self.update_btn):
+        for b in (*self._nav_buttons.values(), self.update_btn):
             b.setMinimumWidth(self._RAIL_ICON_W)
         for lb in (self._title_label, self._rail_credit):
             lb.setMinimumWidth(1)
@@ -1879,7 +1875,7 @@ class SetupPage(QWidget):
 
     def _rail_show_labels(self, on: bool) -> None:
         """이름 ↔ 아이콘만.  접힌 동안 이름은 툴팁으로 옮긴다(아이콘만으로는 뜻을 모른다)."""
-        for b in (*self._nav_all.values(), self.update_btn):
+        for b in (*self._nav_buttons.values(), self.update_btn):
             text, tip = b.property("_railText") or "", b.property("_railTip") or ""
             b.setText(text if on else "")
             lb = b.property("_railShort")
@@ -1894,7 +1890,7 @@ class SetupPage(QWidget):
 
     def _rail_geometry(self, on: bool) -> None:
         """줄 높이·간격·묶음 머리 여백 — 접기는 시작에, 펴기도 시작에 한 번에 바꾼다(끝에서 아이콘이 흔들리지 않게)."""
-        for b in (*self._nav_all.values(), self.update_btn):
+        for b in (*self._nav_buttons.values(), self.update_btn):
             self._rail_set_compact(b, not on)
         # 묶음 제목은 접히면 숨고(첫 묶음은 선도), 다음 묶음의 선만 남는다.  줄 간격(8)이 접히면 0 이 되므로
         # 그만큼을 머리줄 아래 여백에 얹어 아래 줄들의 세로 위치를 지킨다.
@@ -1935,27 +1931,16 @@ class SetupPage(QWidget):
             return "extract"
         return self._page_key
 
-    def set_dev_mode(self, on: bool) -> None:
-        """개발자 모드 토글 — 타임머신 메뉴를 바로 보이고 감춘다(다시 켤 필요 없음).  화면이 열려 있으면 설정 화면으로."""
-        self.time_machine_btn.setVisible(bool(on))
-        self._sync_nav_visible()
-        if not on and self.current_page() == "time_machine":
-            self.show_page("match")
-
-    def _sync_nav_visible(self) -> None:
-        """`_nav_buttons` = 지금 보이는 메뉴만(접힌 이름 · 줄 위치 계약이 숨은 줄을 보지 않게). 접기 · 펴기는 `_nav_all` 전부에 건다."""
-        self._nav_buttons = {k: b for k, b in self._nav_all.items() if not b.isHidden()}
-
     def _sync_nav_checked(self) -> None:
         cur = self.current_page()
-        for key, b in self._nav_all.items():
+        for key, b in self._nav_buttons.items():
             b.setChecked(key == cur)
         self._rail_style_short_names()
 
     def _rail_style_short_names(self) -> None:
         """접힌 이름 색 — 선택된 메뉴는 accent, 나머지는 보조색(버튼 글자색과 같은 규칙)."""
         C = theme.TOKENS
-        for b in (*self._nav_all.values(), self.update_btn):
+        for b in (*self._nav_buttons.values(), self.update_btn):
             lb = b.property("_railShort")
             if lb is not None:
                 color = C["accent"] if b.isChecked() else C["ink2"]

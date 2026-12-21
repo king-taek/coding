@@ -1910,10 +1910,10 @@ RESUME_BAR_CLEAR = "지우기"
 # P21 — 크게 보기 실패
 PHOTO_OPEN_FAILED = "사진을 열지 못했습니다 (파일이 옮겨졌거나 손상됨)"
 
-# Defect 타임머신 — 개발자 모드 전용(사진 한 장의 자리를 같은 웨이퍼의 다른 공정에서 찾는다)
+# Defect 타임머신(사진 한 장의 자리를 같은 웨이퍼의 다른 공정에서 찾는다)
 TM_BUTTON = "Defect 타임머신"
 TM_TITLE = "Defect 타임머신"
-TM_PICK = "LOT 폴더 선택"
+TM_PICK = "폴더 선택"
 TM_PICK_TITLE = "LOT 폴더 선택"
 TM_OPENING = "폴더를 살펴보는 중"
 TM_LOADING = "다른 공정에서 같은 자리를 찾는 중"
