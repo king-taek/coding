@@ -723,7 +723,8 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._number_risk = tuple(risk or ())
         text = _number_risk.banner_text(self._number_risk)
         self.risk_banner.setText(text)
-        self.risk_banner.setVisible(bool(text))
+        from .. import motion
+        motion.reveal(self.risk_banner, bool(text))     # 툭 나타나 화면을 밀지 않게 높이로 펼친다
 
     def _on_precompute_progress(self, done: int, total: int) -> None:
         if not self._precompute_signal_is_current():
@@ -1432,12 +1433,50 @@ class MatchPage(ProgressRowMixin, QWidget):
             default_long_edge=self.size_slider.value(),
             slot_no=self._slot_numbers.get(self._current.slot),
         )
+        origin = self._expand_origin()
         self._right_stack.setCurrentIndex(1)
+        self._grow_expand_view(origin)
         # 단축키가 동작하도록 포커스 이동.
         self._expand_view.setFocus()
 
+    def _expand_origin(self):
+        """펼친 보기가 커져 나올 자리 — 마우스 아래 후보 사진의 자리(오른쪽 칸 기준).  없으면 None."""
+        from PyQt6.QtCore import QPoint, QRect
+        from PyQt6.QtGui import QCursor
+        from PyQt6.QtWidgets import QApplication
+        from .. import motion
+        if not (motion.enabled() and self.isVisible()):
+            return None
+        src = QApplication.widgetAt(QCursor.pos())
+        if src is None or src is self._right_stack or not self._right_stack.isAncestorOf(src):
+            return None
+        return QRect(src.mapTo(self._right_stack, QPoint(0, 0)), src.size())
+
+    def _grow_expand_view(self, origin) -> None:
+        """후보 칸 자리에서 커지며 열린다(300ms, '크게 보기' 와 같은 방식 — `sheet_host._grow_from`).
+        전에는 격자가 펼친 보기로 툭 바뀌었다(모션 후보 8, 2026-12-22)."""
+        from PyQt6.QtCore import QPointF
+        from .. import motion
+        w = self._expand_view
+        if origin is None or w.width() <= 0 or w.height() <= 0:
+            return
+        s0 = origin.width() / w.width()
+        if not 0.0 < s0 < 0.95:
+            return
+        c0 = QPointF(origin.center())
+        c1 = QPointF(w.width() / 2, w.height() / 2)
+        o = (c0 - c1 * s0) / (1.0 - s0)
+        motion.grow_in(w, origin=o, scale_from=s0, opacity_from=0.35,
+                       duration=motion.DUR_MORPH, easing=motion.EASE_MORPH)
+
     def _exit_expand_view(self) -> None:
-        self._right_stack.setCurrentIndex(0)
+        # 돌아갈 때는 펼친 보기의 사본을 얹어 짧게 흐린다(160ms 가속).
+        from .. import motion
+        if self._right_stack.currentIndex() == 1:
+            motion.swap_over(self._right_stack, lambda: self._right_stack.setCurrentIndex(0),
+                             duration=motion.DUR_SHEET_CLOSE, easing=motion.EASE_EXIT)
+        else:
+            self._right_stack.setCurrentIndex(0)
 
     def _on_expand_confirm(self, item: ImageItem) -> None:
         """확대 모드에서 [이 사진으로 매칭] 또는 Enter."""

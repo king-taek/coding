@@ -80,6 +80,7 @@ from .tool_open_save import EmptyOpen, bind_open_key
 from .no_wheel_slider import NoWheelSlider
 from .wafer_map_view import DOT_R, DOT_R_MAX, DOT_R_MIN, WaferMapView, count_text
 from .window_controls import set_window_fullscreen
+from .check_box import CheckBox
 
 _LOG = logging.getLogger("aoi.ui")
 # 맵 만들기가 예외로 끝났다는 표식 — `done` 시그널의 ``extra`` 자리로 실어 보내, 다이얼로그가
@@ -634,12 +635,12 @@ class WaferMapDialog(QDialog):
 
         켜기/끄기는 체크박스다(F10, 현택님 2026-11-24) — 누르는 버튼이면 눌린 상태가
         잘 안 보이고, 설정·결과 화면의 같은 일과 모양이 달랐다."""
-        self.fill_btn = QCheckBox(i18n.KO.WAFER_MAP_FILL_DIES, self)
+        self.fill_btn = CheckBox(i18n.KO.WAFER_MAP_FILL_DIES, self)
         self.fill_btn.setToolTip(i18n.KO.WAFER_MAP_FILL_DIES_TIP)
         self.fill_btn.toggled.connect(self._on_fill_toggled)
         top.addWidget(self.fill_btn)
         # 결과 단계에서만, die 색칠이 켜졌을 때만 보인다(_on_fill_toggled).
-        self.unmatched_first_btn = QCheckBox(i18n.KO.WAFER_MAP_UNMATCHED_FIRST, self)
+        self.unmatched_first_btn = CheckBox(i18n.KO.WAFER_MAP_UNMATCHED_FIRST, self)
         self.unmatched_first_btn.setChecked(True)
         self.unmatched_first_btn.setToolTip(i18n.KO.WAFER_MAP_UNMATCHED_FIRST_TIP)
         self.unmatched_first_btn.toggled.connect(self._on_unmatched_first_toggled)

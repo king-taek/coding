@@ -23,6 +23,7 @@ from ..widgets.neon_card import NeonCard
 from ..widgets.wafer_map_view import render_map_png
 from ..widgets import sheet_host as sheets
 from ... import config as _config
+from ..widgets.check_box import CheckBox
 
 # 조용히 삼키던 사실을 남기는 로거 — `main._setup_logging` 이 캐시 폴더의 app.log 로
 # 보낸다(`ui/main_window.py` 와 같은 이름 규칙).
@@ -159,7 +160,7 @@ class ResultPage(QWidget):
         opt_caption = QLabel(i18n.KO.EXPORT_OPTIONS_CAPTION, self)
         opt_caption.setProperty("role", "colHead")
         opt_row.addWidget(opt_caption)
-        self.unmatched_original_chk = QCheckBox(
+        self.unmatched_original_chk = CheckBox(
             i18n.KO.EXPORT_UNMATCHED_ORIGINAL_LABEL, self,
         )
         self.unmatched_original_chk.setChecked(False)
@@ -170,7 +171,7 @@ class ResultPage(QWidget):
         )
         opt_row.addWidget(self.unmatched_original_chk)
 
-        self.original_quality_chk = QCheckBox(
+        self.original_quality_chk = CheckBox(
             i18n.KO.EXPORT_ORIGINAL_QUALITY_LABEL, self,
         )
         self.original_quality_chk.setChecked(False)

@@ -536,6 +536,13 @@ class SlotSelectDialog(QDialog):
 
     # ── 검색(필터) ────────────────────────────────────────────────────
     def _on_search(self, text: str) -> None:
+        # 타일이 한 번에 다시 놓일 때 옛 배치의 사본을 얹어 짧게 흐린다(120ms 가속, 모션 후보 11).
+        # 글자를 칠 때마다 일어나므로 짧아야 한다.
+        from .. import motion
+        motion.swap_over(self._scroll, lambda: self._apply_search(text),
+                         duration=motion.DUR_FADE_OUT, easing=motion.EASE_EXIT)
+
+    def _apply_search(self, text: str) -> None:
         q = (text or "").strip().lower()
         self._visible = [n for n in self._slot_names
                          if q in n.lower() or q in self._tiles[n].display.lower()] if q \

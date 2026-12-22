@@ -2751,8 +2751,19 @@ class ThresholdPreviewDialog(QDialog):
         self._flash_timer.start(FLASH_MS)
 
     def _clear_flash(self) -> None:
+        """반짝임을 내린다 — 다시 그리지 않고 그 줄의 색만 내리고, 옛 모습을 얹어 옅어지게 한다
+        (전에는 1.5초 뒤 한 프레임에 툭 꺼졌다).  반짝임은 줄 바탕색 하나뿐이다(style.qss ``ovRow``)."""
         self._flash.clear()
-        self._render_chips()
+        moving = motion.enabled() and self.isVisible()
+        for chip in self.findChildren(_FolderRow):
+            if chip.property("flash") != "on":
+                continue
+            old = motion.grab_in_place(chip) if moving and chip.isVisible() else None
+            chip.setProperty("flash", "")
+            chip.style().unpolish(chip)
+            chip.style().polish(chip)
+            if old is not None:
+                motion.crossfade_over(chip, old, duration=motion.dur(motion.DUR_SLOW))
 
     def _show_notice(self, text: str, kind: str = "info", undo: Optional[dict] = None) -> None:
         self._undo_snap = undo
@@ -4171,6 +4182,10 @@ class ThresholdPreviewDialog(QDialog):
             return
         motion.animate_height(band, h, 0, duration=motion.DUR_ROW_SHRINK, easing=motion.EASE_EXIT,
                               on_tick=_settle_layout)
+        # 내용도 높이와 같이 흐려진다(모션 후보 13) — 전에는 내용이 또렷한 채 높이만 접혔다.
+        for b in band.findChildren(NeonButton):
+            b.drop_press_effect()           # 방금 누른 버튼의 눌림 이펙트와 겹치지 않게
+        motion.fade_out(band, duration=motion.DUR_ROW_SHRINK)
         band._motionHeightAnim.finished.connect(band.dispose, Qt.ConnectionType.SingleShotConnection)
 
     def _more(self) -> None:

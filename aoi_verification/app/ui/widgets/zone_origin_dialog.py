@@ -1567,8 +1567,13 @@ class ZoneOriginDialog(QDialog):
 
     def set_view(self, view: str) -> None:
         if view != self._view:
-            self._view = view
-            self._render()
+            # 타일 ↔ 표가 툭 바뀌지 않게 옛 모습의 사본을 얹어 흐린다(모션 후보 9).
+            showing = self.table if self._view == "table" else self.grid_scroll
+
+            def change() -> None:
+                self._view = view
+                self._render()
+            motion.swap_over(showing, change)
 
     def more(self) -> None:
         """[더 보기] — 다음 묶음만 이어 붙인다(전부 다시 그리면 2천 장에서 누를 때마다 2초씩 걸렸다)."""

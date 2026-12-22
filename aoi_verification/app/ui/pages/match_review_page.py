@@ -934,10 +934,19 @@ class _MatchRow(QFrame):
         최상단으로 스크롤 복귀한다 (#1/#6).  접기는 펼침보다 짧게 가속으로 닫힌다(09안)."""
         from .. import motion
         h0 = self.height()
+        moving = motion.enabled() and self.isVisible()
+        # 접히는 칸은 툭 사라지지 않고 옛 모습의 사본이 짧게 흐려진다(120ms 가속, 모션 후보 12) —
+        # 펼칠 때는 흐려지며 들어오는데 접을 때는 빈 자리만 접혔다.
+        was = [(t, motion.grab_in_place(t)) for t in self._runner_tiles
+               if moving and t.isVisible()]
         self._visible_lines = 1
         self._layout_runner_tiles()
-        if motion.enabled() and self.isVisible():
+        if moving:
             self.layout().activate()
+            for t, pm in was:
+                if t.isHidden():
+                    motion.crossfade_over(t, pm, duration=motion.DUR_FADE_OUT,
+                                          easing=motion.EASE_EXIT)
             motion.animate_height(self, h0, self.sizeHint().height(),
                                   duration=motion.DUR_ROW_SHRINK,
                                   easing=motion.EASE_EXIT)
@@ -1023,7 +1032,14 @@ class _MatchRow(QFrame):
             self.btn_toggle.setProperty("intent", "reject")
         self._slash.setGeometry(self._val_img.rect())
         self._slash.setVisible(unmatched)
+        # 되돌릴 때 글이 툭 사라지지 않게 옛 모습의 사본을 짧게 흐린다(120ms 가속, 모션 후보 12).
+        note_was = (motion.grab_in_place(self._no_match_note)
+                    if animate and not unmatched and motion.enabled() and self.isVisible()
+                    and self._no_match_note.isVisible() else None)
         self._no_match_note.setVisible(unmatched)
+        if note_was is not None:
+            motion.crossfade_over(self._no_match_note, note_was, duration=motion.DUR_FADE_OUT,
+                                  easing=motion.EASE_EXIT)
         self.btn_toggle.style().unpolish(self.btn_toggle)
         self.btn_toggle.style().polish(self.btn_toggle)
         # 줄 면·칩·거리 취소선은 상태 프로퍼티로 일괄 적용 (#1).
@@ -1348,7 +1364,7 @@ class MatchReviewPage(QWidget):
         self._coord_failed_count = int(coord_failed_count)
         risk_text = _number_risk.banner_text(number_risk) if self._coord_mode else ""
         self.risk_banner.setText(risk_text)
-        self.risk_banner.setVisible(bool(risk_text))
+        motion.reveal(self.risk_banner, bool(risk_text))    # 툭 나타나 목록을 밀지 않게 높이로 펼친다
         # 주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진 — 매치 목록에 실린 것만 센다(행 표시와
         # 같은 기준).  좌표 세션: 좌표 없이 유사도로 찾음.  고효율 세션: 임베딩 없이 기본 방식(A1).
         # (슬롯, 기준) — 다중 검증 장비의 합친 검토는 (장비 번호, 슬롯, 기준)(`multi_val_flow`).
@@ -1369,7 +1385,7 @@ class MatchReviewPage(QWidget):
                       if n_no_coord else "")
         self._no_coord_refs = given
         self.no_coord_banner.setText(banner)
-        self.no_coord_banner.setVisible(bool(banner))
+        motion.reveal(self.no_coord_banner, bool(banner))
         # 차순위 swap / 재계산용으로 score_cache + val_pool 참조 보관.
         self._score_cache = score_cache
         self._review_scores = review_scores
@@ -1879,7 +1895,9 @@ class MatchReviewPage(QWidget):
                                    if key in self._CHIP_JUMP_STATE else ""))
                 self._chip_lay.addWidget(chip)
             chip.setText(fmt.format(n=n))
-            chip.setVisible(shown)
+            # 0 ↔ n 에서 칩이 생기고 사라질 때 옆 칩이 툭 밀리지 않게 폭으로 연다.
+            motion.reveal(chip, shown, horizontal=True, in_ms=motion.DUR_TILE_IN,
+                          out_ms=motion.DUR_FADE_OUT, delay_ms=0)
 
     def jump_to_state(self, state: str) -> "_MatchRow | None":
         """지금 줄 **다음**의 ``state`` 줄로 가서 잠깐 반짝인다(끝이면 처음부터).  줄은 숨기지 않는다."""
