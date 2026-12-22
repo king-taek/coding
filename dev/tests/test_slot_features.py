@@ -236,6 +236,41 @@ def test_extract_each_stops_when_the_caller_stops(monkeypatch):
     assert len(done) <= 1 + 2 * sf._worker_count()
 
 
+def test_extract_each_does_not_hold_the_caller_after_it_stops(monkeypatch):
+    """[중지] 는 뽑던 사진이 끝나기를 기다리지 않는다 — 느린 NAS 에서 한 장이 몇 초여도 바로 돌아온다."""
+    import time
+
+    from aoi_verification.app.similarity import pipeline, slot_features as sf
+
+    monkeypatch.setattr(pipeline, "extract", lambda p, **_kw: time.sleep(2 if int(p.stem) else 0))
+    got = sf.extract_each(_items("S", 50), failed="%s")
+    next(got)
+    t0 = time.monotonic()
+    got.close()
+    assert time.monotonic() - t0 < 1
+
+
+def test_closing_the_app_does_not_wait_for_the_remaining_photos():
+    """특징을 뽑는 도중 창을 닫으면 프로세스가 바로 끝난다 — 스레드 풀이면 줄 선 사진을 다 뽑을 때까지 남는다."""
+    import subprocess
+    import sys
+    import time
+
+    code = ("import sys, threading, time; sys.path.insert(0, sys.argv[1])\n"
+            "from pathlib import Path\n"
+            "from aoi_verification.app.models.slot import ImageItem\n"
+            "from aoi_verification.app.similarity import pipeline, slot_features as sf\n"
+            "pipeline.extract = lambda p, **kw: time.sleep(0.2)\n"
+            "sf._worker_count = lambda: 2\n"
+            "items = [ImageItem(slot='S', path=Path(f'/x/{i}.jpg'), side='val') for i in range(100)]\n"
+            "threading.Thread(target=lambda: list(sf.extract_each(items, failed='%s')), daemon=True).start()\n"
+            "time.sleep(1); print(time.time(), flush=True)\n")
+    root = str(Path(__file__).resolve().parents[2])
+    got = subprocess.run([sys.executable, "-c", code, root], capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    assert time.time() - float(got.stdout) < 5                                     # 다 뽑으면 9초다
+
+
 def test_parallel_features_equal_one_by_one(isolated_cache, tmp_path):
     """실제 추출(CLAHE · pHash · ORB) 값이 한 장씩 뽑은 것과 비트까지 같다."""
     import shutil
