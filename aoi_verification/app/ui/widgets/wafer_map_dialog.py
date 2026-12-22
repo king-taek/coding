@@ -67,6 +67,7 @@ from ...coords.wafer_map import (ALL_SLOTS_KEY, FLT_KEY_PREFIX, MapData, SOURCE_
 from ...models.result import FinalResult
 from ...models.slot import _enum_slot_dirs, _list_images, _looks_like_lot, list_slot_dirs
 from ...utils import image_io
+from ..input_mode import QuietFocusButton
 from .. import theme
 from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..deferred import call_later
@@ -220,7 +221,7 @@ class _MapPanel(QWidget):
         lay.addLayout(row)
 
     def _make_chip(self, mode: str) -> QPushButton:
-        b = QPushButton(self)
+        b = QuietFocusButton(self)
         b.setCheckable(True)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
         b.setAutoDefault(False)

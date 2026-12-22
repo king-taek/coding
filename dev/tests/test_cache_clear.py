@@ -41,6 +41,6 @@ def test_every_lru_cache_lives_where_clear_caches_reaches():
             continue
         src = p.read_text(encoding="utf-8")
         if re.search(r"^\s*@(functools\.)?(lru_cache|cache)\b", src, re.M):
-            if not (rel.startswith(("coords/", "threshold/")) or rel == "models/lot_info.py"):
+            if not (rel.startswith(("coords/", "threshold/")) or rel in ("models/lot_info.py", "models/time_machine.py")):
                 bad.append(rel)
     assert not bad, "clear_caches 가 닿지 않는 곳의 캐시: " + ", ".join(bad)

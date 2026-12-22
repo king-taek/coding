@@ -558,7 +558,7 @@ QPushButton:hover {
 }
 
 QPushButton:pressed {
-    background-color: $line;
+    background-color: $ghost_fill_p;
 }
 
 QPushButton:focus {
@@ -683,6 +683,9 @@ QPushButton[role="ghost"]:hover {
     color: $ink;
     background-color: $ghost_fill_h;
 }
+QPushButton[role="ghost"]:pressed {
+    background-color: $ghost_fill_p;
+}
 /* 장비·LOT 줄의 ✕ 는 면도 테두리도 없이(사용자 결정 2026-12-05).
    ★ :focus·:disabled 규칙보다 **앞에** 둔다 — 뒤에 두면 포커스 링을 덮는다. */
 QPushButton[edge="none"] {
@@ -693,6 +696,9 @@ QPushButton[edge="none"]:hover {
     color: $danger;
     border-color: transparent;
     background-color: $ghost_fill;
+}
+QPushButton[edge="none"]:pressed {
+    background-color: $ghost_fill_p;
 }
 /* 도구 레일 버튼 — 이름이 왼쪽에서 시작해 한 줄로 훑힌다(가운데 정렬은 세로 목록에서 읽기 느리다). */
 QPushButton[grade="rail"] {
@@ -708,6 +714,9 @@ QPushButton[grade="rail"]:hover {
     background-color: $ghost_fill;
     border: 1px solid transparent;  /* 높이를 그대로 두려 테두리 두께는 남긴다 */
     color: $ink;
+}
+QPushButton[grade="rail"]:pressed {
+    background-color: $ghost_fill_p;
 }
 QPushButton[grade="rail"]:checked {
     background-color: $panel;
@@ -780,7 +789,7 @@ QPushButton[role="ghost"][edge="soft"]:disabled {
 QPushButton:checked {
     background-color: $selected_fill;
     color: $selected_ink;
-    border-color: $selected_ink;
+    border-color: transparent;
 }
 
 /* 옵션 타일 (OptionGroup) — 작은 라디오 대신 '타일 전체가 클릭영역'인 배타 선택.
@@ -800,6 +809,9 @@ QPushButton[role="option"] {
 QPushButton[role="option"]:hover {
     background-color: $ghost_fill_h;
     color: $ink;
+}
+QPushButton[role="option"]:pressed {
+    background-color: $ghost_fill_p;
 }
 QPushButton[role="option"]:checked {
     background-color: $selected_fill;
@@ -843,6 +855,9 @@ QLabel[role="error"] {
 QScrollArea:focus {
     border: $focus_w solid $focus;
     border-radius: $radius_sm;
+}
+QScrollArea[quietFocus="true"]:focus {      /* 마우스로 눌렀을 때(ui/input_mode.py) */
+    border: none;
 }
 
 /* 로딩 패널 — 스크림을 옅게 해도 내용이 읽히도록 불투명 면.
@@ -955,6 +970,10 @@ QPushButton[role="segment"]:hover {
     color: $ink;
     background-color: $ghost_fill_h;
 }
+/* 떼는 순간 고른 면이 미끄러져 들어온다 — 누름이 진하면 진회색 → 옅은 회색으로 번쩍인다. */
+QPushButton[role="segment"]:pressed {
+    background-color: $ghost_fill_h;
+}
 QPushButton[role="segment"]:checked {
     background-color: $selected_fill;
     color: $selected_ink;
@@ -1024,6 +1043,9 @@ QPushButton[role="slotTile"]:checked QLabel[role="slotTileCount"] {
 QPushButton[role="slotTile"]:hover {
     background-color: $ghost_fill_h;
     color: $ink;
+}
+QPushButton[role="slotTile"]:pressed {
+    background-color: $ghost_fill_h;
 }
 QPushButton[role="slotTile"]:checked {
     background-color: $selected_fill;
@@ -1117,8 +1139,7 @@ QPushButton[role="rowAction"]:hover {
     background-color: $ghost_fill_h;
 }
 QPushButton[role="rowAction"]:pressed {
-    background-color: $accent_tint;
-    color: $accent;
+    background-color: $ghost_fill_p;
 }
 /* ★ :focus·:disabled 를 **역할별로 따로** 선언한다.  속성 선택자는 일반
    `QPushButton:focus` 와 특이도가 같고 뒤에 선언돼 있어, 전용 규칙이 없으면 위 border-color
@@ -1647,10 +1668,13 @@ QPushButton[role="chip"]:hover {
     color: $ink;
     background-color: $ghost_fill_h;
 }
+QPushButton[role="chip"]:pressed {
+    background-color: $ghost_fill_p;
+}
 QPushButton[role="chip"]:checked {
     background-color: $selected_fill;
     color: $selected_ink;
-    border-color: $selected_ink;
+    border-color: transparent;
 }
 QPushButton[role="chip"]:disabled {
     color: $disabled_ink;
@@ -1941,6 +1965,36 @@ QLineEdit[role="axisField"]:focus {
     border: $focus_w solid $focus;
     padding: 0px 7px;
 }
+/* 좌표로 찾기(Setup · Defect 추출) — (col, row) · (x, y) 를 한 칸씩 묶은 입력.
+   테두리는 묶음 칸(QFrame)이 그리고 안의 입력란은 테두리가 없다.  포커스는 그 입력란
+   밑줄로 보인다 — 평소에도 같은 굵기의 투명 밑줄을 둬 포커스 때 높이가 바뀌지 않는다. */
+QFrame[role="coordPair"] {
+    background-color: $elev;
+    border: 1px solid $line_strong;
+    border-radius: $radius_sm;
+}
+QFrame[role="coordPair"] QLineEdit {
+    background: transparent;
+    border: none;
+    border-bottom: $focus_w solid transparent;
+    border-radius: 0px;
+    padding: 0px 8px;
+    min-height: 28px;
+    font-family: $font_mono;
+    color: $ink;
+}
+QFrame[role="coordPair"] QLineEdit:focus {
+    border: none;
+    border-bottom: $focus_w solid $focus;
+}
+QFrame[role="coordPair"] QLabel {
+    background: transparent;
+    color: $mute;
+}
+QFrame[role="coordPairSep"] {
+    background-color: $line_strong;
+    border: none;
+}
 /* 어느 Zone에서 왔니? 펼친 LOT 아래 웨이퍼 줄들 — 들여쓰기로 그 LOT 에 딸린 것임을 보인다. */
 QFrame[role="zoLotWafers"] {
     background: transparent;
@@ -2087,7 +2141,30 @@ QListWidget[role="tmFilm"] {
     background: transparent;
     outline: 0;
 }
-QPushButton[role="tmLot"] {
-    text-align: left;
-    padding: 8px 14px;
+QFrame[role="tmCal"] {
+    background: $warn_tint;
+    border-radius: 6px;
+    margin: 4px 12px 0 12px;
+}
+QFrame[role="tmCal"] QLabel {
+    background: transparent;
+    color: $ink;
+    font-weight: 600;
+}
+QFrame[role="tmCal"] QPushButton {
+    padding: 0px 10px;
+    min-height: 0;
+}
+QPushButton[role="tmMore"] {
+    background: $panel;
+    border: 1px solid $line;
+    border-radius: 4px;
+    color: $ink;
+    font-weight: 700;
+    padding: 0;
+    min-width: 0;
+    min-height: 0;
+}
+QPushButton[role="tmMore"]:hover {
+    border-color: $accent;
 }

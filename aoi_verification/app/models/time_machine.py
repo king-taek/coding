@@ -4,8 +4,8 @@ Conder 배치는 ``고객\\디바이스\\N. LOT (TSC/CTY/UUT/S/M)\\Step\\[구분
 ``1. RDL4`` · ``1. RDL4_재리뷰`` 처럼 ``N. 이름`` 이고, Step 아래 구분 폴더도 번호가 붙을 수 있다
 (``3. FVI\\1. OR`` · ``3. FVI\\2. (재리뷰)``).  그래서 Step 과 구분을 **LOT 에서 아래로** 가른다 — LOT 의 바로 아래
 (또는 번호 없는 구분 층 한 겹 아래)의 ``N. 이름`` 이 Step 이고, Step 과 웨이퍼 사이의 폴더는 전부 구분이다.
-찾는 단위(:class:`Unit`)는 (Step, 구분) 하나다.  LOT 는 이름 끝 ``(TSC)`` 등으로 먼저 찾고, 없으면 예전처럼
-구조로 짐작한다.  고객 · 디바이스처럼 LOT 보다 위 폴더는 그 아래 LOT 들을 돌려준다(화면이 고르게 한다).
+찾는 단위(:class:`Unit`)는 (Step, 구분) 하나다.  LOT 는 이름 끝 ``(TSC)`` · ``(LYS)`` 같은 꼬리표로 먼저 찾고, 없으면 예전처럼
+구조로 짐작한다.  고객 · 디바이스처럼 LOT 보다 위 폴더는 그 아래 LOT 들을 돌려준다(화면이 LOT 폴더를 다시 골라 달라고 한다).
 
 Scanresult(``AOI-xx\\Scanresult\\<Job>\\<Setup>\\<LOT>\\<웨이퍼>``)는 Job · Setup 하나가 한 단위이고, 그 밖의
 폴더(KLA 원본 등)는 고른 폴더 하나가 한 단위다.  Camtek Scan(``X.Y.t.jpeg``) · 정렬(``.wlup``) 사진은 결함 사진이
@@ -34,8 +34,9 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .. import config as _config
 from ..coords import calibration as _calib
@@ -59,9 +60,10 @@ W_KLA_INFO_EMPTY = "kla_info_empty"     # 대상 KLA 폴더의 정보파일이 �
 W_EMPTY_INFO_HERE = "empty_info_here"   # 이 Step 에 정보파일이 빈 KLA 폴더가 있어 짝을 못 지었을 수 있다
 W_PARTIAL_ID = "partial_id"        # 이름이 잘린 웨이퍼 폴더와 짝지었다(참고)
 
-STEP_PAT = re.compile(r"^\s*(\d+)\s*\.\s*(\S.*?)\s*$")
-# Conder LOT 폴더 이름 끝의 꼬리표 — ``414. TB500.INT846 (TSC)``.
-_LOT_TAG_PAT = re.compile(r"\(\s*(TSC|CTY|UUT|S|M)\s*\)\s*$", re.IGNORECASE)
+STEP_PAT = re.compile(r"^\s*(\d+)(?:-\d+)?\s*\.\s*(\S.*?)\s*$")     # ``1-1. 이름`` 처럼 딸림 번호도 Step
+_SUB_PAT = re.compile(r"^\s*\d+-(\d+)")
+# Conder LOT 폴더 이름 끝의 꼬리표 — ``414. TB500.INT846 (TSC)``.  작업자 표시라 (LYS) · (BSX) 처럼 정해진 목록이 없다.
+_LOT_TAG_PAT = re.compile(r"\(\s*[A-Za-z0-9]{1,4}\s*\)\s*$")
 _REREVIEW_PAT = re.compile(r"재리뷰|재재|re-?review", re.IGNORECASE)
 MIN_PARTIAL_ID = 8                 # 잘린 WaferID 를 짝지을 때 짧은 쪽의 최소 글자 수
 _MAX_DEPTH = 3                     # Step 아래에서 사진 든 폴더를 찾는 깊이(구분 층 포함)
@@ -88,7 +90,7 @@ def is_step_name(name: str) -> bool:
 
 
 def is_lot_name(name: str) -> bool:
-    """Conder LOT 폴더 이름인가 — ``N. 이름 (TSC|CTY|UUT|S|M)``."""
+    """Conder LOT 폴더 이름인가 — ``N. 이름 (꼬리표 1~4 글자)``."""
     return is_step_name(name) and _LOT_TAG_PAT.search(name) is not None
 
 
@@ -136,16 +138,36 @@ def skipped_photos(d: Path) -> int:
 
 
 def wafers_under(folder: Path, max_depth: int = _MAX_DEPTH) -> List[Path]:
-    """``folder`` 자신이나 그 아래(깊이 ``max_depth``)에서 사진이 **직접** 든 폴더들 = 웨이퍼 폴더."""
-    folder = Path(folder)
-    if has_photos(folder):
-        return [folder]
-    out: List[Path] = []
-    if max_depth <= 0:
-        return out
-    for sub in _subdirs(folder):
-        out += wafers_under(sub, max_depth - 1)
-    return out
+    """``folder`` 자신이나 그 아래(깊이 ``max_depth``)에서 사진이 **직접** 든 폴더들 = 웨이퍼 폴더.
+
+    Conder 에서는 Step · 구분 폴더에 캡처 한두 장이 끼어 있곤 하다 — ``N. 이름`` 폴더는 아래 웨이퍼들의 결함
+    사진이 더 많으면 자기 사진을 끼어든 것으로 보고 아래를 낸다.  번호 없는 폴더(웨이퍼)는 하위 폴더에 사진이
+    더 많아도 그대로 웨이퍼다(Scanresult 는 장비가 만든 그대로라 해당 없음)."""
+    return [w for w, _n in _walk_wafers(Path(folder), max_depth)]
+
+
+def _walk_wafers(folder: Path, depth: int) -> List[Tuple[Path, int]]:
+    """:func:`wafers_under` 의 ``(웨이퍼 폴더, 직접 든 결함 사진 수)`` — 폴더마다 ``scandir`` 한 번(NAS 왕복)."""
+    photos, own, subs = False, 0, []
+    try:
+        with os.scandir(folder) as it:
+            for e in it:
+                if e.is_dir():
+                    subs.append(Path(e.path))
+                elif e.is_file() and _config.CONFIG.is_image(e.name):
+                    photos = True
+                    own += is_defect_photo(e.name)
+    except OSError:
+        return []
+    here = [(folder, own)]
+    if photos and (not subs or depth <= 0 or not is_step_name(folder.name)
+                   or scanresult_root(folder) is not None):
+        return here
+    below: List[Tuple[Path, int]] = []
+    if depth > 0:
+        for sub in sorted(subs, key=lambda p: p.name.lower()):
+            below += _walk_wafers(sub, depth - 1)
+    return below if not photos or sum(n for _w, n in below) > own else here
 
 
 def steps_under(lot: Path) -> List[Path]:
@@ -159,9 +181,14 @@ def steps_under(lot: Path) -> List[Path]:
     return sorted(out, key=_step_sort_key)
 
 
+def _sub_number(name: str) -> int:
+    m = _SUB_PAT.match(name)
+    return int(m.group(1)) if m else 0
+
+
 def _step_sort_key(p: Path):
     n = step_number(p.name)
-    return (n if n is not None else 10 ** 6, is_rereview(p.name), p.name.lower())
+    return (n if n is not None else 10 ** 6, _sub_number(p.name), is_rereview(p.name), p.name.lower())
 
 
 def scanresult_root(path: Path) -> Optional[Path]:
@@ -174,9 +201,15 @@ def scanresult_root(path: Path) -> Optional[Path]:
 
 
 def lot_of(path: Path) -> Optional[Path]:
-    """경로(자신 포함)의 조상 중 Conder LOT 이름 폴더."""
+    """경로(자신 포함)의 조상 중 Conder LOT 이름 폴더(가까운 것부터).
+
+    Step 도 ``2. RDL3 (PE)`` 처럼 꼬리표가 붙을 수 있다 — 후보가 둘 이상일 때만 폴더를 읽어, 아래 Step 이
+    있는 첫 폴더를 고른다(없으면 가장 가까운 것).  하나뿐이면 어느 쪽이든 같아 읽지 않는다(NAS 왕복)."""
     p = Path(path)
-    return next((q for q in (p, *p.parents) if is_lot_name(q.name)), None)
+    named = [q for q in (p, *p.parents) if is_lot_name(q.name)]
+    if len(named) < 2:
+        return named[0] if named else None
+    return next((q for q in named if steps_under(q)), named[0])
 
 
 def lots_below(folder: Path, depth: int = _LOT_SEARCH_DEPTH) -> List[Path]:
@@ -206,13 +239,14 @@ def _looks_like_lot(folder: Path) -> bool:
 def folder_kind(folder: Path) -> str:
     """``wafer`` (사진이 직접 있음) · ``lot`` · ``above`` (LOT 보다 위) · ``step`` · ``scanresult`` · ``""``."""
     folder = Path(folder)
-    if has_photos(folder):
+    if has_photos(folder) and wafers_under(folder) == [folder]:     # 캡처만 낀 Step 폴더는 웨이퍼가 아니다
         return "wafer"
     if scanresult_root(folder) is not None:
         return "scanresult" if wafers_under(folder, _SCAN_DEPTH) else ""
-    if is_lot_name(folder.name):
+    lot = lot_of(folder)
+    if lot == folder:
         return "lot"
-    if lot_of(folder) is not None:
+    if lot is not None:
         return "step" if wafers_under(folder) else ""
     if lots_below(folder):
         return "above"
@@ -248,8 +282,8 @@ def is_rereview_unit(u: Unit) -> bool:
 
 
 def _unit_sort_key(u: Unit):
-    return (u.number if u.number is not None else 10 ** 6, is_rereview(u.step_dir.name),
-            u.step_dir.name.lower(), tuple(g.lower() for g in u.gubun))
+    return (u.number if u.number is not None else 10 ** 6, _sub_number(u.step_dir.name),
+            is_rereview(u.step_dir.name), u.step_dir.name.lower(), tuple(g.lower() for g in u.gubun))
 
 
 def units_of_step(step: Path, lot: Optional[Path] = None, prefix: str = "") -> List[Unit]:
@@ -343,7 +377,7 @@ def units_of_other(folder: Path) -> List[Unit]:
 class Opened:
     """폴더나 사진을 열어 본 결과.
 
-    ``kind``: ``lot`` (Conder LOT) · ``above`` (LOT 보다 위 — ``lots`` 중 고르게) · ``scanresult`` ·
+    ``kind``: ``lot`` (Conder LOT) · ``above`` (LOT 보다 위 — ``lots`` 중 하나를 다시 고르라고 알린다) · ``scanresult`` ·
     ``other`` · ``none`` (사진 든 폴더가 없다)."""
     kind: str
     path: Path
@@ -417,13 +451,6 @@ def open_path(path: Path) -> Opened:
     return Opened(KIND_OTHER, Path(path), units=units, base=base, wafer=wafer, photo=photo)
 
 
-def lot_summary(lot: Path) -> Tuple[int, int]:
-    """LOT 고르기 타일용 ``(Step 수, 웨이퍼 폴더 이름 수)``."""
-    steps = steps_under(lot)
-    names = {w.name.upper() for s in steps for w in wafers_under(s)}
-    return len(steps), len(names)
-
-
 def extra_units(folder: Path, have: Sequence[Unit] = ()) -> Tuple[List[Unit], int]:
     """[폴더 추가] 한 폴더 → 더할 단위들(이미 있는 단위는 빼고) + 뺀 수.
 
@@ -493,6 +520,7 @@ def wafer_ids(wafer_dir: Path) -> List[str]:
     return [i for i in ids if i.strip()]
 
 
+@lru_cache(maxsize=None)      # NAS 를 덜 읽는다 — 새 LOT 를 열면 비운다(coords.clear_caches)
 def empty_info_file(wafer_dir: Path) -> Optional[Path]:
     """정보파일(``.001``)이 비어 헤더를 못 읽는 KLA 폴더면 그 파일 — 아니면 None.
 
@@ -509,6 +537,7 @@ def empty_info_file(wafer_dir: Path) -> Optional[Path]:
     return None
 
 
+@lru_cache(maxsize=None)      # 화면이 그릴 때마다 읽지 않게 — 일꾼이 먼저 불러 둔다
 def wafer_label(wafer_dir: Path) -> str:
     """화면에 보일 웨이퍼 이름 — KLA 폴더(이름이 시각)면 헤더 WaferID, 빈 정보파일이면 그 이름에 남은 ID(참고)."""
     try:
@@ -549,6 +578,16 @@ class Candidate:
     x: float
     y: float
     source: str = ""
+    col_shift: int = 0          # 장비 화면 번호 시프트 — 짝 찾기 · 칸은 col/row, 표시만 screen_*
+    row_shift: int = 0
+
+    @property
+    def screen_col(self) -> int:
+        return self.col + self.col_shift
+
+    @property
+    def screen_row(self) -> int:
+        return self.row + self.row_shift
 
 
 def select_candidates(target: DefectCoord,
@@ -568,7 +607,7 @@ def select_candidates(target: DefectCoord,
             d = math.hypot(target.x - c.x, target.y - c.y)
             if d <= tol3:
                 seen.add(p)
-                found.append(Candidate(p, d, c.col, c.row, c.x, c.y, c.source))
+                found.append(Candidate(p, d, c.col, c.row, c.x, c.y, c.source, c.col_shift, c.row_shift))
     found.sort(key=lambda c: (c.dist, c.path.name))
     cd = _confident_dist(tol)
     exact = bool(found) and found[0].dist <= cd and (len(found) == 1 or found[1].dist > cd)
@@ -652,17 +691,22 @@ def prepare(base_unit: Unit, base_wafer: Path, units: Sequence[Unit], *, tol: Op
             progress: Optional[Progress] = None,
             stop: Optional[Callable[[], bool]] = None,
             on_start: Optional[Callable[["Session"], None]] = None,
-            on_table: Optional[Callable[[tuple, "_UnitTable"], None]] = None) -> Session:
+            on_table: Optional[Callable[[tuple, "_UnitTable"], None]] = None,
+            offsets: Optional[Mapping[tuple, Tuple[float, float]]] = None) -> Session:
     """기준 웨이퍼 ``base_wafer`` 를 두고 ``units`` 의 각 단위에서 짝 웨이퍼 · 좌표 · 보정을 한 번 준비한다.
 
     단위마다: 같은 웨이퍼 폴더 찾기 → 좌표 읽기(기준 웨이퍼 사진과 **한 번의** ``resolve_batch`` — 좌표 틀 통일)
     → (KLA↔Camtek 이면) 두 단위의 짝 웨이퍼 전체로 보정 추정, 믿을 만할 때만 적용.  ``progress(done, total, 메시지)``.
 
     화면이 기다리지 않게: ``on_start(세션)`` 은 기준 웨이퍼를 읽은 직후(단위 표는 아직 비어 있다),
-    ``on_table(key, 표)`` 는 단위 표가 하나 준비될 때마다 부른다 — 화면은 받은 것부터 그린다."""
+    ``on_table(key, 표)`` 는 단위 표가 하나 준비될 때마다 부른다 — 화면은 받은 것부터 그린다.
+
+    ``offsets`` = {단위 key: 손으로 정한 (dx, dy) = Camtek − KLA} — 그 단위는 자동 추정 대신 이 값을 쓴다
+    (KLA↔Camtek 일 때만).  저장하지 않고 이 계산 사본에만 쓴다."""
     base_wafer = Path(base_wafer)
     tol = float(tol) if tol and tol > 0 else _config.DEFAULT_COORD_TOLERANCE
     ids = wafer_ids(base_wafer)
+    wafer_label(base_wafer)                          # 화면 스레드가 처음 읽지 않게
     photos = list_photos(base_wafer)
     own_wafers = list(base_unit.wafer_dirs) or [base_wafer]
     if base_wafer not in own_wafers:
@@ -692,7 +736,7 @@ def prepare(base_unit: Unit, base_wafer: Path, units: Sequence[Unit], *, tol: Op
             break
         say(i - 1, total, u.label)
         try:
-            tab = _prepare_unit(u, photos, own_wafers, ids, stop, tol)
+            tab = _prepare_unit(u, photos, own_wafers, ids, stop, tol, (offsets or {}).get(u.key))
         except Exception:                               # 한 단위가 깨져도 나머지는 계속
             _LOG.warning("타임머신 Step 읽기 실패: %s", u.step_dir, exc_info=True)
             tab = _UnitTable(u, StepResult(u.step_dir, u.label, u.number, unit=u, warnings=[W_FRAME]))
@@ -704,12 +748,15 @@ def prepare(base_unit: Unit, base_wafer: Path, units: Sequence[Unit], *, tol: Op
 
 
 def _prepare_unit(u: Unit, base_photos: Sequence[Path], own_wafers: Sequence[Path], ids: Sequence[str],
-                  stop: Optional[Callable[[], bool]], tol: float = 0.0) -> _UnitTable:
+                  stop: Optional[Callable[[], bool]], tol: float = 0.0,
+                  manual: Optional[Tuple[float, float]] = None) -> _UnitTable:
     res = StepResult(step_dir=u.step_dir, name=u.label, number=u.number, unit=u)
     tab = _UnitTable(u, res)
     wafers = list(u.wafer_dirs)
     matched = pair_wafer_dirs(ids, wafers)
     res.wafer_dirs = matched
+    for d in matched:
+        wafer_label(d)                               # 화면 스레드가 처음 읽지 않게
     if not matched:
         res.warnings.append(W_NO_WAFER)
         if any(empty_info_file(w) is not None for w in wafers):
@@ -739,7 +786,7 @@ def _prepare_unit(u: Unit, base_photos: Sequence[Path], own_wafers: Sequence[Pat
 
     bcoords, step_coords = _split(coords)
     known = [c for c in bcoords.values() if c is not None]
-    if known:
+    if known and manual is None:                     # 손으로 정한 값이 있으면 다른 웨이퍼를 읽지 않는다
         t_kla = sum(1 for c in known if c.source == "kla") * 2 > len(known)
         if (t_kla and any(c is not None and c.source != "kla" for c in step_coords.values())) or (
                 not t_kla and any(c is not None and c.source == "kla" for c in step_coords.values())):
@@ -771,7 +818,10 @@ def _prepare_unit(u: Unit, base_photos: Sequence[Path], own_wafers: Sequence[Pat
     s_has_cam = any(c is not None and c.source != "kla" for c in step_coords.values())
     mixed = (t_kla and s_has_cam) or ((not t_kla) and s_has_kla)
     offset = _calib.ZERO
-    if mixed:
+    if mixed and manual is not None:
+        offset = res.offset = manual
+        res.offset_applied = True
+    elif mixed:
         groups = []
         for ow, m in pairs:
             src = [coords.get(p) for p in list_photos(ow)]
@@ -798,6 +848,59 @@ def _prepare_unit(u: Unit, base_photos: Sequence[Path], own_wafers: Sequence[Pat
     tol = tol if tol > 0 else _config.DEFAULT_COORD_TOLERANCE
     tab.hits = {p for p, t in tab.target_coords.items() if select_candidates(t, tab.cells, tol)[0]}
     return tab
+
+
+# die-내부 좌표를 내는 소스만 짝지을 수 있다(절대좌표 'camtek_abs' 는 틀이 다르다) — 매칭 보정 화면과 같다.
+_DIE_LOCAL = frozenset({"kla", "camtek_ini", "camtek_live"})
+
+
+@dataclass(frozen=True)
+class _CalPhoto:
+    """보정 화면의 사진 키 — 화면은 ``.path`` 만 읽는다."""
+    path: Path
+
+
+class _Stopped(Exception):
+    pass
+
+
+def calibration_entries(base_unit: Unit, unit: Unit, progress: Optional[Progress] = None,
+                        stop: Optional[Callable[[], bool]] = None, *, wafer: Optional[Path] = None):
+    """손으로 보정할 자료 — ``(entries, auto, 기준이 KLA 인가)``.  ``entries`` · ``auto`` 는
+    :func:`~..coords.calibration.build_entries` · :func:`~..coords.calibration.auto_offset` 의 결과다.
+
+    ``base_unit`` ↔ ``unit`` 에서 WaferID 로 짝이 되는 웨이퍼 전부를 읽는다.  ``wafer`` (지금 보는 웨이퍼)의
+    사진이 앞에 온다(후보 수가 같으면).  멈추면 ``([], None, False)``."""
+    own = sorted(base_unit.wafer_dirs, key=lambda w: w != wafer)
+    groups = []
+    for ow in own:
+        if stop is not None and stop():
+            return [], None, False
+        matched = pair_wafer_dirs(wafer_ids(ow), unit.wafer_dirs)
+        if matched:
+            groups.append((list_photos(ow), [p for m in matched for p in list_photos(m)]))
+
+    def tick(done: int, total: int) -> None:
+        if stop is not None and stop():
+            raise _Stopped
+        if progress is not None:
+            progress(done, total, unit.label)
+
+    try:
+        coords = _resolve_batch(list(dict.fromkeys(p for g in groups for side in g for p in side)), tick)
+    except _Stopped:
+        return [], None, False
+    known = [c for src, _o in groups for c in (coords.get(p) for p in src) if c is not None]
+    kla_base = sum(1 for c in known if c.source == "kla") * 2 > len(known)
+
+    def side(paths: Sequence[Path], kla: bool):
+        return [(_CalPhoto(p), c) for p in paths for c in (coords.get(p),)
+                if c is not None and c.source in _DIE_LOCAL and (c.source == "kla") == kla]
+
+    pairs = [(side(src, kla_base), side(oth, not kla_base)) for src, oth in groups]
+    auto = _calib.auto_offset([([c for _k, c in s], [c for _k, c in o]) for s, o in pairs],
+                              src_is_kla=kla_base, deadline=time.monotonic() + _calib.AUTO_TIME_LIMIT_S)
+    return _calib.build_entries(pairs, src_is_kla=kla_base), auto, kla_base
 
 
 def find_base_for(sess: Session, unit_key, photo: Path) -> Optional[Path]:
@@ -833,7 +936,8 @@ def locate(sess: Session, photo: Path) -> SearchResult:
             steps.append(StepResult(
                 step_dir=u.step_dir, name=u.label, number=u.number, is_target=True, tool=sess.tool,
                 wafer_dirs=[sess.base_wafer],
-                candidates=[Candidate(photo, 0.0, tc.col, tc.row, tc.x, tc.y, tc.source)] if tc is not None else [],
+                candidates=[Candidate(photo, 0.0, tc.col, tc.row, tc.x, tc.y, tc.source, tc.col_shift, tc.row_shift)]
+                if tc is not None else [],
                 near_exact=tc is not None, n_photos=len(sess.photos), warnings=warn, unit=u,
                 info_file=sess.info_file))
             continue

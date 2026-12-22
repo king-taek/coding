@@ -12,12 +12,12 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets")
 
-from PyQt6.QtCore import QElapsedTimer, QPoint, Qt                # noqa: E402
+from PyQt6.QtCore import QElapsedTimer, QPoint, Qt, QVariantAnimation                # noqa: E402
 from PyQt6.QtGui import QColor, QPixmap                            # noqa: E402
 from PyQt6.QtTest import QTest                                     # noqa: E402
-from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget           # noqa: E402
+from PyQt6.QtWidgets import QLabel, QMainWindow, QVBoxLayout, QWidget           # noqa: E402
 
-from aoi_verification.app.ui import motion                         # noqa: E402
+from aoi_verification.app.ui import motion, theme                         # noqa: E402
 
 
 @pytest.fixture
@@ -232,3 +232,126 @@ def test_prepare_snapshot_consumes_entrance(styled_qapp, tmp_path):
     page._pending_rows = []
     dummy.deleteLater()
     page.deleteLater()
+
+
+# ── 음영안 뒤 버튼 누름(현택님 2026-12-22 '버튼 눌렀을 때 이상해졌어') ───────────
+@pytest.fixture()
+def mouse_mode():
+    from aoi_verification.app.ui import input_mode
+    input_mode.set_mouse(True)
+    yield input_mode
+    input_mode.set_mouse(False)
+
+
+def _pixels(widget):
+    return widget.grab().toImage()
+
+
+def test_segment_slide_moves_the_face_and_lands_on_the_real_look(styled_qapp, motion_on, mouse_mode):
+    """선택 **면**이 미끄러지고(테두리가 아니라), 마지막 프레임이 진짜 모습과 같은 색이다."""
+    g = _group("segment")
+    _spin(styled_qapp, 30)
+    g.set_current_key("b")
+    anim = g._slide.findChild(QVariantAnimation)
+    anim.pause()
+    pill = QColor(theme.TOKENS["selected_fill"]).name()
+    a, b = g._buttons["a"].geometry(), g._buttons["b"].geometry()
+
+    def at(img, r):
+        return img.pixelColor(r.center().x(), r.top() + 4).name()
+    anim.setCurrentTime(0)
+    img = _pixels(g)
+    assert at(img, a) == pill and at(img, b) != pill, "출발할 때 면이 옛 칸에 있어야 한다"
+    anim.setCurrentTime(anim.duration() - 1)
+    img = _pixels(g)
+    assert at(img, b) == pill and at(img, a) != pill
+    g._slide.finish()
+    assert at(_pixels(g), b) == pill
+    g.deleteLater()
+
+
+def test_segment_does_not_shrink_when_pressed(styled_qapp, motion_on):
+    g = _group("segment")
+    g._buttons["b"]._press_feedback(True)
+    assert g._buttons["b"].graphicsEffect() is None
+    g.deleteLater()
+
+
+@pytest.mark.parametrize("role", ["default", "ghost", "option", "segment", "primary", "danger", "rowAction"])
+def test_mouse_click_leaves_no_focus_ring_but_tab_shows_it(styled_qapp, role):
+    from aoi_verification.app.ui import input_mode
+    from aoi_verification.app.ui.widgets.neon_button import NeonButton
+    b = NeonButton("버튼", role=role)
+    b.show()
+    b.activateWindow()
+    styled_qapp.processEvents()
+    try:
+        b.clearFocus()
+        rest = _pixels(b)
+        input_mode.set_mouse(True)
+        b.setFocus(Qt.FocusReason.MouseFocusReason)
+        assert b.hasFocus()
+        assert _pixels(b) == rest, "마우스로 눌렀는데 테두리가 생겼다"
+        input_mode.set_mouse(False)
+        assert _pixels(b) != rest, "키보드로 옮겨 왔는데 링이 없다"
+    finally:
+        input_mode.set_mouse(False)
+        b.deleteLater()
+
+
+def test_main_window_watches_mouse_and_tab(styled_qapp):
+    from aoi_verification.app.ui import input_mode
+    from PyQt6.QtWidgets import QWidget
+    w = QWidget()
+    w.resize(80, 60)
+    w.show()
+    input_mode.InputModeWatcher(w)
+    try:
+        QTest.mouseClick(w.windowHandle(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(5, 5))
+        assert not input_mode.ring_visible()
+        QTest.keyClick(w.windowHandle(), Qt.Key.Key_Tab)
+        assert input_mode.ring_visible()
+    finally:
+        input_mode.set_mouse(False)
+        w.deleteLater()
+
+
+def test_segment_does_not_slide_under_a_closing_sheet(styled_qapp, motion_on):
+    """시트 퇴장 잔상이 떠 있는 동안에는 색을 읽을 수 없다 — 덮개 없이 바로 바꾼다."""
+    from aoi_verification.app.ui.widgets.sheet_host import SheetHost
+    win = QMainWindow()
+    g = _group("segment")
+    win.setCentralWidget(g)
+    win._sheets = host = SheetHost(win)
+    win.show()
+    _spin(styled_qapp, 30)
+    host.show()                                      # 스택은 비었는데 보인다 = 닫히는 중
+    g.set_current_key("b")
+    assert g._slide is None and g.current_key() == "b"
+    host.hide()
+    g.set_current_key("a")
+    assert g._slide is not None
+    win.deleteLater()
+
+
+def test_slot_tile_toggle_does_not_flash_dark(styled_qapp, motion_on):
+    """눌러 고르는 동안 옛 면과 새 면이 겹쳐 두 면보다 어두워지지 않는다."""
+    from aoi_verification.app.ui.widgets.slot_select_dialog import _SlotTile
+    host = QMainWindow()
+    host.resize(240, 90)
+    t = _SlotTile("S1", parent=host)
+    t.setGeometry(20, 15, 200, 58)
+    host.show()
+    _spin(styled_qapp, 20)
+
+    def light():
+        return host.grab().toImage().pixelColor(120, 44).lightness()
+    rest = light()
+    QTest.mousePress(t, Qt.MouseButton.LeftButton, pos=t.rect().center())
+    t.drop_press_effect()                            # 눌림 어둡게는 따로다 — 겹침만 본다
+    QTest.mouseRelease(t, Qt.MouseButton.LeftButton, pos=t.rect().center())
+    t.drop_press_effect()
+    first = light()
+    _spin(styled_qapp, motion.DUR_TILE_TOGGLE + 120)
+    assert first >= min(rest, light()) - 2
+    host.deleteLater()
