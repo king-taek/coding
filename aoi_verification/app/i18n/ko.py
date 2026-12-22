@@ -1493,6 +1493,32 @@ EXTRACT_SELECT_TEXT = {
 # 로딩 오버레이 단계 — 추출에는 매칭이 없다(마지막 단계는 선별 화면 준비).
 EXTRACT_LOAD_JOURNEY_STEPS = ("폴더 스캔", "썸네일", "선별 준비")
 EXTRACT_BLOCKED_HINT = "LOT 또는 wafer 폴더를 먼저 지정하세요."
+# ── 좌표로 찾기 — Defect 추출의 옵션(`coords/coord_query.py`, 사용자 결정 2026-12-21 · 22) ──
+# 적은 die 좌표에 맞는 사진만 선별 화면으로 넘긴다.  비운 칸은 조건에서 빠진다.
+COORD_QUERY_SWITCH = "좌표로 찾기"
+COORD_QUERY_TOOLTIP = "die 안 좌표를 적으면 모든 슬롯에서 그 자리의 Defect 만 고릅니다 · 비운 칸은 상관없음"
+COORD_QUERY_SPOT_LABEL = "찾을 자리"
+COORD_QUERY_FIELDS = ("col", "row", "x", "y")       # 묶음 칸 안의 이름 — (col, row) · (x, y)
+COORD_QUERY_ANY = "전체"                             # 빈칸 = 상관없음
+COORD_QUERY_UNIT = "µm"
+COORD_QUERY_BASIS_LABEL = "입력 기준"
+COORD_QUERY_BASIS_CAMTEK = "Camtek"
+COORD_QUERY_BASIS_KLA = "KLA"
+COORD_QUERY_BASIS_TOOLTIP = "적는 x · y 를 본 장비 · col / row 는 이 앱이 보여 주는 번호"
+BTN_COORD_QUERY_START = "좌표로 찾기 시작"
+COORD_QUERY_BLOCKED_HINT = "찾을 자리를 하나 이상 적으세요."
+COORD_QUERY_TOL_HINT = "허용 오차를 적으세요."
+# 로딩 여정 — '좌표 읽기' 가 둘째에 낀다(여정 규칙은 LOAD_JOURNEY_STEPS 주석 참조).
+COORD_QUERY_LOAD_JOURNEY_STEPS = ("폴더 스캔", "좌표 읽기", "썸네일", "선별 준비")
+COORD_QUERY_FOUND_FMT = "사진 {total}장 중 {found}장을 찾았습니다 (슬롯 {wafers}개)."
+COORD_QUERY_NO_COORD_FMT = "좌표를 읽지 못한 사진 {n}장은 보지 못했습니다."
+COORD_QUERY_NO_PITCH_FMT = "die 간격을 몰라 KLA 값과 비교하지 못한 사진 {n}장은 보지 못했습니다."
+COORD_QUERY_CROSS_FMT = (
+    "입력 기준({basis})과 장비가 다른 사진 {n}장은 보정 없이 봤습니다.\n"
+    "두 장비의 기준점 어긋남과 Notch 방향은 맞추지 않았으니 사진을 직접 확인하세요."
+)
+COORD_QUERY_NONE = "조건에 맞는 사진을 찾지 못했습니다.\n찾을 자리와 허용 오차를 다시 확인하세요."
+COORD_QUERY_FAILED_FMT = "좌표를 읽지 못해 찾기를 멈췄습니다.\n{error}"
 EXTRACT_AUTOMATION_USER_SELECT = "추출할 사진을 직접 고릅니다"
 EXTRACT_AUTOMATION_AUTO_ALL = "모든 사진 자동 — 선별 없이 전부 추출"
 EXTRACT_NONE_FOUND = "추출할 사진을 찾지 못했습니다.\n폴더를 다시 확인하세요."

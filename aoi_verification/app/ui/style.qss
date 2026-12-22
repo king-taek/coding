@@ -1941,6 +1941,36 @@ QLineEdit[role="axisField"]:focus {
     border: $focus_w solid $focus;
     padding: 0px 7px;
 }
+/* 좌표로 찾기(Setup · Defect 추출) — (col, row) · (x, y) 를 한 칸씩 묶은 입력.
+   테두리는 묶음 칸(QFrame)이 그리고 안의 입력란은 테두리가 없다.  포커스는 그 입력란
+   밑줄로 보인다 — 평소에도 같은 굵기의 투명 밑줄을 둬 포커스 때 높이가 바뀌지 않는다. */
+QFrame[role="coordPair"] {
+    background-color: $elev;
+    border: 1px solid $line_strong;
+    border-radius: $radius_sm;
+}
+QFrame[role="coordPair"] QLineEdit {
+    background: transparent;
+    border: none;
+    border-bottom: $focus_w solid transparent;
+    border-radius: 0px;
+    padding: 0px 8px;
+    min-height: 28px;
+    font-family: $font_mono;
+    color: $ink;
+}
+QFrame[role="coordPair"] QLineEdit:focus {
+    border: none;
+    border-bottom: $focus_w solid $focus;
+}
+QFrame[role="coordPair"] QLabel {
+    background: transparent;
+    color: $mute;
+}
+QFrame[role="coordPairSep"] {
+    background-color: $line_strong;
+    border: none;
+}
 /* 어느 Zone에서 왔니? 펼친 LOT 아래 웨이퍼 줄들 — 들여쓰기로 그 LOT 에 딸린 것임을 보인다. */
 QFrame[role="zoLotWafers"] {
     background: transparent;
