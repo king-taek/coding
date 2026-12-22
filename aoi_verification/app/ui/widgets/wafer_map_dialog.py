@@ -18,10 +18,10 @@
 
 맵 만들기는 **폴더 판정·사진 목록부터** 워커 스레드(:class:`_MapBuild`)가 한다 — NAS
 에서는 폴더 열거만으로도 초 단위라, 폴더를 고른 **그 순간** 오버레이가 떠서 지금 무슨
-일을 하는지("폴더 탐색 중" → "좌표 읽는 중" → "사진 미리보기 준비 중") 말한다.
+일을 하는지("폴더 탐색 중" → "좌표 읽는 중") 말한다.
 진행은 시그널로 :class:`LoadingOverlay` 에 전달한다(CLAUDE.md 로딩 계약).
-썸네일 선로딩은 사진이 :data:`PREWARM_MAX` 장 이하일 때만 한다 — 그 이상이면
-선로딩이 맵보다 오래 걸려 기다림이 목적을 잡아먹는다(그때는 마우스를 올릴 때 만든다).
+점은 **먼저** 보이고, 썸네일 선로딩은 그 뒤 백그라운드에서 사진이 :data:`PREWARM_MAX` 장 이하일 때만 한다
+(그 이상이면 마우스를 올릴 때 만든다).
 
 점을 **더블클릭**하면 :class:`ImageInfoDialog` 로 그 사진의 상세 수치를 본다(같은
 생산자 — 엑셀과 수치가 어긋나지 않는다).
@@ -50,22 +50,24 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtCore import QObject, Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame,
-                             QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget)
+                             QApplication, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from ..folder_picker import SCAN_FOLDER, FolderPicker, start_for_scan_folder
 from ... import i18n
 from ...config import CONFIG
 from ...coords import resolve_batch
-from ...coords.wafer_map import (ALL_SLOTS_KEY, MapData, SOURCE_ASSUMED,
+from ...coords.wafer_map import (ALL_SLOTS_KEY, FLT_KEY_PREFIX, MapData, SOURCE_ASSUMED,
                                  build_map, is_high_risk, slot_maps, warning_reasons)
 from ...models.result import FinalResult
 from ...models.slot import _enum_slot_dirs, _list_images, _looks_like_lot, list_slot_dirs
 from ...utils import image_io
+from ..input_mode import QuietFocusButton
 from .. import theme
 from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..deferred import call_later
@@ -78,6 +80,7 @@ from .tool_open_save import EmptyOpen, bind_open_key
 from .no_wheel_slider import NoWheelSlider
 from .wafer_map_view import DOT_R, DOT_R_MAX, DOT_R_MIN, WaferMapView, count_text
 from .window_controls import set_window_fullscreen
+from .check_box import CheckBox
 
 _LOG = logging.getLogger("aoi.ui")
 # 맵 만들기가 예외로 끝났다는 표식 — `done` 시그널의 ``extra`` 자리로 실어 보내, 다이얼로그가
@@ -95,6 +98,10 @@ def _coord_progress(report):
     return lambda done, total: report(i18n.KO.WAFER_MAP_LOADING_COORDS, done, total)
 
 
+class _BuildStopped(Exception):
+    """[중지] — 워커의 ``report`` 가 던져 계산을 그 자리에서 끝낸다(아래 :class:`_MapBuild`)."""
+
+
 class _MapBuild(QThread):
     """좌표 → MapData 계산 + 썸네일 선로딩.  ``token`` 으로 늦은 결과를 버린다."""
 
@@ -106,7 +113,7 @@ class _MapBuild(QThread):
         """``job(report)`` 는 ``(left: MapData, right: MapData | None, extra)`` 를
         돌려준다(폴더 훑기 + 좌표 계산).  ``report(msg, done=0, total=0)`` 로 단계·진행을
         알린다(``total>0`` 이면 결정형).  썸네일은
-        그 결과의 점 전부에 대해 여기서 만든다(:data:`PREWARM_MAX` 이하일 때)."""
+        그 결과의 점 전부에 대해 **맵을 보인 뒤** 여기서 만든다(:data:`PREWARM_MAX` 이하일 때)."""
         super().__init__()
         self._token = token
         self._job = job
@@ -117,31 +124,57 @@ class _MapBuild(QThread):
     def run(self) -> None:      # type: ignore[override]
         t = self._token
         def report(msg, done=0, total=0):
+            # ★ [중지] 를 계산 안에서도 본다 — 예전엔 화면만 멈추고 폴더 훑기 · 좌표 계산은 끝까지
+            #   돌았다(PR #260 자동 리뷰).  단계가 바뀔 때와 ``resolve_batch`` 가 50장마다 부르는 진행
+            #   보고가 곧 확인 지점이라, 멈춘 뒤 많아야 50장까지만 더 읽는다.
+            if self.isInterruptionRequested():
+                raise _BuildStopped
             self.signals.progress.emit(t, done, total, msg)
         extra = None
         try:
             left, right, extra = self._job(report)
-            paths = [p.path for p in left.points]
-            if right is not None:
-                paths += [p.path for p in right.points]
-            total = len(paths)
-            if total > PREWARM_MAX:
-                paths = []
-            for i, path in enumerate(paths, start=1):
-                if self.isInterruptionRequested():
-                    return
-                try:
-                    image_io.get_map_thumb_path(path)
-                except Exception:
-                    pass
-                if i % 20 == 0 or i == total:
-                    self.signals.progress.emit(
-                        t, i, total, i18n.KO.WAFER_MAP_LOADING_THUMBS)
+        except _BuildStopped:
+            return              # 결과도 썸네일도 만들지 않는다 — 창은 이미 '멈췄습니다' 를 보인다
         except Exception:
             # ★ 삼키지 않는다 — 예전엔 빈 맵만 돌려줘 화면이 "사진이 없습니다" 라고 거짓말을 했다.
             _LOG.exception("Wafer map 만들기 실패")
             left, right, extra = MapData(None, (), ()), None, _BUILD_FAILED
+        # 점을 **먼저** 보인다 — 썸네일은 그 뒤 백그라운드에서 만든다(사용자 요청 2026-12-13).  예전엔 500장 이하일 때
+        # 썸네일을 다 만든 뒤에야 맵이 떴다.  못 만든 것은 점에 마우스를 올릴 때 일꾼이 만든다(wafer_map_view._show_tip).
         self.signals.done.emit(t, left, right, extra)
+        if extra is _BUILD_FAILED:
+            return
+        paths = [p.path for p in left.points]
+        if right is not None:
+            paths += [p.path for p in right.points]
+        if len(paths) > PREWARM_MAX:
+            return
+        for path in paths:
+            if self.isInterruptionRequested():
+                return
+            try:
+                image_io.get_map_thumb_path(path)
+            except Exception:       # noqa: BLE001 — 못 만든 사진은 건너뛴다(점을 올리면 다시 시도)
+                pass
+
+
+class _OwnerFind(QThread):
+    """점 하나의 Scan 을 찾는다 — 가까운 Scan 몇 장의 머리를 열어서(:func:`find_owner`) NAS 에서도 UI 가 멈추지 않게."""
+    found = pyqtSignal(object, object)
+
+    def __init__(self, key: Path) -> None:
+        super().__init__()                  # 창을 부모로 두지 않는다 — 창이 먼저 지워져도 도는 스레드가 살아야 한다
+        self._key = key
+        _LIVE_BUILDS.add(self)
+        self.finished.connect(lambda: _LIVE_BUILDS.discard(self))
+
+    def run(self) -> None:      # type: ignore[override]
+        try:
+            owner = find_owner(self._key)
+        except Exception:       # noqa: BLE001
+            _LOG.exception("점의 Scan 을 찾지 못함: %s", self._key)
+            owner = None
+        self.found.emit(self._key, owner)
 
 
 class _MapPanel(QWidget):
@@ -163,6 +196,20 @@ class _MapPanel(QWidget):
         # 숫자가 박힌다(사용자 결정).  엑셀 그림만 그림 안에 찍는다(render_map_image).
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
+        # 'Grab defect / All defect' 칩 — Surface.flt 에만 있는 Defect 가 맵에 있을 때만 보인다.
+        self._full: Optional[MapData] = None
+        self._mode = "all"                  # Grab / All 고름 — 다시 그려도 이어 간다(C5)
+        self._chrome = True              # 전체화면에서 범례줄을 감췄나(감추면 칩도 숨는다)
+        self._chips = QWidget(self)
+        chips = QHBoxLayout(self._chips)
+        chips.setContentsMargins(0, 0, 0, 0)
+        chips.setSpacing(6)
+        self.chip_grab = self._make_chip("grab")
+        self.chip_all = self._make_chip("all")
+        chips.addWidget(self.chip_grab)
+        chips.addWidget(self.chip_all)
+        self._chips.hide()
+        row.addWidget(self._chips)
         self.legend = QLabel("", self)
         self.legend.setProperty("role", "mono")
         self.legend.setWordWrap(True)
@@ -174,27 +221,73 @@ class _MapPanel(QWidget):
         row.addWidget(self.count)
         lay.addLayout(row)
 
+    def _make_chip(self, mode: str) -> QPushButton:
+        b = QuietFocusButton(self)
+        b.setCheckable(True)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setAutoDefault(False)
+        b.setStyleSheet(
+            f"QPushButton{{border:1px solid transparent;border-radius:14px;padding:5px 12px;"
+            f"color:{theme.INK};background:{theme.TOKENS['seg_fill']};}}"
+            f"QPushButton:hover{{background:{theme.TOKENS['ghost_fill_h']};}}"
+            f"QPushButton:checked{{color:{theme.TOKENS['selected_ink']};background:{theme.TOKENS['selected_fill']};}}"
+            f"QPushButton:focus{{border:2px solid {theme.TOKENS['focus']};padding:4px 11px;}}")
+        b.clicked.connect(lambda _=False, m=mode: self._set_mode(m))
+        return b
+
     def set_chrome_visible(self, visible: bool) -> None:
         """제목·범례를 감춘다/되돌린다 — 맵 전체화면에서 맵만 남기려고."""
         self.title.setVisible(visible)
         self.legend.setVisible(visible)
         self.count.setVisible(visible)
+        self._chrome = visible
+        self._chips.setVisible(visible and self._full is not None)
 
     def show_map(self, title: str, data: Optional[MapData]) -> None:
         self.title.setText(title)
-        self.view.set_data(data)
-        self.legend.setText(self.legend_text(data))
-        self.count.setText(count_text(data) if data is not None else "")
+        # 사진 없이 위치만 있는 Defect(Surface.flt)가 있을 때만 Grab / All 로 가른다 — 없으면 예전 그대로.
+        extra = data is not None and any(not p.has_photo for p in data.points)
+        self._full = data if extra else None
+        self._chips.setVisible(extra and self._chrome)
+        if extra:
+            # 처음엔 전부 — 그 뒤엔 사람이 고른 쪽을 슬롯 · 폴더를 바꿔도 이어 간다(기능 UI 검토 C5)
+            self._set_mode(self._mode)
+        else:
+            self.view.set_all_mode(False)
+            self.view.set_data(data)
+            self.legend.setText(self.legend_text(data))
+            self.count.setText(count_text(data) if data is not None else "")
+
+    def _set_mode(self, mode: str) -> None:
+        """'grab' = 사진(정보파일) 있는 Defect 만 · 'all' = Surface.flt Defect 전부(한 색)."""
+        full = self._full
+        if full is None:
+            return
+        self._mode = mode
+        n_all = len(full.points)
+        grab = replace(full, points=tuple(p for p in full.points if p.has_photo))
+        self.chip_grab.setText(i18n.KO.WAFER_MAP_CHIP_FMT.format(
+            label=i18n.KO.WAFER_MAP_LEGEND_GRAB, n=len(grab.points)))
+        self.chip_all.setText(i18n.KO.WAFER_MAP_CHIP_FMT.format(
+            label=i18n.KO.WAFER_MAP_LEGEND_ALL, n=n_all))
+        self.chip_grab.setChecked(mode == "grab")
+        self.chip_all.setChecked(mode == "all")
+        shown = grab if mode == "grab" else full
+        self.view.set_all_mode(mode == "all")
+        self.view.set_data(shown)
+        self.legend.setText(self.legend_text(shown, chips=True))
+        self.count.setText(count_text(shown))
 
     @staticmethod
-    def legend_text(data: Optional[MapData]) -> str:
+    def legend_text(data: Optional[MapData], chips: bool = False) -> str:
+        """``chips`` = Grab / All 칩이 따로 있다 — 점 종류·개수 칩은 거기 있으니 빼고 경고 문구만 남긴다."""
         if data is None:
             return ""
         if data.frame is None:
             return i18n.KO.WAFER_MAP_NO_FRAME if data.unplaced else ""
         parts = []
         pts = data.points
-        if any(p.matched is None for p in pts):
+        if not chips and any(p.matched is None for p in pts):
             parts.append(_chip(theme.ACCENT, i18n.KO.WAFER_MAP_LEGEND_DEFECT,
                                sum(p.matched is None for p in pts)))
         if any(p.matched is not None for p in pts):
@@ -220,7 +313,7 @@ def _chip(color: str, label: str, n: int) -> str:
 
 # Color 사진이 없는 Defect 의 맵 점 키(파일 아님 — 좌표는 :func:`map_coords` 가 낸다).  번호는 정보 화면의
 # 'Surface.flt N번' 과 같은 1부터다.
-FLT_KEY_FMT = "Surface.flt#{n}"
+FLT_KEY_FMT = FLT_KEY_PREFIX + "{n}"
 
 
 def _flt_key(folder: Path, index: int) -> Path:
@@ -231,15 +324,26 @@ def _expand(paths: list[Path], whole_folder: bool = False):
     """``(점 키들, {Surface.flt 키: (폴더, 절대 XY)}, {점 키: (그 Defect 가 든 Scan, 고를 Defect)})``.
 
     ``whole_folder`` 면 Scan 이 든 폴더의 Defect 전부(:func:`scan_image.folder_spots`)를 마저 넣는다 — Scan 만 든
-    폴더의 맵이 저장된 Scan 밖 Defect 를 빠뜨리지 않게.  그런 Defect 는 열 Scan 이 없다."""
+    폴더의 맵이 저장된 Scan 밖 Defect 를 빠뜨리지 않게.  그런 Defect 는 열 Scan 이 없다.
+    폴더에 Defect 가 있으면 Scan 마다 열지 않는다 — 열 Scan 은 :func:`find_owner` 가 점을 누를 때 찾는다."""
     from ...coords import scan_image
     keys: list[Path] = []
     flt: dict = {}
     owner: dict = {}
-    folders: list[Path] = []
+    spots_by_folder: dict = {}
+    if whole_folder:
+        # 폴더의 Defect 는 Surface.flt · 정보파일에서 한 번에 읽는다(파일 몇 개).  Scan 사진마다 열어 Defect 를 찾지 않는다 —
+        # NAS 에서 3,680장에 98초 걸렸다(사용자 실측 2026-12-13).  어느 Scan 에 든 점인지는 더블클릭할 때 찾는다(:func:`find_owner`).
+        for folder in dict.fromkeys(p.parent for p in paths):
+            try:
+                spots_by_folder[folder] = scan_image.folder_spots(folder)
+            except Exception:           # noqa: BLE001 — 못 읽으면 Scan 안 Defect 만(아래)
+                _LOG.exception("폴더 Defect 목록을 읽지 못함: %s", folder)
+                spots_by_folder[folder] = ()
     for p in paths:
         if scan_image.is_scan_name(p.name):
-            folders.append(p.parent)
+            if whole_folder and spots_by_folder.get(p.parent):
+                continue                # 폴더 Defect 가 이미 있다 — 이 Scan 은 점이 아니다
             found = scan_image.defects_in(p)
             if found.ok and found.hits:
                 for h in found.hits:
@@ -254,21 +358,36 @@ def _expand(paths: list[Path], whole_folder: bool = False):
             if found.ok and whole_folder:
                 continue                # Defect 없는 Scan — 폴더 Defect 는 아래에서 넣는다('좌표 없음' 으로 세지 않게)
         keys.append(p)
-    if whole_folder:
-        for folder in dict.fromkeys(folders):
-            try:
-                spots = scan_image.folder_spots(folder)
-            except Exception:           # noqa: BLE001 — 못 읽으면 Scan 안 Defect 만(위에서 이미 넣었다)
-                _LOG.exception("폴더 Defect 목록을 읽지 못함: %s", folder)
-                continue
-            for sp in spots:
-                if sp.path is not None:
-                    keys.append(sp.path)
-                else:
-                    key = _flt_key(folder, sp.flt)
-                    flt.setdefault(key, (folder, sp.xy))
-                    keys.append(key)
+    for folder, spots in spots_by_folder.items():
+        for sp in spots:
+            if sp.path is not None:
+                keys.append(sp.path)
+            else:
+                key = _flt_key(folder, sp.flt)
+                flt.setdefault(key, (folder, sp.xy))
+                keys.append(key)
     return list(dict.fromkeys(keys)), flt, owner
+
+
+def find_owner(key: Path):
+    """점 키 → ``(그 Defect 가 든 Scan, 고를 Defect)`` 또는 None.  Color 사진 파일이 없는 점을 눌렀을 때만 부른다.
+
+    Surface.flt 키(``Surface.flt#N``)는 그 레코드의 좌표로, 정보파일에 있는 Defect 는 그 INI 좌표로
+    :func:`scan_image.find_scan_near` 가 가까운 Scan 몇 장만 열어 찾는다.  파일 I/O 가 있으니 워커에서 부른다."""
+    from ...coords import camtek_ini, surface_flt
+    from ...coords import scan_image
+    folder, name = key.parent, key.name
+    if name.startswith(FLT_KEY_PREFIX):
+        try:
+            idx = int(name[len(FLT_KEY_PREFIX):]) - 1
+            rec = surface_flt.load_folder(folder)[idx]
+        except (ValueError, IndexError):
+            return None
+        cand, focus = scan_image.find_scan_near(folder, (rec.actual_x, rec.actual_y)), idx
+    else:
+        xy = camtek_ini.load_abs_folder(folder).get(key.stem.lower())
+        cand, focus = (scan_image.find_scan_near(folder, xy) if xy else None), key
+    return None if cand is None else (cand.path, focus)
 
 
 def expand_scans(paths: list[Path]) -> list[Path]:
@@ -368,12 +487,14 @@ class WaferMapDialog(QDialog):
         self._win_changed = False                     # 창을 **내가** 바꿨나
         self._token = 0
         self._build_thread: Optional[_MapBuild] = None
+        self._owner_thread: Optional[QThread] = None  # 눌린 점의 Scan 을 찾는 중
         self._build()
         if result is None:      # 폴더를 고르기 전엔 가운데 큰 [폴더 선택] 하나(현택님 2026-11-24)
             self._empty_open = EmptyOpen(self, i18n.KO.WAFER_MAP_PICK_FOLDER, self._on_pick,
                                          i18n.KO.EMPTY_DROP_HINT, preview="map")
             self._empty_open.set_empty(not folder)
         self._loading = LoadingOverlay(self)
+        self._loading.cancel_requested.connect(self._cancel_build)
         if result is not None:
             self._on_slot_changed()
         elif folder:
@@ -514,12 +635,12 @@ class WaferMapDialog(QDialog):
 
         켜기/끄기는 체크박스다(F10, 현택님 2026-11-24) — 누르는 버튼이면 눌린 상태가
         잘 안 보이고, 설정·결과 화면의 같은 일과 모양이 달랐다."""
-        self.fill_btn = QCheckBox(i18n.KO.WAFER_MAP_FILL_DIES, self)
+        self.fill_btn = CheckBox(i18n.KO.WAFER_MAP_FILL_DIES, self)
         self.fill_btn.setToolTip(i18n.KO.WAFER_MAP_FILL_DIES_TIP)
         self.fill_btn.toggled.connect(self._on_fill_toggled)
         top.addWidget(self.fill_btn)
         # 결과 단계에서만, die 색칠이 켜졌을 때만 보인다(_on_fill_toggled).
-        self.unmatched_first_btn = QCheckBox(i18n.KO.WAFER_MAP_UNMATCHED_FIRST, self)
+        self.unmatched_first_btn = CheckBox(i18n.KO.WAFER_MAP_UNMATCHED_FIRST, self)
         self.unmatched_first_btn.setChecked(True)
         self.unmatched_first_btn.setToolTip(i18n.KO.WAFER_MAP_UNMATCHED_FIRST_TIP)
         self.unmatched_first_btn.toggled.connect(self._on_unmatched_first_toggled)
@@ -734,7 +855,8 @@ class WaferMapDialog(QDialog):
         token = self._token
         if self._build_thread is not None and self._build_thread.isRunning():
             self._build_thread.requestInterruption()
-        self._loading.show_overlay(first_msg)
+        # [중지] — 다른 Defect 도구(Overkill · Zone 읽기)와 같게 멈출 수 있다(기능 UI 검토 C6)
+        self._loading.show_overlay(first_msg, cancelable=True)
         th = _MapBuild(token, job)
         th.signals.progress.connect(self._on_progress)
 
@@ -750,6 +872,15 @@ class WaferMapDialog(QDialog):
         th.signals.done.connect(_done)
         self._build_thread = th
         th.start()
+
+    def _cancel_build(self) -> None:
+        """[중지] — 결과를 버린다(토큰을 올려 늦게 온 결과를 가린다).  고른 대상과 다른 맵이 남지 않게 빈 화면으로."""
+        if not self.is_building():
+            return
+        self._token += 1
+        self._build_thread.requestInterruption()
+        self._loading.hide_overlay()
+        self._render_empty(i18n.KO.WAFER_MAP_BUILD_STOPPED)
 
     def _on_progress(self, token: int, done: int, total: int, msg: str) -> None:
         if token == self._token:
@@ -1043,8 +1174,27 @@ class WaferMapDialog(QDialog):
     def _on_point(self, path) -> None:
         """점 더블클릭 → 그 사진의 Defect 정보.  Color 사진 파일이 없는 Defect(Scan 에서 펼친 것)는 그 Defect 가
         든 Scan 을 그 Defect 로 고른 채 연다."""
-        scan = self._scan_owner.get(Path(path))
-        if scan is not None and not Path(path).is_file():
-            photo_menu.open_info(self, scan[0], focus=scan[1])
-        else:
+        key = Path(path)
+        if key.is_file():
             photo_menu.open_info(self, path)
+            return
+        scan = self._scan_owner.get(key)
+        if scan is not None:
+            photo_menu.open_info(self, scan[0], focus=scan[1])
+        elif self._owner_thread is None:
+            # 열 Scan 을 아직 모른다 — 가까운 Scan 몇 장만 열어 찾는다(워커).  기다리는 동안 대기 커서.
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            self._owner_thread = _OwnerFind(key)
+            self._owner_thread.found.connect(self._on_owner_found)
+            self._owner_thread.start()
+
+    def _on_owner_found(self, key, owner) -> None:
+        t, self._owner_thread = self._owner_thread, None
+        QApplication.restoreOverrideCursor()
+        if t is not None:
+            t.deleteLater()
+        if owner is None:
+            photo_menu.open_info(self, key)         # 못 찾았다 — 예전처럼 그 키로(사진이 없다고 알린다)
+            return
+        self._scan_owner[key] = owner
+        photo_menu.open_info(self, owner[0], focus=owner[1])

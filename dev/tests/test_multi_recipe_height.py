@@ -88,8 +88,8 @@ def test_height_photo_never_takes_a_surface_record():
 def test_info_lines_for_a_height_photo():
     p = WAFER / "275316.275316.c._9_.4.jpeg"
     lines = single_info.defect_lines(p)
-    assert lines[:5] == ["recipe BS_3D / zone amk_mask_6_170", "type Height-amk_mask_6_170",
-                         f"Defect {geometry.resolve(p).geometry.type_name}", "classify Undersized Bump",
+    # type · Defect · classify 는 엑셀 줄에 적지 않는다(2026-12-17).
+    assert lines[:2] == ["recipe BS_3D / zone amk_mask_6_170",
                          f"height {geometry.resolve(p).geometry.height_um:.2f} ㎛"]
     assert not any(ln.startswith(("area", "width", "length", "contrast")) for ln in lines)
 

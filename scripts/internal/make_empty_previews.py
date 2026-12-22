@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""도구 5개 화면의 '빈 화면 배경' 그림을 다시 만든다 — 개발 전용(사용자는 실행하지 않는다).
+"""도구 6개 화면의 '빈 화면 배경' 그림을 다시 만든다 — 개발 전용(사용자는 실행하지 않는다).
 
 빈 화면(``EmptyOpen``)은 버튼 뒤에 그 화면이 데이터를 불러온 모습을 흐리게 깔아 보여 준다.
 이 도구가 그 배경을 만든다: 저장소 샘플 INI + **합성 사진**(``demo_images``)으로 화면을 실제로
@@ -9,7 +9,7 @@
 실제 결함 사진은 쓰지 않는다(사진 파일 정책). 임시 폴더 경로가 화면에 보이면 샘플 글자로 바꾼다.
 
     QT_QPA_PLATFORM=offscreen python scripts/internal/make_empty_previews.py [키 ...]
-    키: info map gl overkill zone (없으면 전부)
+    키: info map gl overkill zone time (없으면 전부)
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ SAMPLE_PATH = "D:\\샘플\\" + SAMPLE_NAME
 W, H = 2560, 1440          # 큰 화면 크기로 찍고 앱은 1:1 로 깐다(늘리면 확대돼 보인다)
 BLUR_PX = 6.0                # 1:1 로 보이므로 화면 px 그대로
 JPEG_QUALITY = 85
-KEYS = ("info", "map", "gl", "overkill", "zone")
+KEYS = ("info", "map", "gl", "overkill", "zone", "time")
 
 _TMP = Path(tempfile.mkdtemp(prefix="aoi-empty-preview-"))
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -196,7 +196,29 @@ def cap_zone(win, d: Path):
             break
 
 
-CAPTURES = {"info": cap_info, "map": cap_map, "gl": cap_gl, "overkill": cap_overkill, "zone": cap_zone}
+def cap_time(win, d: Path):
+    """Defect 타임머신 — 합성 LOT(Step 3개 · 같은 웨이퍼 · 같은 자리 결함)를 열어 카드 격자를 찍는다."""
+    from demo_images import defect_image
+    from aoi_verification.app.utils import prefs
+    wid = "S3RNW098XMC5"
+    lot = d.parent.parent / "tm" / "414. SAMPLE (S)"
+    for m, step in enumerate(("1. RDL4", "2. PIDS3", "3. RDL5")):
+        tag = step.split(" ", 1)[1]
+        w = lot / step / wid
+        w.mkdir(parents=True, exist_ok=True)
+        for k in range(6):
+            name = f"R_X_LIVE_{tag}_NMT_{wid}_{2 + k}_{3 + k % 3}_{6112.7 + 3 * m:.1f}_{31800.4 + k:.1f}_Bump.jpg"
+            defect_image(k + 7 * m, machine=m % 2, px=500).save(w / name, quality=85)
+    sp = win._setup_page
+    sp.show_page("time_machine")
+    wait(800)
+    dlg = sp.tool_dialog("time_machine")
+    dlg.open_path(lot / "1. RDL4" / wid)
+    wait(4000)
+
+
+CAPTURES = {"info": cap_info, "map": cap_map, "gl": cap_gl, "overkill": cap_overkill, "zone": cap_zone,
+            "time": cap_time}
 
 
 def main(argv: list[str]) -> int:

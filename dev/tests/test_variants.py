@@ -49,8 +49,8 @@ def test_tokens_cover_colors_and_structure():
     for key in theme.COLORS:
         assert t.get(key), f"{key} 토큰 누락"
     for key in ("font_base_sz", "radius", "chip_radius", "row_radius",
-                "pad_control", "focus_w", "check_sz", "row_divider",
-                "score_rule", "chip_bg_over", "thumb_frame"):
+                "pad_control", "focus_w", "check_sz", "row_bg",
+                "row_over_bg", "chip_bg_over", "thumb_frame"):
         assert t.get(key), f"{key} 토큰 누락"
 
 
@@ -82,6 +82,16 @@ def test_contrast_has_aa_headroom():
     assert not fails, "대비 미달:\n" + "\n".join(fails)
 
 
+def test_surface_ladder_separates_without_lines():
+    """틀 → 본문 → 패널은 선 없이 면만으로 갈린다 — 작은 상자는 1.15:1, 넓은 틀은 1.08~1.12
+    (처음 1.18 은 '너무 짙다'는 지적, 사용자 2026-12-22)."""
+    c = theme.COLORS
+    assert 1.08 <= _ratio(c["chrome"], c["bg"]) <= 1.12
+    assert _ratio(c["bg"], c["panel"]) >= 1.15
+    assert _ratio(c["mute"], c["chrome"]) >= 5.0            # 어두워진 틀 위의 흐린 글자
+    assert _ratio(theme.TOKENS["selected_ink"], theme.TOKENS["selected_fill"]) >= 5.0
+
+
 def test_thumb_frame_separates_from_panel():
     """썸네일 프레임이 시트 면과 구분돼야(어두운 다이가 묻히지 않게)."""
     assert _ratio(theme.COLORS["thumb_frame"], theme.COLORS["panel"]) >= 1.6
@@ -98,9 +108,9 @@ def test_profile_pins_datum_baseline():
     assert (p.page_margin, p.section_gap) == (32, 28)
     # 모서리는 중간 라운드(8~10px) — '너무 각지다'는 지적 반영.
     assert (p.radius, p.radius_sm, p.chip_radius) == (9, 6, 8)
-    assert p.row_radius == 0                       # 하이라인 행은 면이 없어 무의미
+    assert p.row_radius == 0                       # 줄은 각진 띠다
     assert (p.title_weight, p.title_tracking) == (400, -1)        # 표제(동봉 폰트 Regular)
-    assert p.row_gap == 0                                          # 하이라인 눈금
+    assert p.row_gap == 8                                          # 줄은 선이 아니라 간격으로
 
 
 def test_single_design_no_variant_machinery():

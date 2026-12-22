@@ -107,7 +107,7 @@ def test_all_and_none(dlg):
 def test_expanded_list_rows_names_and_order(dlg):
     dlg.toggle_lot_open(dlg.lot)
     lst = _list(dlg)
-    assert [r.name._full for r in lst.rows] == ["#1 · 27125535EWA1", "#2 · 27125535EWA2", "#3 · 27125535EWA3"]
+    assert [r.name._full for r in lst.rows] == ["27125535EWA1 · 슬롯 #1", "27125535EWA2 · 슬롯 #2", "27125535EWA3 · 슬롯 #3"]
     assert [r.count.text() for r in lst.rows] == ["14", "6", "10"]
     dlg.toggle_lot_sort(dlg.lot)                                # 많은 순
     assert [r.count.text() for r in _list(dlg).rows] == ["14", "10", "6"]

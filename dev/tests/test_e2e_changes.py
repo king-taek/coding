@@ -100,8 +100,9 @@ def _drain(scores, tasks):
 # ===========================================================================
 def test_persist_scores_round_trip(qapp, isolated_cache, tmp_path):
     from aoi_verification.app.config import SimilarityConfig
+    from aoi_verification.app.workers.slot_precompute import SlotPrecomputeWorker
     from aoi_verification.app.similarity.slot_features import (
-        SlotFeatureCache, SlotPrecomputeWorker, SlotScoreCache,
+        SlotFeatureCache, SlotScoreCache,
     )
     cfg = SimilarityConfig(persist_scores=True)
     tasks = _build_tasks(tmp_path, {"S01": (2, 3), "S02": (3, 2)})

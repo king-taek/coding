@@ -31,7 +31,7 @@ from ..deferred import call_later
 from ..score_fmt import fmt_score
 from ..thread_pools import alive, thread_pool
 from ...models.result import MatchResult, MissEntry
-from ...models.slot import ImageItem
+from ...models.slot import ImageItem, wafer_title
 from ...utils import image_io
 from ..widgets.neon_button import NeonButton
 from ..widgets.app_logo import build_logo_label
@@ -413,9 +413,11 @@ class _MatchRow(QFrame):
                  ref_caption_fmt: str = i18n.KO.COMPARE_REF_CAPTION_FMT,
                  lane_label: str = "",
                  show_ref: bool = True,
-                 no_coord: bool = False) -> None:
+                 no_coord: bool = False,
+                 slot_no: str | None = None) -> None:
         super().__init__(parent)
         self.match = match
+        self._slot_no = slot_no
         # 세션의 주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진 — 좌표 세션이면 좌표가 없어
         # 유사도로 찾았고(점수는 거리가 아니라 유사도), 고효율 세션이면 임베딩 없이 기본 방식으로
         # 채점했다(융합 점수와 척도가 다르다, A1).  표식 글자만 세션에 따라 다르다.
@@ -469,7 +471,7 @@ class _MatchRow(QFrame):
         #   그래서 전체를 두 줄(앞 8자 / 나머지)로 보인다 — 실제 ID 는 앞이 공통이라
         #   (W75483·04XYG4 / W75483·03XYC2) 한 줄로 줄이면 서로 다른 웨이퍼가 같아 보인다.
         self._slot_label.setWordWrap(False)       # 공백 없는 ID 는 줄바꿈이 안 듣고
-        self._slot_label.setToolTip(match.slot)   # 최소 폭만 부풀린다(가로 넘침).
+        self._slot_label.setToolTip(wafer_title(match.slot, slot_no))   # 최소 폭만 부풀린다(가로 넘침).
         self._elide_slot()
         slot_lay.addWidget(self._slot_label)
         if self.no_coord:
@@ -485,7 +487,7 @@ class _MatchRow(QFrame):
             lane.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lane.setToolTip(lane_label)
             slot_lay.addWidget(lane)
-        # ★ 조용한 **테두리 버튼**이다(옛 결정: 링크형 — 반복 8행에 테두리가 쌓이지
+        # ★ 조용한 **옅은 면 버튼**이다(옛 결정: 링크형 — 반복 8행에 테두리가 쌓이지
         #   않게).  결정을 바꾼 근거: 사진 더블클릭 확대를 없앤 뒤로 이것이 좌우 비교
         #   뷰어로 가는 **유일하게 눈에 보이는 경로**가 됐다(썸네일 우클릭 메뉴는 발견되지
         #   않는다).  링크는 '눌러도 되는 것'으로 읽히지 않아 기능이 없는 것과 같았다.
@@ -558,7 +560,7 @@ class _MatchRow(QFrame):
         top.addStretch(1)
 
         # 이미지 영역과 우측 점수 컬럼을 1px 헤어라인으로 분리 — 점수가 '떠 있지'
-        # 않고 눈금 컬럼으로 읽히게(C7). 변형별 색은 $row_divider.
+        # 않고 컬럼으로 읽히게(C7). 지금은 보이지 않는 간격이다(음영안).
         rule = QFrame(self)
         rule.setProperty("role", "vrule")
         rule.setFixedWidth(1)
@@ -660,7 +662,7 @@ class _MatchRow(QFrame):
         """사진 밑 점수 — 차순위 타일과 같은 중립 보조색, 초과면 툴팁.
 
         Q7(사용자 결정 2026-12-05): 거리 숫자는 초과여도 중립색이다.  초과는 이 행의
-        '허용 초과' 칩과 빨간 행 테두리가 알린다(예전 C21 '위험색' 을 바꿈).
+        '허용 초과' 칩과 붉은 줄 면이 알린다(예전 C21 '위험색' 을 바꿈).
         """
         over = self._coord_mode and score < 0
         self._val_score_label.setProperty("role", "scoreSmall")
@@ -727,7 +729,10 @@ class _MatchRow(QFrame):
             avail = max(40, (self._slot_label.width() or _SLOT_W) - 4)
             fm = QFontMetrics(self._slot_label.font())
             tail = fm.elidedText(tail, Qt.TextElideMode.ElideMiddle, avail)
-        self._slot_label.setText(f"{head}\n{tail}" if tail else head)
+        text = f"{head}\n{tail}" if tail else head
+        if self._slot_no and str(self._slot_no).strip():      # 이름 아래 한 줄 — `이름 · 슬롯 #N` 을 세 줄로 푼 모양
+            text += "\n" + i18n.KO.WAFER_SLOT_NO_FMT.format(no=str(self._slot_no).strip())
+        self._slot_label.setText(text)
 
     def _grid_cols(self) -> int:
         """아래 추가 줄 후보 열 수 — 가용 폭에 맞게(가로 스크롤 방지, #3)."""
@@ -902,7 +907,8 @@ class _MatchRow(QFrame):
                 self.btn_more.setText(
                     i18n.KO.RUNNERUP_MORE_ROW_FMT.format(n=remaining))
         if self.btn_less is not None:
-            self.btn_less.setVisible(self._visible_lines > 1)
+            # 접었을 때보다 더 보이고 있을 때만 — 후보가 한 줄뿐이면 접을 것이 없어 빈 줄만 남는다.
+            self.btn_less.setVisible(need > (fc or gc))
 
     def _on_more(self) -> None:
         """‘후보 한 줄 더 보기’ — 표시 줄 수를 1 늘린다 (#5).
@@ -929,10 +935,19 @@ class _MatchRow(QFrame):
         최상단으로 스크롤 복귀한다 (#1/#6).  접기는 펼침보다 짧게 가속으로 닫힌다(09안)."""
         from .. import motion
         h0 = self.height()
+        moving = motion.enabled() and self.isVisible()
+        # 접히는 칸은 툭 사라지지 않고 옛 모습의 사본이 짧게 흐려진다(120ms 가속, 모션 후보 12) —
+        # 펼칠 때는 흐려지며 들어오는데 접을 때는 빈 자리만 접혔다.
+        was = [(t, motion.grab_in_place(t)) for t in self._runner_tiles
+               if moving and t.isVisible()]
         self._visible_lines = 1
         self._layout_runner_tiles()
-        if motion.enabled() and self.isVisible():
+        if moving:
             self.layout().activate()
+            for t, pm in was:
+                if t.isHidden():
+                    motion.crossfade_over(t, pm, duration=motion.DUR_FADE_OUT,
+                                          easing=motion.EASE_EXIT)
             motion.animate_height(self, h0, self.sizeHint().height(),
                                   duration=motion.DUR_ROW_SHRINK,
                                   easing=motion.EASE_EXIT)
@@ -965,7 +980,7 @@ class _MatchRow(QFrame):
                                else i18n.KO.CHIP_NO_MATCH)
             self._chip.setProperty("chip", "over" if st == "over" else "none")
         self.setProperty("rowState", st if st != "ok" else "")
-        # 거리 숫자는 초과여도 중립색 — 초과는 칩 · 행 테두리가 알린다(Q7, 2026-12-05).
+        # 거리 숫자는 초과여도 중립색 — 초과는 칩 · 붉은 줄 면이 알린다(Q7, 2026-12-05).
         metric_color = theme.MUTE if st == "unmatched" else theme.INK
         # 매치 없음 — 거리에 취소선(짝을 지웠으니 이 거리는 더 이상 결과가 아니다).
         strike = " text-decoration: line-through;" if st == "unmatched" else ""
@@ -1018,10 +1033,17 @@ class _MatchRow(QFrame):
             self.btn_toggle.setProperty("intent", "reject")
         self._slash.setGeometry(self._val_img.rect())
         self._slash.setVisible(unmatched)
+        # 되돌릴 때 글이 툭 사라지지 않게 옛 모습의 사본을 짧게 흐린다(120ms 가속, 모션 후보 12).
+        note_was = (motion.grab_in_place(self._no_match_note)
+                    if animate and not unmatched and motion.enabled() and self.isVisible()
+                    and self._no_match_note.isVisible() else None)
         self._no_match_note.setVisible(unmatched)
+        if note_was is not None:
+            motion.crossfade_over(self._no_match_note, note_was, duration=motion.DUR_FADE_OUT,
+                                  easing=motion.EASE_EXIT)
         self.btn_toggle.style().unpolish(self.btn_toggle)
         self.btn_toggle.style().polish(self.btn_toggle)
-        # 빨간 테두리·칩·거리 취소선은 상태 프로퍼티로 일괄 적용 (#1).
+        # 줄 면·칩·거리 취소선은 상태 프로퍼티로 일괄 적용 (#1).
         self._apply_state()
         if animate and motion.enabled() and self.isVisible():
             self.layout().activate()
@@ -1063,6 +1085,7 @@ class MatchReviewPage(QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        self._slot_numbers: dict = {}
         self._matches: list[MatchResult] = []
         self._unmatched_keys: set[tuple] = set()    # MatchResult.key set
         self._rows: list[_MatchRow] = []
@@ -1273,6 +1296,9 @@ class MatchReviewPage(QWidget):
         self.title.setText(i18n.KO.MATCH_REVIEW_TITLE + i18n.direction_suffix(on, cross))
         self._hdr_ref.setText(i18n.KO.COL_VAL if on else i18n.KO.COL_REF)
         self._hdr_val.setText(i18n.KO.COL_REF if on else i18n.KO.COL_VAL)
+        # 교차검증 1차는 [완료] 를 누르는 순간 굳는다 — 다시 열 수 없다는 걸 이름이 말한다.
+        self.btn_done.setText(i18n.KO.BTN_FINISH_REVIEW_CROSS_A if cross and not on
+                              else i18n.KO.BTN_FINISH_REVIEW)
 
     def _ref_caption_fmt(self) -> str:
         return (i18n.KO.COMPARE_VAL_CAPTION_FMT if self._reverse
@@ -1291,7 +1317,8 @@ class MatchReviewPage(QWidget):
                    unmatched_keys: set | None = None,
                    lanes: list | None = None,
                    number_risk=(),
-                   coord_classical_refs=()) -> None:
+                   coord_classical_refs=(),
+                   slot_numbers: dict | None = None) -> None:
         """매치 검토 화면 초기화.
 
         ``score_cache`` 와 ``val_pool`` 이 함께 주어지면 각 매치 행에 차순위
@@ -1323,6 +1350,7 @@ class MatchReviewPage(QWidget):
         self._matches = list(matches)
         # ★ 결과 화면에서 되돌아올 때(U-10) 사용자가 표시한 '매치 없음' 을 되살린다.
         #   무조건 비우면 돌아온 화면에 빨간 행이 하나도 없다 — 표시를 다시 해야 한다.
+        self._slot_numbers = dict(slot_numbers or {})
         self._unmatched_keys.clear()
         if unmatched_keys:
             valid = {m.key for m in self._matches}
@@ -1337,7 +1365,7 @@ class MatchReviewPage(QWidget):
         self._coord_failed_count = int(coord_failed_count)
         risk_text = _number_risk.banner_text(number_risk) if self._coord_mode else ""
         self.risk_banner.setText(risk_text)
-        self.risk_banner.setVisible(bool(risk_text))
+        motion.reveal(self.risk_banner, bool(risk_text))    # 툭 나타나 목록을 밀지 않게 높이로 펼친다
         # 주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진 — 매치 목록에 실린 것만 센다(행 표시와
         # 같은 기준).  좌표 세션: 좌표 없이 유사도로 찾음.  고효율 세션: 임베딩 없이 기본 방식(A1).
         # (슬롯, 기준) — 다중 검증 장비의 합친 검토는 (장비 번호, 슬롯, 기준)(`multi_val_flow`).
@@ -1358,7 +1386,7 @@ class MatchReviewPage(QWidget):
                       if n_no_coord else "")
         self._no_coord_refs = given
         self.no_coord_banner.setText(banner)
-        self.no_coord_banner.setVisible(bool(banner))
+        motion.reveal(self.no_coord_banner, bool(banner))
         # 차순위 swap / 재계산용으로 score_cache + val_pool 참조 보관.
         self._score_cache = score_cache
         self._review_scores = review_scores
@@ -1682,7 +1710,8 @@ class MatchReviewPage(QWidget):
                         ref_caption_fmt=self._ref_caption_fmt(),
                         lane_label=self._lane_label(match.equip),
                         show_ref=show_ref,
-                        no_coord=self._is_no_coord(match))
+                        no_coord=self._is_no_coord(match),
+                        slot_no=self._slot_numbers.get(match.slot))
         row.setProperty("_laneFollower", not show_ref)
         # ★ 결과 화면에서 되돌아오면 표시 집합(`_unmatched_keys`)만 되살아나고 행은 새로
         #   만들어진다 — 여기서 그리지 않으면 위 숫자는 '매치 없음 n' 인데 줄은 평범하게
@@ -1742,6 +1771,7 @@ class MatchReviewPage(QWidget):
                 lane_label=self._lane_label(new_match.equip),
                 show_ref=not (old_row.property("_laneFollower") or False),
                 no_coord=self._is_no_coord(new_match),
+                slot_no=self._slot_numbers.get(new_match.slot),
             )
             new_row.setProperty("_laneFollower", old_row.property("_laneFollower"))
             new_row.toggle_requested.connect(self._on_toggle)
@@ -1866,7 +1896,9 @@ class MatchReviewPage(QWidget):
                                    if key in self._CHIP_JUMP_STATE else ""))
                 self._chip_lay.addWidget(chip)
             chip.setText(fmt.format(n=n))
-            chip.setVisible(shown)
+            # 0 ↔ n 에서 칩이 생기고 사라질 때 옆 칩이 툭 밀리지 않게 폭으로 연다.
+            motion.reveal(chip, shown, horizontal=True, in_ms=motion.DUR_TILE_IN,
+                          out_ms=motion.DUR_FADE_OUT, delay_ms=0)
 
     def jump_to_state(self, state: str) -> "_MatchRow | None":
         """지금 줄 **다음**의 ``state`` 줄로 가서 잠깐 반짝인다(끝이면 처음부터).  줄은 숨기지 않는다."""

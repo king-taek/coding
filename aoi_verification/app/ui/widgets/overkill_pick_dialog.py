@@ -7,6 +7,9 @@
 순수 콜백만 받는다(`pixmap_of`·`preview`·`enlarge` …) — 부모가 무엇을 하든 이 위젯은 사진
 로딩·추천 계산을 모른다.  그래서 가짜 콜백만으로 헤드리스 테스트된다.
 
+리뷰 결과를 불러왔으면 위에 [Zone별] [리뷰 Defect] [리뷰 Overkill] 이 생긴다 — 리뷰 목록은 **이미 고른** 사진을
+구역에 상관없이 한 장씩 차례로 보며 고친다(현택님 2026-12-22).
+
 키: ← Overkill · → Defect · Z / Ctrl+Z 되돌리기 · Enter 적용 · Esc 취소(자동 반복 끔).
 """
 
@@ -16,7 +19,7 @@ from typing import Callable, Optional
 
 from PyQt6.QtCore import QPoint, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QKeySequence, QPixmap, QShortcut
-from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
+from PyQt6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
                              QLabel, QScrollArea, QSizePolicy, QSplitter,
                              QVBoxLayout, QWidget)
 
@@ -24,7 +27,7 @@ from ... import i18n
 from .. import motion, theme
 from ..deferred import call_later
 from . import photo_menu
-from .neon_button import NeonButton
+from .neon_button import NeonButton, chip_button
 
 _OVER, _DEF = "over", "def"
 _THUMB = 240           # 미리 불러 두는 '썸네일 화질' — 띠·패널 타일과 큰 사진의 즉시 표시를 이 한 장으로 한다
@@ -36,7 +39,7 @@ _PANEL_PX = 88         # 패널 타일 한 변
 _PANEL_MAX = 120       # 패널이 위젯으로 보이는 최근 결정 수(개수 표시는 전체)
 _BIG = 800             # 가운데 큰 사진 요청 크기(= 디스크 중간 이미지 긴 변, 더 키워도 소용없다)
 _PRELOAD_MAX = 1500    # 열 때 한 번에 미리 불러 둘 사진 수(지금 사진에서 가까운 순) — 움직일 때마다 앞쪽을 더 채운다
-_PREFETCH_BIG = 3      # 지금 사진 뒤로 큰 그림을 미리 읽어 둘 장 수
+_PREFETCH_BIG = 6      # 지금 사진 뒤로 큰 그림을 미리 읽어 둘 장 수
 _PREVIEW_MS = 150      # 결과 미리보기(전체 Defect 훑기) 계산을 결정이 멎은 뒤로 미루는 시간
 
 
@@ -279,7 +282,8 @@ class OverkillPickDialog(QDialog):
     def __init__(self, *, zones: list, zone, items_of: Callable, key_of: Callable,
                  pixmap_of: Callable, request_pics: Callable, caption_of: Callable,
                  picked: dict, overkill: dict, preview: Callable,
-                 enlarge: Callable, path_of: Callable = lambda d: None, parent=None) -> None:
+                 enlarge: Callable, path_of: Callable = lambda d: None,
+                 review: tuple = (), start=None, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle(i18n.KO.OVERKILL_PICK_TITLE)
         self.setMinimumSize(900, 600)
@@ -310,8 +314,13 @@ class OverkillPickDialog(QDialog):
             self._zone_items[zk] = lst
             for d in lst:
                 self._zone_of[key_of(d)] = zk
+        # 리뷰 목록 — [(이름표 키, 글자, 사진들)].  구역처럼 `_load_zone(키)` 로 연다.  여는 동안 목록은 그대로다.
+        self._review = list(review)
+        self._review_keys = {k for k, _t, _l in self._review}
+        self._zone_items.update({k: list(items) for k, _t, items in self._review})
+        self._at_end = False              # 리뷰 목록의 마지막 사진까지 정했다
         self._build()
-        self._load_zone(zone, first=True)
+        self._load_zone(zone if start is None else start, first=True)
         self.left.bulk(self._over.items())
         self.right.bulk(self._picked.items())
         self._refresh_panel_pics()
@@ -326,6 +335,17 @@ class OverkillPickDialog(QDialog):
         root.setSpacing(10)
 
         top = QHBoxLayout()
+        self.view_btns: dict = {}         # None(Zone별) · 리뷰 목록 키 → 버튼.  리뷰 결과가 없으면 비어 있다
+        if any(items for _k, _t, items in self._review):
+            group = QButtonGroup(self)
+            for k, text, items in [(None, K.OVERKILL_PICK_VIEW_ZONE, True), *self._review]:
+                b = chip_button(text, self)
+                b.setEnabled(bool(items))
+                b.clicked.connect(lambda _c=False, k=k: self._on_view_picked(k))
+                group.addButton(b)
+                top.addWidget(b)
+                self.view_btns[k] = b
+            top.addSpacing(8)
         self.combo = QComboBox(self)
         self.combo.setToolTip(K.OVERKILL_PICK_ZONE_TIP)
         self.combo.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
@@ -383,9 +403,9 @@ class OverkillPickDialog(QDialog):
         btns.addWidget(self.btn_def, 1)
         cv.addLayout(btns)
 
-        strip_title = QLabel(K.OVERKILL_PICK_ALL_PHOTOS, center)
-        strip_title.setProperty("role", "paneTitle")
-        cv.addWidget(strip_title)
+        self.strip_title = QLabel(K.OVERKILL_PICK_ALL_PHOTOS, center)
+        self.strip_title.setProperty("role", "paneTitle")
+        cv.addWidget(self.strip_title)
         self.strip_scroll = QScrollArea(center)
         self.strip_scroll.setWidgetResizable(True)
         self.strip_scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -559,14 +579,26 @@ class OverkillPickDialog(QDialog):
         self.setFocus()                   # 콤보가 방향키를 가져가지 않게
         self._refresh_all()
 
+    def _on_view_picked(self, key) -> None:
+        self._load_zone(self.combo.currentData() if key is None else key)
+        self._refresh_all()
+
+    def _in_review(self) -> bool:
+        return self._zone in self._review_keys
+
     def _load_zone(self, zone, *, first: bool = False) -> None:
         self._zone = zone
-        if not first and self.combo.currentData() != zone:
+        review = self._in_review()
+        self.combo.setVisible(not review)
+        if self.view_btns:
+            self.view_btns[zone if review else None].setChecked(True)
+        self.strip_title.setText(self.view_btns[zone].text() if review else i18n.KO.OVERKILL_PICK_ALL_PHOTOS)
+        if not first and not review and self.combo.currentData() != zone:
             self.combo.setCurrentIndex(self.combo.findData(zone))
         self._items = self._zone_items.get(zone, [])
         self._clear_strip()
         self._cur = -1
-        self._set_cur(self._next_undecided(0, include_start=True))
+        self._set_cur(-1 if review else self._next_undecided(0, include_start=True))
         if self._cur < 0 and self._items:
             self._set_cur(0)
         self._preload_zone()
@@ -585,6 +617,7 @@ class OverkillPickDialog(QDialog):
         if old is not None:
             old.set_current(False)
         self._cur = i
+        self._at_end = False
         d = self._cur_item()
         if d is None:
             self.big.set_photo(None, i18n.KO.OVERKILL_PICK_EMPTY)
@@ -595,8 +628,11 @@ class OverkillPickDialog(QDialog):
         self._show_big(d)
         if animate:
             motion.fade_in(self.big)
-        self.caption.setText(self._caption_of(d))
-        self.caption.setToolTip(self._caption_of(d))
+        text = self._caption_of(d)
+        if self._in_review():             # 여러 구역이 섞인 목록 — 어느 구역인지 앞에 적는다
+            text = f"{dict(self._zones).get(self._zone_of.get(self._key_of(d)), '')} · {text}"
+        self.caption.setText(text)
+        self.caption.setToolTip(text)
         self._prefetch(i)
         call_later(self, 0, self._scroll_strip)
 
@@ -620,7 +656,9 @@ class OverkillPickDialog(QDialog):
             return
         ahead = [self._items[(i + k) % n] for k in range(1, _PREFETCH_BIG + 1) if n > k]
         back = self._items[i - 1] if i > 0 else None
-        self._request_pics(ahead + ([back] if back is not None else []), _BIG)
+        # 지금 사진이 맨 앞 — 마지막 부탁이 줄 맨 앞으로 가므로 이웃만 부탁하면 지금 사진이 그 뒤로 밀린다
+        cur = [] if self._big_final else [self._items[i]]
+        self._request_pics(cur + ahead + ([back] if back is not None else []), _BIG)
         near = [self._items[j] for j in range(max(0, i - 5), min(n, i + _STRIP_WIN))]
         self._request_pics([x for x in near if self._pixmap_of(x, _THUMB) is None], _THUMB)
 
@@ -643,7 +681,7 @@ class OverkillPickDialog(QDialog):
     def _goto(self, d) -> None:
         key = self._key_of(d)
         zk = self._zone_of.get(key, self._zone)
-        if zk != self._zone:
+        if zk != self._zone and not (self._in_review() and any(self._key_of(it) == key for it in self._items)):
             self._load_zone(zk)
         for i, it in enumerate(self._items):
             if self._key_of(it) == key:
@@ -686,9 +724,17 @@ class OverkillPickDialog(QDialog):
         elif state == _DEF:
             self._picked[key] = d
             self.right.add(key, d)
-        self._zone_of.setdefault(key, self._zone)
+        if not self._in_review():
+            self._zone_of.setdefault(key, self._zone)
 
     def _advance(self) -> None:
+        if self._in_review():                # 이미 고른 것을 차례로 본다 — 끝에서 멈춘다
+            if self._cur + 1 < len(self._items):
+                self._set_cur(self._cur + 1)
+            else:
+                self._at_end = True
+            self._refresh_all()
+            return
         nxt = self._next_undecided(self._cur)
         if nxt >= 0:
             self._set_cur(nxt)               # 결정하면 다음 사진은 애니메이션 없이 바로 바뀐다(Z 되돌리기만 페이드인)
@@ -712,9 +758,13 @@ class OverkillPickDialog(QDialog):
     def _refresh_all(self) -> None:
         K = i18n.KO
         left = sum(1 for d in self._items if self._state(self._key_of(d)) is None)
-        self.counts.setText(K.OVERKILL_PICK_COUNTS_FMT.format(
-            total=len(self._items), left=left))
-        self.done_label.setVisible(bool(self._items) and left == 0)
+        if self._in_review():
+            self.counts.setText(K.OVERKILL_PICK_REVIEW_POS_FMT.format(total=len(self._items), i=self._cur + 1))
+            self.done_label.setVisible(self._at_end)
+        else:
+            self.counts.setText(K.OVERKILL_PICK_COUNTS_FMT.format(
+                total=len(self._items), left=left))
+            self.done_label.setVisible(bool(self._items) and left == 0)
         self.btn_apply.setText(K.OVERKILL_PICK_BTN_APPLY_FMT.format(n=len(self._picked)))
         self.btn_undo.setEnabled(bool(self._history))
         self._preview_timer.start()      # 전체 Defect 를 훑는 미리보기는 결정이 멎은 뒤 한 번만

@@ -22,7 +22,7 @@ from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (QComboBox, QDialog,
                              QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                             QMenu, QPushButton, QSpinBox, QSplitter, QToolButton, QVBoxLayout,
+                             QPushButton, QSpinBox, QSplitter, QToolButton, QVBoxLayout,
                              QWidget)
 
 from ... import i18n
@@ -37,6 +37,7 @@ from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker, SavePicker
 from . import sheet_host as sheets
+from . import menus
 from .gl_canvas import TOOLS, GlCanvas
 from .gl_charts import ALL_ROW, HistogramChart
 from .loading_overlay import LoadingOverlay
@@ -270,7 +271,7 @@ class GlViewerDialog(QDialog):
         self.xlsx_btn = NeonButton(_KO.GL_SAVE_XLSX, role="primary")
         self.xlsx_btn.clicked.connect(self._on_save_xlsx)
         self.png_btn = NeonButton(_KO.GL_SAVE_PNG_SHORT, role="primary")
-        menu = QMenu(self.png_btn)
+        menu = menus.make(self.png_btn)
         menu.addAction(_KO.GL_SAVE_PNG, self._on_save_png)
         menu.addSeparator()
         self.png_rois = menu.addAction(_KO.GL_PNG_ROIS)
@@ -778,17 +779,58 @@ class GlViewerDialog(QDialog):
         self.compare_btn.setText(_KO.GL_COMPARE_CLOSE)
         self._sync_hist_controls()
         self.split.setSizes([1, 1])
+        self._slide_compare(True)
         self._refresh()
 
     def _close_compare(self) -> None:
         self._gl_b = self._view_b = self._full_hist_b = None
-        self.pane_b.setVisible(False)
+        if not self._slide_compare(False):
+            self.pane_b.setVisible(False)
         self.cap_a.setVisible(False)
         self.cap_b.setVisible(False)
         self.tag_a.setVisible(False)
         self.tag_b.setVisible(False)
         self.compare_btn.setText(_KO.GL_COMPARE)
         self._sync_hist_controls()
+
+    def _slide_compare(self, opening: bool) -> bool:
+        """비교 창 B 를 폭으로 열고 닫는다(열림 220ms 감속 · 닫힘 160ms 가속) — 움직였으면 True.
+
+        전에는 창이 반으로 툭 나뉘었다(모션 후보 6, 2026-12-22).  닫을 때는 다 접힌 뒤에 숨긴다.
+        움직이는 동안만 칸을 0 폭까지 줄일 수 있게 한다(`setChildrenCollapsible`)."""
+        total = sum(self.split.sizes())
+        if not (motion.enabled() and self.isVisible() and total > 0):
+            return False
+        anim = getattr(self, "_cmp_anim", None)
+        if anim is None:
+            from PyQt6.QtCore import QVariantAnimation
+            anim = self._cmp_anim = QVariantAnimation(self.split)
+            anim.valueChanged.connect(self._on_compare_tick)
+            anim.finished.connect(self._on_compare_settled)
+        anim.stop()
+        self._cmp_opening = opening
+        start = 0 if opening else self.split.sizes()[1]
+        self.split.setChildrenCollapsible(True)
+        self.pane_b.setVisible(True)
+        anim.setStartValue(float(start))
+        anim.setEndValue(float(total // 2 if opening else 0))
+        anim.setDuration(motion.DUR_ROW_RESIZE if opening else motion.DUR_ROW_SHRINK)
+        anim.setEasingCurve(motion.EASE_PRIMARY if opening else motion.EASE_EXIT)
+        self._on_compare_tick(start)
+        anim.start()
+        return True
+
+    def _on_compare_tick(self, v) -> None:
+        total = sum(self.split.sizes())
+        b = max(0, min(int(v), total))
+        self.split.setSizes([total - b, b])
+
+    def _on_compare_settled(self) -> None:
+        if not self._cmp_opening:
+            self.pane_b.setVisible(False)
+        self.split.setChildrenCollapsible(False)
+        if self._cmp_opening:
+            self.split.setSizes([1, 1])
 
     def _sync_views(self) -> None:
         """한쪽을 확대·이동하면 다른 쪽도 같은 자리를 본다(비교는 같은 곳을 보는 일이다)."""

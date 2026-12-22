@@ -24,11 +24,11 @@ from .. import theme
 from ..deferred import call_later
 from ..undo_keys import bind_undo
 from ...models.result import MatchResult
-from ...models.slot import ImageItem
+from ...models.slot import ImageItem, wafer_title
 from ...utils import prefs as _prefs
-from ...similarity.slot_features import (SlotFeatureCache, SlotPrecomputeWorker,
-                                            SlotScoreCache)
+from ...similarity.slot_features import SlotFeatureCache, SlotScoreCache
 from ...workers.matcher import Candidate, MatcherWorker
+from ...workers.slot_precompute import SlotPrecomputeWorker
 from ...workers import efficiency_matcher as _eff
 from ...workers import coord_matcher as _coord
 from ...coords import number_risk as _number_risk
@@ -153,6 +153,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         super().__init__(parent)
         self._state: Stage2State | None = None
         self._current: Optional[ImageItem] = None
+        self._slot_numbers: dict = {}
         self._threshold = config.CONFIG.default_threshold
         # 되돌리기 히스토리 (#C1) — 세션 직렬화에 영향 없도록 인메모리 전용.
         # 각 항목: (action, ref_item, match_or_None), action ∈ {match,no_match,skip}.
@@ -388,6 +389,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         grid_host_layout.setSpacing(0)
         self._right_scroll = QScrollArea(grid_host)
         self._right_scroll.setWidgetResizable(True)
+        self._right_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         self._right_host = QWidget()
         self._right_grid = QGridLayout(self._right_host)
         self._right_grid.setContentsMargins(4, 4, 4, 4)
@@ -487,7 +489,9 @@ class MatchPage(ProgressRowMixin, QWidget):
                    skipped: dict[str, list[ImageItem]] | None = None,
                    session_id: str = "",
                    auto_mode: bool = False,
-                   engine_cfg=None) -> None:
+                   engine_cfg=None,
+                   slot_numbers: dict | None = None) -> None:
+        self._slot_numbers = dict(slot_numbers or {})
         self._state = Stage2State(
             queue=list(queue),
             matches=list(matches or []),
@@ -719,7 +723,8 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._number_risk = tuple(risk or ())
         text = _number_risk.banner_text(self._number_risk)
         self.risk_banner.setText(text)
-        self.risk_banner.setVisible(bool(text))
+        from .. import motion
+        motion.reveal(self.risk_banner, bool(text))     # 툭 나타나 화면을 밀지 않게 높이로 펼친다
 
     def _on_precompute_progress(self, done: int, total: int) -> None:
         if not self._precompute_signal_is_current():
@@ -963,7 +968,10 @@ class MatchPage(ProgressRowMixin, QWidget):
         띄운 채 물으면 확인창이 어두운 화면 뒤에 가려 보이지 않으므로, 물어보는 동안만
         내렸다가 '아니오' 면 그대로 되돌린다."""
         done, total = self._cancel_progress()
-        if done <= 0:
+        # ★ 교차검증 2차는 아직 한 게 없어도 묻는다 — 중지하면 끝낸 **1차 매칭·검토**
+        #   까지 사라진다(B1).  문구 첫 줄도 그 사실을 말한다.
+        cross_b = self._reverse and self._cross
+        if done <= 0 and not cross_b:
             return True                      # 아직 한 것이 없다 — 묻지 않는다
         from PyQt6.QtWidgets import QMessageBox
         was_visible = self._loading.isVisible()
@@ -973,7 +981,8 @@ class MatchPage(ProgressRowMixin, QWidget):
             self._loading.hide()
         r = sheets.ask(
             self, i18n.KO.MATCH_CANCEL_CONFIRM_TITLE,
-            i18n.KO.MATCH_CANCEL_CONFIRM_FMT.format(done=done, total=total),
+            ((i18n.KO.CROSS_FIRST_LOSS_LINE + "\n\n") if cross_b else "")
+            + i18n.KO.MATCH_CANCEL_CONFIRM_FMT.format(done=done, total=total),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
             labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_STOP_MATCHING,
@@ -1330,7 +1339,7 @@ class MatchPage(ProgressRowMixin, QWidget):
     def _show_center(self, item: ImageItem) -> None:
         self.center_img.set_image(item.path)
         # Stage 2 도 파일명은 미표시, Slot 만 노출 (요청 사항).
-        self.slot_label.setText(i18n.KO.SLOT_LABEL_FMT.format(slot=item.slot))
+        self.slot_label.setText(wafer_title(item.slot, self._slot_numbers.get(item.slot)))
 
     def _on_size_changed(self, value: int) -> None:
         self.size_value.setText(f"{value} px")
@@ -1422,13 +1431,52 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._expand_view.load_candidates(
             self._current.slot, items, start,
             default_long_edge=self.size_slider.value(),
+            slot_no=self._slot_numbers.get(self._current.slot),
         )
+        origin = self._expand_origin()
         self._right_stack.setCurrentIndex(1)
+        self._grow_expand_view(origin)
         # 단축키가 동작하도록 포커스 이동.
         self._expand_view.setFocus()
 
+    def _expand_origin(self):
+        """펼친 보기가 커져 나올 자리 — 마우스 아래 후보 사진의 자리(오른쪽 칸 기준).  없으면 None."""
+        from PyQt6.QtCore import QPoint, QRect
+        from PyQt6.QtGui import QCursor
+        from PyQt6.QtWidgets import QApplication
+        from .. import motion
+        if not (motion.enabled() and self.isVisible()):
+            return None
+        src = QApplication.widgetAt(QCursor.pos())
+        if src is None or src is self._right_stack or not self._right_stack.isAncestorOf(src):
+            return None
+        return QRect(src.mapTo(self._right_stack, QPoint(0, 0)), src.size())
+
+    def _grow_expand_view(self, origin) -> None:
+        """후보 칸 자리에서 커지며 열린다(300ms, '크게 보기' 와 같은 방식 — `sheet_host._grow_from`).
+        전에는 격자가 펼친 보기로 툭 바뀌었다(모션 후보 8, 2026-12-22)."""
+        from PyQt6.QtCore import QPointF
+        from .. import motion
+        w = self._expand_view
+        if origin is None or w.width() <= 0 or w.height() <= 0:
+            return
+        s0 = origin.width() / w.width()
+        if not 0.0 < s0 < 0.95:
+            return
+        c0 = QPointF(origin.center())
+        c1 = QPointF(w.width() / 2, w.height() / 2)
+        o = (c0 - c1 * s0) / (1.0 - s0)
+        motion.grow_in(w, origin=o, scale_from=s0, opacity_from=0.35,
+                       duration=motion.DUR_MORPH, easing=motion.EASE_MORPH)
+
     def _exit_expand_view(self) -> None:
-        self._right_stack.setCurrentIndex(0)
+        # 돌아갈 때는 펼친 보기의 사본을 얹어 짧게 흐린다(160ms 가속).
+        from .. import motion
+        if self._right_stack.currentIndex() == 1:
+            motion.swap_over(self._right_stack, lambda: self._right_stack.setCurrentIndex(0),
+                             duration=motion.DUR_SHEET_CLOSE, easing=motion.EASE_EXIT)
+        else:
+            self._right_stack.setCurrentIndex(0)
 
     def _on_expand_confirm(self, item: ImageItem) -> None:
         """확대 모드에서 [이 사진으로 매칭] 또는 Enter."""

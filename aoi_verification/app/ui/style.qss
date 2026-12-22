@@ -37,14 +37,42 @@ QMenu, QComboBox QAbstractItemView {
 QMenu::item:selected {
     background-color: $accent_tint;
 }
+/* 앱 공통 메뉴(widgets/menus.py) — 둥근 판 · 넉넉한 줄 · 고른 줄은 남색 글자(사용자 고름 2026-12-17 'B안').
+   창 테두리 · 그림자를 뺀 투명 창이라 여기 둥근 모서리가 그대로 보인다. */
+QMenu[role="appMenu"] {
+    background-color: $elev;
+    border: 1px solid $line2;
+    border-radius: 10px;
+    padding: 6px;
+}
+QMenu[role="appMenu"]::item {
+    padding: 8px 28px 8px 12px;
+    border-radius: 6px;
+    color: $ink;
+    font-size: 13px;
+}
+QMenu[role="appMenu"]::item:selected {
+    background-color: $accent_tint;
+    color: $accent;
+}
+QMenu[role="appMenu"]::item:disabled {
+    color: $line2;
+}
+QMenu[role="appMenu"]::icon {
+    padding-left: 10px;
+}
+QMenu[role="appMenu"]::separator {
+    height: 1px;
+    background: $line2;
+    margin: 5px 8px;
+}
 
 /* 상단 앱 로고 — 각 페이지가 자기 콘텐츠 맨 위에 놓는다(widgets/app_logo.py).
    스크롤이 있는 화면에서는 함께 밀려 올라간다(고정 칸이 아니다). */
 QLabel[role="appLogo"] {
     /* ★ 밴드가 61px(로고 44 + 패딩 16 + 눈금 1)이라 1600px 폭에서 작은 마크 하나가
-       콘텐츠 앞의 빈 띠를 차지했다.  구분 눈금은 남기고 여백만 줄인다. */
+       콘텐츠 앞의 빈 띠를 차지했다.  여백만 줄인다. */
     padding: 4px 0 2px 0;
-    border-bottom: 1px solid $line2;
 }
 
 /* 설정 화면 — 로고가 밴드가 아니라 **제목 줄의 왼쪽 끝**에 앉는다(사용자 요청:
@@ -52,35 +80,31 @@ QLabel[role="appLogo"] {
    지운다(widgets/app_logo.py `inline=True`). */
 QLabel[role="appLogo"][inline="true"] {
     padding: 0;
-    border-bottom: none;
 }
 
 /* 여정 레일 — 창 최상단의 상시 진행 지도(widgets/journey_rail.py).
    ★ 면만 QSS 가 칠하고, 단계 표식·글자는 위젯이 paintEvent 에서 theme 토큰을 직접
-     읽어 그린다.  아래 눈금도 그쪽이 그린다 —
-     여기에 border-bottom 을 또 주면 2px 로 겹쳐 보인다. */
-QWidget[role="journeyRail"] {
-    background-color: $panel;
+     읽어 그린다.  왼쪽 메뉴(toolRail)와 같은 '틀' 면이라 경계선이 없다. */
+QWidget[role="journeyRail"],
+QWidget[role="toolRail"] {
+    background-color: $chrome;
 }
 
 /* ── 앱 내 창(시트) ─────────────────────────────────────────────────────
    별도 OS 창이던 팝업을 프로그램 안에서 띄운다(widgets/sheet_host.py).
-   ★ 시트는 **자기 면과 테두리를 가져야** 한다 — 반투명 스크림 위에 배경 없이 얹으면
+   ★ 시트는 **자기 면을 가져야** 한다 — 반투명 스크림 위에 배경 없이 얹으면
    뒤 화면의 글자와 겹쳐 읽을 수 없다(로딩 오버레이 패널이 면을 갖는 것과 같은 이유). */
-/* ★ 면을 $panel 로 두면 뒷화면($bg)과 대비가 1.09:1 — 사실상 같은 색이라 '팝업이
-   어디서 시작하는지' 가 안 보였다(사용자 지적).  면을 한 단 올리고($elev) 테두리를
-   2px 로 세워 경계를 만든다.  스크림만으로는 부족하다 — 스크림은 뒤를 어둡게 할 뿐
-   시트 자신의 윤곽을 그리지 않는다. */
+/* 경계는 테두리가 아니라 **뒤 화면을 어둡게 하는 스크림**이 만든다(사용자 결정 2026-12-22, 음영안 6).
+   면을 바탕색으로 두는 것은 안쪽 내용이 바탕색을 물려받기 때문이다 — 다른 색이면 제목줄만 떠 보인다. */
 QDialog[role="sheet"], QWidget[role="sheet"] {
-    background-color: $elev;
-    border: 2px solid $line_strong;
+    background-color: $bg;
+    border: none;
     border-radius: $radius;
 }
 /* 시트 제목줄 — OS 타이틀바가 없어진 자리를 대신한다(제목 + 닫기).
-   면을 한 단 올려($elev) 내용 영역과 구분되게. */
+   내용 영역과 같은 면 — 구분은 제목 글자와 여백이 한다. */
 QWidget[role="sheetBar"] {
-    background-color: $elev;
-    border-bottom: 1px solid $line;
+    background-color: $bg;
 }
 QLabel[role="sheetTitle"] {
     font-size: $font_sub_sz;
@@ -108,11 +132,11 @@ QLabel {
    (그러면 위젯 수만큼 규칙 집합이 생겨 폴리시·재계산이 비례해 커진다).  차순위 후보는
    점선으로 '확정 아님' 을 유지한다. */
 QLabel[role="thumbFrame"] {
-    border: 1px solid $thumb_frame;
+    border: 1px solid transparent;
     border-radius: 6px;
 }
 QLabel[role="thumbFrame"][subtle="true"] {
-    border-style: dashed;
+    border: 1px dashed $thumb_frame;
 }
 
 QLabel[role="railTitle"] {
@@ -193,7 +217,7 @@ QLabel[role="mutedSmall"] {
 /* 타일 밑 점수 — 후보 유사도는 '합격 판정' 이 아니므로 성공색을 쓰지 않는다
    (성공색은 판정 칩 전용).  매치 검토 화면과 같은 중립 잉크. */
 /* 매치 검토 사진 밑 거리 · 점수(검증 사진 · 차순위 타일) — 초과여도 중립색이다.
-   초과는 칩 · 행 테두리 · '초과' 낱말이 알린다(Q7, 사용자 결정 2026-12-05; 예전 C21 '위험색' 을 바꿈). */
+   초과는 칩 · 붉은 줄 면 · '초과' 낱말이 알린다(Q7, 사용자 결정 2026-12-05; 예전 C21 '위험색' 을 바꿈). */
 QLabel[role="scoreSmall"] {
     color: $ink2;
     font-size: 12px;
@@ -207,10 +231,10 @@ QLabel[role="tileScore"] {
     padding: 2px;
 }
 
-/* 항목을 골라 점프하는 목록(실패 목록 등) — 면 + 경계 1px, 선택은 강조 잉크. */
+/* 항목을 골라 점프하는 목록(실패 목록 등) — 밝은 면, 선택은 고른 버튼과 같은 파란 면. */
 QListWidget[role="pickList"] {
     background-color: $panel;
-    border: 1px solid $line;
+    border: none;
     border-radius: $radius_sm;
     color: $ink2;
 }
@@ -218,14 +242,14 @@ QListWidget[role="pickList"]::item {
     padding: 4px 6px;
 }
 QListWidget[role="pickList"]::item:selected {
-    background-color: $elev;
-    color: $accent;
+    background-color: $selected_fill;
+    color: $selected_ink;
 }
 
-/* 사진 한 장을 담는 액자 — 바탕 위에 면 경계 1px. */
+/* 사진 한 장을 담는 액자 — 테두리 없이 면만. */
 QLabel[role="photoFrame"] {
     background-color: $bg;
-    border: 1px solid $line;
+    border: none;
     border-radius: $radius_sm;
 }
 
@@ -299,14 +323,14 @@ QLabel[role="sectionDanger"] {
 /* 사진 뷰포트 — 가운데 큰 이미지 영역 */
 QScrollArea[role="imageViewport"] {
     background: $bg;
-    border: 1px solid $line;
+    border: none;
     border-radius: $radius;
 }
 
 /* 사진이 놓이는 판 — 뷰포트 안의 이미지 자리(widgets/scalable_image.py) */
 QLabel[role="imagePlate"] {
     background: $bg;
-    border: 1px solid $line;
+    border: none;
     border-radius: $radius;
 }
 
@@ -322,9 +346,9 @@ QLabel[role="plusTile"] {
 /* 결과 요약 통계 타일 — 검증의 종착 화면에서 '몇 장이 맞았고 몇 장이 문제인가' 를
    스크롤 없이 읽히게 한다.  수치는 모노(자릿수 정렬), 캡션은 본문 서체. */
 QFrame[role="statTile"] {
-    background-color: $elev;
-    border: 1px solid $line;
-    border-radius: $radius_sm;
+    background-color: transparent;
+    border: none;
+    border-radius: 0px;
 }
 QLabel[role="statValue"] {
     font-family: $font_mono;
@@ -356,14 +380,13 @@ QLabel[role="fileCaption"] {
 
 /* 얇은 구분선(QFrame 을 1px 로 눕혀 쓰는 자리) */
 QFrame[role="hrule"] {
-    background: $line;
+    background: $edge_soft;
     border: none;
 }
 
 /* 고정 시작 바 — 본문(배경)과 다른 면(패널색)으로 바닥을 구분한다. */
 QWidget[role="actionBar"] {
     background-color: $panel;
-    border-top: 1px solid $line;
 }
 QWidget[role="actionBar"] QLabel { background: transparent; }
 
@@ -375,7 +398,6 @@ QLabel[chip="ok"] {
     border-radius: $chip_radius;
     padding: $chip_pad;
     letter-spacing: $chip_ls;
-    font-family: $font_mono;
     font-size: $font_caption_sz;
     font-weight: 700;
 }
@@ -387,7 +409,6 @@ QLabel[chip="over"] {
     border-radius: $chip_radius;
     padding: $chip_pad;
     letter-spacing: $chip_ls;
-    font-family: $font_mono;
     font-size: $font_caption_sz;
     font-weight: 700;
 }
@@ -399,13 +420,12 @@ QLabel[chip="none"] {
     border-radius: $chip_radius;
     padding: $chip_pad;
     letter-spacing: $chip_ls;
-    font-family: $font_mono;
     font-size: $font_caption_sz;
     font-weight: 700;
 }
 
 /* ── 카드 ───────────────────────────────────────────────────────────── */
-/* 카드 외곽 — 면 구분(구조)을 담당하므로 눈금 등급($line)을 쓴다.
+/* 카드 — 테두리 없이 바탕보다 밝은 면으로 구분한다(음영안 2).
    ★ card / card-soft / section 은 한때 서로 달랐지만 지금은 규칙이 동일하다.
      세 이름을 남겨 둔 이유는 호출부 호환뿐이므로, **한 선택자에 묶어** 값이 갈라지지
      않게 한다(죽은 추상이 다시 갈라지면 카드가 두 종류로 보인다). */
@@ -413,7 +433,7 @@ QFrame[role="card"],
 QFrame[role="card-soft"],
 QFrame[role="section"] {
     background-color: $panel;
-    border: 1px solid $line;
+    border: 1px solid transparent;      /* 고른 표시(2px)가 와도 안쪽이 덜 밀리게 남긴 자리 */
     border-radius: $radius;
 }
 
@@ -435,18 +455,22 @@ QFrame[role="card-soft"][picked="true"] {
 QFrame[role="row"] {
     background-color: $row_bg;
     border: 1px solid $row_border;
-    border-bottom: 1px solid $row_divider;
     border-radius: $row_radius;
 }
+/* Defect 정보 상자 안의 행 — 상자 면을 그대로 쓰고 묶음 사이만 옅은 눈금으로 가른다. */
+QFrame[role="infoBox"] QFrame[role="row"] {
+    background-color: transparent;
+    border-bottom: 1px solid $edge_soft;
+}
 /* 같은 묶음 안의 행 — 아래 눈금을 감춘다(단일 사진 정보 표).  두께는 그대로 둬 행 높이가 안 바뀐다. */
-QFrame[role="row"][rule="none"] {
+QFrame[role="infoBox"] QFrame[role="row"][rule="none"] {
     border-bottom: 1px solid $row_border;
 }
 
 /* Defect 정보 조회 — 묶음마다 밝은 상자(현택님 2026-11-24 안 B).  제목은 상자 위 굵은 글씨. */
 QFrame[role="infoBox"] {
     background-color: $elev;
-    border: 1px solid $line2;
+    border: none;
     border-radius: $radius_sm;
 }
 QLabel[role="infoGroupTitle"] {
@@ -458,33 +482,31 @@ QLabel[role="infoGroupTitle"] {
 /* Defect 정보 조회 — 여러 장 넘겨 보기 띠의 썸네일.  지금 사진은 강조색 테두리. */
 QLabel[role="stripTile"] {
     background-color: $panel;
-    border: 1px solid $line2;
+    border: 1px solid transparent;
     border-radius: $radius_sm;
 }
 QLabel[role="stripTile"][current="true"] {
     border: 2px solid $accent;
 }
 
-/* 점수 컬럼 눈금 — 이미지 영역과 우측 거리 컬럼을 가르는 1px 눈금.
-   score_rule = ink 반투명이라 시트 위에서 또렷. */
+/* 좌우를 가르던 1px 세로선 — 이제 보이지 않는 간격이다(음영안).  자리는 그대로 둬 열이 안 밀린다. */
 QFrame[role="vrule"] {
-    background: $score_rule;
+    background: transparent;
     border: none;
     min-width: 1px;
     max-width: 1px;
 }
 
-/* 검토 리스트 컬럼 헤더(타이틀블록) — 하단 눈금으로 제도 시트의 표 헤더처럼. */
+/* 검토 리스트 컬럼 헤더(타이틀블록) — 선 없이 글자만. */
 QFrame[role="listHeader"] {
     background: transparent;
     border: none;
-    border-bottom: 1px solid $row_divider;
 }
 QLabel[role="colHead"] {
     color: $mute;
     font-size: $font_caption_sz;
     font-weight: 700;
-    letter-spacing: 1px;
+    letter-spacing: 0px;
 }
 
 /* '매치 없음' 으로 표시한 줄 아래 안내 한 줄(안 A) — 결과에 '미매칭' 으로 나간다는 것. */
@@ -496,8 +518,8 @@ QLabel[role="noMatchNote"] {
 
 /* 매치 검토 행 상태 — 인라인 스타일 대신 동적 프로퍼티로 칠한다. */
 QFrame[rowState="over"] {
-    background-color: $danger_tint_soft;
-    border: 1px solid $danger;
+    background-color: $row_over_bg;
+    border: 1px solid transparent;      /* 다른 줄과 같은 폭 — 상태가 바뀌어도 내용이 안 밀린다 */
     border-radius: $row_radius;
 }
 
@@ -512,13 +534,13 @@ QFrame[current="true"] {
 }
 
 /* ── 버튼 ───────────────────────────────────────────────────────────── */
-/* ★ 상호작용 컨트롤의 평상시 경계는 $line_strong 을 쓴다 — WCAG 1.4.11(비-텍스트
-   3:1).  $line2 는 어떤 면에서도 2.0 을 못 넘겨 '보이지 않는 버튼'이 됐다(실측).
-   $line2 는 이제 장식용(카드 외곽·칩 없음 보더)에만 남긴다. */
+/* 일반 버튼은 테두리 대신 옅은 회색 면이다(음영안 3, 사용자 결정 2026-12-22).  1px 투명 테두리는
+   포커스 링이 와도 크기가 안 변하게 남긴 자리다.  입력칸은 $line_strong 테두리를 유지한다 —
+   $line2 는 어떤 면에서도 2.0 을 못 넘겨 상호작용 경계로 쓰지 않는다. */
 QPushButton {
-    background-color: transparent;
+    background-color: $ghost_fill;
     color: $ink2;
-    border: 1px solid $line_strong;
+    border: 1px solid transparent;
     border-radius: $radius_sm;
     padding: $pad_control;
     font-size: $font_base_sz;
@@ -528,13 +550,12 @@ QPushButton {
 }
 
 QPushButton:hover {
-    background-color: $elev;
+    background-color: $ghost_fill_h;
     color: $ink;
-    border-color: $mute;
 }
 
 QPushButton:pressed {
-    background-color: $line;
+    background-color: $ghost_fill_p;
 }
 
 QPushButton:focus {
@@ -544,7 +565,7 @@ QPushButton:focus {
 
 QPushButton:disabled {
     color: $disabled_ink;
-    border: 1px solid $disabled_fill;
+    border: 1px solid transparent;
     background-color: $disabled_fill;
 }
 
@@ -602,9 +623,9 @@ QPushButton[role="primary"]:pressed {
    primary 는 비활성이어도 청사진 테두리 그대로 남아 '누를 수 있어 보이는 못 누르는 버튼'이 된다.
    ★ 주석에도 달러 토큰을 쓰지 마라 — Template.substitute 가 주석을 구분하지 않는다. */
 QPushButton[role="primary"]:disabled {
-    background-color: $disabled_fill;
+    background-color: $seg_fill;      /* 바탕 위에 바로 앉아도 버튼 자리가 보이게(시작 줄 띠를 없앤 뒤) */
     color: $disabled_ink;
-    border: 2px solid $disabled_fill;
+    border: 2px solid transparent;
     font-weight: 600;
 }
 /* ★ 포커스 링은 평상시 테두리와 **달라 보여야** 한다.  평상시가 이미 2px 청사진이라
@@ -643,6 +664,7 @@ QPushButton[role="danger"]:hover {
 
 QPushButton[role="warn"] {
     color: $warn;
+    background-color: transparent;
     border-color: $warn;
 }
 QPushButton[role="warn"]:hover {
@@ -651,18 +673,18 @@ QPushButton[role="warn"]:hover {
 
 QPushButton[role="ghost"] {
     color: $ink2;
-    border-color: $line_strong;
+    border-color: transparent;
+    background-color: $ghost_fill;
 }
 QPushButton[role="ghost"]:hover {
     color: $ink;
-    border-color: $accent;
-    background-color: $elev;
+    background-color: $ghost_fill_h;
 }
-/* 장비·LOT 줄 — 버튼 테두리는 연하게, ✕ 는 테두리 없이(사용자 결정 2026-12-05).
+QPushButton[role="ghost"]:pressed {
+    background-color: $ghost_fill_p;
+}
+/* 장비·LOT 줄의 ✕ 는 면도 테두리도 없이(사용자 결정 2026-12-05).
    ★ :focus·:disabled 규칙보다 **앞에** 둔다 — 뒤에 두면 포커스 링을 덮는다. */
-QPushButton[edge="soft"] {
-    border-color: $edge_soft;
-}
 QPushButton[edge="none"] {
     border-color: transparent;
     background-color: transparent;
@@ -670,33 +692,50 @@ QPushButton[edge="none"] {
 QPushButton[edge="none"]:hover {
     color: $danger;
     border-color: transparent;
-    background-color: $elev;
+    background-color: $ghost_fill;
+}
+QPushButton[edge="none"]:pressed {
+    background-color: $ghost_fill_p;
 }
 /* 도구 레일 버튼 — 이름이 왼쪽에서 시작해 한 줄로 훑힌다(가운데 정렬은 세로 목록에서 읽기 느리다). */
 QPushButton[grade="rail"] {
+    min-height: 30px;   /* QSS min-height 는 내용 높이 — 패딩·테두리 14 를 더해 줄 높이 44 가 된다 */
     text-align: left;
     padding-left: 16px;
     background-color: transparent;
     border: 1px solid transparent;  /* 높이를 그대로 두려 테두리 두께는 남긴다 */
     color: $ink2;
 }
-/* 선택된 메뉴만 옅은 accent 바탕 + accent 글자, 나머지는 테두리 없는 줄. */
+/* 선택된 메뉴만 어두운 틀 위에 밝은 면 + accent 글자, 나머지는 테두리 없는 줄. */
 QPushButton[grade="rail"]:hover {
-    background-color: $elev;
+    background-color: $ghost_fill;
     border: 1px solid transparent;  /* 높이를 그대로 두려 테두리 두께는 남긴다 */
     color: $ink;
 }
+QPushButton[grade="rail"]:pressed {
+    background-color: $ghost_fill_p;
+}
 QPushButton[grade="rail"]:checked {
-    background-color: $accent_tint;
+    background-color: $panel;
     border: 1px solid transparent;  /* 높이를 그대로 두려 테두리 두께는 남긴다 */
     color: $accent;
 }
 /* ※ 접힌 메뉴(52px)도 같은 규칙이다 — 왼쪽 16 + 아이콘 20 + 오른쪽 16 이라 아이콘이
    저절로 가운데에 온다.  가운데 정렬로 바꾸지 마라: 서랍이 움직이는 동안 아이콘이 튄다. */
+/* 메뉴 묶음 머리 — 작은 제목 + 이어지는 선(장식 눈금 $line2 — 상호작용 아님). */
+QLabel[role="railGroupTitle"] {
+    font-size: 12px;
+    color: $ink2;
+}
+QFrame[role="railGroupLine"] {
+    background-color: $line2;
+    border: none;
+}
 /* 메뉴 접기 [«] — 아이콘만 있는 작은 정사각 버튼. */
 QPushButton[grade="railFold"] {
     padding: 0px;
     border-color: transparent;
+    background-color: transparent;
 }
 
 /* ★ 역할별 :focus 를 반드시 따로 선언한다.  `QPushButton[role="ghost"]` 의
@@ -726,7 +765,7 @@ QPushButton[grade="rail"]:focus {
 QPushButton[grade="rail"][railFolded="true"],
 QPushButton[grade="rail"][railFolded="true"]:focus {
     padding-top: 0px;
-    padding-bottom: 10px;
+    padding-bottom: 4px;
 }
 
 /* ★ :disabled 도 마찬가지다 — `[role="ghost"] { color: $ink2 }` 가 일반
@@ -736,19 +775,18 @@ QPushButton[role="ghost"]:disabled,
 QPushButton[role="danger"]:disabled,
 QPushButton[role="warn"]:disabled {
     color: $disabled_ink;
-    border: 1px solid $disabled_fill;
+    border: 1px solid transparent;
     background-color: $disabled_fill;
 }
 /* 줄 목록의 [+ 추가] 가 꽉 차면 — 면 없이 흐린 글자(켜진 버튼보다 무거워 보이지 않게). */
 QPushButton[role="ghost"][edge="soft"]:disabled {
-    border-color: $disabled_fill;
     background-color: transparent;
 }
 
 QPushButton:checked {
-    background-color: $accent_tint;
-    color: $accent;
-    border-color: $accent;
+    background-color: $selected_fill;
+    color: $selected_ink;
+    border-color: transparent;
 }
 
 /* 옵션 타일 (OptionGroup) — 작은 라디오 대신 '타일 전체가 클릭영역'인 배타 선택.
@@ -756,9 +794,9 @@ QPushButton:checked {
    재발 방지).  아래 :checked 는 위의 일반 QPushButton:checked 보다
    특이도가 높고 뒤에 선언돼 있어 특이도·순서가 모두 일치한다 — 재정렬 주의. */
 QPushButton[role="option"] {
-    background: transparent;
+    background-color: $seg_fill;
     color: $ink2;
-    border: 1px solid $line_strong;
+    border: 1px solid transparent;
     border-radius: $radius_sm;
     padding: $pad_control;
     font-weight: 600;
@@ -766,14 +804,16 @@ QPushButton[role="option"] {
     min-height: $control_h_lg;
 }
 QPushButton[role="option"]:hover {
-    background-color: $elev;
+    background-color: $ghost_fill_h;
     color: $ink;
-    border-color: $mute;
+}
+QPushButton[role="option"]:pressed {
+    background-color: $ghost_fill_p;
 }
 QPushButton[role="option"]:checked {
-    background-color: $accent_tint;
-    color: $accent;
-    border: 1px solid $accent;
+    background-color: $selected_fill;
+    color: $selected_ink;
+    border: 1px solid transparent;
     font-weight: 700;
 }
 QPushButton[role="option"]:focus {
@@ -783,12 +823,12 @@ QPushButton[role="option"]:focus {
 QPushButton[role="option"]:disabled {
     background-color: $disabled_fill;
     color: $disabled_ink;
-    border: 1px solid $disabled_fill;
+    border: 1px solid transparent;
 }
 QPushButton[role="option"]:checked:disabled {
     background-color: $accent_tint_soft;
     color: $disabled_ink;
-    border: 1px solid $disabled_fill;
+    border: 1px solid transparent;
 }
 
 /* 입력 오류 — 왜 [검증 시작] 을 누를 수 없는지 툴팁이 아니라 눈에 보이게. */
@@ -813,12 +853,15 @@ QScrollArea:focus {
     border: $focus_w solid $focus;
     border-radius: $radius_sm;
 }
+QScrollArea[quietFocus="true"]:focus {      /* 마우스로 눌렀을 때(ui/input_mode.py) */
+    border: none;
+}
 
-/* 로딩 패널 — 스크림을 옅게 해도 내용이 읽히도록 불투명 면 + 보더.
+/* 로딩 패널 — 스크림을 옅게 해도 내용이 읽히도록 불투명 면.
    "화면이 전부 가려진다"는 느낌 대신 초점만 남는다. */
 QWidget[role="loadingPanel"] {
     background-color: $panel;
-    border: 1px solid $line;
+    border: 1px solid transparent;
     border-radius: $radius;
 }
 /* 패널 안 컨테이너 — 맨 QWidget 은 전역 규칙의 $bg 를 물려받아 패널 면 위에 색이 다른
@@ -910,9 +953,9 @@ QFrame[role="card"][badgeState="legacy"] {
    `QPushButton:focus` 와 특이도가 같고 뒤에 오면 조용히 이긴다 — ghost/danger/warn 이
    이 함정 때문에 포커스 링을 아예 못 그린 적이 있다. */
 QPushButton[role="segment"] {
-    background: transparent;
+    background-color: $seg_fill;
     color: $ink2;
-    border: 1px solid $line_strong;
+    border: 1px solid transparent;
     border-radius: $radius_sm;
     padding: 4px 14px;
     font-size: $font_caption_sz;
@@ -922,13 +965,16 @@ QPushButton[role="segment"] {
 }
 QPushButton[role="segment"]:hover {
     color: $ink;
-    background-color: $elev;
-    border-color: $mute;
+    background-color: $ghost_fill_h;
+}
+/* 떼는 순간 고른 면이 미끄러져 들어온다 — 누름이 진하면 진회색 → 옅은 회색으로 번쩍인다. */
+QPushButton[role="segment"]:pressed {
+    background-color: $ghost_fill_h;
 }
 QPushButton[role="segment"]:checked {
-    background-color: $accent_tint;
-    color: $accent;
-    border: 1px solid $accent;
+    background-color: $selected_fill;
+    color: $selected_ink;
+    border: 1px solid transparent;
     font-weight: 700;
 }
 QPushButton[role="segment"]:focus {
@@ -938,12 +984,12 @@ QPushButton[role="segment"]:focus {
 QPushButton[role="segment"]:disabled {
     background-color: $disabled_fill;
     color: $disabled_ink;
-    border: 1px solid $disabled_fill;
+    border: 1px solid transparent;
 }
 QPushButton[role="segment"]:checked:disabled {
     background-color: $accent_tint_soft;
     color: $disabled_ink;
-    border: 1px solid $disabled_fill;
+    border: 1px solid transparent;
 }
 
 /* 차단 이유 문구 — '왜 지금 확인할 수 없는가'.  ★ `role="warn"` 은 QPushButton 에만
@@ -970,9 +1016,9 @@ QLabel[role="warn"] {
      안쪽에 세로 중앙 정렬되므로, 이 값이 없으면 슬롯명이 타일 한가운데로 내려와
      개수 라벨과 겹친다(라벨은 레이아웃이 배치하므로 padding 을 보지 않는다). */
 QPushButton[role="slotTile"] {
-    background: transparent;
+    background-color: $seg_fill;
     color: $ink2;
-    border: 1px solid $line_strong;
+    border: 1px solid transparent;
     border-radius: $radius_sm;
     padding: 6px 10px 22px 10px;
     font-weight: 600;
@@ -986,47 +1032,46 @@ QLabel[role="slotTileCount"] {
     font-size: $font_caption_sz;
     font-weight: 400;
 }
-/* 선택된 타일 위에서도 읽혀야 한다 — 배경이 $accent_tint 로 바뀌므로 잉크도 함께.
+/* 선택된 타일 위에서도 읽혀야 한다 — 배경이 $selected_fill 로 바뀌므로 잉크도 함께.
    ★ 후손 선택자로 쓴다(라벨은 버튼의 자식이다). */
 QPushButton[role="slotTile"]:checked QLabel[role="slotTileCount"] {
-    color: $accent;
+    color: $selected_ink;
 }
 QPushButton[role="slotTile"]:hover {
-    background-color: $elev;
+    background-color: $ghost_fill_h;
     color: $ink;
-    border-color: $mute;
+}
+QPushButton[role="slotTile"]:pressed {
+    background-color: $ghost_fill_h;
 }
 QPushButton[role="slotTile"]:checked {
-    background-color: $accent_tint;
-    color: $accent;
-    border: 1px solid $accent;
+    background-color: $selected_fill;
+    color: $selected_ink;
+    border: 1px solid transparent;
     font-weight: 700;
 }
 QPushButton[role="slotTile"]:disabled {
     background-color: $disabled_fill;
     color: $disabled_ink;
-    border: 1px solid $disabled_fill;
+    border: 1px solid transparent;
 }
 
 QFrame[role="card"][bare="true"] {
     background-color: transparent;
     border: none;
 }
-QWidget[role="vrule"] { background-color: $line; }
 
-/* 설정 화면의 평면 카드 — 테두리·면 없이 구분선만(번호 흐름 목업).
+/* 설정 화면의 평면 카드 — 테두리·면·구분선 없이 제목 위 여백으로 구역을 나눈다.
    카드 객체는 그대로 둬서 배치·테스트 계약은 변하지 않는다. */
 QFrame[flat="true"] {
     background-color: transparent;
     border: none;
-    border-bottom: 1px solid $line;
     border-radius: 0;
 }
-QFrame[flat="true"][joined="true"] { border-bottom: none; }
 QLabel[role="sectionHead"] {
     color: $ink;
     font-weight: 700;
-    padding: 12px 0 0 0;
+    padding: 26px 0 0 0;
 }
 
 /* 카드 제목 — 인라인 f-string 스타일 3중복을 대체. */
@@ -1045,13 +1090,12 @@ QPushButton[compact="true"] {
     font-size: $font_caption_lg_sz;
     font-weight: 700;
     color: $ink2;
-    border: 1px solid $line_strong;
-    background: $elev;
+    border: 1px solid transparent;
+    background: $ghost_fill;
 }
 QPushButton[compact="true"]:hover {
     color: $ink;
-    border-color: $accent;
-    background: $elev;
+    background: $ghost_fill_h;
 }
 QPushButton[compact="true"][intent="reject"] {
     color: $danger;
@@ -1068,18 +1112,18 @@ QPushButton[compact="true"]:focus {
     padding: 3px 7px;
 }
 
-/* 행 안의 액션 버튼 — **반복돼도 무겁지 않은** 테두리 버튼.
+/* 행 안의 액션 버튼 — **반복돼도 무겁지 않은** 옅은 면 버튼.
    ★ `role="link"`(테두리 없음·$mute·12px)로 두었던 '크게 보기'가 버튼으로 읽히지 않았다.
    사진 더블클릭 확대를 없앤 뒤로는 이것이 좌우 비교 뷰어로 가는 **유일하게 눈에 보이는
    경로**다 — 안 보이는 유일 경로는 기능이 없는 것과 같다.
    ★ `role="ghost"` 를 쓰지 않는 이유: ghost 는 min-height 30 + 액션 등급 패딩이라 8행에
-   반복되면 리스트가 무거워진다(원래 링크로 둔 이유가 그것이었다).  '조용한 테두리'로
-   중간 등급을 만든다: 라벨은 $ink2, 테두리는 $line_strong(면 대비 ≥3:1, WCAG 1.4.11).
+   반복되면 리스트가 무거워진다(원래 링크로 둔 이유가 그것이었다).  작은 안여백과
+   $ghost_fill 면으로 중간 등급을 만든다(테두리는 2026-12-22 음영안에서 뺐다).
    높이 하한은 프로젝트 터치 하한 $target_min(26px). */
 QPushButton[role="rowAction"] {
-    background: transparent;
+    background-color: $ghost_fill;
     color: $ink2;
-    border: 1px solid $line_strong;
+    border: 1px solid transparent;
     border-radius: $radius_sm;
     padding: 3px 8px;
     font-size: $font_caption_sz;
@@ -1089,12 +1133,10 @@ QPushButton[role="rowAction"] {
 }
 QPushButton[role="rowAction"]:hover {
     color: $ink;
-    border-color: $accent;
-    background-color: $elev;
+    background-color: $ghost_fill_h;
 }
 QPushButton[role="rowAction"]:pressed {
-    background-color: $accent_tint;
-    color: $accent;
+    background-color: $ghost_fill_p;
 }
 /* ★ :focus·:disabled 를 **역할별로 따로** 선언한다.  속성 선택자는 일반
    `QPushButton:focus` 와 특이도가 같고 뒤에 선언돼 있어, 전용 규칙이 없으면 위 border-color
@@ -1107,7 +1149,7 @@ QPushButton[role="rowAction"]:focus {
 QPushButton[role="rowAction"]:disabled {
     background-color: $disabled_fill;
     color: $disabled_ink;
-    border: 1px solid $disabled_fill;
+    border: 1px solid transparent;
 }
 
 /* 링크형 버튼 — 반복되는 2차 액션(더 보기 ▾·접기 ▴)용. 테두리 없이 조용히.
@@ -1123,7 +1165,7 @@ QPushButton[role="link"] {
 }
 QPushButton[role="link"]:hover {
     color: $ink;
-    background: $elev;
+    background: $ghost_fill;
 }
 QPushButton[role="link"]:focus {
     border: 1px solid $focus;
@@ -1169,6 +1211,8 @@ QDoubleSpinBox[stepper="outside"]::down-button {
 /* 허용 오차 값 — 숫자는 고정폭(개선안 S1, 2026-12-02).  '도면' 의 모노 수치. */
 QDoubleSpinBox[stepper="outside"] {
     font-family: $font_mono;
+    min-height: 22px;
+    padding: 4px 12px;
 }
 /* ★ 순서 주의 — Qt 는 `위젯::서브컨트롤:상태` 만 인식한다.
    `QSlider:disabled::sub-page` 처럼 상태를 앞에 쓰면 규칙이 **무시**돼, 무효해진
@@ -1180,7 +1224,7 @@ QSlider::sub-page:horizontal:disabled {
     background: $line2;
 }
 QSlider::handle:horizontal:disabled {
-    background: $disabled_fill;
+    background: $bg;
     border: 2px solid $disabled_line;
 }
 QLabel:disabled {
@@ -1372,8 +1416,8 @@ QScrollBar::add-page, QScrollBar::sub-page {
    붕괴한다(실측).  숫자는 바 **밖**의 모노 라벨이 담당한다
    (loading_overlay._count_label).  그래서 text-align/color 규칙도 없다. */
 QProgressBar {
-    background: $panel;
-    border: 1px solid $line;
+    background: $chrome;
+    border: none;
     border-radius: $radius_sm;
 }
 QProgressBar::chunk {
@@ -1401,7 +1445,7 @@ QLabel[role="progressCountLg"] {
    바탕 위에 2px accent 채움.  ★ 채움은 **스냅**이다(진행률은 정보라는 규칙 —
    로딩 오버레이 `set_progress` 와 같은 판단).  텍스트는 그리지 않는다. */
 QProgressBar[role="pageProgress"] {
-    background: $line;
+    background: $edge_soft;
     border: none;
     border-radius: 0;
     min-height: 2px;
@@ -1414,7 +1458,8 @@ QProgressBar[role="pageProgress"]::chunk {
 
 /* ── 그룹박스 ───────────────────────────────────────────────────────── */
 QGroupBox {
-    border: 1px solid $line;
+    background-color: $panel;
+    border: none;
     border-radius: $radius;
     margin-top: 14px;
     padding: 10px 8px 8px 8px;
@@ -1453,8 +1498,7 @@ QToolButton[role="disclosure"] {
 }
 QToolButton[role="disclosure"]:hover {
     color: $ink;
-    background: $elev;
-    border-color: $line_strong;
+    background: $ghost_fill;
 }
 QToolButton[role="disclosure"]:focus {
     border: $focus_w solid $focus;
@@ -1484,7 +1528,7 @@ QToolButton[role="tileExpand"]:focus {
 /* 26px — WCAG 2.5.8(AA) 24px 하한을 넘긴다(이전 22px 은 미달). */
 QToolButton[objectName="helpToggle"] {
     color: $ink2;
-    border: 1px solid $line_strong;
+    border: 1px solid transparent;
     border-radius: 13px;   /* = 26/2, 원형(pill) — 반경 토큰이 아니라 크기의 절반이다 */
     min-width: 26px;
     min-height: 26px;
@@ -1492,17 +1536,17 @@ QToolButton[objectName="helpToggle"] {
     max-height: 26px;
     font-weight: 700;
     font-size: 14px;
-    background: transparent;
+    background: $ghost_fill;
     padding: 0;
 }
 QToolButton[objectName="helpToggle"]:hover {
-    background: $elev;
+    background: $ghost_fill_h;
     color: $ink;
 }
 QToolButton[objectName="helpToggle"]:checked {
-    background: $accent_tint;
-    color: $accent;
-    border-color: $accent;
+    background: $selected_fill;
+    color: $selected_ink;
+    border-color: transparent;
 }
 QToolButton[objectName="helpToggle"]:focus {
     border: 2px solid $focus;
@@ -1523,10 +1567,10 @@ QLabel[role="viewerHint"] {
     background: transparent;
     font-size: $font_caption_sz;
 }
-/* 좌우 비교 뷰어의 사진 칸 — 패널 바탕 + 면 경계 1px(사진 위아래 여백이 검게 남지 않게). */
+/* 좌우 비교 뷰어의 사진 칸 — 패널 바탕(사진 위아래 여백이 검게 남지 않게). */
 QLabel[role="viewerPane"] {
     background-color: $panel;
-    border: 1px solid $line;
+    border: none;
 }
 
 /* ── GL 히스토그램 뷰어 ────────────────────────────────────────────────
@@ -1573,12 +1617,10 @@ QFrame[role="viewerSep"] {
 QFrame[role="inspector"] {
     background-color: $panel;
     border: none;
-    border-left: 1px solid $line2;
 }
 QFrame[role="statusBar"] {
-    background-color: $bg;
+    background-color: $tool_bg;
     border: none;
-    border-top: 1px solid $line2;
 }
 /* 글자 버튼 — 버튼 위계의 셋째 단(남색 채움 > 외곽선 > 글자). */
 QPushButton[role="textAction"],
@@ -1596,7 +1638,7 @@ QPushButton[role="textAccent"] {
 }
 QPushButton[role="textAction"]:hover,
 QPushButton[role="textAccent"]:hover {
-    background-color: $elev;
+    background-color: $ghost_fill;
     color: $ink;
 }
 QPushButton[role="textAction"]:focus,
@@ -1608,14 +1650,14 @@ QPushButton[role="textAccent"]:disabled {
     color: $disabled_ink;
 }
 /* 켜고 끄는 작은 칩 한 벌(점검 S19, `neon_button.chip_button`) — 보고서 사진 크기 · Overkill 표시 ·
-   분류 가져오기 · GL 'ROI 별로 보기'.  꺼짐은 조용한 외곽선, 켜짐은 강조색 테두리 + 옅은 면 + 강조색 글자.
+   분류 가져오기 · GL 'ROI 별로 보기'.  꺼짐은 옅은 회색 면, 켜짐은 진한 파란 면 + 굵은 글자색(음영안 4).
    예전엔 'histToggle'(30 px) 과 'ovBoxToggle'(22 px) 두 벌이라 켜짐 테두리 색 · 높이가 화면마다 달랐다. */
 QPushButton[role="chip"] {
-    background: transparent;
+    background-color: $seg_fill;
     font-size: $font_caption_sz;
     font-weight: 600;
     color: $ink2;
-    border: 1px solid $line_strong;
+    border: 1px solid transparent;
     border-radius: $radius_sm;
     padding: 0px 10px;
     min-height: 26px;
@@ -1623,17 +1665,20 @@ QPushButton[role="chip"] {
 }
 QPushButton[role="chip"]:hover {
     color: $ink;
-    border-color: $accent;
+    background-color: $ghost_fill_h;
+}
+QPushButton[role="chip"]:pressed {
+    background-color: $ghost_fill_p;
 }
 QPushButton[role="chip"]:checked {
-    background-color: $accent_tint;
-    color: $accent;
-    border-color: $accent;
+    background-color: $selected_fill;
+    color: $selected_ink;
+    border-color: transparent;
 }
 QPushButton[role="chip"]:disabled {
     color: $disabled_ink;
-    border: 1px solid $line2;
-    background: transparent;
+    border: 1px solid transparent;
+    background-color: $disabled_fill;
 }
 /* GL 상태줄 읽기값의 구역 글자 — 하한 이하 파랑 · 사이 중립 · 상한 이상 빨강.
    ★ 파랑·빨강은 **차트 색과 같은 값**이다(`gl_charts._LOW`·`_HIGH`, E2b) — 강조색($accent)을
@@ -1654,16 +1699,14 @@ QLabel[role="glZoneHigh"] {
 }
 
 /* ===== Overkill 튜닝 — 왼쪽 열(폴더 · Zone) · 한 줄 요약 · 밑줄 탭 · 밀착 타일 · 줄 아래 상세 =====
-   상자 대신 면 색 하나(선택 행)와 1px 선만 쓴다. */
+   도구줄은 틀과 본문의 중간 밝기, 옆 칸은 밝은 면 — 경계선은 없다(음영안 2 · 7). */
 QFrame[role="ovHeader"] {
-    background: transparent;
+    background-color: $tool_bg;
     border: none;
-    border-bottom: 1px solid $line2;
 }
 QFrame[role="ovSide"] {
     background-color: $panel;
     border: none;
-    border-right: 1px solid $line2;
 }
 QScrollArea[role="ovSideScroll"],
 QScrollArea[role="ovSideScroll"] > QWidget > QWidget,
@@ -1754,7 +1797,7 @@ QPushButton[role="ovView"]:checked {
 QPushButton[role="ovView"]:disabled {
     color: $disabled_ink;
 }
-/* GL 인스펙터 안 세그먼트 — 'ROI 별로 보기'(칩)와 같은 높이 · 같은 글자 크기, 비활성은 옅은 실선. */
+/* GL 인스펙터 안 세그먼트 — 'ROI 별로 보기'(칩)와 같은 높이 · 같은 글자 크기. */
 QPushButton[role="segment"][grade="gl"] {
     min-height: 26px;
     max-height: 26px;
@@ -1762,10 +1805,6 @@ QPushButton[role="segment"][grade="gl"] {
 }
 QPushButton[role="segment"][grade="gl"]:focus {
     padding: 0px 14px;
-}
-QPushButton[role="segment"][grade="gl"]:disabled,
-QPushButton[role="segment"][grade="gl"]:checked:disabled {
-    border: 1px solid $line2;
 }
 QPushButton[role="segment"][grade="panel"] {
     min-height: 30px;
@@ -1786,7 +1825,6 @@ QLabel[role="sumNum"][tone="pick"] { color: $accent; }
 QFrame[role="ovTabs"] {
     background: transparent;
     border: none;
-    border-bottom: 1px solid $line2;
 }
 QPushButton[role="underTab"] {
     background: transparent;
@@ -1855,7 +1893,7 @@ QLabel[role="tileCap"] {
 QLabel[role="tileMore"] {
     background-color: $elev;
     color: $ink;
-    border: 1px solid $line2;
+    border: none;
     border-radius: $radius_sm;
     font-weight: 700;
 }
@@ -1877,13 +1915,12 @@ QFrame[role="ovDetail"] {
     background-color: $accent_tint_soft;
     border: none;
     border-top: 1px solid $accent;
-    border-bottom: 1px solid $line2;
     border-radius: 0px;
 }
 /* 상세의 기준 칩 — 이름 · 이 Defect 의 값(크게) · 레시피 기준 · (바꿨으면) 조정 기준. 값이 지금 기준에 걸리면 빨강. */
 QFrame[role="ovChip"] {
     background-color: $elev;
-    border: 1px solid $line2;
+    border: none;
     border-radius: $radius_sm;
 }
 QLabel[role="ovChipName"] {
@@ -1927,11 +1964,40 @@ QLineEdit[role="axisField"]:focus {
     border: $focus_w solid $focus;
     padding: 0px 7px;
 }
-/* 어느 Zone에서 왔니? 펼친 LOT 아래 웨이퍼 줄들 — 왼쪽 가는 선으로 그 LOT 에 딸린 것임을 보인다. */
+/* 좌표로 찾기(Setup · Defect 추출) — (col, row) · (x, y) 를 한 칸씩 묶은 입력.
+   테두리는 묶음 칸(QFrame)이 그리고 안의 입력란은 테두리가 없다.  포커스는 그 입력란
+   밑줄로 보인다 — 평소에도 같은 굵기의 투명 밑줄을 둬 포커스 때 높이가 바뀌지 않는다. */
+QFrame[role="coordPair"] {
+    background-color: $elev;
+    border: 1px solid $line_strong;
+    border-radius: $radius_sm;
+}
+QFrame[role="coordPair"] QLineEdit {
+    background: transparent;
+    border: none;
+    border-bottom: $focus_w solid transparent;
+    border-radius: 0px;
+    padding: 0px 8px;
+    min-height: 28px;
+    font-family: $font_mono;
+    color: $ink;
+}
+QFrame[role="coordPair"] QLineEdit:focus {
+    border: none;
+    border-bottom: $focus_w solid $focus;
+}
+QFrame[role="coordPair"] QLabel {
+    background: transparent;
+    color: $mute;
+}
+QFrame[role="coordPairSep"] {
+    background-color: $line_strong;
+    border: none;
+}
+/* 어느 Zone에서 왔니? 펼친 LOT 아래 웨이퍼 줄들 — 들여쓰기로 그 LOT 에 딸린 것임을 보인다. */
 QFrame[role="zoLotWafers"] {
     background: transparent;
     border: none;
-    border-left: 1px solid $line;
     margin-left: 14px;
 }
 /* 어느 Zone에서 왔니? 왼쪽 바 하한 칸 — 고르기 줄(30px)에 맞춘 낮은 입력칸. */
@@ -1986,15 +2052,8 @@ QSlider[role="axis"]::handle:horizontal:hover {
 }
 
 /* ── 후보 선별 화면 — 조용한 화면(사용자 결정 2026-12-02, 개선안 R7) ──────────────
-   패널 → 안쪽 스크롤 상자 → 썸네일 카드로 테두리가 3겹이라 사진보다 선이 먼저 보였다.
-   바깥 패널만 옅은 눈금으로 남기고, 안쪽 상자 · 사진 영역 · 썸네일 카드 · 보조 버튼의
-   테두리를 없앤다.  ★ `SelectPage` 아래로만 건다 — 같은 role 을 쓰는 설정 화면 메뉴 ·
-   폴더 선택 버튼까지 회색 면이 됐다(시험 캡처).  선택된 확대 비율은 앱 기본(청사진)이
-   그대로 칠한다 — 아래 segment 규칙보다 `:checked` 규칙의 특이도가 높다. */
-SelectPage QFrame[role="section"],
-SelectPage QFrame[role="card"] {
-    border: 1px solid $line2;
-}
+   사진보다 선이 먼저 보이지 않게 안쪽 상자 · 썸네일 카드의 면까지 없앤다.  보조 버튼 · 바깥 패널은
+   같은 방식이 앱 전체 규칙이 됐다(음영안, 2026-12-22). */
 SelectPage QScrollArea {
     border: none;
 }
@@ -2003,23 +2062,108 @@ SelectPage QFrame[role="section"] QScrollArea > QWidget,
 SelectPage QFrame[role="section"] QScrollArea > QWidget > QWidget {
     background: transparent;
 }
-SelectPage QScrollArea[role="imageViewport"],
-SelectPage QLabel[role="imagePlate"] {
-    border: none;
-}
 SelectPage QFrame[role="card-soft"] {
     border: none;
     background: transparent;
 }
-SelectPage QPushButton[role="ghost"] {
-    border: 1px solid transparent;
-    background-color: $ghost_fill;
+
+/* Defect 타임머신(사용자 고름 2026-12-17) — 상자 선 없이 사진만.  기준 칸만 강조 테두리,
+   이름 · 상태는 사진 아래에 얇게 겹친다(뷰어 글자 · 어두운 반투명 바탕). */
+QFrame[role="tmTile"] {
+    background: transparent;
+    border: 2px solid transparent;
+    border-radius: $radius_sm;
 }
-SelectPage QPushButton[role="ghost"]:hover {
-    border-color: transparent;
-    background-color: $ghost_fill_h;
+QFrame[role="tmTile"][base="true"] {
+    border-color: $accent;
 }
-SelectPage QPushButton[role="segment"] {
+QLabel[role="tmPic"] {
+    background: $viewer_bg;
+    color: $viewer_ink;
+    border: none;
+}
+QFrame[role="tmTile"][pending="true"] QLabel[role="tmPic"] {
+    background: $panel;
+    color: $mute;
+}
+QLabel[role="tmSmall"] {
+    background: $viewer_bg;
+    border: 2px solid transparent;
+}
+QLabel[role="tmSmall"][picked="true"] {
+    border-color: $accent;
+}
+QLabel[role="tmCap"] {
+    background: rgba(0, 0, 0, 170);
+    color: #FFFFFF;
+    font-weight: 600;
+    font-size: $font_caption_sz;
+    padding: 3px 6px;
+}
+QLabel[role="tmBasket"] {
+    color: $ink;
+    font-weight: 700;
+}
+QComboBox[role="tmCrumb"] {
+    padding-right: 24px;
     border-color: transparent;
-    background-color: $ghost_fill;
+    background: transparent;
+    font-weight: 600;
+}
+QComboBox[role="tmCrumb"]:hover {
+    border-color: $line2;
+}
+QComboBox[role="tmCrumb"]::drop-down {
+    border-left: none;
+    width: 22px;
+}
+QLabel[role="tmWafer"] {
+    font-weight: 600;
+    padding: 0px 8px;
+}
+QFrame[role="tmSide"] {
+    background-color: $panel;
+}
+QFrame[role="tmSide"] QPushButton[role="segment"] {
+    padding: 4px 2px;           /* 좁은 목록 폭(212px)에 세 칸이 들어가게 */
+}
+QFrame[role="tmSide"] QScrollArea,
+QFrame[role="tmSide"] QScrollArea > QWidget > QWidget {
+    background: transparent;
+}
+QFrame[role="tmFoot"] {
+    background-color: $panel;
+    border: none;
+}
+QListWidget[role="tmFilm"] {
+    border: none;
+    background: transparent;
+    outline: 0;
+}
+QFrame[role="tmCal"] {
+    background: $warn_tint;
+    border-radius: 6px;
+    margin: 4px 12px 0 12px;
+}
+QFrame[role="tmCal"] QLabel {
+    background: transparent;
+    color: $ink;
+    font-weight: 600;
+}
+QFrame[role="tmCal"] QPushButton {
+    padding: 0px 10px;
+    min-height: 0;
+}
+QPushButton[role="tmMore"] {
+    background: $panel;
+    border: 1px solid $line;
+    border-radius: 4px;
+    color: $ink;
+    font-weight: 700;
+    padding: 0;
+    min-width: 0;
+    min-height: 0;
+}
+QPushButton[role="tmMore"]:hover {
+    border-color: $accent;
 }

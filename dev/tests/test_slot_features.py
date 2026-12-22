@@ -125,8 +125,9 @@ def test_streaming_precompute_releases_and_signals(isolated_cache, monkeypatch):
     """``release_after_slot=True`` 시 슬롯마다 features 가 사라지고
     ``slot_finished`` 시그널이 순서대로 emit 되는지 (백그라운드 스트리밍)."""
     from aoi_verification.app.similarity import pipeline
-    from aoi_verification.app.similarity.slot_features import (
-        SlotPrecomputeWorker, SlotScoreCache,
+    from aoi_verification.app.similarity.slot_features import SlotScoreCache
+    from aoi_verification.app.workers.slot_precompute import (
+        SlotPrecomputeWorker,
     )
 
     # 가짜 feature / score — 실제 이미지 없어도 동작.
@@ -161,8 +162,9 @@ def test_worker_signal_disconnect_blocks_late_emit(isolated_cache, monkeypatch):
     """워커의 시그널을 disconnect 한 뒤 늦은 emit 이 도착해도 핸들러로
     라우팅되지 않는다 (이전 워커의 race 가 새 워커 상태를 망가뜨리는 것 방지)."""
     from aoi_verification.app.similarity import pipeline
-    from aoi_verification.app.similarity.slot_features import (
-        SlotPrecomputeWorker, SlotScoreCache,
+    from aoi_verification.app.similarity.slot_features import SlotScoreCache
+    from aoi_verification.app.workers.slot_precompute import (
+        SlotPrecomputeWorker,
     )
 
     monkeypatch.setattr(pipeline, "extract", lambda p, **_kw: object())

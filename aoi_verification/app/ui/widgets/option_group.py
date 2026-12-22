@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import Optional, Sequence
 
 from PyQt6.QtCore import QEvent, QRectF, Qt, QVariantAnimation, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QColor, QFont, QPainter
 from PyQt6.QtWidgets import (QButtonGroup, QGridLayout, QPushButton, QSizePolicy,
                              QWidget)
 
@@ -241,12 +241,25 @@ class OptionGroup(QWidget):
             return
         new = next((k for k, b in self._buttons.items() if b is btn), "")
         old, self._prev_key = self._prev_key, new
-        if (self._role != "segment" or not new or not old or new == old
-                or not motion.enabled() or not self.isVisible()):
+        if not new or not old or new == old or not motion.enabled() or not self.isVisible():
             return
         a, b = self._buttons[old].geometry(), self._buttons[new].geometry()
-        if a.top() != b.top():
+        if self._role == "segment" and a.top() != b.top():
             return                                  # 두 줄로 접혔으면 미끄러질 길이 없다
+        # 막 닫힌 시트의 퇴장 잔상이 위에 떠 있으면 색을 읽을 수 없다(덮개가 바탕색이 돼 버튼이
+        # 통째로 사라졌다 나타났다 — '일부 슬롯만' → 취소, 실측).  그때는 바로 바꾼다.
+        from .sheet_host import host_for
+        host = host_for(self)
+        if host is not None and host.isVisible() and not host._stack:
+            return
+        if self._role != "segment":
+            # 타일형 — 미끄러질 면이 없다.  바뀌는 두 타일의 옛 모습을 얹어 흐린다(모션 후보 14).
+            # 전에는 세그먼트만 움직이고 타일은 색이 툭 바뀌었다.
+            looks = self._capture_looks()
+            for key, was_checked in ((old, True), (new, False)):
+                motion.crossfade_over(self._buttons[key], looks[(key, was_checked)],
+                                      duration=motion.DUR_TILE_TOGGLE)
+            return
         start = None
         if self._slide is not None:                 # 연타 — 지금 자리에서 이어 간다
             start = self._slide.cur_rect()
@@ -361,14 +374,18 @@ def _lerp(a: float, b: float, t: float) -> float:
     return a + (b - a) * t
 
 
+# QSS 는 1px 투명 테두리의 가운데까지 면을 칠한다 — 덮개도 그만큼 줄여야 끝날 때 안 튄다(실측).
+_EDGE = (0.5, 0.5, -0.5, -0.5)
+
+
 class _SegmentSlide(QWidget):
-    """세그먼트 위 임시 덮개 — 선택 면(pill)이 옛 칸에서 새 칸으로 미끄러진다(P1A).
+    """세그먼트 위 임시 덮개 — 선택 **면**이 옛 칸에서 새 칸으로 미끄러진다(P1A).
 
-    ``DUR_KNOB`` 180ms · ``EASE_PRIMARY``.  찍어 둔 **불투명** 모습으로 두 칸을 덮고:
-    글자·바탕은 제자리에서 겹쳐 바뀌고, 선택 테두리만 옛 칸에서 새 칸으로 옮겨 간다.  작은 영역 직접 그리기라 이펙트가 없다.
+    ``DUR_KNOB`` 180ms · ``EASE_PRIMARY``.  두 칸을 불투명하게 덮고 빈 칸 면 → 미끄러지는 선택 면 →
+    제자리 글자 순으로 직접 그린다.  글자는 면이 덮은 만큼 선택 색으로 바뀐다(잘라 옮기면 움직이는
+    동안 글자가 반씩 쪼개져 보인다).  예전엔 테두리만 미끄러졌는데, 테두리를 없앤 뒤(음영안) 없던
+    굵은 선이 나타나 움직이고 면은 따로 바뀌어 이상했다(현택님 2026-12-22).
     애니메이션은 이 위젯의 자식이고 tick 은 부모(이 위젯)만 건드린다.  끝나면 스스로 지운다."""
-
-    RADIUS = 6
 
     def __init__(self, group: OptionGroup, old: str, new: str, looks: dict,
                  start: Optional[QRectF]) -> None:
@@ -379,13 +396,10 @@ class _SegmentSlide(QWidget):
         self._rects = {k: QRectF(b.geometry()) for k, b in group._buttons.items()}
         self._r0 = start if start is not None else self._rects[old]
         self._t = 0.0
-        self._edge0 = self._edge_color(looks[(old, True)])
-        self._edge1 = self._edge_color(looks[(new, True)])
-        # 면 테두리 = 다 움직인 뒤의 테두리.  포커스가 있으면 QSS :focus 의 굵은 링이다.
-        self._pen_w = 1.0
-        if any(b.hasFocus() for b in group._buttons.values()):
-            self._pen_w = float(theme.PROFILE.focus_ring_px)
-            self._edge0 = self._edge1 = QColor(theme.FOCUS)
+        # 색은 찍어 둔 모습에서 읽는다 — QSS 토큰 · 뒤 바탕을 그대로 따른다.
+        self._back = self._color(looks[(new, False)], 0)
+        self._face = self._color(looks[(new, False)], 4)
+        self._pill = self._color(looks[(new, True)], 4)
         anim = QVariantAnimation(self)
         anim.setStartValue(0.0)
         anim.setEndValue(1.0)
@@ -398,10 +412,11 @@ class _SegmentSlide(QWidget):
         anim.start()
 
     @staticmethod
-    def _edge_color(pm) -> QColor:
-        """선택 모습의 테두리 색(위 가운데) — QSS 토큰을 따른다."""
+    def _color(pm, inset: int) -> QColor:
+        """모서리 밖 바탕(inset 0) 또는 위 가운데 면(글자 위쪽)의 색."""
         img = pm.toImage()
-        return img.pixelColor(img.width() // 2, 0)
+        d = int(inset * img.devicePixelRatio())
+        return img.pixelColor(img.width() // 2 if d else 0, d)
 
     def cur_rect(self) -> QRectF:
         r0, r1 = self._r0, self._rects[self._new]
@@ -418,31 +433,30 @@ class _SegmentSlide(QWidget):
         self.hide()
         self.deleteLater()
 
-    @staticmethod
-    def _mix(a: QColor, b: QColor, t: float) -> QColor:
-        return QColor.fromRgbF(_lerp(a.redF(), b.redF(), t), _lerp(a.greenF(), b.greenF(), t),
-                               _lerp(a.blueF(), b.blueF(), t), _lerp(a.alphaF(), b.alphaF(), t))
-
     def paintEvent(self, event):  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        radius = theme.PROFILE.radius_sm
+        for r in self._rects.values():
+            p.fillRect(r, self._back)
+            p.setBrush(self._face)
+            p.drawRoundedRect(r.adjusted(*_EDGE), radius, radius)
         pill = self.cur_rect()
+        p.setBrush(self._pill)
+        p.drawRoundedRect(pill.adjusted(*_EDGE), radius, radius)
         for k, r in self._rects.items():
-            # 1) 글자는 제자리에 통째로 — 면이 덮은 만큼 '선택' 모습(색·바탕)으로 겹쳐 바꾼다.
-            #    잘라 옮기면 움직이는 동안 글자가 반씩 쪼개져 보인다.
-            p.drawPixmap(r.topLeft(), self._looks[(k, False)])
+            btn = self._group._buttons[k]
             share = max(0.0, min(1.0, pill.intersected(r).width() / r.width())) if r.width() else 0.0
-            if share > 0:
-                inner = QPainterPath()                  # 테두리 안쪽만 — 옛 테두리는 안 묻는다
-                inner.addRoundedRect(r.adjusted(2, 2, -2, -2), self.RADIUS - 2, self.RADIUS - 2)
-                p.save()
-                p.setClipPath(inner)
-                p.setOpacity(share)
-                p.drawPixmap(r.topLeft(), self._looks[(k, True)])
-                p.restore()
-        half = self._pen_w / 2                          # 2) 테두리만 미끄러진다
-        pill_path = QPainterPath()
-        pill_path.addRoundedRect(pill.adjusted(half, half, -half, -half), self.RADIUS, self.RADIUS)
-        p.setPen(QPen(self._mix(self._edge0, self._edge1, self._t), self._pen_w))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPath(pill_path)
+            for alpha, color, weight in ((1.0 - share, theme.INK2, 600),
+                                         (share, theme.TOKENS["selected_ink"], 700)):
+                if alpha <= 0:
+                    continue
+                f = QFont(btn.font())
+                f.setWeight(QFont.Weight(weight))
+                p.setFont(f)
+                p.setPen(QColor(color))
+                p.setOpacity(alpha)
+                p.drawText(r, Qt.AlignmentFlag.AlignCenter, btn.text())
+            p.setOpacity(1.0)
+            p.setPen(Qt.PenStyle.NoPen)

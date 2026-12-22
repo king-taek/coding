@@ -34,7 +34,7 @@ from .. import theme
 from ..deferred import call_later
 from ..teardown import tolerate_teardown
 from ..undo_keys import bind_undo
-from ...models.slot import ImageItem
+from ...models.slot import ImageItem, wafer_title
 from ...utils import prefs as _prefs
 from .progress_row import ProgressRowMixin
 from ..widgets.app_logo import build_logo_label
@@ -131,7 +131,11 @@ class _SidePanel(QFrame):
         #   쌓으면 각 버튼이 패널 폭을 통째로 써서 세 자리 장수까지 여유가 있고,
         #   클릭 대상도 커진다(하우스 관습: 클릭 대상은 크고 명확하게).
         self._inline_buttons: list[NeonButton] = []
-        self._inline_row = QVBoxLayout()
+        # 두 버튼을 한 묶음에 담는다 — 사진을 고르면 그 묶음의 높이가 열린다(`motion.reveal`).
+        # 전에는 버튼이 툭 생기며 아래 목록을 밀었다.
+        self._inline_host = QWidget(self)
+        self._inline_host.hide()
+        self._inline_row = QVBoxLayout(self._inline_host)
         self._inline_row.setContentsMargins(0, 0, 0, 0)
         self._inline_row.setSpacing(6)
         if self._inline_select and self._actions:
@@ -147,7 +151,8 @@ class _SidePanel(QFrame):
                 # 줄을 통째로 나눠 갖는다 — 글자가 늘어도(세 자리 장수) 잘리지 않는다.
                 self._inline_row.addWidget(btn, 1)
                 self._inline_buttons.append(btn)
-        outer.addLayout(self._inline_row)
+        self._inline_host._revealParts = tuple(self._inline_buttons)
+        outer.addWidget(self._inline_host)
 
         # 스크롤 영역 ---------------------------------------------------
         self._scroll = QScrollArea(self)
@@ -324,7 +329,10 @@ class _SidePanel(QFrame):
         for btn in getattr(self, "_inline_buttons", ()):
             fmt = btn.property("labelFmt") or "{n}"
             btn.setText(fmt.format(n=n))
-            btn.setVisible(n > 0)
+        host = getattr(self, "_inline_host", None)
+        if host is not None:
+            from .. import motion
+            motion.reveal(host, n > 0 and bool(self._inline_buttons))
 
     def _fire_inline_action(self, action_id: str) -> None:
         items = self.inline_selected_items()
@@ -644,7 +652,8 @@ class SelectPage(ProgressRowMixin, QWidget):
                 remaining[it.slot] += 1
         cur = self._current.slot if self._current is not None else None
         show = self._is_single_slot_mode() and len(remaining) > 1
-        host.setVisible(show)
+        from .. import motion
+        motion.reveal(host, show)
         if not show:
             return
         key = (tuple(sorted(remaining.items())), cur)
@@ -654,10 +663,8 @@ class SelectPage(ProgressRowMixin, QWidget):
         self.slot_jump.blockSignals(True)
         self.slot_jump.clear()
         for slot in sorted(remaining):
-            no = self._slot_numbers.get(slot)
-            text = (i18n.KO.SLOT_JUMP_ITEM_NO_FMT.format(slot=slot, no=no, n=remaining[slot])
-                    if no else
-                    i18n.KO.SLOT_JUMP_ITEM_FMT.format(slot=slot, n=remaining[slot]))
+            text = i18n.KO.SLOT_JUMP_ITEM_FMT.format(
+                slot=wafer_title(slot, self._slot_numbers.get(slot)), n=remaining[slot])
             self.slot_jump.addItem(text, slot)
         # 펼친 목록은 패널보다 넓어도 된다 — 슬롯 이름이 잘리지 않게.
         fm = self.slot_jump.fontMetrics()
@@ -974,7 +981,7 @@ class SelectPage(ProgressRowMixin, QWidget):
     def _show_center(self, item: ImageItem) -> None:
         self.center_img.set_image(item.path)
         # 파일명은 표시하지 않고 Slot 명만 노출한다 (요청 사항).
-        self.slot_label.setText(i18n.KO.SLOT_LABEL_FMT.format(slot=item.slot))
+        self.slot_label.setText(wafer_title(item.slot, self._slot_numbers.get(item.slot)))
         # 다음 두 장은 미리 읽어 둔다 — 넘길 때 디스크를 기다리지 않게.
         if self._state is not None:
             self.center_img.prefetch([it.path for it in self._state.queue[1:3]])
@@ -1234,6 +1241,13 @@ class SelectPage(ProgressRowMixin, QWidget):
         except RuntimeError:
             pass                       # 이미 사라졌다
 
+
+    def undo_last(self) -> None:
+        """마지막 결정 한 장을 가운데로 되돌린다([되돌리기 (Z)] 와 같다).
+
+        고른 사진이 0장인 채 선별을 끝냈을 때 [계속 고르기] 가 쓴다 — 가운데가 빈 채
+        남지 않게."""
+        self._undo()
 
     def _undo(self) -> None:
         # Z 가 MatchPage 가 보일 때도 SelectPage 로 전달되는 것을 차단.

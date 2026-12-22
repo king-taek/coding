@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QPropertyAnimation, Qt
-from PyQt6.QtWidgets import QPushButton
 
 from .. import theme
+from ..input_mode import QuietFocusButton
 
 
-class NeonButton(QPushButton):
+class NeonButton(QuietFocusButton):
     """role 속성 기반 색상 분기(QSS).  색/보더는 전부 style.qss 가 칠한다.
 
     '도면' 은 무광 제도 시트라 글로우를 쓰지 않는다 — 프레스 피드백은 레이아웃을
@@ -32,7 +32,8 @@ class NeonButton(QPushButton):
 
         예전 opacity 0.92 딥은 눌렸는지 거의 안 보였다(실제 화면 녹화 비교)."""
         from .. import motion
-        if not motion.enabled():
+        # 세그먼트는 고른 면이 옆 칸으로 미끄러진다 — 줄었다 커지는 효과까지 겹치면 튄다.
+        if not motion.enabled() or self.property("role") == "segment":
             return
         if self._press_eff is None:
             self._press_eff = motion.PressEffect(self)
@@ -106,6 +107,35 @@ class NeonButton(QPushButton):
         self._press_feedback(False)
         super().mouseReleaseEvent(e)
 
+    # 키보드로 눌러도 같은 눌림을 보인다 — 전에는 마우스로 누를 때만 있었다(모션 검토 2026-12-22).
+    # Space 는 Qt 가 누르는 동안 버튼을 내려 두므로 누름 · 뗌에 맞추고, Enter 는 그 자리에서 바로
+    # 눌리므로(뗌이 다른 창으로 갈 수 있다) 잠깐 들어갔다가 스스로 돌아온다.
+    def keyPressEvent(self, e):  # noqa: N802
+        if not e.isAutoRepeat():
+            if e.key() in (Qt.Key.Key_Space, Qt.Key.Key_Select):
+                self._key_down = True
+                self._press_feedback(True)
+            elif e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and (self.autoDefault() or self.isDefault()):
+                from .. import deferred, motion
+                self._key_down = True
+                self._press_feedback(True)
+                deferred.call_later(self, motion.DUR_PRESS_IN, self._release_key_press)
+        super().keyPressEvent(e)
+
+    def keyReleaseEvent(self, e):  # noqa: N802
+        if not e.isAutoRepeat() and e.key() in (Qt.Key.Key_Space, Qt.Key.Key_Select):
+            self._release_key_press()
+        super().keyReleaseEvent(e)
+
+    def focusOutEvent(self, e):  # noqa: N802
+        self._release_key_press()          # 누른 채 포커스가 떠나면 뗌이 오지 않는다
+        super().focusOutEvent(e)
+
+    def _release_key_press(self) -> None:
+        if getattr(self, "_key_down", False):
+            self._key_down = False
+            self._press_feedback(False)
+
     # role 변경 시 QSS 재적용 ---------------------------------------------
     def setRole(self, role: str) -> None:
         self.setProperty("role", role)
@@ -114,7 +144,7 @@ class NeonButton(QPushButton):
 
 
 def chip_button(text: str = "", parent=None, *, checked: bool = False) -> NeonButton:
-    """켜고 끄는 작은 칩 한 벌(점검 S19) — 켜짐 = 강조색 테두리 · 옅은 면 · 강조색 글자.
+    """켜고 끄는 작은 칩 한 벌(점검 S19) — 켜짐 = 파란 면 · 짙은 파란 글자.
 
     보고서 사진 크기 · Overkill 'Defect/Overkill' · 'Defect 표시' · 분류 가져오기 · GL 'ROI 별로 보기'
     가 화면마다 다른 이름표 · 높이로 따로 그리던 것을 모았다.  칩은 마우스로만 누른다(포커스 없음) —

@@ -44,6 +44,15 @@ class Slot:
         return bool(self.ref_images) and bool(self.val_images)
 
 
+def wafer_title(name: str, slot_no: Optional[str]) -> str:
+    """웨이퍼 이름 표시의 한 모양 — ``이름 · 슬롯 #N``.  번호를 모르면 이름만(거짓 번호 금지)."""
+    no = str(slot_no).strip() if slot_no is not None else ""
+    if not no:
+        return name
+    from ..i18n import KO
+    return KO.WAFER_TITLE_FMT.format(name=name, no=no)
+
+
 @dataclass
 class ScanResult:
     """루트 폴더 스캔 결과 + 한쪽에만 존재하는 Slot 목록."""

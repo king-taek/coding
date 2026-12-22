@@ -93,7 +93,8 @@ def test_worker_relays_build_progress(monkeypatch, cache_with_stub_extract):
 
     refs = [ImageItem("A", Path(f"/tmp/r{i}.png"), "ref") for i in range(2)]
     vals = _items("A", 4)
-    worker = sf.SlotPrecomputeWorker(
+    from aoi_verification.app.workers.slot_precompute import SlotPrecomputeWorker
+    worker = SlotPrecomputeWorker(
         [("A", refs, vals)], sf.SlotFeatureCache(), sf.SlotScoreCache(),
         cfg=None,
     )

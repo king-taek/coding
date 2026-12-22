@@ -10,10 +10,10 @@ from typing import Optional
 
 from PyQt6.QtCore import (QCoreApplication, QEvent, QObject, QSize, Qt, QThread, QTimer,
                           QVariantAnimation, pyqtSignal)
-from PyQt6.QtGui import QIcon
+from PyQt6.QtGui import QDoubleValidator, QIcon, QIntValidator
 from PyQt6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QDoubleSpinBox, QFrame,
                               QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                              QMessageBox, QScrollArea, QSizePolicy,
+                              QMessageBox, QScrollArea, QSizePolicy, QSpacerItem, QSpacerItem,
                               QStackedWidget, QVBoxLayout, QWidget)
 
 from ..drop_overlay import drop_clear, drop_feedback
@@ -27,6 +27,7 @@ from .. import theme
 from ...utils import paths
 from ...utils import prefs as _prefs
 from ... import config
+from ...coords import coord_query as _cq
 from ...utils.prefs import AutomationLevel, EngineMode
 from ..rail_icons import rail_icon
 from ..detached import start_detached
@@ -36,6 +37,7 @@ from ..widgets.neon_card import NeonCard
 from ..widgets.no_wheel_slider import InputOnlyDoubleSpinBox, NoWheelSlider
 from ..widgets.option_group import OptionGroup
 from ..widgets import sheet_host as sheets
+from ..widgets.check_box import CheckBox
 
 # 조용히 삼키던 사실을 남기는 로거 — `main._setup_logging` 이 캐시 폴더의 app.log 로
 # 보낸다(`ui/main_window.py` 와 같은 이름 규칙).
@@ -77,6 +79,9 @@ class SetupInput:
     # 첫 검증 장비는 ``val_root``/``val_machine`` 그대로다(비면 예전과 똑같은 실행).
     # 흐름은 `models/multi_val.py`.
     extra_vals: Optional[list] = None
+    # 좌표로 찾기(Defect 추출 전용) — 적은 die 좌표에 맞는 사진만 선별로 넘긴다
+    # (`coords.coord_query.CoordQuery`).  ``None`` 이면 지금까지의 추출 그대로.
+    coord_query: Optional[object] = None
 
 
 # '실행 옵션'·'매칭 설정' 두 카드를 가로로 나란히 세우려면 이만큼은 있어야 한다.
@@ -231,7 +236,7 @@ class SetupPage(QWidget):
 
     # ------------------------------------------------------------------
     def _build(self) -> None:
-        # [왼쪽 메뉴 | 세로선 | 오른쪽 화면 스택].  메뉴는 화면을 바꿔도 그 자리에 남고,
+        # [왼쪽 메뉴 | 오른쪽 화면 스택].  메뉴는 화면을 바꿔도 그 자리에 남고,
         # 오른쪽만 매칭 설정 ↔ 사진 정보 · Wafer Map · GL 히스토그램으로 바뀐다
         # (사용자 요청 2026-10-30: 도구는 팝업이 아니라 창 이동).
         outer = QHBoxLayout(self)
@@ -241,10 +246,6 @@ class SetupPage(QWidget):
         self._tool_pages: dict[str, QWidget] = {}
         self._page_key = "match"
         outer.addWidget(self._build_tool_rail())
-        self._rail_rule = QWidget(self)
-        self._rail_rule.setFixedWidth(1)
-        self._rail_rule.setProperty("role", "vrule")
-        outer.addWidget(self._rail_rule)
         self._pages = QStackedWidget(self)
         outer.addWidget(self._pages, 1)
 
@@ -370,8 +371,8 @@ class SetupPage(QWidget):
         run_card = self._build_run_options_card()
         eng_card = self._build_engine_card()
         self._setting_cards = (run_card, eng_card)
-        # 교차검증은 유사도 엔진 쪽 옵션과 한 묶음 — 오른쪽 카드 맨 위로 옮긴다.
-        eng_card.body().insertWidget(0, self._cross_switch)
+        # 교차검증은 유사도 엔진 쪽 옵션과 한 묶음 — 오른쪽 카드의 허용 오차 아래로 옮긴다.
+        eng_card.body().insertWidget(1, self._cross_switch)
         # '2 방식' 은 자동화·범위(왼쪽) | 교차검증·엔진(오른쪽) 한 줄 — 좁으면 위아래.
         self._mode_row = QWidget(self)
         self._mode_row.setProperty("role", "rowHost")
@@ -393,7 +394,7 @@ class SetupPage(QWidget):
         if int(width) < _SIDE_BY_SIDE_MIN_W:
             return False
         # 카드 열이 쓸 수 있는 폭 — 레일이 왼쪽에 서 있으면 그만큼 빼고 잰다.
-        rail = self._tool_rail.width() + 1
+        rail = self._tool_rail.width()
         avail = int(width) - theme.PROFILE.page_margin - theme.PROFILE.section_gap - rail
         need = max([c.minimumSizeHint().width() for c in self._device_cards]
                    + [self._VAL_CARD_MIN_W])
@@ -430,8 +431,8 @@ class SetupPage(QWidget):
             while self._mode_lay.count():
                 self._mode_lay.takeAt(0)
             top = Qt.AlignmentFlag.AlignTop      # 한쪽이 커져도 다른 쪽 높이는 그대로
-            self._mode_lay.addWidget(run, 1, top)
-            self._mode_lay.addWidget(eng, 1, top)
+            self._mode_lay.addWidget(run, 2, top)
+            self._mode_lay.addWidget(eng, 3, top)
             self._mode_lay.setDirection(
                 QBoxLayout.Direction.LeftToRight if getattr(self, "_wide", False)
                 else QBoxLayout.Direction.TopToBottom)
@@ -559,8 +560,7 @@ class SetupPage(QWidget):
         self.val_group, self.val_path_edit, self.val_machine_edit = \
             self._make_machine_group(i18n.KO.SETUP_VAL_GROUP)
         self._build_val_list()
-        self.ref_group.setProperty("joined", True)   # 기준/검증 사이엔 구분선을 두지 않는다
-        self.val_group.body().setContentsMargins(0, 0, 0, 20)   # 구분선 위 숨 쉴 자리
+        self.val_group.body().setContentsMargins(0, 0, 0, 20)   # 다음 묶음과의 사이
         self._device_cards = [self.ref_group, self.val_group]
         self._device_host = host
         # 자기 폭이 정해진 뒤 두 열/한 열을 다시 고른다 — 호스트의 resize 를 직접 듣는다.
@@ -1022,11 +1022,11 @@ class SetupPage(QWidget):
 
     def show_resume_offer(self, on_load, on_clear) -> None:
         self._resume_cbs = (on_load, on_clear)
-        self._resume_bar.show()
+        motion.reveal(self._resume_bar, True)       # 화면 전체를 툭 밀지 않게 높이로 펼친다
 
     def hide_resume_offer(self) -> None:
         self._resume_cbs = None
-        self._resume_bar.hide()
+        motion.reveal(self._resume_bar, False)
 
     def _resume_pick(self, load: bool) -> None:
         cbs = self._resume_cbs
@@ -1239,7 +1239,6 @@ class SetupPage(QWidget):
         self._selected_slots: Optional[set] = None
         card = NeonCard(role="card", parent=self)
         card.setProperty("flat", True)
-        card.setProperty("joined", True)     # 아래 허용 오차·구형 줄과 한 덩어리 — 구분선 없음
         card.body().setContentsMargins(0, 12, 0, 2)
         col = card.body()
 
@@ -1273,6 +1272,10 @@ class SetupPage(QWidget):
             min_tile_w=self._SEGMENT_MIN_W, fixed_cols=2, parent=card,
         )
         self.scope_group.selection_changed.connect(self._on_scope_changed)
+        # 기능 UI 검토 A3 — 고른 슬롯은 기준 폴더에 묶인 값이다.  [폴더 선택…]·끌어놓기만
+        # 선택을 지웠고, 경로를 붙여 넣거나 고쳐 치면 옛 선택이 남아 '공통 슬롯 없음' 이
+        # 떴다.  글자가 바뀌면 고른 것을 버린다(같은 경로를 다시 넣는 것은 바뀜이 아니다).
+        self.ref_path_edit.textChanged.connect(self._on_ref_text_changed)
         # 진행 범위 줄 — 추출 모드에서는 LOT 줄마다 [슬롯 선택] 이 대신한다(숨김).
         self._scope_row = self._labeled_segment_row(card, i18n.KO.SCOPE_TITLE,
                                                     self.scope_group)
@@ -1281,16 +1284,27 @@ class SetupPage(QWidget):
         # Defect 추출 전용 — 엑셀에 Wafer Map 시트를 넣을지(사용자 결정: 끌 수 있게).
         # 추출 모드에서만 보인다(`set_extract_mode`).  마지막 선택을 기억한다.
         # ★ 앱의 켜기/끄기는 모두 체크박스다 — 상자가 글자 왼쪽(F10, 현택님 2026-11-24).
-        self._map_switch = QCheckBox(i18n.KO.EXTRACT_WAFER_MAP_SWITCH, card)
+        self._map_switch = CheckBox(i18n.KO.EXTRACT_WAFER_MAP_SWITCH, card)
         self._map_switch.setChecked(bool(getattr(_prefs_now, "extract_wafer_map", True)))
         self._map_switch.toggled.connect(
             lambda on: _prefs.patch(extract_wafer_map=bool(on)))
         self._map_switch.setVisible(False)
         col.addWidget(self._map_switch)
 
+        # 좌표로 찾기 — Defect 추출 전용(`coords/coord_query.py`).  기억하지 않는다 — 앱을 켤
+        # 때마다 꺼진 채 · 빈 칸으로 시작한다(판정 조건이라 지난번 값이 조용히 남으면 안 된다).
+        self._query_switch = CheckBox(i18n.KO.COORD_QUERY_SWITCH, card)
+        self._query_switch.setToolTip(i18n.KO.COORD_QUERY_TOOLTIP)
+        self._query_switch.setVisible(False)
+        self._query_switch.toggled.connect(self._on_query_toggled)
+        col.addWidget(self._query_switch)
+        self._query_panel = self._build_query_panel(card, col.spacing())
+        self._query_panel.setVisible(False)
+        col.addWidget(self._query_panel)
+
         # 교차검증(양방향) — 매칭 전용(추출에서는 숨긴다).  기억하지 않는다 — 앱을 켤
         # 때마다 꺼진 채 시작한다(사용자 결정 2026-10-24).
-        self._cross_switch = QCheckBox(i18n.KO.CROSS_SWITCH, card)
+        self._cross_switch = CheckBox(i18n.KO.CROSS_SWITCH, card)
         self._cross_switch.toggled.connect(self.cross_mode_changed)
         col.addWidget(self._cross_switch)
 
@@ -1322,6 +1336,167 @@ class SetupPage(QWidget):
         lay.addStretch(1)
         return row
 
+    # ── 좌표로 찾기 ────────────────────────────────────────────────────
+    def _build_query_panel(self, card: QWidget, spacing: int) -> QWidget:
+        """`찾을 자리 (col, row) (x, y) µm` · `입력 기준 — 허용 오차` 두 줄(사용자 결정 3안).
+
+        두 줄 모두 자동화 수준 줄과 같은 라벨 폭 · 같은 높이다.  값은 입력으로만 바뀐다.
+        두 줄을 한 묶음(panel)에 담아 돌려준다 — 스위치를 켜고 끌 때 그 묶음의 높이를 몬다
+        (`_reveal_panel`)."""
+        self._query_edits: dict = {}
+        names = dict(zip(("col", "row", "x", "y"), i18n.KO.COORD_QUERY_FIELDS))
+
+        def row_host() -> tuple:
+            host = QWidget(card)
+            host.setProperty("role", "rowHost")        # 투명(`_labeled_segment_row` 와 같은 함정)
+            lay = QHBoxLayout(host)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.setSpacing(10)
+            return host, lay
+
+        def head(host: QWidget, text: str) -> QLabel:
+            lbl = QLabel(text, host)
+            lbl.setFixedWidth(self._SEGMENT_LABEL_W)
+            return lbl
+
+        def plain_number(lo: float, hi: float, decimals: int, owner) -> QDoubleValidator:
+            v = QDoubleValidator(lo, hi, decimals, owner)
+            v.setNotation(QDoubleValidator.Notation.StandardNotation)   # '1e3' 꼴은 받지 않는다
+            return v
+
+        def pair(host: QWidget, keys: tuple, width: int, validator) -> QFrame:
+            frame = QFrame(host)
+            frame.setProperty("role", "coordPair")
+            lay = QHBoxLayout(frame)
+            lay.setContentsMargins(8, 0, 2, 0)
+            lay.setSpacing(2)
+            for i, key in enumerate(keys):
+                if i:
+                    sep = QFrame(frame)
+                    sep.setProperty("role", "coordPairSep")
+                    sep.setFixedSize(1, 18)
+                    lay.addSpacing(4)
+                    lay.addWidget(sep)
+                    lay.addSpacing(6)
+                lay.addWidget(QLabel(names[key], frame))
+                edit = QLineEdit(frame)
+                edit.setPlaceholderText(i18n.KO.COORD_QUERY_ANY)
+                edit.setFixedWidth(width)
+                edit.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                edit.setValidator(validator(edit))
+                edit.textChanged.connect(lambda _t: self._schedule_validate())
+                lay.addWidget(edit)
+                self._query_edits[key] = edit
+            return frame
+
+        spot, spot_lay = row_host()
+        spot_lay.addWidget(head(spot, i18n.KO.COORD_QUERY_SPOT_LABEL))
+        # 화면 번호는 시프트가 있으면 −1 도 나온다(CLAUDE.md '화면 번호 시프트').
+        spot_lay.addWidget(pair(spot, ("col", "row"), 52,
+                                lambda e: QIntValidator(-999, 9999, e)))
+        spot_lay.addWidget(pair(spot, ("x", "y"), 70,
+                                lambda e: plain_number(0.0, 9_999_999.0, 3, e)))
+        unit = QLabel(i18n.KO.COORD_QUERY_UNIT, spot)
+        unit.setProperty("role", "muted")
+        spot_lay.addWidget(unit)
+        spot_lay.addStretch(1)
+
+        self.query_basis_group = OptionGroup(
+            [(_cq.BASIS_CAMTEK, i18n.KO.COORD_QUERY_BASIS_CAMTEK),
+             (_cq.BASIS_KLA, i18n.KO.COORD_QUERY_BASIS_KLA)],
+            current=_cq.BASIS_CAMTEK, role="segment",
+            min_tile_w=self._SEGMENT_MIN_W, fixed_cols=2,
+            activate_on_arrow=True, parent=card,
+        )
+        for key in (_cq.BASIS_CAMTEK, _cq.BASIS_KLA):
+            self.query_basis_group.set_option_tooltip(key, i18n.KO.COORD_QUERY_BASIS_TOOLTIP)
+        basis, basis_lay = row_host()
+        basis_lay.addWidget(head(basis, i18n.KO.COORD_QUERY_BASIS_LABEL))
+        basis_lay.addWidget(self.query_basis_group)
+        basis_lay.addSpacing(18)
+        tol_label = QLabel(i18n.KO.COORD_TOLERANCE_LABEL, basis)
+        tol_label.setToolTip(i18n.KO.COORD_TOLERANCE_TOOLTIP)
+        basis_lay.addWidget(tol_label)
+        self.query_tol_edit = QLineEdit(basis)
+        self.query_tol_edit.setProperty("role", "axisField")      # 세그먼트와 같은 높이의 낮은 입력란
+        self.query_tol_edit.setFixedWidth(64)
+        self.query_tol_edit.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.query_tol_edit.setValidator(plain_number(0.0, 5000.0, 0, self.query_tol_edit))
+        self.query_tol_edit.setText(f"{config.DEFAULT_COORD_TOLERANCE:.0f}")
+        self.query_tol_edit.setToolTip(i18n.KO.COORD_TOLERANCE_TOOLTIP)
+        self.query_tol_edit.textChanged.connect(lambda _t: self._schedule_validate())
+        basis_lay.addWidget(self.query_tol_edit)
+        tol_unit = QLabel(i18n.KO.COORD_QUERY_UNIT, basis)
+        tol_unit.setProperty("role", "muted")
+        basis_lay.addWidget(tol_unit)
+        basis_lay.addStretch(1)
+
+        panel = QWidget(card)
+        panel.setProperty("role", "rowHost")
+        panel_lay = QVBoxLayout(panel)
+        panel_lay.setContentsMargins(0, 0, 0, 0)
+        panel_lay.setSpacing(spacing)
+        panel_lay.addWidget(spot)
+        panel_lay.addWidget(basis)
+        return panel
+
+    def _reveal_panel(self, panel: QWidget, on: bool, *, animate: bool) -> None:
+        """스위치에 딸린 줄 묶음(``panel``)을 펼치거나 접는다 — 좌표로 찾기 · 유사도 매치.
+        높이를 몰고 매 틱에서 재배치를 끝내는 일은 `motion.reveal` 이 한다(그 docstring 참조)."""
+        motion.reveal(panel, on, animate=animate and self.isVisible())
+
+    def _on_query_toggled(self, on: bool) -> None:
+        # 시작 버튼 글자('추출 시작' ↔ '좌표로 찾기 시작')도 툭 바뀌지 않게 옛 모습을 얹어 흐린다.
+        moving = motion.enabled() and self.isVisible() and self.start_btn.isVisible()
+        old_text = self.start_btn.text()
+        old_pm = motion.grab_in_place(self.start_btn) if moving else None
+        self._reveal_panel(self._query_panel, bool(on) and self._extract_mode, animate=True)
+        self._refresh_start_text()
+        self._validate()
+        if old_pm is not None and self.start_btn.text() != old_text:
+            motion.crossfade_over(self.start_btn, old_pm, delay_ms=motion.DEP_DELAY_MS)
+
+    def is_query_mode(self) -> bool:
+        """좌표로 찾기 스위치 — 매칭 모드에서는 숨겨지므로 꺼진 것으로 본다."""
+        return self._extract_mode and self._query_switch.isChecked()
+
+    def _query_tolerance(self) -> Optional[float]:
+        try:
+            tol = float(self.query_tol_edit.text())
+        except ValueError:
+            return None
+        return tol if tol > 0 else None
+
+    def coord_query(self):
+        """적은 조건 → `CoordQuery`.  스위치가 꺼졌거나 허용 오차가 비면 ``None``.
+
+        네 칸이 모두 빈 조건도 그대로 돌려준다(`is_empty`) — 시작을 막는 것은 `_validate` 다."""
+        if not self.is_query_mode():
+            return None
+        tol = self._query_tolerance()
+        if tol is None:
+            return None
+
+        def num(key: str, cast):
+            text = self._query_edits[key].text().strip()
+            try:
+                return cast(text) if text else None
+            except ValueError:
+                return None                 # '-' 만 친 중간 상태 — 빈칸으로 본다
+
+        return _cq.CoordQuery(col=num("col", int), row=num("row", int),
+                              x=num("x", float), y=num("y", float),
+                              basis=self.query_basis_group.current_key() or _cq.BASIS_CAMTEK,
+                              tolerance=tol)
+
+    def _query_blocked_hint(self) -> str:
+        """좌표로 찾기를 켰는데 시작할 수 없는 이유 — 없으면 빈 문자열."""
+        if not self.is_query_mode():
+            return ""
+        if self._query_tolerance() is None:
+            return i18n.KO.COORD_QUERY_TOL_HINT
+        return i18n.KO.COORD_QUERY_BLOCKED_HINT if self.coord_query().is_empty else ""
+
     def _on_scope_changed(self, key: str) -> None:
         if key == "subset":
             self._open_slot_select()          # 취소/전체선택이면 내부에서 'all' 로 복귀
@@ -1333,8 +1508,7 @@ class SetupPage(QWidget):
         _prefs_now = _prefs.load()
         engine_card = NeonCard(role="card-soft", parent=self)
         engine_card.setProperty("flat", True)
-        engine_card.setProperty("joined", True)    # 마지막 섹션 — 바 윗선이 맺음선이다
-        engine_card.body().setContentsMargins(0, 2, 0, 12)
+        engine_card.body().setContentsMargins(0, 12, 0, 12)
 
         # 좌표 매칭 허용 오차 — **항상 이 자리에 있다.**  구형 모드일 땐 비활성으로만
         # 보인다(숨기면 아래 구형 스위치가 위로 튄다 — `_sync_engine_controls` 참조).
@@ -1344,9 +1518,10 @@ class SetupPage(QWidget):
         self._tol_row.setProperty("role", "rowHost")
         _tol_layout = QHBoxLayout(self._tol_row)
         _tol_layout.setContentsMargins(0, 0, 0, 0)
-        _tol_layout.setSpacing(6)
+        _tol_layout.setSpacing(10)
         _tol_label = QLabel(i18n.KO.COORD_TOLERANCE_LABEL, self._tol_row)
         _tol_label.setToolTip(i18n.KO.COORD_TOLERANCE_TOOLTIP)
+        _tol_label.setFixedWidth(self._SEGMENT_LABEL_W)      # 왼쪽 열 라벨과 같은 폭
         # ★ 값은 **입력으로만** 바꾼다 — −/+ 버튼 · ↑↓ 키 · 휠 증감을 모두 끈다(사용자 결정
         #   2026-12-02, 개선안 S1 '−/+ 없애자' · '화살표 키 기능 삭제').  허용 오차는 판정
         #   기준이라, 지나가며 누른 키 하나가 값을 바꾸지 않게 한다.
@@ -1372,7 +1547,6 @@ class SetupPage(QWidget):
         self.coord_tol_spin.setMinimumWidth(120)
         _tol_layout.addWidget(_tol_label)
         _tol_layout.addWidget(self.coord_tol_spin)
-        _tol_layout.addStretch()
         engine_card.body().addWidget(self._tol_row)
 
         # 기준 폴더에서 읽어낸 die 크기 — 허용 오차를 자재에 맞게 정하도록 돕는다.
@@ -1382,7 +1556,7 @@ class SetupPage(QWidget):
         self._die_hint = QLabel("", engine_card)
         self._die_hint.setProperty("role", "muted")
         self._die_hint.setWordWrap(True)
-        engine_card.body().addWidget(self._die_hint)
+        _tol_layout.addWidget(self._die_hint, 1)         # 값 바로 옆 — 빈 줄을 만들지 않는다
 
         # ── 구형(유사도) 모드 — 명시적 스위치 ─────────────────────────────
         # ★ 접이식 섹션을 쓰지 않는다.  예전에는 '섹션이 펼쳐졌는가'가 곧 엔진 모드였고,
@@ -1390,7 +1564,7 @@ class SetupPage(QWidget):
         #   자체를 없애 같은 실수가 재발할 수 없게 한다.
         _legacy_on, _legacy_sub = self._resolved_legacy_state(_prefs_now)
 
-        self.legacy_switch = QCheckBox(i18n.KO.LEGACY_SWITCH_TITLE, engine_card)
+        self.legacy_switch = CheckBox(i18n.KO.LEGACY_SWITCH_TITLE, engine_card)
         self.legacy_switch.setChecked(_legacy_on)
         # 언제 이 모드를 쓰는지는 툴팁으로 — 화면을 조용하게 유지한다.
         self.legacy_switch.setToolTip(i18n.KO.LEGACY_MODE_HINT)
@@ -1406,7 +1580,14 @@ class SetupPage(QWidget):
             activate_on_arrow=True, parent=engine_card,
         )
         self.legacy_group.selection_changed.connect(self._on_legacy_sub_changed)
-        engine_card.body().addWidget(self.legacy_group)
+        # 하위 선택 · 임계치 두 줄은 한 묶음에 담는다 — 스위치를 켜고 끌 때 그 묶음의 높이를 몬다
+        # (`_reveal_panel`).  전에는 투명도만 움직이고 카드 높이는 툭 바뀌었다.
+        self._legacy_panel = QWidget(engine_card)
+        self._legacy_panel.setProperty("role", "rowHost")
+        legacy_lay = QVBoxLayout(self._legacy_panel)
+        legacy_lay.setContentsMargins(0, 0, 0, 0)
+        legacy_lay.setSpacing(engine_card.body().spacing())
+        legacy_lay.addWidget(self.legacy_group)
 
         # 임계치 슬라이더 (구형 모드 전용 파라미터)
         self._threshold_row = QWidget(engine_card)
@@ -1430,13 +1611,17 @@ class SetupPage(QWidget):
         sl_row.addWidget(self.slider, stretch=1)
         sl_row.addWidget(self.threshold_label)
         sl_row.addStretch(1)          # 상한 폭을 넘는 여백은 오른쪽으로
-        engine_card.body().addWidget(self._threshold_row)
+        legacy_lay.addWidget(self._threshold_row)
+        self._legacy_panel._revealParts = (self.legacy_group, self._threshold_row)
+        engine_card.body().addWidget(self._legacy_panel)
 
         # 지금 어느 파라미터가 유효한지 문장으로 — 비활성 컨트롤의 이유를 말해준다.
         self._engine_inert_hint = QLabel("", engine_card)
         self._engine_inert_hint.setProperty("role", "muted")
         self._engine_inert_hint.setWordWrap(True)
-        engine_card.body().addWidget(self._engine_inert_hint)
+        # 구형 모드일 때만 글이 있다 — 묶음 맨 아래에 두어 같이 펼쳐지고 접히게 한다(밖에 두면 스위치
+        # 바로 밑에 먼저 나타났다가 묶음이 열리며 밀려 내려갔다).
+        legacy_lay.addWidget(self._engine_inert_hint)
 
         self._sync_engine_controls()
         return engine_card
@@ -1484,29 +1669,18 @@ class SetupPage(QWidget):
 
         지금 어느 엔진이 도는지는 `_engine_inert_hint` 한 줄과 상단 모드 배지가 말한다."""
         legacy_on = self.legacy_switch.isChecked()
-        # P12A — 원인(스위치 노브)이 먼저, 결과(종속 줄)가 40ms 뒤에 바뀐다.  옛 모습을
-        # 찍어 두었다가 그 위에 얹어 흐린다(허용 오차 줄 회색↔활성, 사라지는 줄).
+        # P12A — 원인(스위치 노브)이 먼저, 결과(종속 줄)가 40ms 뒤에 바뀐다.  허용 오차 줄은 옛
+        # 모습을 찍어 두었다가 그 위에 얹어 흐리고(회색↔활성), 하위 선택 · 임계치 묶음은 높이로
+        # 펼쳐지고 접힌다(`_reveal_panel` — 좌표로 찾기와 같은 모션).
         dep = motion.enabled() and self.isVisible()
-        was_on = self.legacy_group.isVisible()
         tol_pm = (motion.grab_in_place(self._tol_row)
                   if dep and self._tol_row.isVisible()
                   and self._tol_row.isEnabled() == legacy_on else None)
-        gone = ([(w, motion.grab_in_place(w))
-                 for w in (self.legacy_group, self._threshold_row)]
-                if dep and was_on and not legacy_on else [])
-        self.legacy_group.setVisible(legacy_on)
-        self._threshold_row.setVisible(legacy_on)
+        self._reveal_panel(self._legacy_panel, legacy_on, animate=True)
         self._tol_row.setVisible(True)
         self._tol_row.setEnabled(not legacy_on)
         if tol_pm is not None:
             motion.crossfade_over(self._tol_row, tol_pm, delay_ms=motion.DEP_DELAY_MS)
-        if dep and legacy_on and not was_on:
-            for w in (self.legacy_group, self._threshold_row):
-                motion.fade_in(w, delay_ms=motion.DEP_DELAY_MS,
-                               duration=motion.DUR_TILE_TOGGLE)
-        for w, pm in gone:          # 자리는 즉시 접히고 옛 모습만 빠르게 빠진다
-            motion.crossfade_over(w, pm, duration=motion.DUR_FADE_OUT,
-                                  easing=motion.EASE_EXIT)
         if legacy_on:
             short = (i18n.KO.ENGINE_MODE_EFFICIENCY_SHORT
                      if self.legacy_group.current_key() == EngineMode.EFFICIENCY
@@ -1537,8 +1711,11 @@ class SetupPage(QWidget):
     # 접힌 메뉴 칸: 펼친 칸(44) + 줄 간격(10) 을 한 칸(54)으로 써서, 아이콘 + 짧은 이름 묶음이
     # 선택 바탕 가운데에 오게 한다.  칸이 이어 붙어 간격이 같으니 아이콘 y 는 펼쳤을 때와 같다
     # (아이콘은 칸 위에서 22 = 펼친 칸의 가운데, QSS [railFolded] 의 padding-bottom 10).
-    _RAIL_FOLDED_H = 54
-    _RAIL_SHORT_BOTTOM = 8
+    # 펼친 칸 44(클릭 대상 최소 44 — test_a11y_controls) + 줄 간격 4 = 접힌 칸 48 — 접고 펼쳐도 줄(아이콘)의 세로 위치가 같다.
+    _RAIL_ROW_H = 44
+    _RAIL_GAP = 4
+    _RAIL_FOLDED_H = 48
+    _RAIL_SHORT_BOTTOM = 4
 
     def _build_tool_rail(self) -> QWidget:
         """왼쪽 메뉴 — 매칭 · 사진 정보 · Wafer Map · Defect 추출 · GL, 맨 아래 업데이트 확인.
@@ -1549,10 +1726,11 @@ class SetupPage(QWidget):
         도구는 흐린 글자 링크가 아니라 **이름이 보이는 같은 크기 버튼**이다(사용자 요청:
         사이드 기능도 중요)."""
         host = QWidget(self)
-        host.setProperty("role", "rowHost")
+        host.setProperty("role", "toolRail")
+        host.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         col = QVBoxLayout(host)
         self._rail_lay = col
-        col.setSpacing(10)
+        col.setSpacing(self._RAIL_GAP)
         # 로고 + 제목 + [«] 한 줄(로고는 사용자 요청 2026-10-29 로 메뉴 맨 위).
         head = QWidget(host)
         head.setProperty("role", "rowHost")
@@ -1590,7 +1768,7 @@ class SetupPage(QWidget):
         # QSS 최소 높이(32)로 줄어 머리줄이 2px 낮아지고 아래 메뉴 버튼이 전부 위로 밀렸다.
         head.setFixedHeight(34)
         col.addWidget(head)
-        col.addSpacing(6)
+        col.addSpacing(16 - self._RAIL_GAP)
         self._rail_head_gap = col.itemAt(col.count() - 1).spacerItem()
         # 기본 화면(매칭 설정)으로 돌아오는 버튼 — 아이콘은 프로그램 아이콘(사용자 요청).
         self.match_btn = NeonButton(i18n.KO.MATCH_NAV_BUTTON, role="ghost")
@@ -1619,27 +1797,36 @@ class SetupPage(QWidget):
         # LOT · 웨이퍼 폴더의 Defect 를 분류 정보(분류 · 검출 종류 · Zone …)로 골라 사진으로 훑는 도구(현택님 2026-11-23).
         self.zone_origin_btn = NeonButton(i18n.KO.ZO_BUTTON, role="ghost")
         self.zone_origin_btn.clicked.connect(lambda: self.show_page("zone_origin"))
+        # Defect 타임머신 — 기준 Defect 자리를 같은 웨이퍼의 다른 공정 사진에서 찾는 도구.
+        self.time_machine_btn = NeonButton(i18n.KO.TM_BUTTON, role="ghost")
+        self.time_machine_btn.clicked.connect(lambda: self.show_page("time_machine"))
         self.update_btn = NeonButton(i18n.KO.MENU_CHECK_UPDATE, role="ghost")
         self.update_btn.clicked.connect(self.update_check_requested.emit)
         self._nav_buttons = {"match": self.match_btn, "image_info": self.image_info_btn,
-                             "wafer_map": self.wafer_map_btn, "extract": self.extract_btn,
-                             "gl": self.gl_btn, "threshold": self.threshold_btn,
-                             "zone_origin": self.zone_origin_btn}
-        # F13 — 매칭·추출 | 사진 도구 | 레시피 도구 세 묶음, 사이 간격 16.
-        for gi, group in enumerate((("match", "extract"), ("image_info", "wafer_map", "gl"),
-                                    ("threshold", "zone_origin"))):
-            if gi:
-                col.addSpacing(16)
+                                 "wafer_map": self.wafer_map_btn, "extract": self.extract_btn,
+                                 "gl": self.gl_btn, "threshold": self.threshold_btn,
+                                 "zone_origin": self.zone_origin_btn,
+                                 "time_machine": self.time_machine_btn}
+        # 묶음마다 왼쪽 작은 제목 + 오른쪽으로 이어지는 선, 묶음 안 줄 간격은 붙인다(현택님 2026-12-13 안 2).
+        groups = ((i18n.KO.RAIL_GROUP_WORK, ("match", "extract")),
+                  (i18n.KO.RAIL_GROUP_VIEW, ("image_info", "wafer_map", "zone_origin", "time_machine", "gl")),
+                  (i18n.KO.RAIL_GROUP_RECIPE, ("threshold",)))
+        self._rail_group_heads = []
+        for gi, (name, group) in enumerate(groups):
+            head = self._build_rail_group_head(name, first=(gi == 0))
+            self._rail_group_heads.append(head)
+            col.addWidget(head)
             for k in group:
                 b = self._nav_buttons[k]
                 b.setProperty("grade", "rail")
                 b.setCheckable(True)
-                b.setMinimumHeight(52)
+                b.setFixedHeight(self._RAIL_ROW_H)
                 col.addWidget(b)
         self.match_btn.setIcon(QIcon(str(paths.logo_path("logo.ico"))))
         for b, icon in ((self.image_info_btn, "camera"), (self.wafer_map_btn, "globe"),
                         (self.extract_btn, "doc"), (self.gl_btn, "bars"),
                         (self.threshold_btn, "sliders"), (self.zone_origin_btn, "search"),
+                        (self.time_machine_btn, "hourglass"),
                         (self.update_btn, "refresh")):
             b.setIcon(rail_icon(icon))
         if not config.GL_HISTOGRAM_READY:
@@ -1670,7 +1857,7 @@ class SetupPage(QWidget):
         col.addStretch(1)
         # 업데이트 확인 + 크레딧은 유틸리티라 도구 목록과 떨어진 메뉴 맨 아래.
         self.update_btn.setProperty("grade", "rail")
-        self.update_btn.setMinimumHeight(52)
+        self.update_btn.setFixedHeight(self._RAIL_ROW_H)
         col.addWidget(self.update_btn)
         self._rail_credit = QLabel(i18n.KO.CREDIT, host)
         self._rail_credit.setProperty("role", "muted")
@@ -1758,6 +1945,9 @@ class SetupPage(QWidget):
             self._rail_anim.stop()
         if not folded:
             self._rail_show_labels(True)       # 52px 칸에선 가려져 있다가 서랍이 열리며 드러난다
+        else:
+            self._rail_hide_group_titles()     # 제목이 서랍에 잘린 채 끝까지 남다 툭 사라지지 않게
+            self._rail_geometry(False)         # 줄 높이·간격도 시작에 바꿔 끝에서 아이콘이 흔들리지 않게
         # 크레딧은 서랍이 움직이는 동안 감춰 두고 멈춘 뒤 자리를 정한다(_rail_settle) — 그때
         # 창이 상태줄을 켜고 끈다.  시작에 바꾸면 상태줄이 서랍보다 먼저 튀어 화면이 밀린다.
         self._rail_credit.setVisible(False)
@@ -1819,6 +2009,41 @@ class SetupPage(QWidget):
         for holder in self._tool_pages.values():
             holder.setHorizontalScrollBarPolicy(policy)
 
+    def _build_rail_group_head(self, name: str, first: bool) -> QWidget:
+        """메뉴 묶음 머리 — 작은 제목 + 오른쪽으로 이어지는 선.  접히면 제목만 숨고 선은 남는다."""
+        head = QWidget()
+        head.setProperty("role", "rowHost")
+        lay = QHBoxLayout(head)
+        lay.setContentsMargins(16, 0 if first else 12, 0, 3)
+        title = QLabel(name, head)
+        title.setProperty("role", "railGroupTitle")
+        title.setMinimumWidth(1)
+        lay.addWidget(title)
+        # 접혀 제목이 숨어도 머리줄 높이는 그대로여야 한다(아이콘 위치 고정) — 폭 0 인 받침을 둔다.
+        lay.insertSpacerItem(0, QSpacerItem(0, 16, QSizePolicy.Policy.Fixed,
+                                            QSizePolicy.Policy.Fixed))
+        lay.setSpacing(0)
+        title.setContentsMargins(0, 0, 8, 0)
+        line = QFrame(head)
+        line.setProperty("role", "railGroupLine")
+        line.setFixedHeight(1)
+        line.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        keep = line.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)
+        line.setSizePolicy(keep)
+        lay.addWidget(line, 1)
+        head.setProperty("_first", first)
+        head.setProperty("_line", line)
+        head.setProperty("_title", title)
+        return head
+
+    def _rail_hide_group_titles(self) -> None:
+        """접기 시작과 동시에 묶음 제목(과 첫 묶음 선)을 감춘다 — 높이는 받침이 지킨다."""
+        for head in self._rail_group_heads:
+            head.property("_title").setVisible(False)
+            if head.property("_first"):
+                head.property("_line").setVisible(False)
+
     def _rail_show_labels(self, on: bool) -> None:
         """이름 ↔ 아이콘만.  접힌 동안 이름은 툴팁으로 옮긴다(아이콘만으로는 뜻을 모른다)."""
         for b in (*self._nav_buttons.values(), self.update_btn):
@@ -1829,12 +2054,29 @@ class SetupPage(QWidget):
                 lb.setVisible(not on)
             b.setToolTip(tip if on else (f"{text}\n{tip}" if tip else text))
             self._rail_set_compact(b, not on)
-        self._rail_lay.setSpacing(10 if on else 0)
-        # 머리줄 아래 간격은 줄 간격(10)이 빠진 만큼 메운다 — 첫 칸 위치가 그대로여야 한다.
-        self._rail_head_gap.changeSize(0, 6 if on else 16)
+        self._rail_geometry(on)
+        for head in self._rail_group_heads:
+            m = head.layout().contentsMargins()
+            head.layout().setContentsMargins(16 if on else 0, m.top(), 0, m.bottom())
+
+    def _rail_geometry(self, on: bool) -> None:
+        """줄 높이·간격·묶음 머리 여백 — 접기는 시작에, 펴기도 시작에 한 번에 바꾼다(끝에서 아이콘이 흔들리지 않게)."""
+        for b in (*self._nav_buttons.values(), self.update_btn):
+            self._rail_set_compact(b, not on)
+        # 묶음 제목은 접히면 숨고(첫 묶음은 선도), 다음 묶음의 선만 남는다.  줄 간격(8)이 접히면 0 이 되므로
+        # 그만큼을 머리줄 아래 여백에 얹어 아래 줄들의 세로 위치를 지킨다.
+        self._rail_lay.setSpacing(self._RAIL_GAP if on else 0)
+        self._rail_head_gap.changeSize(0, 16 - self._RAIL_GAP if on else 16)
+        extra = 0 if on else self._RAIL_GAP
+        for head in self._rail_group_heads:
+            first = bool(head.property("_first"))
+            head.property("_title").setVisible(on)
+            head.property("_line").setVisible(on or not first)
+            left = head.layout().contentsMargins().left()      # 가로 여백은 접기가 끝날 때(_rail_show_labels) 바꾼다
+            head.layout().setContentsMargins(16 if on else left, (0 if first else 12), 0, 3 + extra)
 
     def _rail_set_compact(self, b: QPushButton, on: bool) -> None:
-        """접힌 칸 높이 54 · 아이콘 위로 10 — 펼치면 원래 높이 제한으로 되돌린다."""
+        """접힌 칸 높이 48 · 아이콘 위로 8 — 펼치면 원래 높이 제한으로 되돌린다."""
         if bool(b.property("railFolded")) == on:
             return
         if b.property("_railHeights") is None:
@@ -1936,6 +2178,9 @@ class SetupPage(QWidget):
         elif key == "zone_origin":
             from ..widgets.zone_origin_dialog import ZoneOriginDialog
             dlg = ZoneOriginDialog(self)
+        elif key == "time_machine":
+            from ..widgets.time_machine_dialog import TimeMachineDialog
+            dlg = TimeMachineDialog(self)
         else:
             from ..widgets.gl_viewer_dialog import GlViewerDialog
             dlg = GlViewerDialog(self)
@@ -1964,14 +2209,13 @@ class SetupPage(QWidget):
     def _on_tool_fullscreen(self, on: bool) -> None:
         """맵만 남기는 보기 — 메뉴도 감추고, 창(맨 위 단계 줄·상태바)에 알린다."""
         self._tool_rail.setVisible(not on)
-        self._rail_rule.setVisible(not on)
         self.tool_fullscreen_changed.emit(bool(on))
 
     def _build_action_bar(self) -> QWidget:
-        """고정 시작 바 — 판정 기준(왼쪽) · 시작할 수 없는 이유 · [검증 시작](오른쪽)."""
+        """고정 시작 줄 — 판정 기준(왼쪽) · 시작할 수 없는 이유 · [검증 시작](오른쪽).
+
+        띠처럼 보이는 면·선은 두지 않는다(사용자 결정 2026-12-22 '바탕만 없애기')."""
         host = QWidget(self)
-        host.setProperty("role", "actionBar")      # 본문과 다른 면 — 고정된 바닥임을 보인다
-        host.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         bar = QHBoxLayout(host)
         bar.setContentsMargins(0, 0, 0, 0)
         # ★ 자리 계약: 판정 기준 배지 → stretch → 힌트 → 주 액션(start_btn).
@@ -2201,8 +2445,10 @@ class SetupPage(QWidget):
         if not self._backend_ready:
             self.start_btn.setText(i18n.KO.BTN_START_PREPARING)
         else:
-            self.start_btn.setText(i18n.KO.BTN_EXTRACT_START if self._extract_mode
-                                   else i18n.KO.BTN_START)
+            self.start_btn.setText(
+                i18n.KO.BTN_COORD_QUERY_START if self.is_query_mode()
+                else i18n.KO.BTN_EXTRACT_START if self._extract_mode
+                else i18n.KO.BTN_START)
 
     def is_extract_mode(self) -> bool:
         return self._extract_mode
@@ -2232,6 +2478,9 @@ class SetupPage(QWidget):
         self._setting_cards[1].setVisible(not on)          # 매칭 설정 카드
         self._mode_badge_card.setVisible(not on)
         self._map_switch.setVisible(on)                    # 추출 전용 옵션
+        self._query_switch.setVisible(on)
+        # 화면(매칭 ↔ 추출)이 통째로 바뀌는 자리라 줄은 움직이지 않고 바로 맞춘다.
+        self._reveal_panel(self._query_panel, on and self._query_switch.isChecked(), animate=False)
         self._cross_switch.setVisible(not on)              # 매칭 전용 옵션
         self._lot1_slot_btn.setVisible(on)
         # 추출 첫 줄은 [슬롯] 이 더 붙는다 — 800px 창에서 가로 스크롤이 생기지 않게 하한을 낮춘다.
@@ -2253,6 +2502,10 @@ class SetupPage(QWidget):
         self._sync_nav_checked()
         self._refresh_start_text()
         self._validate()
+        if self.isVisible():
+            # 카드 · 줄 십여 개가 한 번에 바뀐다 — 밀린 재배치를 같은 틱에서 끝내지 않으면 몇 프레임 동안
+            # 줄이 벌어지고 밀렸다가 제자리를 찾는다(칠해진 프레임으로 확인, 2026-12-22).
+            self._settle_rows()
         self.extract_mode_changed.emit(on)
 
     def _probe_state(self, text: str) -> Optional[str]:
@@ -2359,7 +2612,8 @@ class SetupPage(QWidget):
                               val_state if val_state in ("missing", "nophoto") else "")
         self._validate_extra_rows()
         dirs_ok = ref_state == "" and val_state == ""
-        ok = dirs_ok and self._backend_ready
+        query_hint = self._query_blocked_hint()         # 좌표로 찾기 — 조건이 비면 시작을 막는다
+        ok = dirs_ok and self._backend_ready and not query_hint
         # P2B — 눌러도 되게 **된 순간만** 회색→파랑을 겹쳐 바꾼다(꺼질 때는 즉시).
         ready_pm = (motion.grab_in_place(self.start_btn)
                     if ok and not self.start_btn.isEnabled()
@@ -2376,6 +2630,8 @@ class SetupPage(QWidget):
                 self._start_hint.setText(i18n.KO.EXTRACT_BLOCKED_HINT
                                          if self._extract_mode
                                          else i18n.KO.START_BLOCKED_HINT)
+            elif query_hint:
+                self._start_hint.setText(query_hint)
             elif not self._backend_ready:
                 self._start_hint.setText(i18n.KO.START_PREPARING_HINT)
             else:
@@ -2642,6 +2898,10 @@ class SetupPage(QWidget):
         self.scope_group.set_option_label("subset", i18n.KO.SCOPE_SUBSET)
         self.scope_group.set_current_key("all")        # emit 없음(재귀 방지)
 
+    def _on_ref_text_changed(self, _text: str) -> None:
+        if self._selected_slots is not None:
+            self._reset_slot_selection()
+
     def _open_slot_select(self) -> None:
         """'일부 슬롯만 진행' — 기준 폴더의 슬롯을 스캔해 부분 선택."""
         from ...models.slot import list_slot_dirs
@@ -2684,8 +2944,12 @@ class SetupPage(QWidget):
                     "subset", i18n.KO.SCOPE_SUBSET_COUNT_FMT.format(
                         n=len(chosen), total=len(slot_names)))
                 self.scope_group.set_current_key("subset")
+        elif self._selected_slots:
+            # 취소 — 이미 고른 것을 보려고 다시 연 경우는 고른 것을 그대로 둔다
+            # (Defect 추출의 [슬롯 선택] 과 같게, 기능 UI 검토 A3).
+            self.scope_group.set_current_key("subset")
         else:
-            self._reset_slot_selection()        # 취소 → 전체 진행 유지
+            self._reset_slot_selection()        # 처음 열고 취소 → 전체 진행 유지
 
     def _open_image_info(self) -> None:
         """단일 사진 정보 — 사진 1장의 결함 좌표/measurement 확인(화면 이동)."""
@@ -2833,6 +3097,7 @@ class SetupPage(QWidget):
             extract_slots=[set(sel) if sel is not None else None
                            for _t, sel in rows],
             extract_machines=machines,
+            coord_query=self.coord_query(),
         )
 
     # ------------------------------------------------------------------

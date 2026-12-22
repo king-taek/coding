@@ -334,7 +334,7 @@ def test_scan_crops_batches_and_decodes_each_source_once(tmp_path, monkeypatch):
     orig = Image.open
     monkeypatch.setattr(Image, "open", lambda p, *a, **k: (n_open.append(str(p)), orig(p, *a, **k))[1])
     items = [(("k", i), w, (i * 20.0, i * 10.0)) for i in range(40)]
-    SI.resolve_xy(w, (0.0, 0.0))                          # 목록 인덱스(머리 읽기)를 미리 — 아래 센 것은 본 디코드만
+    SI.resolve_xy_many(w, [(0.0, 0.0)])                   # 목록 인덱스(머리 읽기)를 미리 — 아래 센 것은 본 디코드만
     n_open.clear()
     batches = []
     got = T.scan_crops(items, on_batch=batches.append)
@@ -1892,79 +1892,6 @@ def test_reset_only_touches_the_current_zone(styled_qapp, tmp_path):
         dlg.deleteLater()
 
 
-def test_picks_are_saved_on_apply_and_loadable_later(styled_qapp, tmp_path, monkeypatch):
-    """[적용] 하면 고른 것이 자동 저장되고, 새 화면에서 [저장한 선택 불러오기] 로 같은 추천값이 돌아온다."""
-    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
-    from aoi_verification.app.threshold import saved_picks as SP
-    _capture_run(monkeypatch, T)
-    dlg = T.ThresholdPreviewDialog()
-    dlg.set_mode("auto")
-    try:
-        dlg.set_wafer(_two_zone_wafer(T, tmp_path))
-        assert not dlg.saved_act.isEnabled()
-        z1 = ("Zones", 1)
-        ds = [d for d in dlg._w.defects if (d.zone_dir, d.zone) == z1]
-        dlg.open_pick_dialog()
-        dlg._pick_dlg.applied.emit({T.key_of(ds[1]): ds[1]}, {T.key_of(ds[0]): ds[0]})
-        _wait_apply(dlg, styled_qapp)
-        want_ov, want_picked = dict(dlg._ov), set(dlg._picked)
-        assert want_ov and SP.load(tmp_path, 6) == {z1: ({ds[1].index}, {ds[0].index})}
-        assert dlg.saved_act.isEnabled()
-    finally:
-        dlg.deleteLater()
-    dlg2 = T.ThresholdPreviewDialog()
-    dlg2.set_mode("auto")
-    try:
-        dlg2.set_wafer(_two_zone_wafer(T, tmp_path))
-        assert dlg2._picked == {} and dlg2.saved_act.isEnabled()
-        dlg2.load_saved_picks()
-        assert dlg2._picked == {} and dlg2.apply_btn.isEnabled()        # 고르기만 — [적용] 해야 반영
-        dlg2.apply_pending()
-        _wait_apply(dlg2, styled_qapp)
-        assert set(dlg2._picked) == want_picked and dlg2._ov == want_ov
-        assert [T.key_of(d) for d in dlg2._overkill.values()] == [T.key_of(ds[0])]
-        dlg2.reset()                                                   # 그 Zone 을 되돌리면 저장분도 비운다
-        assert SP.load(tmp_path, 6) == {} and not dlg2.saved_act.isEnabled()
-    finally:
-        dlg2.deleteLater()
-
-
-def test_saved_picks_of_other_zones_survive_before_loading(styled_qapp, tmp_path, monkeypatch):
-    """[저장한 선택 불러오기] 를 누르기 전에 다른 Zone 을 고르거나 값만 되돌려도 예전 저장분은 남는다(Zone 단위 저장)."""
-    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
-    from aoi_verification.app.threshold import saved_picks as SP
-    _capture_run(monkeypatch, T)
-    z1, z2 = ("Zones", 1), ("Zones", 2)
-    dlg = T.ThresholdPreviewDialog()
-    dlg.set_mode("auto")
-    try:
-        dlg.set_wafer(_two_zone_wafer(T, tmp_path))
-        ds1 = [d for d in dlg._w.defects if (d.zone_dir, d.zone) == z1]
-        ds2 = [d for d in dlg._w.defects if (d.zone_dir, d.zone) == z2]
-        SP.save(tmp_path, 6, {z1: ({ds1[1].index}, {ds1[0].index})})      # 예전에 저장한 Zone 1 선택
-        dlg._set_zone(z2)
-        dlg.set_value(29, R.FEATURE_AREA, 35.0)                           # 값만 바꾸고
-        dlg.reset()                                                       # 되돌림 — 고른 것은 없었다
-        assert SP.load(tmp_path, 6) == {z1: ({ds1[1].index}, {ds1[0].index})}
-        dlg.open_pick_dialog()
-        dlg._pick_dlg.applied.emit({T.key_of(ds2[0]): ds2[0]}, {})        # Zone 2 만 고르고 적용
-        _wait_apply(dlg, styled_qapp)
-        assert SP.load(tmp_path, 6) == {z1: ({ds1[1].index}, {ds1[0].index}), z2: ({ds2[0].index}, set())}
-        dlg.load_saved_picks()                                            # 불러오면 둘 다 돌아온다
-        dlg.apply_pending()
-        _wait_apply(dlg, styled_qapp)
-        assert set(dlg._picked) == {T.key_of(ds1[1]), T.key_of(ds2[0])}
-    finally:
-        dlg.deleteLater()
-
-
-def test_saved_picks_ignored_when_defect_count_differs(tmp_path):
-    """다시 스캔해 Defect 수가 달라진 폴더는 옛 index 가 엉뚱한 Defect 를 가리키니 쓰지 않는다."""
-    from aoi_verification.app.threshold import saved_picks as SP
-    SP.save(tmp_path, 6, {("Zones", 1): ({1}, {0})})
-    assert SP.load(tmp_path, 6) == {("Zones", 1): ({1}, {0})} and SP.load(tmp_path, 7) == {}
-
-
 def test_arrow_keys_move_the_open_photo_in_the_grid(styled_qapp, tmp_path):
     """사진 목록에서 방향키로 현재(펼친) 사진이 그 방향으로 옮겨 간다 — 좌우는 줄을 넘어 이어지고, 위아래는 같은 칸."""
     from PyQt6.QtCore import Qt
@@ -2238,16 +2165,16 @@ def test_classify_import_stages_then_apply_and_z_undoes(styled_qapp, tmp_path, m
     dlg = _shown_dlg(T, styled_qapp, tmp_path)
     try:
         assert dlg._mode == "manual"                                     # 직접 조정에서도 보인다(현택님 2026-11-30)
-        assert dlg.load_btn.isVisibleTo(dlg) and dlg.classify_act.isEnabled()      # F14 — [불러오기 ▾] 안
-        assert dlg.classify_act.text() == T._KO.OVERKILL_CLASSIFY_OPEN
-        assert not dlg.saved_act.isVisible() and not dlg.list_open_act.isVisible()   # 직접 조정에선 리뷰 결과만
-        dlg.classify_act.trigger()
-        assert dlg._mode == "auto" and len(shown) == 1                    # 자동 추천으로 넘어가고 리뷰 결과 창만 연다
+        assert dlg.load_btn.isVisibleTo(dlg) and dlg.load_btn.isEnabled()          # 버튼 하나(현택님 2026-12-14)
+        assert dlg.load_btn.text() == T._KO.OVERKILL_CLASSIFY_TITLE
+        dlg.load_btn.click()
+        assert dlg._mode == "manual" and len(shown) == 1                  # 창만 연다 — [고르기] 해야 자동 추천으로 넘어간다
         pop = shown[-1]
         assert pop.apply_btn.text() == T._KO.OVERKILL_CLASSIFY_APPLY_FMT.format(d="3", o="11")
         pop.groups[(0, CL.SKIP)].click()                                   # Accept 는 안 씀
         assert pop.apply_btn.text() == T._KO.OVERKILL_CLASSIFY_APPLY_FMT.format(d="3", o="0")
         pop.apply_btn.click()
+        assert dlg._mode == "auto"
         assert not dlg._overlay_on and dlg._picked == {} and dlg._ov == {}  # 고르기만 — 적용은 따로
         rows = CL.class_rows(dlg._w.defects, dlg._w.classes)
         fm = next(r for r in rows if r.cls == 31)
@@ -2275,14 +2202,16 @@ def test_classify_button_off_without_changed_classes(styled_qapp, tmp_path, monk
     try:
         dlg.set_wafer(w)
         dlg.set_mode("auto")
-        assert dlg.load_btn.isVisibleTo(dlg) and not dlg.classify_act.isEnabled()
-        assert dlg.classify_act.text() == T._KO.OVERKILL_CLASSIFY_NONE_BTN
+        assert dlg.load_btn.isVisibleTo(dlg) and not dlg.load_btn.isEnabled()
+        assert dlg.load_btn.text() == T._KO.OVERKILL_CLASSIFY_NONE_BTN
     finally:
         dlg.deleteLater()
 
 
-def test_pick_list_csv_round_trip_reselects_same_defects(styled_qapp, tmp_path, monkeypatch):
-    """선택 목록 CSV — 저장하고 새 화면에서 열면 같은 Defect 가 같은 쪽으로 골라진다(현택님 2026-11-24 안 B)."""
+def test_pick_list_csv_saves_picked_defects(styled_qapp, tmp_path, monkeypatch):
+    """선택 목록 CSV — [목록 저장] 은 고른 것을 꼭 잡기 먼저 · Overkill 다음으로 쓴다(현택님 2026-11-24 안 B).
+
+    앱에서 다시 여는 길은 없앴다(현택님 2026-12-16 'PR #258 정리 — 다 지움') — 화면에 열기 함수도 없어야 한다."""
     import csv
     from aoi_verification.app.threshold import pick_list as PL
     from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
@@ -2290,8 +2219,7 @@ def test_pick_list_csv_round_trip_reselects_same_defects(styled_qapp, tmp_path, 
     dlg = _shown_dlg(T, styled_qapp, tmp_path, mode="auto")
     out = tmp_path / "list.csv"
     try:
-        assert dlg.list_btn.isVisibleTo(dlg) and not dlg.list_btn.isEnabled() and dlg.list_open_act.isEnabled()
-        assert dlg.list_open_act.isVisible() and dlg.saved_act.isVisible()      # 자동 추천 — 불러오기 셋 모두
+        assert dlg.list_btn.isVisibleTo(dlg) and not dlg.list_btn.isEnabled()
         ds = dlg._in_zone()
         dlg.mark(T.key_of(ds[0]), "defect")
         dlg.mark(T.key_of(ds[1]), "overkill")
@@ -2302,36 +2230,9 @@ def test_pick_list_csv_round_trip_reselects_same_defects(styled_qapp, tmp_path, 
         rows = list(csv.reader(out.open(encoding="utf-8-sig")))
         assert tuple(rows[0]) == PL.HEAD and [r[0] for r in rows[1:]] == [PL.DEFECT, PL.OVERKILL]
         assert rows[1][2] == "27125535EWA5" and rows[1][1].endswith(".jpeg")
-        want = (set(dlg._picked), set(dlg._overkill))
+        assert not any(hasattr(dlg, n) for n in ("open_list", "load_saved_picks", "_save_picks"))
     finally:
         dlg.deleteLater()
-    dlg2 = T.ThresholdPreviewDialog()
-    try:
-        dlg2.set_wafer(T.load_wafer(tmp_path / "27125535EWA5"))
-        dlg2.set_mode("auto")
-        dlg2.open_list(str(out))
-        assert dlg2._picked == {} and dlg2.apply_btn.isEnabled()        # 불러오기는 고르기만
-        dlg2.apply_pending()
-        _wait_apply(dlg2, styled_qapp)
-        assert (set(dlg2._picked), set(dlg2._overkill)) == want
-        assert dlg2.notice_label.text() == T._KO.OVERKILL_LIST_LOADED.format(n=2, k=2)
-    finally:
-        dlg2.deleteLater()
-
-
-def test_pick_list_skips_rows_whose_xy_does_not_match(tmp_path):
-    """폴더 이름 · 번호가 같아도 좌표가 다르면(다른 스캔) 고르지 않는다."""
-    from types import SimpleNamespace as NS
-    from aoi_verification.app.threshold import pick_list as PL
-    p = tmp_path / "l.csv"
-    PL.write_csv(p, [(PL.DEFECT, "a.jpg", "W1", "", "", "Z", 3, "100.000", "200.000", "", "", "", ""),
-                     (PL.OVERKILL, "b.jpg", "W1", "", "", "Z", 4, "500.000", "600.000", "", "", "", ""),
-                     ("?", "c.jpg", "W1", "", "", "Z", 5, "1", "1", "", "", "", "")])
-    entries = PL.read_csv(p)
-    assert len(entries) == 2
-    ds = [NS(index=3, x=100.4, y=200.0), NS(index=4, x=530.0, y=600.0)]
-    picked, over = PL.match(entries, ds, lambda d: "W1")
-    assert picked == [ds[0]] and over == []
 
 
 def test_live_report_has_every_defect_as_dot_and_photos_by_options(styled_qapp, tmp_path):
@@ -2373,5 +2274,139 @@ def test_report_options_dialog_defaults_and_choice(styled_qapp):
         dlg.size_btns[800].click()
         dlg.save_btn.click()
         assert opts.scan is False and opts.px == 800 and dlg.result() == dlg.DialogCode.Accepted
+    finally:
+        dlg.deleteLater()
+
+
+# ---------------------------------------------------------------------------------------------- 기능 UI 검토 C1 · C3 · C4
+def test_mark_chips_only_in_auto_mode(styled_qapp, tmp_path):
+    """C1 — [Defect]·[Overkill] 은 [적용] 이 있는 자동 추천에서만 나온다.  직접 조정에서는 눌러도 반영될 곳이 없었다."""
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path, mode="manual")
+    try:
+        dlg._set_tab("keep")
+        k = next(iter(dlg.tiles))
+        dlg._toggle(k)
+        assert dlg.mark_btns == {}
+        dlg._toggle(k)
+        dlg.set_mode("auto")
+        dlg._toggle(k)
+        assert set(dlg.mark_btns) == {"defect", "overkill"}
+    finally:
+        dlg.deleteLater()
+
+
+def test_leaving_auto_with_pending_marks_says_where_they_wait(styled_qapp, tmp_path, monkeypatch):
+    """C1 — 고르는 중인 것을 두고 직접 조정으로 가면, 자동 추천에서 [적용] 할 수 있다고 알린다(사라지지 않는다)."""
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path, mode="auto")
+    seen = []
+    monkeypatch.setattr(dlg, "_show_notice", lambda text, *a, **kw: seen.append(text))
+    try:
+        k = next(iter(dlg.tiles))
+        dlg._toggle(k)
+        dlg.mark_btns["defect"].click()
+        dlg.set_mode("manual")
+        assert seen and seen[-1] == T._KO.OVERKILL_PENDING_IN_AUTO_FMT.format(n=1)
+        assert set(dlg._stage_picked) == {k}
+    finally:
+        dlg.deleteLater()
+
+
+def test_scan_crop_detail_opens_defect_info_on_that_scan(styled_qapp, tmp_path, monkeypatch):
+    """C3 — 사진 없는(Scan Crop) Defect 도 [Defect 정보] 가 켜지고, 그 Scan 을 이 Defect(Surface.flt 순번)에 맞춰 연다."""
+    from PyQt6.QtGui import QColor, QImage
+    from aoi_verification.app.ui.widgets import photo_menu
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    w, target = _scan_wafer(tmp_path)
+    opened = []
+    monkeypatch.setattr(photo_menu, "open_info", lambda owner, path, *, focus=None: opened.append((path, focus)))
+    dlg = T.ThresholdPreviewDialog()
+    try:
+        dlg.set_wafer(T.load_wafer(w))
+        dlg._set_zone((target.zone_dir, target.zone))
+        dlg._set_tab("keep")
+        side = round(300.0 / PX)
+        img = QImage(side, side, QImage.Format.Format_RGB888)
+        img.fill(QColor(90, 90, 90))
+        img.setText("src", str(w / "1.2.t.1.jpeg"))
+        dlg.set_scans({(w, target.index): img})
+        dlg._toggle(T.key_of(target))
+        assert dlg.detail_info_btn.isEnabled()
+        dlg.detail_info_btn.click()
+        assert opened == [(w / "1.2.t.1.jpeg", target.index)]
+        # Scan 파일 이름을 모르면 열 곳이 없으니 끈다
+        img2 = QImage(side, side, QImage.Format.Format_RGB888)
+        img2.fill(QColor(90, 90, 90))
+        dlg.set_scans({(w, target.index): img2})
+        dlg._toggle(T.key_of(target))
+        dlg._toggle(T.key_of(target))
+        assert not dlg.detail_info_btn.isEnabled()
+    finally:
+        dlg.deleteLater()
+
+
+def test_reloading_keeps_the_zone_and_says_undo_was_cleared(styled_qapp, tmp_path, monkeypatch):
+    """C4 — 폴더를 더하거나 빼 다시 합쳐도 보던 Zone 이 새 목록에 있으면 그대로다.  비운 Z 기록은 알린다."""
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = T.ThresholdPreviewDialog()
+    seen = []
+    monkeypatch.setattr(dlg, "_show_notice", lambda text, *a, **kw: seen.append(text))
+    try:
+        dlg.set_wafer(_two_zone_wafer(T, tmp_path))
+        z2 = ("Zones", 2)
+        dlg._set_zone(z2)
+        dlg._mark_undo = [object()]                                 # Z 로 되돌릴 기록이 있던 상태
+        dlg.set_wafer(_two_zone_wafer(T, tmp_path))                 # 같은 Zone 이 든 새 목록
+        assert dlg._zone == z2
+        assert dlg._mark_undo == [] and seen[-1] == T._KO.OVERKILL_NOTICE_UNDO_CLEARED
+        seen.clear()
+        dlg.set_wafer(_two_zone_wafer(T, tmp_path))                 # 기록이 없으면 알리지 않는다
+        assert dlg._zone == z2 and seen == []
+    finally:
+        dlg.deleteLater()
+
+
+def test_chip_flash_fades_in_place_without_rebuilding(styled_qapp, tmp_path, monkeypatch):
+    """반짝임이 끝날 때 줄을 다시 만들지 않고 색만 내리며 옅어진다(모션 검토 2026-12-22 — 전에는 툭 꺼졌다)."""
+    from aoi_verification.app.ui import motion
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    a, lot = _lot_setup(tmp_path)
+    _no_load(monkeypatch, T)
+    monkeypatch.setattr(motion, "enabled", lambda: True)
+    dlg = T.ThresholdPreviewDialog()
+    try:
+        _prime(dlg, T, a, lot)
+        dlg.set_folders([a, lot])
+        dlg.resize(1200, 800)
+        dlg.show()
+        styled_qapp.processEvents()
+        dlg.add_folders([a])                                       # 이미 있는 폴더 → 그 줄이 반짝인다
+        styled_qapp.processEvents()
+        lit = [c for c in dlg.findChildren(T._FolderRow) if c.property("flash") == "on"]
+        assert len(lit) == 1
+        faded = []
+        monkeypatch.setattr(motion, "crossfade_over", lambda w, pm, **k: faded.append((w, k.get("duration"))))
+        dlg._clear_flash()
+        assert dlg._flash == {} and lit[0].property("flash") == ""
+        assert lit[0] in dlg.findChildren(T._FolderRow)            # 같은 줄이다 — 다시 만들지 않았다
+        assert faded == [(lit[0], motion.dur(motion.DUR_SLOW))]
+    finally:
+        dlg.deleteLater()
+
+
+def test_closing_detail_band_fades_with_its_height(styled_qapp, tmp_path, monkeypatch):
+    """상세 띠가 닫힐 때 내용도 높이와 같이 흐려진다(모션 후보 13, 2026-12-22 — 전에는 높이만 접혔다)."""
+    from aoi_verification.app.ui import motion
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    try:
+        dlg._set_tab("keep")
+        _open_first_detail(T, dlg, styled_qapp)
+        band = dlg._band
+        assert band is not None
+        monkeypatch.setattr(motion, "enabled", lambda: True)
+        dlg._close_band(band)
+        assert band.graphicsEffect() is not None and band._motionHeightAnim.duration() == motion.DUR_ROW_SHRINK
     finally:
         dlg.deleteLater()

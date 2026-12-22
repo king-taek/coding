@@ -36,6 +36,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFrame, Q
 from ... import i18n
 from ...config import CONFIG
 from ...coords import scan_image as SI
+from ...models.slot import wafer_title
 from ...threshold import browse as B
 from ...utils import image_io, paths
 from .. import motion, theme
@@ -565,7 +566,7 @@ class ZoneOriginDialog(QDialog):
         # 오른쪽 — 값
         det = QFrame(self)
         det.setProperty("role", "ovSide")
-        det.setStyleSheet(f"QFrame[role=\"ovSide\"] {{ border-right: none; border-left: 1px solid {theme.LINE2}; }}")
+        det.setStyleSheet(f"QFrame[role=\"ovSide\"] {{ border: none; }}")
         det.setFixedWidth(DETAIL_W)
         dl = QVBoxLayout(det)
         dl.setContentsMargins(12, 12, 12, 12)
@@ -812,8 +813,7 @@ class ZoneOriginDialog(QDialog):
         if w is None:
             return folder.name
         name = w.wafer_id or folder.name
-        return (_KO.ZO_WAFER_FMT.format(slot=w.slot, name=name) if w.slot
-                else _KO.ZO_WAFER_NO_SLOT_FMT.format(name=name))
+        return wafer_title(name, w.slot)
 
     def wafer_of(self, n: int) -> Optional[B.WaferItems]:
         return self._data.get(self._folder_of.get(n))
@@ -1332,8 +1332,6 @@ class ZoneOriginDialog(QDialog):
                 self.kv.addWidget(v, r, 1)
             r += 1
         self.file_label.setText(it.photo.name if it.photo is not None else _KO.ZO_NO_PHOTO)
-        self.enlarge_btn.setEnabled(it.photo is not None)
-        self.info_btn.setEnabled(it.photo is not None)
         # 컬러 사진 — 캐시에 있으면 바로, 없으면 뒤에서
         self.color_pic.clear()
         # 화살표로 지나간 Defect 의 큰 사진은 더 만들지 않는다 — 안 그러면 줄이 쌓여 목록 사진이 그 뒤로 밀린다.
@@ -1351,7 +1349,22 @@ class ZoneOriginDialog(QDialog):
                 self._want(it.photo, DETAIL_PIC, "mid")
         self._show_scan(it)
 
+    def _scan_src(self, it: B.Item):
+        """사진 없는 Surface Defect 의 Scan 파일 — 찾아 둔 Crop 이 있을 때만(없으면 None)."""
+        if it.photo is not None or it.kind == B.KIND_HEIGHT:
+            return None
+        crop = self._scans.get(item_key(it))
+        src = crop.text("src") if crop is not None else ""
+        return Path(src) if src else None
+
+    def _sync_detail_btns(self, it: B.Item) -> None:
+        """[크게 보기]·[Defect 정보] — 사진이 없어도 Scan 을 찾았으면 켠다(Defect Map 과 같게, 기능 UI 검토 C3)."""
+        scan = it.photo is None and self._scans.get(item_key(it)) is not None
+        self.enlarge_btn.setEnabled(it.photo is not None or scan)
+        self.info_btn.setEnabled(it.photo is not None or self._scan_src(it) is not None)
+
     def _show_scan(self, it: B.Item) -> None:
+        self._sync_detail_btns(it)
         k = item_key(it)
         self.scan_pic.clear()
         w = self._data.get(self._folder_of.get(it.wafer))
@@ -1554,8 +1567,13 @@ class ZoneOriginDialog(QDialog):
 
     def set_view(self, view: str) -> None:
         if view != self._view:
-            self._view = view
-            self._render()
+            # 타일 ↔ 표가 툭 바뀌지 않게 옛 모습의 사본을 얹어 흐린다(모션 후보 9).
+            showing = self.table if self._view == "table" else self.grid_scroll
+
+            def change() -> None:
+                self._view = view
+                self._render()
+            motion.swap_over(showing, change)
 
     def more(self) -> None:
         """[더 보기] — 다음 묶음만 이어 붙인다(전부 다시 그리면 2천 장에서 누를 때마다 2초씩 걸렸다)."""
@@ -1659,7 +1677,10 @@ class ZoneOriginDialog(QDialog):
         """Color 사진 크게보기 — 모든 화면과 같은 :func:`photo_menu.open_large`.  Scan 이 있는 웨이퍼면 이 Defect 의
         Surface.flt 좌표로 Scan 을 찾아 [Scan image 보기] 를 단다(Height 는 Scan 을 찾지 않는다 — 지금처럼)."""
         it = self.current()
-        if it is None or it.photo is None:
+        if it is None:
+            return
+        if it.photo is None:                    # 사진 없는 Defect — Scan 칸을 누른 것과 같다
+            self._enlarge_scan()
             return
         w = self._data.get(self._folder_of.get(it.wafer))
         if w is not None and w.has_scan and it.kind != B.KIND_HEIGHT:
@@ -1695,7 +1716,12 @@ class ZoneOriginDialog(QDialog):
 
     def open_info(self) -> None:
         it = self.current()
-        if it is None or it.photo is None:
+        if it is None:
+            return
+        if it.photo is None:                    # 사진 없는 Defect — 그 Scan 에서 이 Defect(Surface.flt 순번)를 고른다
+            src = self._scan_src(it)
+            if src is not None:
+                photo_menu.open_info(self, src, focus=it.index)
             return
         # 우클릭 [Defect 정보] 와 같은 창(전체 크기) — 같은 화면에서 크기가 둘이었다.
         photo_menu.open_info(self, it.photo)

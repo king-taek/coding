@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 from . import theme
 
@@ -57,6 +57,24 @@ def _paint_refresh(p: QPainter) -> None:
     p.drawLine(QPointF(16.6, 7.2), QPointF(12.6, 7.4))
 
 
+def _paint_hourglass(p: QPainter) -> None:
+    """모래시계 — Defect 타임머신(사용자 지정 2026-12-17)."""
+    p.drawLine(QPointF(4.5, 2.8), QPointF(15.5, 2.8))
+    p.drawLine(QPointF(4.5, 17.2), QPointF(15.5, 17.2))
+    glass = QPainterPath(QPointF(6, 2.8))
+    glass.cubicTo(QPointF(6, 7.5), QPointF(9.2, 8.6), QPointF(9.2, 10))
+    glass.cubicTo(QPointF(9.2, 11.4), QPointF(6, 12.5), QPointF(6, 17.2))
+    glass.moveTo(QPointF(14, 2.8))
+    glass.cubicTo(QPointF(14, 7.5), QPointF(10.8, 8.6), QPointF(10.8, 10))
+    glass.cubicTo(QPointF(10.8, 11.4), QPointF(14, 12.5), QPointF(14, 17.2))
+    p.drawPath(glass)
+    sand = QPainterPath(QPointF(7.3, 16.2))
+    sand.quadTo(QPointF(10, 13.2), QPointF(12.7, 16.2))
+    sand.closeSubpath()
+    p.fillPath(sand, p.pen().color())
+    p.drawLine(QPointF(10, 11.4), QPointF(10, 14))
+
+
 def _paint_fold(p: QPainter) -> None:
     """« — 메뉴 접기."""
     for x in (8.5, 13.5):
@@ -72,12 +90,12 @@ def _paint_unfold(p: QPainter) -> None:
 
 
 _PAINTERS = {"camera": _paint_camera, "globe": _paint_globe, "doc": _paint_doc,
-             "bars": _paint_bars, "sliders": _paint_sliders, "search": _paint_search, "refresh": _paint_refresh,
+             "bars": _paint_bars, "sliders": _paint_sliders, "search": _paint_search, "refresh": _paint_refresh, "hourglass": _paint_hourglass,
              "fold": _paint_fold, "unfold": _paint_unfold}
 
 
 def rail_icon(name: str) -> QIcon:
-    """``name`` 아이콘(camera·globe·doc·bars·sliders·search·refresh·fold·unfold) — 알 수 없는 이름은 빈 아이콘."""
+    """``name`` 아이콘(camera·globe·doc·bars·sliders·search·refresh·hourglass·fold·unfold) — 알 수 없는 이름은 빈 아이콘."""
     paint = _PAINTERS.get(name)
     if paint is None:
         return QIcon()

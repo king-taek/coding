@@ -224,13 +224,39 @@ class _CalibPrepWorker(QThread):
             _LOG.exception("좌표 보정 준비 실패 — 보정 없이 진행")
             self.ready.emit(([], None))
 
+class _CoordQueryWorker(QThread):
+    """좌표로 찾기 — 좌표 읽기(INI/.001 파싱)와 거르기를 백그라운드에서(`coords/coord_query.py`).
+
+    ``slots`` 는 slot → 사진 경로들.  ``done`` 으로 ``(SearchResult | None, 오류 문구)`` 를 낸다.
+    부모 없이 만들고 `start_detached` 로 띄운다(`_CalibPrepWorker` 주석과 같은 이유)."""
+
+    progress = pyqtSignal(int, int)
+    done = pyqtSignal(object, str)
+
+    def __init__(self, slots: dict, query) -> None:
+        super().__init__()
+        self._slots = slots
+        self._query = query
+
+    def run(self) -> None:  # type: ignore[override]
+        try:
+            from ..coords import coord_query, resolve_batch
+            paths_ = [p for ps in self._slots.values() for p in ps]
+            coords = resolve_batch(paths_, self.progress.emit)
+            self.done.emit(coord_query.search(self._slots, coords, self._query,
+                                              coord_query.pitch_y_of), "")
+        except Exception as exc:
+            _LOG.exception("좌표로 찾기 실패")
+            self.done.emit(None, str(exc) or exc.__class__.__name__)
+
+
 class MainWindow(MultiValFlow, QMainWindow):
 
     # 좁은 창에서도 동작하도록 충분히 작게 (#2 — 사용자 요청: 좌우 스크롤
     # 발생하지 않게 상하 스크롤만으로 충분한 상태).  Stage 1/2 페이지는
     # 폭이 좁아지면 H-splitter 가 V-splitter 로 자동 전환되어 reflow.
     _MIN_W = 800
-    _MIN_H = 600
+    _MIN_H = 640      # 왼쪽 메뉴 9줄이 겹치지 않는 높이
 
     # 자동 업데이트 — 백그라운드 스레드에서 메인 스레드로 결과를 넘기는 시그널.
     _update_found = pyqtSignal(dict)
@@ -308,6 +334,13 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._dev_btn.clicked.connect(self._open_dev_mode)
         self._status_bar.addPermanentWidget(self._dev_btn)
         self._dev_btn.setVisible(_prefs.load().dev_mode)
+        # 타임머신 검증 — 개발자 모드 버튼 옆, 같은 때에만 보인다.
+        self._tmv_btn = QPushButton(i18n.KO.TMV_BUTTON, self._status_bar)
+        self._tmv_btn.setFlat(True)
+        self._tmv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._tmv_btn.clicked.connect(self._open_tm_verify)
+        self._status_bar.addPermanentWidget(self._tmv_btn)
+        self._tmv_btn.setVisible(_prefs.load().dev_mode)
         QShortcut(QKeySequence("Ctrl+Shift+D"), self,
                   activated=self._toggle_dev_mode)
         self._mem_timer = QTimer(self)
@@ -371,6 +404,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._notch_worker = None
         self._notch_guess = None
         self._bg_check = None                # 지금 도는 폴더 판정(`BgCall`) — 늦게 온 결과를 가른다
+        self._query_worker = None            # 지금 도는 좌표로 찾기(`_CoordQueryWorker`)
         self._calib_next = None
         self._calib_worker = None
         self._calib_side = None
@@ -566,6 +600,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         on = not _prefs.load().dev_mode
         _prefs.patch(dev_mode=on)
         self._dev_btn.setVisible(on)
+        self._tmv_btn.setVisible(on)
         self._sync_statusbar(self._stack.currentWidget())
         if not on and self._stack.currentWidget() is self._setup_page:
             self._setup_page.flash(i18n.KO.DEV_MODE_OFF)     # P14 — 설정 화면은 상태줄이 숨어 안 보인다
@@ -573,6 +608,10 @@ class MainWindow(MultiValFlow, QMainWindow):
             self._status_bar.showMessage(i18n.KO.DEV_MODE_OFF, 4000)
         if on:
             self._open_dev_mode()
+
+    def _open_tm_verify(self) -> None:
+        from .widgets.tm_verify_dialog import TimeMachineVerifyDialog
+        sheets.run(TimeMachineVerifyDialog(parent=self))
 
     def _open_dev_mode(self) -> None:
         from .widgets.dev_mode_dialog import DevModeDialog
@@ -930,8 +969,10 @@ class MainWindow(MultiValFlow, QMainWindow):
         except Exception:
             _LOG.exception("업데이트 안내를 띄우지 못함")
 
-    def _resolve_slot_mismatch(self, sr: ScanResult, notes=()) -> None:
-        """ref/val 한쪽에만 있는 슬롯이 있으면 바로 수동 매핑 창을 연다 (#23, P11 — 앞의 '직접 짝지을까요?' 질문은 뺐다)."""
+    def _resolve_slot_mismatch(self, sr: ScanResult, notes=()) -> bool:
+        """ref/val 한쪽에만 있는 슬롯이 있으면 바로 수동 매핑 창을 연다 (#23, P11 — 앞의 '직접 짝지을까요?' 질문은 뺐다).
+
+        [검증 중지] 로 닫으면 False — 부른 쪽이 설정 화면으로 돌아간다(기능 UI 검토 A2)."""
         from PyQt6.QtWidgets import QDialog
 
         from .widgets.slot_mapping_dialog import SlotMappingDialog
@@ -943,9 +984,10 @@ class MainWindow(MultiValFlow, QMainWindow):
             parent=self,
         )
         if sheets.run(dlg, full_bleed=True) != QDialog.DialogCode.Accepted:
-            return
+            return not dlg.stopped
         if dlg.mapping.pairs:
             self._apply_slot_pairs(sr, dlg.mapping.pairs)
+        return True
 
     @staticmethod
     def _kla_machine_side(inp) -> Optional[str]:
@@ -1394,7 +1436,7 @@ class MainWindow(MultiValFlow, QMainWindow):
 
     def _show_scan_overlay(self) -> None:
         self._loading.show_overlay(self._leg_message(i18n.KO.LOAD_SCAN),
-                                   cancelable=True, step=(1, 3),
+                                   cancelable=True, step=self._load_step(1),
                                    steps=self._journey_steps())
 
     def _launch_scan(self, inp: SetupInput) -> None:
@@ -1568,7 +1610,9 @@ class MainWindow(MultiValFlow, QMainWindow):
             _LOG.exception("WaferID 오타 짝짓기 실패 — 남은 폴더는 수동 매핑으로 넘깁니다")
         if sr.ref_only or sr.val_only:
             self._loading.hide_overlay()
-            self._resolve_slot_mismatch(sr, notes)
+            if not self._resolve_slot_mismatch(sr, notes):
+                self._cancel_scan()         # [검증 중지] — KLA 창 [취소] 와 같이 설정으로
+                return
         elif notes:
             self._loading.hide_overlay()
             sheets.warn(self, i18n.KO.SLOT_MAP_NOTES_HEAD, "\n\n".join(notes))
@@ -1600,7 +1644,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 썸네일 단계는 가장 오래 걸리므로 [중지] 로 건너뛸 수 있게 한다(#C2).
         self._loading.show_overlay(
             i18n.KO.LOAD_THUMBNAIL, cancelable=True,
-            step=(2, 3), steps=self._journey_steps(),
+            step=self._load_step(2), steps=self._journey_steps(),
             cancel_label=i18n.KO.BTN_SKIP)
         # 좌표 매칭은 썸네일을 보지 않는다 — 검증 사진은 매칭 후보로 나온 것만 뒤에서
         # 만들고, 여기서는 기준 사진만 기다린다(사용자 결정 2026-10-26).
@@ -1941,6 +1985,9 @@ class MainWindow(MultiValFlow, QMainWindow):
     # 클래스 기본값 — `_reset_cross_state` 가 인스턴스 값을 채운다(그 전에 읽혀도 안전하게).
     _cross_stage = ""
     _ctx_a = None
+    # 결과 → 검토 왕복 동안 고른 저장 이름(`ResultPage.export_state`) — B3.
+    _kept_export = None
+    _result_page = None             # 결과 화면을 만들기 전(`__init__` 이 다시 채운다) — B3 가 먼저 읽어도 안전하게
     _a_reviewed = False
 
     def _is_cross(self) -> bool:
@@ -2084,23 +2131,27 @@ class MainWindow(MultiValFlow, QMainWindow):
                 # F2 — 매칭·검토에서 선별로 돌아올 때 [되돌리기] 를 이어 쓸 수 있게.
                 "history": list(getattr(self._select_page.get_state(), "history", ()) or ()),
             }
-            # ★ 한 장도 안 골랐으면 **되돌릴 기회를 준다**(사용자 요청).  막지는
-            #   않는다 — '전부 제외' 도 유효한 결정일 수 있다.  다만 그대로 넘어가면
-            #   매칭할 사진이 0장이라 다음 화면이 통째로 비므로, 그 사실을 말하고
-            #   묻는다.  기록(`_save_ref_selection`)보다 **먼저** 물어야 빈 선택이
-            #   '다음에 재사용할 기준' 으로 남지 않는다.
+            # ★ 한 장도 안 골랐으면 **되돌릴 기회를 준다**(사용자 요청).  기록
+            #   (`_save_ref_selection`)보다 **먼저** 물어야 빈 선택이 '다음에 재사용할
+            #   기준' 으로 남지 않는다.
+            #   예전의 [그대로 진행] 은 매칭할 사진이 0장이라 '이미지가 없습니다' 경고만
+            #   띄우고 가운데가 빈 선별 화면에 남겼다(진행하지 못했다).  그래서 기본은
+            #   [계속 고르기] — 마지막 결정 한 장을 가운데로 되돌려(Z 와 같은 일) 선별을
+            #   이어 간다.  [설정으로] 는 결정을 버리므로 기본이 아니다(기능 UI 검토 A1).
             if not any(self._stage1_a_snapshot["targets"].values()):
                 r = sheets.ask(
                     self, i18n.KO.SELECT_NONE_CHOSEN_TITLE,
                     i18n.KO.SELECT_NONE_CHOSEN_BODY,
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.Yes,
-                    labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_BACK_TO_SETUP,
-                            QMessageBox.StandardButton.No: i18n.KO.BTN_PROCEED_ANYWAY},
+                    labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_KEEP_SELECTING,
+                            QMessageBox.StandardButton.No: i18n.KO.BTN_BACK_TO_SETUP},
                 )
-                if r == QMessageBox.StandardButton.Yes:
+                if r == QMessageBox.StandardButton.No:
                     self._on_select_cancelled()     # 선별 상태를 버리고 설정으로
-                    return
+                else:
+                    self._select_page.undo_last()   # 한 장 되돌려 선별을 이어 간다
+                return
             # 기준 폴더로 직접 고른 기준 사진을 기록 (다음에 재사용 질의용, #6).
             self._save_ref_selection(self._stage1_a_snapshot["targets"])
             # ★ 여기 있던 '후보 선별이 끝났습니다' 확인창을 없앴다 — 선택지가 없는
@@ -2456,6 +2507,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             session_id=self._session_id,
             auto_mode=auto_mode,
             engine_cfg=self._make_sim_cfg(),
+            slot_numbers=self._slot_numbers(),
         )
         self._show_page(self._match_page)
         self._phase = PHASE_B_MATCH if reverse else PHASE_A_MATCH
@@ -2552,6 +2604,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             coord_failed_count=ctx.coord_failed_count,
             number_risk=getattr(ctx, "number_risk", ()),
             coord_classical_refs=getattr(ctx, "coord_classical_refs", ()),
+            slot_numbers=self._slot_numbers(),
         )
         self._show_page(self._match_review_page)
 
@@ -2624,6 +2677,11 @@ class MainWindow(MultiValFlow, QMainWindow):
         '매치 없음' 표시까지 복원해서 들어간다."""
         if self._match_review_page is None or self._match_page is None:
             return
+        # 고른 저장 이름을 떠 둔다 — 검토를 다녀와 결과가 다시 그려져도 이름 창이
+        # **마지막으로 고른 이름**으로 열리게(B3).  '저장했음' 은 결과가 바뀌었을 수
+        # 있어 잇지 않는다(`_show_final_result` 끝에서 되살린다).
+        if self._result_page is not None:
+            self._kept_export = self._result_page.export_state()
         if self._multi_reenter_review():
             return
         # ★ 교차검증은 **두 번째 방향(B)의 검토**로 돌아간다.  MatchPage 가 지금 들고 있는
@@ -2663,6 +2721,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             unmatched_keys=marked,
             number_risk=getattr(ctx, "number_risk", ()),
             coord_classical_refs=getattr(ctx, "coord_classical_refs", ()),
+            slot_numbers=self._slot_numbers(),
         )
         self._notify_ready_for_review()
         self._show_page(self._match_review_page)
@@ -2683,10 +2742,23 @@ class MainWindow(MultiValFlow, QMainWindow):
     def _is_extract(self) -> bool:
         return bool(getattr(self._input, "extract", False))
 
+    def _coord_query(self):
+        """이 실행의 좌표로 찾기 조건(`CoordQuery`) — 없으면 ``None``(추출에서만 있다)."""
+        return getattr(self._input, "coord_query", None) if self._is_extract() else None
+
     def _journey_steps(self) -> tuple:
         """로딩 오버레이의 단계 이름 — 추출에는 매칭이 없어 마지막 단계 이름만 다르다."""
+        if self._coord_query() is not None:
+            return i18n.KO.COORD_QUERY_LOAD_JOURNEY_STEPS
         return (i18n.KO.EXTRACT_LOAD_JOURNEY_STEPS if self._is_extract()
                 else i18n.KO.LOAD_JOURNEY_STEPS)
+
+    def _load_step(self, n: int) -> tuple:
+        """세 단계 여정의 ``n`` 번째 → ``(번호, 전체)``.  좌표로 찾기는 '좌표 읽기' 가 둘째에 끼어
+        네 단계다(`_journey_steps`) — 스캔은 1, 썸네일부터 한 칸씩 밀린다."""
+        if self._coord_query() is None:
+            return n, 3
+        return (n if n == 1 else n + 1), 4
 
     def _extract_after_scan(self, sr: ScanResult) -> None:
         """스캔 직후 — 사진 없는 슬롯을 빼고, KLA 면 slot명을 WaferID 로 바꾼 뒤 썸네일로."""
@@ -2722,11 +2794,74 @@ class MainWindow(MultiValFlow, QMainWindow):
     def _extract_after_kla_check(self, res) -> None:
         sr, is_kla = res
         # 이름은 **해석이 끝난 뒤** 센다 — KLA 면 그 사이 slot명이 WaferID 로 바뀐다.
-        proceed = lambda: self._continue_start_after_scan(sorted(sr.slots))  # noqa: E731
+        proceed = lambda: self._extract_after_names(sr)  # noqa: E731
         if is_kla:
             self._resolve_kla_extract(sr, on_done=proceed)
         else:
             proceed()
+
+    def _extract_after_names(self, sr: ScanResult) -> None:
+        """slot명이 정해진 뒤 — 좌표로 찾기면 조건에 맞는 사진만 남기고, 아니면 바로 썸네일로."""
+        query = self._coord_query()
+        if query is None:
+            self._continue_start_after_scan(sorted(sr.slots))
+            return
+        self._loading.show_overlay(i18n.KO.PHASE_COORD_PARSE, step=(2, 4),
+                                   steps=self._journey_steps())
+        self._loading.set_progress(0, 0, i18n.KO.PHASE_COORD_PARSE)   # busy — 0 에 멈추지 않는다
+        worker = _CoordQueryWorker(
+            {name: [it.path for it in s.ref_images] for name, s in sr.slots.items()}, query)
+        worker.progress.connect(self._on_coord_query_progress)
+        worker.done.connect(self._on_coord_query_done)
+        self._query_worker = worker
+        start_detached(worker, _LIVE_SCANS)
+
+    def _on_coord_query_progress(self, done: int, total: int) -> None:
+        if self.sender() is self._query_worker:
+            self._loading.set_progress(done, total, i18n.KO.PHASE_COORD_PARSE)
+
+    def _on_coord_query_done(self, res, err: str) -> None:
+        if self.sender() is not self._query_worker:
+            return                          # 새 세션으로 밀려난 옛 찾기
+        self._query_worker = None
+        sr, query = self._scan, self._coord_query()
+        if sr is None or query is None:
+            return
+        self._loading.hide_overlay()
+        title = i18n.KO.COORD_QUERY_SWITCH
+        if res is None or not res.found:
+            wakelock.release()              # 세션이 여기서 끝난다(Setup 에 그대로 남는다)
+            sheets.warn(self, title, i18n.KO.COORD_QUERY_FAILED_FMT.format(error=err)
+                        if res is None else self._coord_query_report(res, query, found=False))
+            return
+        for name in list(sr.slots):
+            keep = res.hits.get(name)
+            if not keep:
+                sr.slots.pop(name)
+                continue
+            by_path = {it.path: it for it in sr.slots[name].ref_images}
+            sr.slots[name].ref_images[:] = [by_path[p] for p in keep]      # 가까운 순
+        sheets.info(self, title, self._coord_query_report(res, query, found=True))
+        if self._scan is not sr:
+            return                          # 알림을 읽는 사이 새 세션이 시작됐다
+        self._continue_start_after_scan(sorted(sr.slots))
+
+    @staticmethod
+    def _coord_query_report(res, query, *, found: bool) -> str:
+        """찾기 결과 알림 — 찾은 수(또는 없음) + 판정하지 못한 사진 + 보정 없음 경고."""
+        from ..coords import coord_query as cq
+        lines = [i18n.KO.COORD_QUERY_FOUND_FMT.format(total=res.total, found=res.found,
+                                                     wafers=len(res.hits))
+                 if found else i18n.KO.COORD_QUERY_NONE]
+        if res.no_coord:
+            lines.append(i18n.KO.COORD_QUERY_NO_COORD_FMT.format(n=res.no_coord))
+        if res.no_pitch:
+            lines.append(i18n.KO.COORD_QUERY_NO_PITCH_FMT.format(n=res.no_pitch))
+        if res.cross:
+            basis = (i18n.KO.COORD_QUERY_BASIS_KLA if query.basis == cq.BASIS_KLA
+                     else i18n.KO.COORD_QUERY_BASIS_CAMTEK)
+            lines.append(i18n.KO.COORD_QUERY_CROSS_FMT.format(basis=basis, n=res.cross))
+        return "\n\n".join(lines)
 
     @staticmethod
     def _has_kla_info(sr: ScanResult) -> bool:
@@ -2741,7 +2876,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         """KLA 폴더의 slot명 = WaferID — **정보파일 우선, OCR 폴백**(매칭과 같은 순서).
 
         OCR 은 정보파일에서 못 읽은 폴더에만, 백그라운드 워커에서 돈다."""
-        self._loading.show_overlay(i18n.KO.LOAD_KLA_INFO, step=(1, 3),
+        self._loading.show_overlay(i18n.KO.LOAD_KLA_INFO, step=self._load_step(1),
                                    steps=self._journey_steps(), cancelable=True)
         info: dict[str, str] = {}
         read_jobs = [("ref", name, slot.ref_dir)
@@ -2769,7 +2904,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                     for n, s in sorted(sr.slots.items()) if n not in info]
             if jobs and wafer_id.ocr_available():
                 from ..workers.wafer_id_ocr import WaferIdOcrWorker
-                self._loading.show_overlay(i18n.KO.LOAD_KLA_OCR, step=(1, 3),
+                self._loading.show_overlay(i18n.KO.LOAD_KLA_OCR, step=self._load_step(1),
                                            steps=self._journey_steps(), cancelable=True,
                                            cancel_label=i18n.KO.BTN_SKIP)
                 worker = WaferIdOcrWorker(jobs, parent=self)
@@ -2799,6 +2934,9 @@ class MainWindow(MultiValFlow, QMainWindow):
             )
             if r == QMessageBox.StandardButton.Yes:
                 self._on_select_cancelled()
+            else:
+                # 남기기만 하면 가운데가 빈 채로 남는다 — 매칭 쪽과 같게 한 장 되돌린다.
+                self._select_page.undo_last()
             return
         self._finish_extract(picked)
 
@@ -3030,6 +3168,9 @@ class MainWindow(MultiValFlow, QMainWindow):
         )
         # 단일 실행이면 장비 버튼을 감춘다(여러 장비면 `_multi_show_result` 가 다시 건다).
         self._result_page.set_equipments([], 0, None)
+        kept, self._kept_export = self._kept_export, None
+        if kept is not None and kept[2] is not None:
+            self._result_page.restore_export_state((False, None, kept[2]))
         self._show_page(self._result_page)
         self._phase = PHASE_NONE
         self._write_run_log()
@@ -3210,6 +3351,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._calib_worker = None
         self._notch_worker = None
         self._bg_check = None
+        self._query_worker = None
         self._calib_next = None
         self._coord_offset = None
         self._notch_dirs = ()
@@ -3247,6 +3389,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._scan = None
         self._working_xlsx = None
         self._title_fields_now = None      # 결과 화면 쪽은 다음 `_prepare_working_file` 이 덮는다
+        self._kept_export = None
         self._session_id = ""
         self._show_page(self._setup_page)
 
@@ -3332,7 +3475,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             anim.valueChanged.connect(self._on_journey_tick)
             anim.finished.connect(self._on_journey_done)
             self._journey_anim = anim
-        anim.setEasingCurve(motion.EASE_PRIMARY)
+        anim.setEasingCurve(motion.EASE_PRIMARY if on else motion.EASE_EXIT)   # 접힘 = 퇴장 → 가속
         anim.setDuration(motion.DUR_RAIL_UNFOLD if on else motion.DUR_RAIL_FOLD)
         anim.setStartValue(float(start))
         anim.setEndValue(float(target))
@@ -3584,13 +3727,27 @@ class MainWindow(MultiValFlow, QMainWindow):
         if target == 1 and cur in (2, 3):
             self._back_to_select()
             return
+        if self._cross_stage == "B" and cur in (1, 3):
+            # ★ 교차검증 2차에서 설정으로 가면 **1차 매칭·검토 결과까지** 사라진다.
+            #   선별 화면의 확인은 고른 장수만 말하고(0장이면 묻지도 않았다), 검토
+            #   화면의 확인도 1차 얘기가 없었다 — 그래서 여기서 늘 한 번 묻는다(B1).
+            #   매칭 중(cur 2)은 매칭 화면의 [중지] 확인이 같은 문구로 묻는다.
+            if self._ask_back_to_setup(i18n.KO.JOURNEY_BACK_TO_SETUP_CROSS_BODY):
+                self._new_session()
+            return
         if cur == 1 and self._select_page is not None:
             self._select_page.request_back_to_setup()
         elif cur == 2 and self._match_page is not None:
             self._match_page.request_back_to_setup()
         elif cur == 3:
-            if sheets.ask(self, i18n.KO.JOURNEY_BACK_TO_SETUP_TITLE,
-                          i18n.KO.JOURNEY_BACK_TO_SETUP_BODY,
+            if self._ask_back_to_setup(i18n.KO.JOURNEY_BACK_TO_SETUP_BODY):
+                self._new_session()
+        elif cur == 4:
+            self._reenter_review()
+
+    def _ask_back_to_setup(self, body: str) -> bool:
+        """'설정으로 돌아갈까요?' — [처음부터 다시] 면 True.  기본은 [돌아가기]."""
+        return sheets.ask(self, i18n.KO.JOURNEY_BACK_TO_SETUP_TITLE, body,
                           QMessageBox.StandardButton.Yes
                           | QMessageBox.StandardButton.No,
                           QMessageBox.StandardButton.No,
@@ -3598,10 +3755,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                                   i18n.KO.BTN_START_NEW,
                                   QMessageBox.StandardButton.No:
                                   i18n.KO.BTN_GO_BACK},
-                          ) == QMessageBox.StandardButton.Yes:
-                self._new_session()
-        elif cur == 4:
-            self._reenter_review()
+                          ) == QMessageBox.StandardButton.Yes
 
     def _can_back_to_select(self) -> bool:
         """F2 — 매칭·검토에서 후보 선별로 돌아갈 수 있나.
@@ -3684,6 +3838,12 @@ class MainWindow(MultiValFlow, QMainWindow):
             self._rail.set_criteria("")
             return
         self._rail.set_criteria(f"{name} {value}")
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        if getattr(self, "_input_mode", None) is None and self.windowHandle() is not None:
+            from .input_mode import InputModeWatcher
+            self._input_mode = InputModeWatcher(self)
 
     def _show_page(self, w: QWidget, *, animate: bool = True) -> None:
         """페이지 전환 — 들어오는 화면이 흐름 방향으로 슬라이드+페이드 진입(ease-out).
@@ -3879,13 +4039,29 @@ class MainWindow(MultiValFlow, QMainWindow):
         elif cur is self._result_page and self._result_page is not None \
                 and self._result_page.has_unsaved_result():
             lost = i18n.KO.CLOSE_LOST_RESULT
-        if lost is None:
+        # 타임머신에 담아 두고 아직 출력하지 않은 Defect — 화면을 만든 적이 없으면 0.
+        setup = getattr(self, "_setup_page", None)
+        tm = setup.tool_dialog("time_machine") if setup is not None else None
+        n = tm.unsaved_basket() if tm is not None else 0
+        if lost is not None:
+            if n:                                    # 두 번 묻지 않는다 — 한 물음에 덧붙인다
+                lost += " · " + i18n.KO.TM_CLOSE_LOST_BASKET_FMT.format(n=n)
+            key = sheets.choose(self, i18n.KO.CLOSE_CONFIRM_TITLE,
+                                i18n.KO.CLOSE_CONFIRM_FMT.format(lost=lost),
+                                [("quit", i18n.KO.CLOSE_CONFIRM_CLOSE, "danger"),
+                                 ("keep", i18n.KO.CLOSE_CONFIRM_KEEP, "primary")],
+                                default="keep")
+            return key == "quit"
+        if not n:
             return True
-        key = sheets.choose(self, i18n.KO.CLOSE_CONFIRM_TITLE,
-                            i18n.KO.CLOSE_CONFIRM_FMT.format(lost=lost),
-                            [("quit", i18n.KO.CLOSE_CONFIRM_CLOSE, "danger"),
-                             ("keep", i18n.KO.CLOSE_CONFIRM_KEEP, "primary")],
-                            default="keep")
+        key = sheets.choose(self, i18n.KO.TM_BASKET_ASK_TITLE, i18n.KO.TM_CLOSE_BASKET_FMT.format(n=n),
+                            [("save", i18n.KO.TM_BASKET_SAVE, "primary"),
+                             ("quit", i18n.KO.TM_CLOSE_BASKET_QUIT, "danger"),
+                             ("cancel", i18n.KO.BTN_CANCEL, "ghost")], default="save")
+        if key == "save":
+            self._show_page(setup)
+            setup.show_page("time_machine")
+            deferred.call_later(tm, 0, tm.save_excel)         # 닫기 이벤트를 먼저 끝낸 뒤 저장 창
         return key == "quit"
 
     def closeEvent(self, event):  # noqa: N802

@@ -23,6 +23,7 @@ from ..widgets.neon_card import NeonCard
 from ..widgets.wafer_map_view import render_map_png
 from ..widgets import sheet_host as sheets
 from ... import config as _config
+from ..widgets.check_box import CheckBox
 
 # 조용히 삼키던 사실을 남기는 로거 — `main._setup_logging` 이 캐시 폴더의 app.log 로
 # 보낸다(`ui/main_window.py` 와 같은 이름 규칙).
@@ -142,6 +143,14 @@ class ResultPage(QWidget):
         card_row.addStretch(1)
         root.addLayout(card_row)
 
+        # 엑셀 저장 — 옵션 · 파일 이름 · 저장 버튼을 요약 바로 아래 한 묶음으로.
+        self._save_card = NeonCard(role="card", parent=self)
+        self._save_card.setMaximumWidth(820)
+        save_row = QHBoxLayout()
+        save_row.setContentsMargins(0, 0, 0, 0)
+        save_row.addWidget(self._save_card, 100)
+        save_row.addStretch(1)
+        root.addLayout(save_row)
         root.addStretch(1)
 
         # ★ 엑셀 저장 옵션을 **모두 한 줄에** 모은다(사용자 선택 1안).
@@ -150,16 +159,15 @@ class ResultPage(QWidget):
         #   버튼 줄이 사이를 가르니, 원본 화질이 저장 옵션인지 화면 보기 옵션인지
         #   알 수 없었다.  옵션 → 실행 순서로 위에서 아래로 읽히게 한다.
         #   기본은 모두 해제 — 가볍고 빠른 출력이 기본값이다.
-        #   ★ 정렬 축도 [엑셀로 저장](우측 끝)에 맞춘다.  옵션이 가운데, 실행이
-        #     오른쪽이면 축이 갈려 소속이 보이지 않는다 — 실제로 '화면 보기 옵션'
-        #     으로 오독됐다.  앞에 캡션을 세워 무엇에 걸리는 옵션인지 밝힌다.
+        #   ★ 옵션과 [엑셀로 저장] 을 한 카드(`_save_card`)에 담아 소속을 보인다 —
+        #     떨어져 있을 때 '화면 보기 옵션' 으로 오독됐다.  앞에 캡션을 세워
+        #     무엇에 걸리는 옵션인지 밝힌다.
         opt_row = QHBoxLayout()
-        opt_row.setSpacing(22)
-        opt_row.addStretch(1)
+        opt_row.setSpacing(24)
         opt_caption = QLabel(i18n.KO.EXPORT_OPTIONS_CAPTION, self)
         opt_caption.setProperty("role", "colHead")
         opt_row.addWidget(opt_caption)
-        self.unmatched_original_chk = QCheckBox(
+        self.unmatched_original_chk = CheckBox(
             i18n.KO.EXPORT_UNMATCHED_ORIGINAL_LABEL, self,
         )
         self.unmatched_original_chk.setChecked(False)
@@ -170,7 +178,7 @@ class ResultPage(QWidget):
         )
         opt_row.addWidget(self.unmatched_original_chk)
 
-        self.original_quality_chk = QCheckBox(
+        self.original_quality_chk = CheckBox(
             i18n.KO.EXPORT_ORIGINAL_QUALITY_LABEL, self,
         )
         self.original_quality_chk.setChecked(False)
@@ -179,6 +187,7 @@ class ResultPage(QWidget):
             i18n.KO.EXPORT_ORIGINAL_QUALITY_TOOLTIP
         )
         opt_row.addWidget(self.original_quality_chk)
+        opt_row.addStretch(1)
 
         # ★ 29안 — '사진을 원본 화질로' 는 '미매칭만 원본' 을 **삼킨다**
         #   (`exporter._embed_image_path` 가 전역 옵션에서 먼저 끊는다).  지금까지는
@@ -195,7 +204,6 @@ class ResultPage(QWidget):
         #   없이 같은 경로에 **덮어쓰는데** 그 사실이 버튼에 드러나지 않았다.
         #   덮어쓰기가 놀람이 아니라 예고가 된다.
         target_row = QHBoxLayout()
-        target_row.addStretch(1)
         self.save_target_label = QLabel("", self)
         self.save_target_label.setProperty("role", "monoMuted")
         target_row.addWidget(self.save_target_label)
@@ -206,6 +214,7 @@ class ResultPage(QWidget):
         self._saved_label.setProperty("role", "statusPass")
         self._saved_label.setVisible(False)
         target_row.addWidget(self._saved_label)
+        target_row.addStretch(1)
 
         bar = QHBoxLayout()
         self.new_btn = NeonButton(i18n.KO.BTN_NEW_SESSION, role="ghost")
@@ -242,16 +251,11 @@ class ResultPage(QWidget):
         self.export_btn.setMinimumWidth(160)      # 주 버튼은 조금 넓게 — 줄이 창을 넘지 않는 만큼만
         self.export_btn.setMinimumHeight(46)
         self.export_btn.clicked.connect(self._on_export)
-        bar.addWidget(self.export_btn)
-        # 옵션 줄과 실행 줄은 한 덩어리로 읽혀야 한다 — root 의 20px 대신 8px 로
-        # 묶어 '옵션 → 실행' 이 하나의 블록이 되게 한다.
-        tail = QVBoxLayout()
-        tail.setContentsMargins(0, 0, 0, 0)
-        tail.setSpacing(8)
-        tail.addLayout(opt_row)
-        tail.addLayout(target_row)
-        tail.addLayout(bar)
-        root.addLayout(tail)
+        target_row.addWidget(self.export_btn)
+        # 옵션 줄과 실행 줄은 한 덩어리로 읽혀야 한다 — 요약 바로 아래 카드 하나에 담는다.
+        self._save_card.body().addLayout(opt_row)
+        self._save_card.body().addLayout(target_row)
+        root.addLayout(bar)
 
         # ★ 크레딧은 여기 두지 않는다 — 상태바(`main_window._credit_label`)가 모든
         #   화면에 공통으로 띄운다.  둘 다 두면 한 화면에 두 번 보인다.
@@ -278,6 +282,11 @@ class ResultPage(QWidget):
             #   옛 경로") — 누르기 전에 목적지를 보여주려던 것이 거짓말이 된다.
             self._save_path = None
         self._result = result
+        # 교차검증은 2차 검토로만 돌아간다 — 버튼 이름 · 툴팁이 그것을 말한다(B2).
+        cross = result.mode == "cross"
+        self.review_btn.setText(i18n.KO.BTN_BACK_TO_REVIEW_CROSS if cross
+                                else i18n.KO.BTN_BACK_TO_REVIEW)
+        self.review_btn.setToolTip(i18n.KO.BACK_TO_REVIEW_CROSS_TIP if cross else "")
         self._template_path = template_path
         self._target_path = target_path
         # 매치 실패 검토에 사용할 후보 풀 / 점수 캐시 / 선계산 결과 (#8/#1).
@@ -449,7 +458,7 @@ class ResultPage(QWidget):
         n_slot = len(result.slot_only_ref) + len(result.slot_only_val)
 
         row = QHBoxLayout()
-        row.setSpacing(10)
+        row.setSpacing(40)
         specs = [
             (n_match, i18n.KO.STAT_MATCHED, "ok"),
             (n_miss, i18n.KO.STAT_NO_MATCH, "over" if n_miss else "none"),
@@ -472,7 +481,7 @@ class ResultPage(QWidget):
         tile = QFrame(self._summary_card)
         tile.setProperty("role", "statTile")
         lay = QVBoxLayout(tile)
-        lay.setContentsMargins(16, 10, 16, 10)
+        lay.setContentsMargins(0, 4, 0, 4)
         lay.setSpacing(2)
         num = QLabel(f"{value:,}", tile)
         num.setProperty("role", "statValue")

@@ -55,16 +55,39 @@ def test_svg_colors_follow_the_theme_tokens(name, token):
         f"{name} 색 {colors} ≠ ${token} {theme.TOKENS[token]}"
 
 
-# ── R7 은 후보 선별 화면에만 ─────────────────────────────────────────────
-def test_quiet_select_rules_are_scoped_to_the_select_page():
-    """옅은 버튼 면($ghost_fill)을 전역으로 걸면 설정 화면 왼쪽 메뉴 · 폴더 선택 버튼까지
-    회색 면이 된다(시험 캡처).  그 토큰을 쓰는 규칙은 전부 `SelectPage` 아래여야 한다."""
-    for block in _QSS.split("}"):
-        if "$ghost_fill" not in block:
-            continue
-        head = block.split("{", 1)[0]
-        sels = [s.strip() for s in head.split("*/")[-1].split(",") if s.strip()]
-        assert sels and all(s.startswith("SelectPage ") for s in sels), head
+# ── 테두리 대신 음영(사용자 결정 2026-12-22) ─────────────────────────────
+def _block(head: str) -> str:
+    """``head`` 규칙들의 본문을 이어 붙인 것 — 같은 선택자가 둘로 나뉘어 있어도 본다."""
+    parts = re.findall(re.escape(head) + r"\s*\{([^}]*)\}", "\n" + _QSS)
+    assert parts, f"{head} 규칙이 없다"
+    return "\n".join(parts)
+
+
+@pytest.mark.parametrize("head", [
+    '\nQPushButton', '\nQPushButton[role="ghost"]', '\nQPushButton[role="option"]',
+    '\nQPushButton[role="segment"]', '\nQPushButton[role="slotTile"]',
+    '\nQPushButton[role="rowAction"]', '\nQPushButton[role="chip"]'])
+def test_plain_buttons_have_a_face_not_an_outline(head):
+    """일반 · 고르는 버튼은 옅은 면이 버튼임을 말한다 — 회색 테두리를 되살리지 않는다."""
+    body = _block(head)
+    assert "_fill" in body, body
+    assert "$line" not in body, body
+
+
+@pytest.mark.parametrize("role", ["option", "segment", "slotTile", "chip"])
+def test_checked_choice_uses_the_strong_face(role):
+    """고른 쪽은 밝기로도 구별된다(색조만으로는 흐린 모니터에서 헷갈린다 — 독립 검토 지적)."""
+    assert "$selected_fill" in _block(f'QPushButton[role="{role}"]:checked')
+
+
+def test_review_rows_keep_one_border_width():
+    """줄 상태가 바뀌어도 내용이 밀리지 않게 허용 초과 줄도 1px 자리를 둔다(독립 검토 지적)."""
+    assert "border: 1px solid transparent" in _block('QFrame[rowState="over"]')
+
+
+def test_inputs_keep_their_outline():
+    """입력칸 테두리는 남긴다 — 흰 칸만으로는 입력하는 곳인지 알아보기 어렵다."""
+    assert "$line_strong" in _block("QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox")
 
 
 # ── 허용 오차: 입력만 ────────────────────────────────────────────────────

@@ -749,7 +749,7 @@ class ExcelExporter(QThread):
         """사진 한 장 → (상태, Crop JPEG 바이트, Scan 파일명).  화면과 같은 `scan_image` 계산이다."""
         import io
         from ..coords import scan_image
-        m = scan_image.resolve(path)
+        m = scan_image.resolve(path, full=True)
         if not m.ok:
             return m.status, None, ""
         res = scan_image.load_crop(m)

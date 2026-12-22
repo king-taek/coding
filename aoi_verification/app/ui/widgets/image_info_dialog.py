@@ -61,6 +61,7 @@ from ...config import CONFIG
 from ...coords import scan_image, single_info
 from ...gl import loader as gl_loader
 from ...models import lot_info
+from ...models.slot import wafer_title
 from ...utils import image_io as _io
 from .. import motion, theme
 from ..drop_overlay import drag_paths, drop_clear, dropped_paths
@@ -68,6 +69,7 @@ from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker
 from ..deferred import call_later
 from ..detached import BgCall, start_detached
+from . import menus
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
@@ -317,11 +319,9 @@ def list_groups_with_slots(paths) -> list[_PhotoGroup]:
 
 
 def group_label(g: _PhotoGroup) -> str:
-    """고르기 목록 · 버튼의 한 줄 — ``#슬롯 · 폴더 이름 · N장`` (슬롯을 모르면 번호 없이)."""
-    n = len(g.photos)
-    if g.slot:
-        return i18n.KO.IMAGE_INFO_GROUP_SLOT_FMT.format(slot=g.slot, name=g.folder.name, n=n)
-    return i18n.KO.IMAGE_INFO_GROUP_FMT.format(name=g.folder.name, n=n)
+    """고르기 목록 · 버튼의 한 줄 — ``폴더 이름 · 슬롯 #N · N장`` (슬롯을 모르면 번호 없이)."""
+    return i18n.KO.IMAGE_INFO_GROUP_FMT.format(name=wafer_title(g.folder.name, g.slot),
+                                               n=len(g.photos))
 
 
 class _ThumbLoader(QThread):
@@ -471,10 +471,11 @@ class _ClickLabel(QLabel):
 
     clicked = pyqtSignal()
 
-    def __init__(self, parent=None, path_of=None, menu_hide=()) -> None:
+    def __init__(self, parent=None, path_of=None, menu_hide=(), gl_ok=None) -> None:
         super().__init__(parent)
         self._path_of = path_of or (lambda: None)
         self._menu_hide = tuple(menu_hide)
+        self._gl_ok = gl_ok             # 없으면 메뉴의 [GL 히스토그램] 을 늘 둔다 — 있으면 거짓일 때 뺀다
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._on_context_menu)
 
@@ -487,7 +488,10 @@ class _ClickLabel(QLabel):
         pm = self.pixmap()
         if pm is None or pm.isNull():               # 사진이 없으면(빈 칸 · '불러오는 중') 메뉴도 없다
             return
-        if photo_menu.ask(self, self.mapToGlobal(pos), self._path_of(), hide=self._menu_hide):
+        hide = self._menu_hide
+        if self._gl_ok is not None and not self._gl_ok():   # 아래 [GL 히스토그램] 단추와 같은 조건(기능 UI 검토 C2)
+            hide = hide + ("gl",)
+        if photo_menu.ask(self, self.mapToGlobal(pos), self._path_of(), hide=hide):
             self.clicked.emit()
 
 
@@ -706,7 +710,8 @@ class ImageInfoDialog(QDialog):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(8)
 
-        self.preview = _ClickLabel(host, path_of=lambda: self._path, menu_hide=("info",))
+        self.preview = _ClickLabel(host, path_of=lambda: self._path, menu_hide=("info",),
+                                   gl_ok=lambda: self.gl_btn.isEnabled())
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.clicked.connect(self._open_full_color)
         self.preview.setFixedSize(_PREVIEW_MIN_W, _PREVIEW_MIN_W)
@@ -747,9 +752,17 @@ class ImageInfoDialog(QDialog):
         self.scan_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.scan_view.setWordWrap(True)
         self.scan_view.clicked.connect(self._on_scan_view_clicked)
-        lay.addWidget(self.scan_title)
-        lay.addWidget(self.scan_view, alignment=Qt.AlignmentFlag.AlignTop
-                      | Qt.AlignmentFlag.AlignHCenter)
+        # 제목 · 칸을 한 묶음에 담는다 — Scan 이 있으면 그 묶음의 높이가 열린다(`motion.reveal`).
+        # 칸은 크기가 고정이라(`setFixedSize`) 칸 자체가 아니라 묶음을 몬다.
+        self._scan_pane = QWidget(host)
+        box_lay = QVBoxLayout(self._scan_pane)
+        box_lay.setContentsMargins(0, 0, 0, 0)
+        box_lay.setSpacing(lay.spacing())
+        box_lay.addWidget(self.scan_title)
+        box_lay.addWidget(self.scan_view, alignment=Qt.AlignmentFlag.AlignTop
+                          | Qt.AlignmentFlag.AlignHCenter)
+        self._scan_pane._revealParts = (self.scan_title, self.scan_view)
+        lay.addWidget(self._scan_pane)
         self._set_scan_visible(False)
         lay.addStretch(1)
         self._preview_host = host
@@ -804,7 +817,7 @@ class ImageInfoDialog(QDialog):
         # (`_ScanLoader` 가 판정한다).
         self.gl_btn = NeonButton(i18n.KO.IMAGE_INFO_GL, role="ghost", parent=self._float)
         self.gl_btn.setMinimumHeight(theme.PROFILE.control_h_lg)
-        self.gl_btn.setEnabled(False)
+        self.gl_btn.setEnabled(False)     # 사진을 열면 `_set_gl` 이 정한다
         self.gl_btn.clicked.connect(self._on_open_gl)
         bar.addWidget(self.gl_btn)
         self.gl_btn.setVisible(config.GL_HISTOGRAM_READY)   # 준비 전에는 숨긴다
@@ -893,15 +906,21 @@ class ImageInfoDialog(QDialog):
         self._place_float()
 
     def _style_preview(self) -> None:
-        """미리보기 프레임 — 비어 있으면 점선, 사진이 들어오면 실선(검토 화면 썸네일과 같은 관습).
+        """미리보기 프레임 — 비어 있으면 점선, 사진이 들어오면 선 없음(검토 화면 썸네일과 같은 관습).
 
         끌어놓기 표시는 ``drop_overlay`` 가 맡는다."""
-        style = "solid" if self._path is not None else "dashed"
+        line = "solid transparent" if self._path is not None else f"dashed {theme.THUMB_FRAME}"
         self.preview.setStyleSheet(
-            f"border: 1px {style} {theme.THUMB_FRAME};"
+            f"border: 1px {line};"
             f" border-radius: {theme.PROFILE.radius_sm}px; color: {theme.MUTE};")
 
     # ------------------------------------------------------------------
+    def _set_gl(self, ok) -> None:
+        """[GL 히스토그램] 단추 — ``None`` = 아직 확인 중.  꺼질 때 이유를 툴팁으로 단다(기능 UI 검토 C2)."""
+        self.gl_btn.setEnabled(bool(ok))
+        self.gl_btn.setToolTip("" if ok else (i18n.KO.IMAGE_INFO_GL_CHECKING if ok is None
+                                              else i18n.KO.IMAGE_INFO_GL_NO_SCAN))
+
     def _on_open_gl(self) -> None:
         if self._path is None:
             return
@@ -957,7 +976,7 @@ class ImageInfoDialog(QDialog):
 
     def _open_group_menu(self) -> None:
         """폴더 목록 — 표준 메뉴를 막지 않고(``popup``) 연다."""
-        menu = QMenu(self)                  # 사진 메뉴 아님 — 폴더 고르기 목록
+        menu = menus.make(self)             # 사진 메뉴 아님 — 폴더 고르기 목록
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         act = menu.addAction(self._all_label())
         act.setCheckable(True)
@@ -1093,7 +1112,7 @@ class ImageInfoDialog(QDialog):
         Scan 은 자기 칸에서 '불러오는 중' 점 애니메이션으로 따로 기다린다(사용자 요청)."""
         self._path = Path(path)
         self._empty_open.set_empty(False)
-        self.gl_btn.setEnabled(False)     # GL 로 볼 수 있는지는 `_ScanLoader` 가 알려 준다
+        self._set_gl(None)                # GL 로 볼 수 있는지는 `_ScanLoader` 가 알려 준다
         self._info_gen += 1
         self._scan_gen += 1               # 이전 사진의 Scan 결과가 늦게 와도 버린다
         self._sheet = None
@@ -1117,7 +1136,7 @@ class ImageInfoDialog(QDialog):
         focus, self._focus = self._focus, None          # 처음 연 사진에만
         if isinstance(groups, _ScanSheet):
             self._sheet = groups
-            self.gl_btn.setEnabled(groups.gl_ok)
+            self._set_gl(groups.gl_ok)
             self._show_hit(focus_index(groups.hits, focus))
             self._start_scan_full()
             return
@@ -1212,8 +1231,7 @@ class ImageInfoDialog(QDialog):
     # Scan image
     # ------------------------------------------------------------------
     def _set_scan_visible(self, on: bool) -> None:
-        self.scan_title.setVisible(on)
-        self.scan_view.setVisible(on)
+        motion.reveal(self._scan_pane, on)
 
     def _clear_scan(self) -> None:
         """이전 사진의 Scan 칸 · Defect 넘기기를 치운다."""
@@ -1242,7 +1260,7 @@ class ImageInfoDialog(QDialog):
 
     def _on_gl_known(self, gen: int, ok: bool) -> None:
         if gen == self._scan_gen:
-            self.gl_btn.setEnabled(ok)
+            self._set_gl(ok)
 
     def _on_scan_found(self, gen: int) -> None:
         if gen != self._scan_gen:
@@ -1289,6 +1307,8 @@ class ImageInfoDialog(QDialog):
         if gen != self._scan_gen:
             return                      # 이미 다른 사진으로 넘어갔다
         self._scan_dots.stop()
+        if not self.gl_btn.isEnabled():  # 판정 없이 끝났다(못 읽음 등) — '찾는 중' 툴팁이 남지 않게
+            self._set_gl(False)
         if status == scan_image.OK and crop is not None:
             self._scan_crop, self._scan_full = crop, full
             self._scan_box, self._scan_name = box, name
@@ -1335,7 +1355,7 @@ class ImageInfoDialog(QDialog):
         self.scan_view.setText("")
         self.scan_view.setPixmap(pix)
         self.scan_view.setFixedSize(pix.size())
-        self.scan_view.setStyleSheet(f"border: 1px solid {theme.THUMB_FRAME};")
+        self.scan_view.setStyleSheet("border: 1px solid transparent;")
         self.scan_view.setCursor(Qt.CursorShape.PointingHandCursor)
         self.scan_view.setToolTip(i18n.KO.SCAN_IMAGE_OPEN_TIP)
         self.scan_view.setAccessibleName(i18n.KO.SCAN_IMAGE_TITLE)
@@ -1352,7 +1372,7 @@ class ImageInfoDialog(QDialog):
             self.scan_view.setText("")
             self.scan_view.setPixmap(pix)
             self.scan_view.setFixedSize(pix.size())
-            self.scan_view.setStyleSheet(f"border: 1px solid {theme.THUMB_FRAME};")
+            self.scan_view.setStyleSheet("border: 1px solid transparent;")
             self.scan_view.setCursor(Qt.CursorShape.PointingHandCursor)
             self.scan_view.setToolTip(i18n.KO.IMAGE_INFO_OPEN_TIP)
             self.scan_view.setAccessibleName(i18n.KO.SCAN_DEFECT_COLOR_TITLE)

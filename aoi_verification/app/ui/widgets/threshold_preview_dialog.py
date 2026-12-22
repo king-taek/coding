@@ -48,15 +48,16 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from dataclasses import dataclass, field, replace
+from itertools import compress
 from pathlib import Path
 from typing import Callable, Optional
 
-from PyQt6.QtCore import (QBuffer, QCoreApplication, QEvent, QIODevice, QLocale, QObject, QPoint, QPointF, QPropertyAnimation, QRectF, QSize, Qt,
+from PyQt6.QtCore import (QBuffer, QCoreApplication, QEvent, QIODevice, QLocale, QObject, QPointF, QPropertyAnimation, QRectF, QSize, Qt,
                           QThread, QTimer, QUrl, pyqtProperty, pyqtSignal)
 from PyQt6.QtGui import (QColor, QDesktopServices, QDoubleValidator, QFont, QFontMetrics, QImage, QPainter, QPainterPath,
                          QPen, QPixmap, QPolygonF)
 from PyQt6.QtWidgets import (QAbstractButton, QAbstractSlider, QButtonGroup, QDialog, QFrame, QHBoxLayout,
-                             QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+                             QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from ... import i18n
 from ...config import CONFIG, Sizing
@@ -69,21 +70,21 @@ from ...coords.pixel_size import scan_pixel_size_xy
 from ...coords.zone_name import recipe_of
 from ..thread_pools import thread_pool
 from ...models.lot_info import read_active_slot, read_wafer_ids
-from ...models.slot import _list_images, list_slot_dirs
+from ...models.slot import _list_images, list_slot_dirs, wafer_title
+from ...threshold import batch as B
 from ...threshold import classify as CL
 from ...threshold import pick_list as PL
 from ...threshold import preview as P
 from ...threshold import report as RP
 from ...threshold import rich as RS
 from ...threshold import rules as R
-from ...threshold import saved_picks as SP
 from ...utils import image_io
 from .. import theme
 from .. import motion
 from ..deferred import call_later
 from ..drop_overlay import add_folder_judge, drag_paths, drop_clear, dropped_paths
 from ..drop_paths import folders_of, install_paste
-from ..folder_picker import SCAN_FOLDER, FilePicker, FolderPicker, SavePicker, start_for_scan_folder
+from ..folder_picker import SCAN_FOLDER, FolderPicker, SavePicker, start_for_scan_folder
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
@@ -101,6 +102,7 @@ LIVE_TILES_MAX = 100        # 이 수 이하일 때만 슬라이더를 끄는 �
 # 슬라이더를 끄는 동안 'Overkill 빠짐' 을 다시 세는 것은 그 Zone 의 Overkill 고른 수가 이 이하일 때만 — 많으면 손을 뗄 때 센다.
 # 한 칸마다 Overkill 3만 개를 전부 다시 세서 한 칸 0.5초씩 멈췄다(만든 자료, 2026-11-30).
 LIVE_MARKS_MAX = 3000
+SLIDER_COALESCE_MS = 30     # 슬라이더를 끄는 동안 다시 세기를 이 간격으로 모은다
 PAGE_TILES = 60             # 처음 보이는 사진 수 — 나머지는 [더 보기]
 TILE_PX = 132
 TILE_GAP = 2                # 밀착 인화 — 타일 사이 간격
@@ -258,7 +260,6 @@ def load_wafer(folder: Path, report=lambda msg, done=0, total=0: None, stop=lamb
     (웨이퍼당 후보 약 100만 개라 여러 장이면 슬라이더마다 수천만 개를 다시 센다)."""
     report(_KO.THRESH_PREVIEW_LOADING)
     t0 = time.perf_counter()
-    SP.folder_key(folder)       # 저장분 키(resolve = NAS 왕복)를 여기(워커)서 미리 — 화면이 그릴 때마다 웨이퍼 수만큼 기다리지 않게
     defects, goods, note = P.load_all(folder)
     t1 = time.perf_counter()
     w = WaferData(folder, defects, goods, note=note, has_scan=(folder / SI.SCAN_LIST_NAME).is_file(),
@@ -367,8 +368,8 @@ def _folder_of(w: WaferData, d: P.Defect) -> Path:
 
 
 def _wafer_label(folder: Path, data: WaferData) -> str:
-    """LOT 안 웨이퍼 줄 이름 — 슬롯 번호(ActiveSlot)를 알면 ``#슬롯 · 폴더``, 모르면 폴더 이름만."""
-    return _KO.OVERKILL_LOT_WAFER_NAME.format(slot=data.slot, name=folder.name) if data.slot else folder.name
+    """LOT 안 웨이퍼 줄 이름 — ``폴더 · 슬롯 #N``(ActiveSlot), 모르면 폴더 이름만."""
+    return wafer_title(folder.name, data.slot)
 
 
 def _by_dir(zones: dict) -> dict:
@@ -960,8 +961,6 @@ class _Tile(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)   # 덜 찬 줄에서 가로로 늘어나지 않게
         self.setFixedSize(size, size)
         self.setToolTip(tip)
-        self.picked = picked
-        self.pending = pending                         # 고르는 중(아직 [적용] 전)인 쪽 — "defect" · "overkill" · "none"(뺄 예정) · "" 바뀜 없음
         self.wait_path = None                          # 썸네일을 아직 기다리는 사진 경로(백그라운드가 채운다)
         self.photo_path = None                         # Color 사진 경로 — 우클릭 [Defect 정보 조회] · [GL 히스토그램] 용
         pic = QLabel(self)
@@ -988,18 +987,28 @@ class _Tile(QFrame):
         self.badge.setFixedSize(16, 16)
         self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.badge.move(size - 22, 6)
-        self.badge.setVisible(picked or bool(pending))
-        if pending:                                    # 점선 · 속 빈 표시 — 적용된 ✓ 와 구분한다
-            self.badge.setText({"defect": "✓", "overkill": "○"}.get(pending, "–"))
-            self.badge.setProperty("pending", "true")
-            self.badge.style().unpolish(self.badge)    # 이미 꾸며진 부모 밑에서 만들면 속성이 바뀐 걸 다시 읽게 한다
-            self.badge.style().polish(self.badge)
+        self.badge.setVisible(False)
+        self.picked, self.pending = False, ""
+        self.set_mark(picked, pending)
         self.cap = QLabel("", self)                    # 정렬 중일 때만 — 그 정렬 값
         self.cap.setProperty("role", "tileCap")
         self.cap.setGeometry(0, size - CAPTION_H, size, CAPTION_H)
         self.cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.cap.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.cap.setVisible(False)
+
+    def set_mark(self, picked: bool, pending: str) -> None:
+        """표시를 바꾼다.  ``pending`` = 고르는 중(아직 [적용] 전)인 쪽 — "defect" · "overkill" · "none"(뺄 예정) · "" 바뀜 없음."""
+        if (picked, pending) == (self.picked, self.pending):
+            return
+        was_pending = bool(self.pending)
+        self.picked, self.pending = picked, pending
+        self.badge.setText({"defect": "✓", "overkill": "○"}.get(pending, "–") if pending else "✓")
+        if pending or was_pending:                     # 점선 · 속 빈 표시 — 적용된 ✓ 와 구분한다
+            self.badge.setProperty("pending", "true" if pending else "false")
+            self.badge.style().unpolish(self.badge)    # 이미 꾸며진 부모 밑에서 만들면 속성이 바뀐 걸 다시 읽게 한다
+            self.badge.style().polish(self.badge)
+        self.badge.setVisible(picked or bool(pending))
 
     def set_caption(self, text: str) -> None:
         self.cap.setText(text)
@@ -1110,7 +1119,8 @@ def _pixmap(photo, size: int, kind: str = "") -> QPixmap:
     return image_io.load_thumb_qpixmap(photo, size, kind=kind) if kind else image_io.cached_tile_pixmap(photo, size)
 
 
-THUMB_WORKERS = 3           # 썸네일을 동시에 몇 장 만들까(NAS 에서 원본을 읽는 일이라 GIL 을 놓는다)
+THUMB_WORKERS = 4           # 사진(썸네일 · 큰 그림)을 동시에 몇 장 만들까(NAS 에서 원본을 읽는 일이라 GIL 을 놓는다)
+PICK_BIG_WAIT = 10          # [Defect 고르기] 가 부탁한 큰 그림 중 줄에 남기는 최근 것 — 지나간 사진은 버린다
 SCAN_WORKERS = 5            # Scan 원본을 동시에 몇 개 디코드할까 — NAS 지연이 커서 나눠 읽으면 그만큼 줄고, 디코드(PIL)는 GIL 을 놓는다
 SCAN_CACHE_WORKERS = 16     # 캐시된 Crop 의 원본 확인(stat)을 동시에 몇 개 — NAS 왕복이 대부분이다
 SCAN_BATCH = 16             # 잘라 낸 Crop 을 이만큼 모일 때마다 화면에 넘긴다
@@ -1808,10 +1818,10 @@ class _DetailBand(QWidget):
         self._caret_anim.setEndValue(float(x))
         self._caret_anim.start()
 
-    def swap_content(self, new: QWidget) -> None:
+    def swap_content(self, new: QWidget, animate: bool = True) -> None:
         """내용을 새것으로 — 옛 모습을 얹었다가 흐려 서서히 바뀌어 보인다.  높이가 다르면 그만큼만 부드럽게 맞춘다."""
         old = self.content
-        ghost = motion.grab_in_place(old) if motion.enabled() and self.isVisible() else None
+        ghost = motion.grab_in_place(old) if animate and motion.enabled() and self.isVisible() else None
         h0 = self.height()
         lay = self.layout()
         lay.removeWidget(old)
@@ -1892,10 +1902,15 @@ class ThresholdPreviewDialog(QDialog):
         self._export_busy = False
         self._pick_prev: Optional[tuple] = None     # [적용] 직전의 (고른 것, Overkill) — 계산 실패 때 되돌린다
         self._pick_token = 0              # [적용] 계산의 세대 — 늦게 온 옛 결과는 버린다
-        self._pick_touched: set = set()   # 마지막 [적용] 에서 고른 것이 바뀐 Zone — 그 Zone 저장분만 고친다
         self._pick_changed: set = set()   # 마지막 [적용] 에서 꼭 잡기가 달라진 Zone — 그 Zone 만 다시 추천한다
-        self._marks_group = None          # (_overkill, Zone 마다 나눈 것) — :meth:`_marks_by_zone`
-        self._gone_cache: dict = {}       # (Zone, 그 Zone 기준) → Overkill 빠지는 수
+        self._batches: dict = {}          # Zone → :class:`B.Batch` — :meth:`_batch`
+        self._groups: dict = {}           # 'picked' | 'overkill' → (사본, Zone 마다 나눈 것, 행 번호) — :meth:`_grouped`
+        self._slide_timer = QTimer(self)  # 슬라이더를 끄는 동안 다시 세기를 모은다(:meth:`_slid`)
+        self._slide_timer.setSingleShot(True)
+        self._slide_timer.setInterval(SLIDER_COALESCE_MS)
+        self._slide_timer.timeout.connect(self._on_slide_timer)
+        self._slide_pending = False       # 아직 다시 세지 않은 슬라이더 값이 있다
+        self._tiles_stale = False         # 값이 바뀌었는데 사진 칸은 다시 안 그렸다
         self._dragging = False            # 슬라이더를 끄는 중(손을 떼기 전)
         self._mark_undo: list = []        # 고르기 · [적용] 직전 상태(고르는 중 2 + 적용된 4) — Z 로 하나씩 되돌린다
         self._keep_open = False           # 다음 다시 그리기에서 펼친 값 띠를 닫지 않는다(띠에서 가른 직후)
@@ -1908,6 +1923,7 @@ class ThresholdPreviewDialog(QDialog):
         self._pick_refresh.setInterval(PICK_REFRESH_MS)
         self._pick_refresh.timeout.connect(self._refresh_pick_now)
         self._pick_wanted: set = set()    # 팝업이 요청한 (경로, 크기, 종류) — 타일을 다시 그려도 취소되지 않게
+        self._review_fresh = False        # 리뷰 결과를 막 불러왔다 — 다음 [Defect 고르기] 는 그 목록부터 연다
         self._pick_extra: dict = {}       # 팝업이 요청한 Scan Crop 대기 Defect — key_of → Defect
         self._rec_zones: set = set()      # 마지막 추천이 바꾼 Zone — 고름이 바뀌면 이 Zone 들만 다시 계산
         self._scans: dict = {}            # (웨이퍼 폴더, Defect.index) → Scan 에서 잘라 온 QImage — 폴더를 더하고 빼도 남는다
@@ -1918,11 +1934,12 @@ class ThresholdPreviewDialog(QDialog):
         self._thumb_bus = _ThumbBus(self)      # 사진 썸네일 · 상세 중간 이미지는 백그라운드에서 만들고 GUI 가 받아 올린다
         self._thumb_bus.ready.connect(self._on_thumb)
         self._thumb_pool = thread_pool(THUMB_WORKERS, "overkill-thumb")    # 앱을 닫으면 줄 선 작업은 버린다
-        self._mid_pool = thread_pool(1, "overkill-mid")
+        self._queue: dict = {"mid": {}, "thumb": {}}     # 줄 선 작업(키 → None, 앞이 먼저) — 큰 그림 줄을 먼저 비운다
+        self._q_lock = threading.Lock()
+        self._file_locks = [threading.Lock() for _ in range(64)]    # 같은 사진의 큰 그림 · 썸네일을 두 일꾼이 함께 만들지 않게
         self._wanted: set = set()              # 지금 화면에 필요한 (경로, 크기, 종류) — 여기서 빠진 대기 작업은 건너뛴다(취소)
         self._pending: set = set()             # 이미 맡긴 작업
         self._detail_pic: Optional[tuple] = None
-        self._drop_cache: dict = {}       # (Zone, 바꾼 값) → 빠지는 Defect — 같은 기준을 다시 세지 않는다
         self._ov: dict = {}               # {(zone_dir, zone, Classify, FeatureType): 새 LowValue(px)}
         self._rich_base: dict = {}        # (zone_dir, zone) → 레시피 값 RichSurface 통과 배열(캐시)
         self._zone: Optional[tuple] = None
@@ -1948,8 +1965,6 @@ class ThresholdPreviewDialog(QDialog):
         self._save_picker.picked.connect(self._export_to)
         self._list_save_picker = SavePicker(self, purpose="overkill_list")     # 선택 목록 CSV
         self._list_save_picker.picked.connect(self.save_list)
-        self._list_open_picker = FilePicker(self, purpose="overkill_list")
-        self._list_open_picker.picked.connect(lambda got: self.open_list(got[0]))
         self._build()
         for b in self.findChildren(QPushButton):     # 열릴 때 첫 버튼이 포커스 링을 달고 나오지 않게
             b.setAutoDefault(False)
@@ -2137,19 +2152,10 @@ class ThresholdPreviewDialog(QDialog):
         self.cancel_btn.setVisible(False)
         srow.addWidget(self.cancel_btn)
         # 두 모드 모두(현택님 2026-11-30) — 직접 조정에서 누르면 자동 추천으로 넘어가서 연다.  켜짐 = 사람이 바꾼 분류가 있을 때
-        # F14 — 고른 것을 다시 가져오는 세 길을 [불러오기 ▾] 하나로(설명 한 줄씩), 저장은 [목록 저장] 하나.
-        #   리뷰 결과는 두 모드 모두(현택님 2026-11-30) — 직접 조정에서 고르면 자동 추천으로 넘어가서 연다.
-        self.load_btn = NeonButton(_KO.OVERKILL_LOAD_MENU, role="ghost")
-        load_menu = QMenu(self.load_btn)            # 사진 메뉴 아님 — 고른 것 불러오기
-        self.load_menu = load_menu
-        self.classify_act = load_menu.addAction(_KO.OVERKILL_CLASSIFY_OPEN, self.open_classify_dialog)
-        self.classify_act.setEnabled(False)
-        self.saved_act = load_menu.addAction(_KO.OVERKILL_SAVED_LOAD, self.load_saved_picks)   # 자동 추천 모드에서만 — 저장해 둔 선택
-        self.saved_act.setVisible(self._mode == "auto")
-        self.saved_act.setEnabled(False)
-        self.list_open_act = load_menu.addAction(_KO.OVERKILL_LIST_OPEN, self._on_list_open)   # 고른 것 ↔ CSV(현택님 2026-11-24 안 B)
-        self.list_open_act.setVisible(self._mode == "auto")
-        self.load_btn.clicked.connect(lambda: load_menu.popup(self.load_btn.mapToGlobal(QPoint(0, self.load_btn.height()))))
+        # 리뷰 결과 불러오기 — 버튼 하나(현택님 2026-12-14).  직접 조정에서 누르면 자동 추천으로 넘어가서 연다.
+        #   켜짐 = 사람이 바꾼 분류가 있을 때, 없으면 꺼진 채 '리뷰 결과 없음'.
+        self.load_btn = NeonButton(_KO.OVERKILL_CLASSIFY_NONE_BTN, role="ghost")
+        self.load_btn.clicked.connect(self.open_classify_dialog)
         self.load_btn.setEnabled(False)
         srow.addWidget(self.load_btn)
         self.list_btn = NeonButton(_KO.OVERKILL_LIST_SAVE_BTN, role="textAction")   # 자동 추천 모드에서만 — 고른 것을 CSV 로
@@ -2322,8 +2328,7 @@ class ThresholdPreviewDialog(QDialog):
         self._picked.update(back)
         self._stage_picked.update(back)
         self._rec_zones = {(d.zone_dir, d.zone) for d in self._picked.values()}
-        self._drop_cache = {}
-        self._marks_group, self._gone_cache = None, {}
+        self._batches, self._groups = {}, {}
         self._render()
 
     def set_folders(self, roots) -> None:
@@ -2746,8 +2751,19 @@ class ThresholdPreviewDialog(QDialog):
         self._flash_timer.start(FLASH_MS)
 
     def _clear_flash(self) -> None:
+        """반짝임을 내린다 — 다시 그리지 않고 그 줄의 색만 내리고, 옛 모습을 얹어 옅어지게 한다
+        (전에는 1.5초 뒤 한 프레임에 툭 꺼졌다).  반짝임은 줄 바탕색 하나뿐이다(style.qss ``ovRow``)."""
         self._flash.clear()
-        self._render_chips()
+        moving = motion.enabled() and self.isVisible()
+        for chip in self.findChildren(_FolderRow):
+            if chip.property("flash") != "on":
+                continue
+            old = motion.grab_in_place(chip) if moving and chip.isVisible() else None
+            chip.setProperty("flash", "")
+            chip.style().unpolish(chip)
+            chip.style().polish(chip)
+            if old is not None:
+                motion.crossfade_over(chip, old, duration=motion.dur(motion.DUR_SLOW))
 
     def _show_notice(self, text: str, kind: str = "info", undo: Optional[dict] = None) -> None:
         self._undo_snap = undo
@@ -2759,6 +2775,7 @@ class ThresholdPreviewDialog(QDialog):
 
     def hideEvent(self, event):         # noqa: N802
         drop_clear(self)                # 끌던 중에 숨겨져도 표시가 남지 않게
+        self._flush_slide()
         super().hideEvent(event)
 
     def dragEnterEvent(self, e):    # noqa: N802
@@ -2794,6 +2811,11 @@ class ThresholdPreviewDialog(QDialog):
         폴더를 더하거나 빼도 남아 있는 웨이퍼의 꼭 잡기와, 합치기 기준(첫 폴더의 레시피)이 같으면 바꾼 값도 이어 간다.
         기준이 바뀌면(첫 폴더를 뺐을 때) 바꾼 값 · 꼭 잡기를 처음으로 되돌리고 알린다."""
         prev = self._w
+        # 보던 Zone · 탭은 새 목록에도 있으면 그대로 둔다 — 폴더 하나 더 넣었을 뿐인데 첫 Zone 으로
+        # 돌아갔다(기능 UI 검토 C4).  처음 넣는 웨이퍼는 지금처럼 첫 Zone 이다.
+        prev_zone, prev_tab = (self._zone, self._tab) if prev is not None else (None, None)
+        # 되돌리기 기록은 옛 목록의 Defect 를 들고 있어 잇지 않는다 — 비울 때 알린다.
+        had_undo = bool(self._mark_undo)
         self._mark_undo = []
         self._keep_open = False
         self._has_classify = w is not None and any(CL.changed(d) for d in w.defects)
@@ -2808,8 +2830,7 @@ class ThresholdPreviewDialog(QDialog):
         # 바꾼 값은 옛 기준 웨이퍼의 픽셀 — 기준 웨이퍼가 바뀌었으면 새 기준 픽셀로(같은 장비 숫자가 되게, _frame_k)
         self._ov = {k: v * _ov_k(k, _frame_k(prev, w.scales, k[0])) for k, v in self._ov.items()} if same else {}
         self._rich_base = {}
-        self._drop_cache = {}
-        self._marks_group, self._gone_cache = None, {}
+        self._batches, self._groups = {}, {}
         self._picked = ({} if self._base_reset else
                         {key_of(d): d for d in (w.defects if w else ()) if (_folder_of(w, d), d.index) in kept_picks})
         prev_rec = self._rec_zones
@@ -2837,13 +2858,20 @@ class ThresholdPreviewDialog(QDialog):
         self._scan_thread = None
         if self._base_reset:
             self._show_notice(_KO.OVERKILL_NOTICE_BASE_RESET, "warn")
+        elif had_undo and w is not None:
+            self._show_notice(_KO.OVERKILL_NOTICE_UNDO_CLEARED)
         if w is None:
             self._zone = None
             self._render()
             return
         zs = self.zone_keys()
-        self._zone = next((k for k in zs if w.zones.get(k) and w.zones[k].bundles
-                           and self._count(k)), zs[0] if zs else None)
+        if prev_zone in zs and w.zones.get(prev_zone):
+            self._zone = prev_zone
+            if prev_tab is not None:
+                self._tab = prev_tab            # 없는 탭이면 `_render_summary` 가 첫 탭으로 고친다
+        else:
+            self._zone = next((k for k in zs if w.zones.get(k) and w.zones[k].bundles
+                               and self._count(k)), zs[0] if zs else None)
         self._render()
 
     # ------------------------------------------------------------------ Scan 사진
@@ -3013,14 +3041,15 @@ class ThresholdPreviewDialog(QDialog):
         """지금 기준으로 빠지는 Defect — ``[(Defect, (Classify, FeatureType))]``.
 
         한 번 그릴 때 같은 계산을 여러 번 부른다(Zone 줄 · 숫자 · 사진) — 같은 기준이면 한 번만 센다."""
-        key = key or self._zone
-        sig = (key, frozenset(self._ov.items()))
-        if sig not in self._drop_cache:
-            if len(self._drop_cache) > 64:
-                self._drop_cache.clear()
-            self._drop_cache[sig] = [(d, why) for d in self._in_zone(key)
-                                     if (why := P.why_dropped(d, self._w.zones, self._ov)) is not None]
-        return self._drop_cache[sig]
+        return self._batch(key or self._zone).dropped(self._ov)
+
+    def _batch(self, key) -> B.Batch:
+        """그 Zone 의 한꺼번에 판정기 — Zone 의 Defect 목록이 바뀌면(``is``) 다시 만든다."""
+        ds = self._w.by_zone().get(key, ())
+        got = self._batches.get(key)
+        if got is None or got.defects is not ds or got.zones is not self._w.zones:
+            got = self._batches[key] = B.Batch(ds, self._w.zones, key)
+        return got
 
     # ------------------------------------------------------------------ 그리기
     def _sync_empty(self) -> None:
@@ -3037,6 +3066,7 @@ class ThresholdPreviewDialog(QDialog):
         self._zone_head.setVisible(not empty and bool(self.zone_btns))
 
     def _render(self) -> None:
+        self._cancel_slide()                     # 아래에서 전부 지금 값으로 다시 그린다
         w = self._w
         self.reset_btn.setEnabled(self._zone_dirty())
         self.export_btn.setEnabled(bool(self._ov))
@@ -3052,7 +3082,6 @@ class ThresholdPreviewDialog(QDialog):
         self._render_rules()
         self._render_summary()
         self._render_tiles()
-        self._refresh_saved_btn()
 
     @staticmethod
     def _clear(lay) -> None:
@@ -3345,7 +3374,10 @@ class ThresholdPreviewDialog(QDialog):
             else:
                 self._ov[key] = v * k
             show(v)
-            self._changed(final)
+            if final:
+                self._changed(True)
+            else:
+                self._slid()
 
         sl.valueChanged.connect(lambda i: apply(axis.value_at(i), False))
         sl.sliderReleased.connect(lambda: apply(axis.value_at(sl.value()), True))
@@ -3365,7 +3397,35 @@ class ThresholdPreviewDialog(QDialog):
         self.sliders[slider_key] = (sl, spin)
         return cell
 
+    def _slid(self) -> None:
+        """끄는 중 한 칸 — 쉬고 있으면 바로 세고, 방금 셌으면 모아 뒀다가 한 번만 센다."""
+        if self._slide_timer.isActive():
+            self._slide_pending = True
+            return
+        self._changed(False)
+        self._slide_timer.start()                # 센 뒤에 켠다 — 오래 걸려도 그 사이 입력을 받는다
+
+    def _on_slide_timer(self) -> None:
+        if self._slide_pending:
+            self._slide_pending = False
+            if self._w is not None and not self._w.note:
+                self._changed(False)
+                self._slide_timer.start()
+
+    def _cancel_slide(self) -> None:
+        self._slide_timer.stop()
+        self._slide_pending = False
+
+    def _flush_slide(self) -> None:
+        """밀어 둔 값을 지금 센다 — Zone · 탭을 바꾸기 전에(옛 Zone 줄의 수가 맞게)."""
+        pending = self._slide_pending
+        self._cancel_slide()
+        if pending and self._w is not None and not self._w.note:
+            self._changed(False)
+
     def _changed(self, final: bool) -> None:
+        if final:
+            self._cancel_slide()
         self.reset_btn.setEnabled(self._zone_dirty())
         self.export_btn.setEnabled(bool(self._ov))
         self._zone_text(self._zone)
@@ -3381,6 +3441,8 @@ class ThresholdPreviewDialog(QDialog):
                 self._open = None if self._tab != "good" else self._open
             self._keep_open = False
             self._render_tiles()
+        else:
+            self._tiles_stale = True
 
     @staticmethod
     def _tone(label: QLabel, tone: str) -> None:
@@ -3408,6 +3470,7 @@ class ThresholdPreviewDialog(QDialog):
             self.apply_btn.setEnabled(False)
             self.cancel_btn.setVisible(False)
             self.load_btn.setEnabled(False)
+            self.load_btn.setText(_KO.OVERKILL_CLASSIFY_NONE_BTN)
             self.list_btn.setEnabled(False)
             return 0
         self.summary.setVisible(True)
@@ -3452,13 +3515,10 @@ class ThresholdPreviewDialog(QDialog):
         self.apply_btn.setEnabled(bool(pend))
         self.apply_btn.setText(_KO.OVERKILL_APPLY_FMT.format(n=pend) if pend else _KO.OVERKILL_APPLY)
         self.cancel_btn.setVisible(auto and bool(pend))
-        self.load_btn.setEnabled(True)
-        self.classify_act.setEnabled(self._has_classify)
-        self.classify_act.setText(_KO.OVERKILL_CLASSIFY_OPEN if self._has_classify else _KO.OVERKILL_CLASSIFY_NONE_BTN)
+        self.load_btn.setEnabled(self._has_classify)
+        self.load_btn.setText(_KO.OVERKILL_CLASSIFY_TITLE if self._has_classify else _KO.OVERKILL_CLASSIFY_NONE_BTN)
         self.list_btn.setVisible(auto)
         self.list_btn.setEnabled(bool(self._picked or self._overkill))
-        self.list_open_act.setVisible(auto)
-        self.saved_act.setVisible(auto)
         marks = self._marks_by_zone().get(self._zone, ())
         if not (self._dragging and len(marks) > LIVE_MARKS_MAX):         # 많으면 손을 뗄 때 센다 — 그 사이는 앞 값 그대로
             self.ov_label.setText(f"{self._gone_in(self._zone, self._ov):,}/{len(marks):,}" if marks else "")
@@ -3501,7 +3561,42 @@ class ThresholdPreviewDialog(QDialog):
         if key in self._pending:
             return
         self._pending.add(key)
-        (self._mid_pool if kind == "mid" else self._thumb_pool).submit(self._thumb_job, Path(photo), int(size), kind)
+        with self._q_lock:
+            self._queue[kind][key] = None
+        self._thumb_pool.submit(self._thumb_run)        # 맡긴 수만큼 꺼낸다 — 무엇을 꺼낼지는 꺼낼 때 정한다
+
+    def _next_thumb(self) -> Optional[tuple]:
+        """줄에서 다음에 만들 것 — 큰 그림(지금 보는 사진)이 먼저, 그다음 썸네일.  비었으면 None."""
+        with self._q_lock:
+            for q in (self._queue["mid"], self._queue["thumb"]):
+                if q:
+                    key = next(iter(q))
+                    del q[key]
+                    return key
+        return None
+
+    def _thumb_run(self) -> None:
+        """워커 스레드 — 줄에서 하나 꺼내 만든다."""
+        key = self._next_thumb()
+        if key is not None:
+            self._thumb_job(Path(key[0]), key[1], key[2])
+
+    def _want_first(self, keys: list) -> None:
+        """[Defect 고르기] 가 방금 부탁한 것을 줄 맨 앞으로(부탁한 순서 그대로) — 지나간 큰 그림은 줄에서 뺀다."""
+        dropped = []
+        with self._q_lock:
+            for kind, q in self._queue.items():
+                front = [k for k in keys if k in q]
+                if front:
+                    q = self._queue[kind] = {**dict.fromkeys(front), **q}
+                if kind == "mid":
+                    dropped = [k for k in q if k in self._pick_wanted][PICK_BIG_WAIT:]
+                    for k in dropped:
+                        del q[k]
+        for k in dropped:
+            self._pending.discard(k)
+            self._wanted.discard(k)
+            self._pick_wanted.discard(k)
 
     def _thumb_job(self, path: Path, size: int, kind: str) -> None:
         """워커 스레드 — 화면에서 빠진 것은 건너뛰고, QImage 까지만 만든다(QPixmap 금지)."""
@@ -3511,7 +3606,10 @@ class ThresholdPreviewDialog(QDialog):
             if key not in self._wanted:
                 skipped = True
                 return
-            tp = image_io.get_mid_path(path) if kind == "mid" else image_io.get_thumb_path(path)
+            # [Defect 고르기] 의 썸네일은 큰 그림을 거쳐 만든다 — 원본(NAS)을 한 번만 읽고, 그 사진으로 넘어가면 바로 선명하다.
+            with self._file_locks[hash(key[0]) % len(self._file_locks)]:
+                tp = (image_io.get_mid_path(path) if kind == "mid"
+                      else image_io.get_thumb_path(path, via_mid=key in self._pick_wanted))
             img = image_io.read_qimage_fit(tp, size)
             if img is None:
                 return
@@ -3557,6 +3655,7 @@ class ThresholdPreviewDialog(QDialog):
     def _render_tiles_now(self) -> None:
         self._wanted = set(self._pick_wanted)   # 화면이 바뀌었다 — 줄 서 있던 것 중 이번 화면에 없는 건 건너뛴다
         self._detail_pic = None
+        self._tiles_stale = False
         self._clear(self.grid)
         self.tiles = {}
         self._tile_defects = {}
@@ -3708,8 +3807,12 @@ class ThresholdPreviewDialog(QDialog):
         top.addWidget(sub, 1)
         k = key_of(d)
         self.mark_btns = {}
-        for kind, text, mine in (("defect", _KO.OVERKILL_MARK_DEFECT, self._stage_picked),
-                                 ("overkill", _KO.OVERKILL_MARK_OVERKILL, self._stage_over)):
+        # ★ [Defect]·[Overkill] 은 자동 추천에서만 — 고른 것을 반영하는 [적용] 이 자동 추천에만
+        #   있어, 직접 조정에서는 눌러도 아무것에도 반영되지 않았다(기능 UI 검토 C1).
+        marks = (() if self._mode != "auto" else
+                 (("defect", _KO.OVERKILL_MARK_DEFECT, self._stage_picked),
+                  ("overkill", _KO.OVERKILL_MARK_OVERKILL, self._stage_over)))
+        for kind, text, mine in marks:
             b = chip_button(text, box, checked=k in mine)   # 바로 가른다(현택님 2026-11-24 안 D) — 켜짐은 색으로만
             b.clicked.connect(lambda _c=False, i=k, kd=kind: self.mark(i, kd))
             top.addWidget(b)
@@ -3751,8 +3854,12 @@ class ThresholdPreviewDialog(QDialog):
             foot.addWidget(big)
             info = NeonButton(_KO.IMAGE_INFO_BUTTON, role="ghost")
             info.setAutoDefault(False)
-            info.setEnabled(not is_scan)                # Scan Crop 은 Color 사진 경로가 없다(우클릭 메뉴와 같게 끈다)
-            if not is_scan:
+            # Scan Crop 은 Color 사진이 없다 — 그 Scan 을 열고 이 Defect(Surface.flt 순번)를 고른다.
+            #   Defect Map 이 같은 점을 그렇게 연다(기능 UI 검토 C3).  Scan 파일을 모르면 끈다.
+            info.setEnabled(bool(src) or not is_scan)
+            if is_scan and src:
+                info.clicked.connect(lambda _c=False, sp=src, n=d.index: photo_menu.open_info(self, Path(sp), focus=n))
+            elif not is_scan:
                 info.clicked.connect(lambda _c=False, ph=photo: photo_menu.open_info(self, ph))
             foot.addWidget(info)
             self.detail_view_btn, self.detail_info_btn = big, info
@@ -3891,6 +3998,7 @@ class ThresholdPreviewDialog(QDialog):
 
     # ------------------------------------------------------------------ 동작
     def _set_zone(self, key) -> None:
+        self._flush_slide()
         self._zone = key
         if key in getattr(self, "zone_btns", {}):
             self.zone_btns[key].setChecked(True)
@@ -3901,6 +4009,7 @@ class ThresholdPreviewDialog(QDialog):
         self._render_tiles()
 
     def _set_tab(self, key: str) -> None:
+        self._flush_slide()
         self._tab = key
         self._open = None
         self._shown = PAGE_TILES
@@ -4073,6 +4182,10 @@ class ThresholdPreviewDialog(QDialog):
             return
         motion.animate_height(band, h, 0, duration=motion.DUR_ROW_SHRINK, easing=motion.EASE_EXIT,
                               on_tick=_settle_layout)
+        # 내용도 높이와 같이 흐려진다(모션 후보 13) — 전에는 내용이 또렷한 채 높이만 접혔다.
+        for b in band.findChildren(NeonButton):
+            b.drop_press_effect()           # 방금 누른 버튼의 눌림 이펙트와 겹치지 않게
+        motion.fade_out(band, duration=motion.DUR_ROW_SHRINK)
         band._motionHeightAnim.finished.connect(band.dispose, Qt.ConnectionType.SingleShotConnection)
 
     def _more(self) -> None:
@@ -4127,8 +4240,6 @@ class ThresholdPreviewDialog(QDialog):
         z = self._zone
         if z is None:
             return
-        had = any((d.zone_dir, d.zone) == z for d in (*self._picked.values(), *self._overkill.values(),
-                                                      *self._stage_picked.values(), *self._stage_over.values()))
         self._ov = {k: v for k, v in self._ov.items() if k[:2] != z}
         self._picked = {k: d for k, d in self._picked.items() if (d.zone_dir, d.zone) != z}
         self._overkill = {k: d for k, d in self._overkill.items() if (d.zone_dir, d.zone) != z}
@@ -4137,12 +4248,12 @@ class ThresholdPreviewDialog(QDialog):
         self._rec_zones.discard(z)
         self._mark_undo = []
         self._open = None
-        self._save_picks({z} if had else set())   # 고른 것 없이 값만 되돌렸으면 저장분은 그대로
         self._render()
 
     # ------------------------------------------------------------------ 자동 추천
     def set_mode(self, mode: str) -> None:
         """직접 조정 ↔ 자동 추천.  모드만 바꾼다 — 기준값은 그대로(추천값을 직접 조정으로 다듬을 수 있다)."""
+        self._flush_slide()
         self._mode = mode
         self.mode_btns[mode].setChecked(True)
         self._tab = "keep" if mode == "auto" else "drop"
@@ -4150,6 +4261,10 @@ class ThresholdPreviewDialog(QDialog):
         self._shown = PAGE_TILES
         self._render_summary()
         self._render_tiles()
+        # 고르는 중인 것은 지우지 않는다 — 다만 [적용] 이 자동 추천에만 있다는 것을 알린다(C1).
+        n = self._pending_count()
+        if mode != "auto" and n:
+            self._show_notice(_KO.OVERKILL_PENDING_IN_AUTO_FMT.format(n=n))
 
     def toggle_pick(self, k: tuple) -> None:
         """꼭 잡을 Defect 를 더하거나 빼고, 고른 것을 전부 남기는 기준을 다시 추천한다."""
@@ -4164,7 +4279,6 @@ class ThresholdPreviewDialog(QDialog):
             self._stage_picked[k] = d
             self._stage_over.pop(k, None)
         self._recommend({(d.zone_dir, d.zone)})
-        self._save_picks({(d.zone_dir, d.zone)})
         self._render_zones()
         self._render_rules()
         self._changed(True)
@@ -4208,8 +4322,39 @@ class ThresholdPreviewDialog(QDialog):
         """고르는 중인 것만 바꾼다 — 계산 · 로딩 · 저장 없이 화면(타일 표시 · [적용] 글자)만 다시 그린다."""
         self._push_undo()
         self._stage_picked, self._stage_over = picked, over
-        self._keep_open = True
-        self._changed(True)
+        self._refresh_stage()
+
+    def _refresh_stage(self) -> None:
+        """고르는 중인 것만 바뀌었다 — 격자는 그대로 두고 요약 줄 · 타일 표시 · 펼친 띠만 맞춘다."""
+        self._keep_open = True                       # 밀린 값을 세면서 펼친 띠를 닫지 않게
+        self._flush_slide()
+        self._keep_open = False
+        tab = self._tab
+        self._render_summary()
+        if self._tab != tab or self._tiles_stale:    # 보이는 사진이 달라진다
+            self._render_tiles()
+            return
+        for k, t in self.tiles.items():
+            t.set_mark(k in self._picked, self._pending_side(k))
+        self._refresh_band()
+
+    def _refresh_band(self) -> None:
+        """펼친 값 띠의 내용([Defect] · [Overkill] 켜짐)만 모션 · 깜박임 없이 새로 만든다."""
+        band, k = self._band, self._open
+        if band is None or k not in self._tile_defects:
+            return
+        top = self.window()
+        frozen = top.updatesEnabled()
+        top.setUpdatesEnabled(False)
+        try:
+            focus = self.focusWidget()
+            if focus is not None and band.content.isAncestorOf(focus):
+                self.setFocus()                      # 지워질 단추의 포커스가 엉뚱한 데로 가지 않게
+            self._detail_pic = None
+            band.swap_content(self._detail(self._tile_defects[k], self._tile_why[k]), animate=False)
+            _settle_layout()
+        finally:
+            top.setUpdatesEnabled(frozen)
 
     @staticmethod
     def _side(p: dict, o: dict, k: tuple) -> str:
@@ -4244,16 +4389,16 @@ class ThresholdPreviewDialog(QDialog):
         if not self._mark_undo or self._w is None:
             return
         sp, so, picked, over, ov, rec_zones = self._mark_undo.pop()
-        applied_changed = (set(picked) != set(self._picked) or set(over) != set(self._overkill) or ov != self._ov)
-        touched = {(d.zone_dir, d.zone) for src in (self._picked, self._overkill, picked, over) for d in src.values()}
         self._pick_token += 1                       # 계산 중인 [적용] 결과가 늦게 와도 버린다
         if self._overlay_on:
             self._loading.hide_overlay()
             self._overlay_on = False
+        staged_only = (ov, picked, over) == (self._ov, self._picked, self._overkill)
         self._stage_picked, self._stage_over = sp, so
         self._picked, self._overkill, self._ov, self._rec_zones = picked, over, ov, rec_zones
-        if applied_changed:
-            self._save_picks(touched)
+        if staged_only:                              # 고르는 중만 되돌렸다
+            self._refresh_stage()
+            return
         self._render_zones()
         self._render_rules()
         self._keep_open = True
@@ -4264,8 +4409,6 @@ class ThresholdPreviewDialog(QDialog):
         w = self._w
         if w is None or w.note or self._pick_dlg is not None:
             return
-        if self._mode != "auto":                     # 고른 것은 자동 추천의 [적용] 으로 반영한다 — 고르기 창은 열지 않는다
-            self.set_mode("auto")
         from .classify_import_dialog import ClassifyImportDialog
         dlg = ClassifyImportDialog(CL.class_rows(w.defects, w.classes), key_of, parent=self)
         dlg.applied.connect(self._on_classify_applied)
@@ -4273,10 +4416,13 @@ class ThresholdPreviewDialog(QDialog):
         sheets.run(dlg)
 
     def _on_classify_applied(self, picked: dict, over: dict) -> None:
+        if self._mode != "auto":                     # 고른 것은 자동 추천의 [적용] 으로 반영한다 — 창에서 [고르기] 를 눌렀을 때만 넘어간다
+            self.set_mode("auto")
         self._add_marks(picked, over)
+        self._review_fresh = bool(picked or over)
 
     def _add_marks(self, picked: dict, over: dict) -> None:
-        """가져온 것(리뷰 결과 · 선택 목록 · 저장한 선택)을 고르는 중에 더한다 — 한 Defect 는 한쪽에만.  Z 로 한 번에 되돌린다."""
+        """가져온 것(리뷰 결과)을 고르는 중에 더한다 — 한 Defect 는 한쪽에만.  Z 로 한 번에 되돌린다."""
         if self._w is None or not (picked or over):
             return
         new_p, new_o = dict(self._stage_picked), dict(self._stage_over)
@@ -4329,88 +4475,6 @@ class ThresholdPreviewDialog(QDialog):
             return
         self._show_notice(_KO.OVERKILL_LIST_SAVED.format(n=len(self._picked) + len(self._overkill)), "ok")
 
-    def _on_list_open(self) -> None:
-        if self._w is None:
-            return
-        from ...utils import paths
-        self._list_open_picker.open(_KO.OVERKILL_LIST_OPEN, str(paths.results_dir()), _KO.OVERKILL_LIST_FILTER)
-
-    def open_list(self, path: str) -> None:
-        """선택 목록 CSV → 지금 폴더의 같은 Defect 를 고른다(웨이퍼 · 번호 · 좌표가 모두 맞는 것만)."""
-        w = self._w
-        if not path or w is None:
-            return
-        try:
-            entries = PL.read_csv(Path(path))
-        except (OSError, ValueError, UnicodeDecodeError) as exc:
-            _LOG.warning("선택 목록 읽기 실패: %s", exc)
-            self._show_notice(_KO.OVERKILL_LIST_FAILED.format(e=exc), "warn")
-            return
-        picked, over = PL.match(entries, w.defects, lambda d: _folder_of(w, d).name)
-        self._show_notice(_KO.OVERKILL_LIST_LOADED.format(n=len(entries), k=len(picked) + len(over)),
-                          "ok" if len(picked) + len(over) == len(entries) else "warn")
-        self._add_marks({key_of(d): d for d in picked}, {key_of(d): d for d in over})
-
-    # ------------------------------------------------------------------ 고른 것 저장 · 불러오기
-    def _wafer_folders(self) -> list:
-        """``[(웨이퍼 순번, 폴더, 그 웨이퍼의 Defect 수)]`` — 저장한 index 가 아직 맞는지 보는 데 쓴다."""
-        w = self._w
-        if w is None:
-            return []
-        folders = w.folders or (w.folder,)
-        counts: dict = {}
-        for d in w.defects + w.goods:               # 한 번에 센다(웨이퍼마다 전체를 훑었다)
-            counts[d.wafer] = counts.get(d.wafer, 0) + 1
-        return [(i, f, counts.get(i, 0)) for i, f in enumerate(folders)]
-
-    def _save_picks(self, touched=frozenset()) -> None:
-        """지금 고른 것(꼭 잡기 · Overkill)을 폴더별 · Zone 별로 남긴다 — 이 PC 안에서만(:mod:`...threshold.saved_picks`).
-
-        ``touched`` = 이번에 사용자가 고른 것을 바꾼 Zone.  저장분은 **Zone 단위로** 고친다: 지금 고른 것이 있는 Zone 과
-        ``touched`` Zone 만 지금 것으로 바꾸고, 나머지 Zone 의 저장분은 그대로 둔다 — [저장한 선택 불러오기] 를
-        누르기 전에 다른 Zone 을 고르거나 값만 되돌렸다고 예전에 저장한 선택이 지워지지 않게."""
-        wfs = self._wafer_folders()
-        mine: dict = {}                             # 웨이퍼 순번 → 지금 고른 것(Zone 별) — 한 번에 나눈다
-        for which, src in ((0, self._picked), (1, self._overkill)):
-            for d in src.values():
-                mine.setdefault(d.wafer, {}).setdefault((d.zone_dir, d.zone), (set(), set()))[which].add(d.index)
-        out = []
-        for (i, folder, n), old in zip(wfs, SP.load_many([(f, n) for _i, f, n in wfs])):   # 파일은 한 번 읽고 한 번 쓴다
-            zones = mine.get(i, {})
-            kept = {z: v for z, v in old.items() if z not in touched and z not in zones}
-            out.append((folder, n, {**kept, **zones}))
-        SP.save_many(out)
-        self._refresh_saved_btn()
-
-    def _saved_picks(self) -> tuple[dict, dict]:
-        """저장해 둔 것 → ``(꼭 잡기, Overkill)`` — 각 ``{키: Defect}``.  지금 폴더에 없는 Defect 는 뺀다."""
-        w = self._w
-        picked: dict = {}
-        over: dict = {}
-        if w is None:
-            return picked, over
-        wfs = self._wafer_folders()
-        saved = SP.load_many([(f, n) for _i, f, n in wfs])
-        if not any(saved):
-            return picked, over                     # 저장분이 없다(보통) — Defect 표를 만들 필요가 없다
-        by_idx = {(d.wafer, d.index): d for d in w.defects}
-        for (i, _folder, _n), got in zip(wfs, saved):
-            for (zdir, zid), (pk, ov) in got.items():
-                for idxs, out in ((pk, picked), (ov, over)):
-                    for idx in idxs:
-                        d = by_idx.get((i, idx))
-                        if d is not None and (d.zone_dir, d.zone) == (zdir, zid):
-                            out[key_of(d)] = d
-        return picked, over
-
-    def _refresh_saved_btn(self) -> None:
-        picked, over = self._saved_picks()
-        self.saved_act.setEnabled(bool(picked or over))
-
-    def load_saved_picks(self) -> None:
-        """[저장한 선택 불러오기] — 저장해 둔 꼭 잡기 · Overkill 을 고르는 중에 더한다([적용] 해야 추천값이 계산된다)."""
-        self._add_marks(*self._saved_picks())
-
     # ------------------------------------------------------------------ Defect 고르기 팝업
     def _on_mode_clicked(self, key: str) -> None:
         """모드 버튼을 눌렀다 — 모드만 바꾼다.  [Defect 고르기] 는 버튼으로 연다(현택님 2026-11-30: 바로 열지 않기)."""
@@ -4425,12 +4489,15 @@ class ThresholdPreviewDialog(QDialog):
         for k in self.zone_keys():
             name, rec = w.label(k)
             zones.append((k, f"{name}" + (f"  · {rec}" if rec else "")))
+        review = self._review_lists()
+        start = next((k for k, _t, items in review if items), None) if self._review_fresh else None
+        self._review_fresh = False
         dlg = OverkillPickDialog(zones=zones, zone=self._zone, items_of=self._pick_items, key_of=key_of,
                                  pixmap_of=self._pick_pixmap, request_pics=self._pick_request,
                                  caption_of=self._pick_caption, picked=self._stage_picked, overkill=self._stage_over,
                                  preview=self._pick_preview,
                                  enlarge=lambda d: self._enlarge_tile(key_of(d)),
-                                 path_of=self._photo_path, parent=self)
+                                 path_of=self._photo_path, review=review, start=start, parent=self)
         dlg.applied.connect(self._on_pick_dialog_applied)
         dlg.finished.connect(self._on_pick_closed)
         self._pick_dlg = dlg
@@ -4455,6 +4522,17 @@ class ThresholdPreviewDialog(QDialog):
         if self._pick_dlg is not None:
             self._pick_dlg.refresh_pics()
 
+    def _review_lists(self) -> list:
+        """팝업의 리뷰 목록 — 사람이 분류를 바꾼 Defect 중 지금 Defect · Overkill 로 고른 것(모든 Zone, Zone 목록 순서)."""
+        ds = [d for z in self.zone_keys() for d in self._in_zone(z)
+              if CL.changed(d) and (self._pic(d) is not None or self._scan_pending(d))]
+        out = []
+        for side, marks, fmt in (("defect", self._stage_picked, _KO.OVERKILL_PICK_REVIEW_DEFECT_FMT),
+                                 ("overkill", self._stage_over, _KO.OVERKILL_PICK_REVIEW_OVERKILL_FMT)):
+            items = [d for d in ds if key_of(d) in marks]
+            out.append((("review", side), fmt.format(n=len(items)), items))
+        return out
+
     def _pick_items(self, zone_key) -> list:
         """팝업 목록 — 그 Zone 의 Defect 중 사진이 있거나 Scan Crop 을 자르는 중인 것(타일과 같은 기준, 폴더 칩은 따지지 않는다)."""
         return [d for d in self._in_zone(zone_key) if self._pic(d) is not None or self._scan_pending(d)]
@@ -4470,20 +4548,25 @@ class ThresholdPreviewDialog(QDialog):
 
     def _pick_request(self, ds, size: int) -> None:
         kind = "thumb" if size <= Sizing.THUMB_PX else "mid"
+        keys = []
         for d in ds:
             photo = self._pic(d)
-            if isinstance(photo, QImage):
+            if isinstance(photo, QImage) or (photo is not None and self._pick_pixmap(d, size) is not None):
                 continue
             if photo is not None:
+                keys.append((str(photo), int(size), kind))
+                self._pick_wanted.add(keys[-1])
                 self._want(photo, size, kind)
-                self._pick_wanted.add((str(photo), int(size), kind))
             elif self._scan_pending(d):
                 self._pick_extra[key_of(d)] = d
+        self._want_first(keys)
         if self._pick_extra:
             self._ensure_scans(list(self._pick_extra.values()))
 
     def _pick_caption(self, d: P.Defect) -> str:
         parts = [self._class_name(d.bin)]
+        if CL.changed(d):
+            parts.append(_KO.OVERKILL_PICK_REVIEW_CLASS_FMT.format(name=self._class_name(abs(d.cls))))
         z = self._w.zones.get((d.zone_dir, d.zone))
         has_len = d.by_filter and z is not None and any(f.feature == R.FEATURE_LENGTH for fs in z.bundles.values() for f in fs)
         for feat, name, unit, _step, dec in _FEATURES:
@@ -4508,11 +4591,8 @@ class ThresholdPreviewDialog(QDialog):
         # 고를 때마다 모든 Defect 를 다시 세 렉이 났다, 현택님 2026-11-30)
         moved = {k[:2] for k in self._ov.keys() | ov.keys() if self._ov.get(k) != ov.get(k)}
         gone: set = set()
-        for z, ds in w.by_zone().items():
-            if z in moved:
-                gone |= {key_of(d) for d in ds if not P.is_kept(d, w.zones, ov)}
-            else:
-                gone |= {key_of(d) for d, _why in self.dropped(z)}
+        for z in w.by_zone():
+            gone |= {key_of(d) for d, _why in (self._batch(z).dropped(ov) if z in moved else self.dropped(z))}
         return (len(gone), sum(1 for d in overkill if key_of(d) in gone),
                 sum(1 for d in picked if key_of(d) in gone))
 
@@ -4520,30 +4600,35 @@ class ThresholdPreviewDialog(QDialog):
         """Overkill 로 고른 Defect 중 ``ov`` 기준으로 빠지는 수(모든 Zone) — Zone 마다 :meth:`_gone_in` 합."""
         return sum(self._gone_in(z, ov) for z in self._marks_by_zone())
 
-    def _marks_by_zone(self) -> dict:
-        """Overkill 로 고른 것 ``{(Zone 폴더, Zone): [Defect]}`` — ``_overkill`` 이 바뀌면(``is``) 다시 나눈다."""
-        c = self._marks_group
-        if c is None or c[0] is not self._overkill:
+    def _grouped(self, name: str, src: dict) -> tuple:
+        """``src``(고른 것)를 Zone 마다 나눈 것 — ``_picked`` 는 제자리에서도 바뀌므로 사본과 견줘 다시 나눈다."""
+        c = self._groups.get(name)
+        if c is None or c[0] != src:
             g: dict = {}
-            for d in self._overkill.values():
+            for d in src.values():
                 g.setdefault((d.zone_dir, d.zone), []).append(d)
-            c = self._marks_group = (self._overkill, g)
-            self._gone_cache = {}
-        return c[1]
+            c = self._groups[name] = (dict(src), g, {})
+        return c
+
+    def _gone_marks(self, name: str, src: dict, zone, ov: dict) -> list:
+        """그 Zone 의 고른 것 중 ``ov`` 기준으로 빠지는 Defect."""
+        _snap, groups, rows = self._grouped(name, src)
+        marks = groups.get(zone)
+        if not marks:
+            return []
+        batch = self._batch(zone)
+        got = rows.get(zone)
+        if got is None or got[0] is not batch:
+            got = rows[zone] = (batch, batch.rows(marks))
+        return list(compress(marks, batch.gone(marks, got[1], ov)))
+
+    def _marks_by_zone(self) -> dict:
+        """Overkill 로 고른 것 ``{(Zone 폴더, Zone): [Defect]}``."""
+        return self._grouped("overkill", self._overkill)[1]
 
     def _gone_in(self, zone, ov: dict) -> int:
-        """그 Zone 의 Overkill 고른 것 중 ``ov`` 기준으로 빠지는 수.  그 Zone 의 기준이 같으면 다시 세지 않는다 —
-        슬라이더 한 칸은 지금 Zone 의 기준만 바꾸므로 다른 Zone 은 예전 수를 쓴다(:data:`LIVE_MARKS_MAX`)."""
-        marks = self._marks_by_zone().get(zone, ())
-        if not marks:
-            return 0
-        sig = (zone, frozenset((k, v) for k, v in ov.items() if k[:2] == zone))
-        got = self._gone_cache.get(sig)
-        if got is None:
-            if len(self._gone_cache) > 256:
-                self._gone_cache.clear()
-            got = self._gone_cache[sig] = sum(1 for d in marks if not P.is_kept(d, self._w.zones, ov))
-        return got
+        """그 Zone 의 Overkill 고른 것 중 ``ov`` 기준으로 빠지는 수(:data:`LIVE_MARKS_MAX`)."""
+        return len(self._gone_marks("overkill", self._overkill, zone, ov))
 
     def _on_pick_dialog_applied(self, picked: dict, overkill: dict) -> None:
         """팝업 [적용] — 팝업은 고르는 중에서 열렸으니, 거기서 확정한 것이 곧 적용할 것이다.  Z 로 되돌린다."""
@@ -4559,8 +4644,6 @@ class ThresholdPreviewDialog(QDialog):
         self._stage_picked, self._stage_over = dict(picked), dict(overkill)     # 고르는 중 = 적용한 것(실패해도 안 잃는다)
         self._pick_prev = (self._picked, self._overkill)     # 계산이 실패하면 고르기 전으로 되돌린다
         self._pick_changed = _changed_zones(self._picked, picked)     # 이 Zone 들만 다시 추천한다
-        self._pick_touched = {(d.zone_dir, d.zone) for src in (self._picked, self._overkill, picked, overkill)
-                              for d in src.values()}     # 팝업에서 비운 Zone 도 — 그 Zone 저장분을 지운다
         self._picked = dict(picked)
         self._overkill = dict(overkill)
         # 고른 것이 많으면 추천 계산이 길다 — 로딩을 띄우고 계산은 백그라운드에서(UI 스레드를 잡지 않는다).
@@ -4592,7 +4675,6 @@ class ThresholdPreviewDialog(QDialog):
             self._pick_prev = None
             if self._w is not None and rec is not None:
                 self._merge_recommended(rec, self._pick_changed)
-                self._save_picks(self._pick_touched)
             if self._w is not None:
                 self._render_zones()
                 self._render_rules()
@@ -4617,7 +4699,8 @@ class ThresholdPreviewDialog(QDialog):
         """고른 Defect 중 지금 기준으로 빠지는 것 — 직접 조정에서 너무 올리면 생긴다."""
         if self._w is None:
             return []
-        return [d for d in self._picked.values() if not P.is_kept(d, self._w.zones, self._ov)]
+        return [d for z in self._grouped("picked", self._picked)[1]
+                for d in self._gone_marks("picked", self._picked, z, self._ov)]
 
     # ------------------------------------------------------------------ 내보내기
     def _on_export(self) -> None:
@@ -4874,6 +4957,7 @@ class ThresholdPreviewDialog(QDialog):
             self._last_cols = cols
 
     def closeEvent(self, e):        # noqa: N802
+        self._flush_slide()
         self._wanted = set()                       # 줄 서 있는 썸네일 작업은 건너뛴다
         if self.is_loading():
             self._thread.requestInterruption()

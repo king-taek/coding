@@ -49,6 +49,7 @@ def test_reenter_review_b_keeps_empty_reviewed_result(styled_qapp):
         get_state=lambda: None,
         build_candidates_by_ref=lambda base: None)
     win._notify_ready_for_review = lambda: None
+    win._slot_numbers = lambda: {}
     win._show_page = lambda w, **kw: None
     MW.MainWindow._reenter_review(win)
     assert loaded["base"] == [], "버린 B 자동 매치가 검토 화면에 되살아났다"

@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout, QLabel,
                              QListWidget, QListWidgetItem, QVBoxLayout, QWidget)
 
 from ... import i18n
+from ...models.slot import wafer_title
 from .. import theme
 from .neon_button import NeonButton
 from . import popup_layout
@@ -47,6 +48,7 @@ _GAP = 26                                   # 묶은 쌍 두 사진 사이 간�
 #   배경도 팔레트에 없던 파랑 리터럴 대신 강조 틴트를 쓴다.
 def _list_sel_qss() -> str:
     return (
+        "QListWidget { border: none; border-radius: 8px; }"
         "QListWidget::item { border: 2px solid transparent; border-radius: 8px;"
         " padding: 2px; margin: 1px; }"
         f"QListWidget::item:selected {{ border: 2px solid {theme.ACCENT};"
@@ -96,6 +98,8 @@ class SlotMappingDialog(QDialog):
         self._ref_meta = ref_meta or {}
         self._val_meta = val_meta or {}
         self._pairs: list[tuple[str, str]] = []
+        # [검증 중지] 로 닫았는가 — 그때만 부른 쪽이 검증을 멈춘다(✕·Esc 는 예전처럼 닫기만).
+        self.stopped = False
         self._ref_sel: Optional[str] = None
         self._val_sel: Optional[str] = None
         # 슬롯당 미리보기 픽스맵 메모 (P-14) — 같은 사진을 목록과 묶은 쌍에서
@@ -178,8 +182,7 @@ class SlotMappingDialog(QDialog):
             # KLA 는 폴더명(검사 시각)이 아니라 정보파일의 WaferID·Slot# 로 보여 준다
             # (사용자 요청) — 폴더명은 툴팁에 남긴다(`_make_item`).
             no = info.get("slot_no")
-            head = (i18n.KO.SLOT_SELECT_KLA_FMT.format(wafer_id=slot, slot=no)
-                    if no else slot)
+            head = wafer_title(slot, no)
             return f"{head}\n({_METHOD_LABEL.get(method, method)})"
         if method == "unread":
             return f"{name}{i18n.KO.SLOT_MAP_UNREAD_LINE}"
@@ -265,14 +268,25 @@ class SlotMappingDialog(QDialog):
         self._pairs_list.itemDoubleClicked.connect(self._on_pair_double_clicked)
         root.addWidget(self._pairs_list, stretch=1)
 
-        cancel = NeonButton(i18n.KO.BTN_CANCEL, role="ghost")
-        cancel.clicked.connect(self.reject)
-        ok = NeonButton(i18n.KO.BTN_OK, role="primary")
+        # 기능 UI 검토 A2 — 예전 [취소] 는 닫기만 하고 검증이 그대로 이어졌다(바로 앞 KLA 창의
+        # [취소] 는 멈춘다).  하는 일을 이름에 적고, 짝 없는 슬롯이 어떻게 남는지 한 줄 알린다.
+        left_note = QLabel(i18n.KO.SLOT_MAP_LEFT_NOTE, self)
+        left_note.setProperty("role", "muted")
+        left_note.setWordWrap(True)
+        root.addWidget(left_note)
+        cancel = NeonButton(i18n.KO.SLOT_MAP_STOP, role="ghost")
+        cancel.clicked.connect(self._on_stop)
+        ok = NeonButton(i18n.KO.SLOT_MAP_PROCEED, role="primary")
         ok.clicked.connect(self.accept)
         root.addLayout(popup_layout.dialog_row(
             QHBoxLayout(), cancels=[cancel], primaries=[ok]))
 
         self._auto_suggest()
+
+    def _on_stop(self) -> None:
+        """[검증 중지] — 짝을 묻지 않고 닫는다(멈출 것이므로 짝은 쓸 데가 없다)."""
+        self.stopped = True
+        super().reject()
 
     def reject(self) -> None:  # noqa: D401
         """P2 — 짝(자동 짝 포함)이 있는 채 닫으면 한 번 묻는다(Esc·[취소]·✕ 모두 여기로)."""

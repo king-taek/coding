@@ -15,6 +15,7 @@ from .. import theme
 from ...models.slot import ImageItem
 from ...utils import image_io
 from .option_group import columns_for_width
+from .check_box import CheckBox
 
 
 THUMB_PX = config.Sizing.THUMB_PX
@@ -128,7 +129,7 @@ class _ThumbTile(QFrame):
         self._img.setPixmap(pix)
 
     def _enable_checkbox(self) -> None:
-        cb = QCheckBox(self)
+        cb = CheckBox(self)
         cb.move(8, 8)
         cb.stateChanged.connect(
             lambda st: self.toggled.emit(

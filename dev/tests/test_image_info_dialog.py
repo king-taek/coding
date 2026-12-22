@@ -440,15 +440,15 @@ def test_lot_folder_opens_and_group_chooser_picks_a_folder(qapp, isolated_cache,
             label=i18n.KO.IMAGE_INFO_GROUP_ALL_FMT.format(n=5))
         g = dlg._photo_groups
         assert [x.slot for x in g] == ["3", "5"] and all(x.lot == lot for x in g)
-        assert i18n.KO.IMAGE_INFO_GROUP_SLOT_FMT.format(slot="5", name="W_b", n=2) in \
-            [i18n.KO.IMAGE_INFO_GROUP_SLOT_FMT.format(slot=x.slot, name=x.folder.name,
-                                                      n=len(x.photos)) for x in g]
+        assert i18n.KO.IMAGE_INFO_GROUP_FMT.format(name="W_b · 슬롯 #5", n=2) in \
+            [i18n.KO.IMAGE_INFO_GROUP_FMT.format(name=f"{x.folder.name} · 슬롯 #{x.slot}",
+                                                 n=len(x.photos)) for x in g]
         dlg.choose_group(1)
         assert [p.name for p in dlg._paths] == ["W_b_0.jpg", "W_b_1.jpg"]
         assert dlg._pos == 0 and shown[-1] == "W_b_0.jpg"
         assert len(dlg._strip_map) == 2
         assert dlg.group_btn.text() == i18n.KO.IMAGE_INFO_GROUP_BTN_FMT.format(
-            label=i18n.KO.IMAGE_INFO_GROUP_SLOT_FMT.format(slot="5", name="W_b", n=2))
+            label=i18n.KO.IMAGE_INFO_GROUP_FMT.format(name="W_b · 슬롯 #5", n=2))
         dlg.choose_group(-1)
         assert len(dlg._paths) == 5
         # 메뉴 — 전체 · LOT 머리줄(누를 수 없음) · 폴더마다 한 줄, 현재 것에 체크
@@ -574,5 +574,28 @@ def test_action_buttons_float_bottom_right_and_sheet_uses_full_height(qapp, isol
         scroll_bottom = dlg._scroll.mapTo(dlg, dlg._scroll.rect().bottomLeft()).y() + 1
         assert scroll_bottom >= dlg.height() - 16 - 2
         assert dlg.copy_btn.autoDefault() is False
+    finally:
+        dlg.deleteLater()
+
+
+def test_gl_button_and_preview_menu_agree(qapp, isolated_cache, monkeypatch):
+    """기능 UI 검토 C2 — [GL 히스토그램] 이 꺼지면 이유를 툴팁으로 알리고, 미리보기 우클릭 메뉴에서도 같은 조건으로 뺀다."""
+    from aoi_verification.app.ui.widgets import image_info_dialog as M
+    dlg = ImageInfoDialog()
+    hides = []
+    monkeypatch.setattr(M.photo_menu, "ask", lambda owner, pos, path=None, hide=(): hides.append(tuple(hide)) or False)
+    try:
+        dlg._set_gl(None)
+        assert not dlg.gl_btn.isEnabled() and dlg.gl_btn.toolTip() == i18n.KO.IMAGE_INFO_GL_CHECKING
+        dlg._set_gl(False)
+        assert not dlg.gl_btn.isEnabled() and dlg.gl_btn.toolTip() == i18n.KO.IMAGE_INFO_GL_NO_SCAN
+        from PyQt6.QtGui import QPixmap
+        dlg.preview.setPixmap(QPixmap(8, 8))
+        dlg.preview._on_context_menu(dlg.preview.rect().center())
+        assert "gl" in hides[-1] and "info" in hides[-1]
+        dlg._set_gl(True)
+        assert dlg.gl_btn.isEnabled() and dlg.gl_btn.toolTip() == ""
+        dlg.preview._on_context_menu(dlg.preview.rect().center())
+        assert "gl" not in hides[-1]
     finally:
         dlg.deleteLater()

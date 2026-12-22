@@ -25,7 +25,9 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal
 from PyQt6.QtWidgets import QMenu, QWidget
 
 from ... import config, i18n
+from ..rail_icons import rail_icon
 from . import sheet_host as sheets
+from . import menus
 
 _LOG = logging.getLogger("aoi.ui")
 # 뒤에서 Scan 을 읽는 작업 — 부모 없이 붙잡는다(창을 먼저 닫아도 'Destroyed while thread is still running' 으로
@@ -37,10 +39,11 @@ def build(owner: QWidget, path=None,
           extras: Iterable[tuple[str, Callable[[], None]]] = (),
           hide: Iterable[str] = ()) -> tuple[QMenu, dict]:
     """메뉴와 ``{"view"|"info"|"gl"|extra 이름: QAction}`` — 테스트가 항목을 본다."""
-    menu = QMenu(owner)
-    acts = {"view": menu.addAction(i18n.KO.CTX_VIEW_LARGER),
-            "info": menu.addAction(i18n.KO.CTX_PHOTO_INFO),
-            "gl": menu.addAction(i18n.KO.CTX_PHOTO_GL)}
+    menu = menus.make(owner)
+    # 아이콘 메뉴 — 사용자 고름 2026-12-17 'B안'.  '두 번 누름' 안내는 빼 달라고 했다(같은 날).
+    acts = {"view": menu.addAction(rail_icon("search"), i18n.KO.CTX_VIEW_LARGER),
+            "info": menu.addAction(rail_icon("doc"), i18n.KO.CTX_PHOTO_INFO),
+            "gl": menu.addAction(rail_icon("bars"), i18n.KO.CTX_PHOTO_GL)}
     for key in ("info", "gl"):
         acts[key].setEnabled(path is not None)
     acts["gl"].setVisible(config.GL_HISTOGRAM_READY)     # 준비 전에는 숨긴다(사진 정보 화면의 GL 버튼과 같게)

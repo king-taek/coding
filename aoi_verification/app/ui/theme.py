@@ -58,7 +58,7 @@ class Profile:
     section_gap: int = 28
     card_pad: int = 20
     row_pad_v: int = 8
-    row_gap: int = 0                # 하이라인 눈금이 행을 가른다(간격 0)
+    row_gap: int = 8                # 검토 줄은 선이 아니라 간격으로 가른다(음영안 5)
     control_h: int = 32
     control_h_lg: int = 44          # 타일·액션바 — 터치 패널(WCAG 2.5.5 AAA 44px)
     control_pad_v: int = 6
@@ -77,19 +77,24 @@ class Profile:
 
 # ── 색 — 벨럼(밝은 제도지) 단일 팔레트.  화면은 이 색으로 고정이다. ─────────────
 _LIGHT: dict[str, str] = {
+    # 영역은 테두리가 아니라 **면의 밝기 네 단계**로 나눈다(사용자 결정 2026-12-22 '음영안'):
+    #   chrome(메뉴 · 상단 줄) → bg(본문) → panel(상자 · 옆 칸) → elev(입력칸).
+    #   bg/panel 은 1.15:1 이상(작은 상자라 약하면 안 보인다), 넓은 틀은 1.08 이면 충분하다
+    #   (처음 1.18 은 '너무 짙다'는 지적, 2026-12-22).
+    "chrome": "#E3DFD6",
     "bg": "#ECE9E2",        # 벨럼 바탕
     # 사진 판독 전용 바탕 — 결함 사진의 명암을 왜곡하지 않게 순검정이다
     # (의도적으로 화면 색을 따르지 않는다).  리터럴을 흩뿌리지 말고 이 토큰을 참조할 것.
     "viewer_bg": "#000000",
-    "panel": "#F5F3ED",     # 시트 면
-    "elev": "#FBFAF7",
+    "panel": "#FBFAF7",     # 시트 면
+    "elev": "#FFFFFF",
     "line": "#89836F",      # 제도 눈금 — 가장 옅은 면(elev)에서도 3:1 이상
     "line2": "#B7B2A6",     # 장식용 옅은 눈금(비-상호작용 전용)
     # 상호작용 컨트롤의 **평상시 경계** — WCAG 1.4.11(비-텍스트 3:1) 전용 토큰.
     # line2 로는 elev/panel/bg 어디에서도 2.0 을 못 넘겨 '보이지 않는 입력란'이 됐다.
     "line_strong": "#847F75",
     "row_num": "#6B675D",     # 줄 번호 — 제목보다 연하되 글자 대비 4.5 는 지킨다
-    "edge_soft": "#C9C5BB",   # 장비·LOT 줄 버튼의 연한 테두리(사용자 선택 '연하게' 2026-12-05)
+    "edge_soft": "#C9C5BB",   # 묶음 사이의 옅은 눈금(장식용)
     "ink": "#1B1A17",
     "ink2": "#3D3B35",
     "mute": "#5A574E",
@@ -246,27 +251,33 @@ def _derive_tokens() -> dict:
         #   않는다 — WCAG 1.4.3 은 비활성 컨트롤을 대비 요건에서 제외한다.
         "disabled_ink": _mix(c["mute"], c["bg"], 0.45),
         "disabled_line": _mix(c["line"], c["bg"], 0.45),
-        # 꺼진 버튼의 면 — 테두리 없이 아주 연한 회색으로 채운다(점선은 '끌어다 놓는 칸'처럼 보였다).
-        "disabled_fill": _mix(c["line2"], c["bg"], 0.65),
+        # 꺼진 버튼의 면 — 테두리 없이 거의 없는 면(점선은 '끌어다 놓는 칸'처럼 보였다).  켜진 버튼도
+        #   회색 면($ghost_fill)이라 확실히 더 옅어야 구별된다.
+        "disabled_fill": _tint(c["ink"], 4),
         # 선택된 **카드**의 면 — ★ 반투명 틴트를 쓰면 안 된다.  card-soft 의 면은
         #   불투명($panel)이라, 더 구체적인 선택자가 반투명 배경으로 덮으면 면이
         #   통째로 사라져 뒤의 바탕이 비쳐 보인다(실측: 선택 타일만 배경이 뚫렸다).
         #   `slotTile` 처럼 처음부터 transparent 인 컨트롤만 틴트를 쓸 수 있다.
         #   E1a 의 옅은 강조 틴트(ACCENT_TINT_SOFT, 알파 20)를 면 위에 얹은 색과 같게 섞는다(C8).
         "card_selected_bg": _mix(c["panel"], c["accent"], 20 / 255),
-        # 행 — 면 없이 하이라인 눈금만(제도 시트).
-        "row_bg": "transparent", "row_border": "transparent",
-        "row_divider": c["line"],
-        # 점수 컬럼 눈금 — ink 반투명이라 시트 위에서 또렷.
-        "score_rule": _tint(c["ink"], 55),
+        # 검토 행 — 밝은 면 + 행 간격.  허용 초과 행은 빨간 면이 알린다(테두리 대신이라 진하게).
+        "row_bg": c["panel"], "row_border": "transparent",
+        "row_over_bg": _tint(c["danger"], 18),
         # 사진 판독 뷰어의 잉크 — 바탕($viewer_bg)이 순검정이라 고정색을 쓴다.
         "viewer_ink": _VIEWER_INK,
         # 드롭다운 목록에서 마우스가 올라간 줄 — 고른 줄($accent_tint)보다 한 단 옅게
         # (사용자 결정 2026-12-02, 개선안 C6 '올렸을 때도 색').
         "accent_tint_hover": _tint(c["accent"], 12),
-        # 후보 선별 화면의 보조 버튼 면 — 테두리 대신 옅은 잉크 면(개선안 R7).
-        "ghost_fill": _tint(c["ink"], 14),
-        "ghost_fill_h": _tint(c["ink"], 26),
+        # 일반 버튼의 면 — 테두리 대신 옅은 잉크 면(개선안 R7 → 앱 전체, 음영안 3).
+        "ghost_fill": _tint(c["ink"], 17),
+        "ghost_fill_h": _tint(c["ink"], 28),
+        # 누르는 동안의 면 — 일반 · 고르는 버튼이 모두 이 하나를 쓴다(종류마다 갈색 · 파랑 · 변화 없음이던 것).
+        "ghost_fill_p": _tint(c["ink"], 36),
+        # 고르는 버튼 — 안 고른 면은 일반 버튼보다 옅게, 고른 면은 밝기로도 구별되게 진한 파랑(음영안 4).
+        "seg_fill": _tint(c["ink"], 14),
+        "selected_fill": "#C7D6E4", "selected_ink": "#1B3A58",
+        # 도구줄 — 틀(chrome)과 본문(bg)의 중간 밝기(음영안 7).
+        "tool_bg": _mix(c["chrome"], c["bg"], 0.5),
         # QSS `image: url(...)` 이 읽는 그림 폴더(체크 · 드롭다운 화살표).  ★ QSS 의
         #   상대 경로는 **현재 작업 폴더** 기준이라 bat 런처 위치에 따라 깨진다 — 절대
         #   경로를 넣는다.  Windows 역슬래시는 QSS 에서 이스케이프로 읽히므로 / 로 바꾼다.
@@ -286,14 +297,14 @@ def _init_colors() -> None:
     """``COLORS`` 에서 모듈 전역 색 상수·틴트·``TOKENS`` 를 채운다.
 
     ``TOKENS`` 는 **in-place** 로 바꿔 이미 참조를 들고 있는 쪽이 끊기지 않게 한다."""
-    global BG, PANEL, ELEV, LINE, LINE2, LINE_STRONG, INK, INK2, MUTE, VIEWER_BG
+    global CHROME, BG, PANEL, ELEV, LINE, LINE2, LINE_STRONG, INK, INK2, MUTE, VIEWER_BG
     global ACCENT, ACCENT_HOVER, ACCENT_PRESSED, ON_ACCENT
     global PASS, DANGER, WARN, FOCUS, THUMB_FRAME
     global ACCENT_TINT, ACCENT_TINT_SOFT, PASS_TINT
     global DANGER_TINT, DANGER_TINT_SOFT, WARN_TINT
 
     c = COLORS
-    BG, PANEL, ELEV = c["bg"], c["panel"], c["elev"]
+    CHROME, BG, PANEL, ELEV = c["chrome"], c["bg"], c["panel"], c["elev"]
     VIEWER_BG = c["viewer_bg"]
     LINE, LINE2, LINE_STRONG = c["line"], c["line2"], c["line_strong"]
     INK, INK2, MUTE = c["ink"], c["ink2"], c["mute"]

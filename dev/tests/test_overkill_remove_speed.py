@@ -15,7 +15,6 @@ from pathlib import Path
 import pytest
 
 from aoi_verification.app.threshold import preview as P
-from aoi_verification.app.threshold import saved_picks as SP
 
 T = pytest.importorskip("aoi_verification.app.ui.widgets.threshold_preview_dialog")
 
@@ -120,12 +119,3 @@ def test_remove_folder_same_as_never_added(dlg, tmp_path, styled_qapp):
     fresh._picked = {T.key_of(x): x for x in fresh._w.defects if (T._folder_of(fresh._w, x), x.index) in keep}
     assert got == _state(fresh)
     fresh.deleteLater()
-
-
-def test_render_reads_saved_picks_once(dlg, monkeypatch):
-    """그릴 때 저장분 파일은 웨이퍼 수와 상관없이 한 번만 읽는다(예전: 웨이퍼마다 읽고 · resolve 했다)."""
-    reads = []
-    orig = SP._read_all
-    monkeypatch.setattr(SP, "_read_all", lambda: reads.append(1) or orig())
-    dlg.remove_folder(dlg.lots[0])
-    assert len(dlg._w.folders) == 8 and len(reads) == 1

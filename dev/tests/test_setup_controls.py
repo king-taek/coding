@@ -418,7 +418,7 @@ def test_setup_toggles_are_checkboxes_box_first(qapp):
     page = sp.SetupPage()
     try:
         for box in (page.legacy_switch, page._cross_switch, page._map_switch):
-            assert type(box) is QCheckBox, type(box)
+            assert isinstance(box, QCheckBox), type(box)       # 하위 클래스 `CheckBox`(체크가 톡 나타남)도 체크박스다
             assert box.layoutDirection() == Qt.LayoutDirection.LeftToRight
         assert importlib.util.find_spec(
             "aoi_verification.app.ui.widgets.switch_row") is None, "옛 스위치 위젯이 남아 있다"
@@ -468,3 +468,62 @@ def test_tolerance_spin_value_is_visible(styled_qapp):
     assert edit.width() >= spin.width() * 0.6, \
         f"입력란이 칸에 비해 너무 좁다 ({edit.width()}/{spin.width()})"
     page.deleteLater()
+
+
+def test_typed_ref_path_drops_the_old_slot_subset(qapp):
+    """기준 경로를 글자로 바꿔도(붙여 넣기 · 고쳐 치기) 옛 '일부 슬롯' 이 남지 않는다(기능 UI 검토 A3)."""
+    page = sp.SetupPage()
+    try:
+        page.ref_path_edit.setText("/lot/A")
+        page._selected_slots = {"S01"}
+        page.scope_group.set_current_key("subset")
+        page.ref_path_edit.setText("/lot/B")
+        assert page._selected_slots is None
+        assert page.scope_group.current_key() == "all"
+    finally:
+        page.deleteLater()
+
+
+def test_reopening_slot_select_and_cancelling_keeps_the_choice(qapp, tmp_path,
+                                                               monkeypatch):
+    """이미 고른 슬롯을 확인하려고 다시 열었다가 [취소] 하면 고른 것을 그대로 둔다(A3)."""
+    for n in ("S01", "S02", "S03"):
+        (tmp_path / n).mkdir()
+    page = sp.SetupPage()
+    try:
+        page.ref_path_edit.setText(str(tmp_path))
+        page._selected_slots = {"S01"}
+        page.scope_group.set_current_key("subset")
+        monkeypatch.setattr(sp.sheets, "run", lambda dlg, *a, **k: False)
+        page._open_slot_select()
+        assert page._selected_slots == {"S01"}
+        assert page.scope_group.current_key() == "subset"
+        # 처음 여는 경우의 [취소] 는 지금처럼 '모든 슬롯'.
+        page._reset_slot_selection()
+        page._open_slot_select()
+        assert page._selected_slots is None
+        assert page.scope_group.current_key() == "all"
+    finally:
+        page.deleteLater()
+
+
+def test_start_row_has_no_band(styled_qapp, monkeypatch):
+    """시작 줄은 바탕과 같은 면이다 — 하단 띠를 없앴다(사용자 결정 2026-12-22)."""
+    from PyQt6.QtCore import QPoint
+    from aoi_verification.app.ui import main_window as mw
+    monkeypatch.setattr(mw.MainWindow, "_start_backend_import_async", lambda self: None)
+    win = mw.MainWindow()
+    win.resize(1400, 900)
+    win.show()
+    try:
+        styled_qapp.processEvents()
+        page = win._setup_page
+        top = page._bar_host.mapTo(win, QPoint(3, 0))   # 글자·버튼이 없는 왼쪽 여백
+        img = win.grab().toImage()
+        above = img.pixelColor(top.x(), top.y() - 20)
+        for y in range(top.y(), top.y() + page._bar_host.height()):
+            assert img.pixelColor(top.x(), y) == above
+        assert page.start_btn.isVisible()
+    finally:
+        win._loading.hide_overlay()
+        win.close()

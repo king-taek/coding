@@ -6,9 +6,7 @@ from pathlib import Path
 from typing import List
 
 from aoi_verification.app.models.slot import ImageItem
-from aoi_verification.app.similarity.slot_features import (
-    SlotFeatureCache, SlotPrecomputeWorker, SlotScoreCache,
-)
+from aoi_verification.app.similarity.slot_features import SlotFeatureCache, SlotScoreCache
 
 
 def _items(slot: str, n: int, side: str = "val") -> List[ImageItem]:
@@ -80,6 +78,7 @@ def test_precompute_fills_score_cache(isolated_cache, monkeypatch, qtbot=None):
     refs = _items("S1", 3, side="ref")
     vals = _items("S1", 4, side="val")
 
+    from aoi_verification.app.workers.slot_precompute import SlotPrecomputeWorker
     worker = SlotPrecomputeWorker(
         [("S1", refs, vals)],
         slot_cache=slot_cache, score_cache=score_cache,
@@ -111,6 +110,7 @@ def test_precompute_stop_aborts_early(isolated_cache, monkeypatch):
     refs = _items("S1", 10, side="ref")
     vals = _items("S1", 10, side="val")
 
+    from aoi_verification.app.workers.slot_precompute import SlotPrecomputeWorker
     worker = SlotPrecomputeWorker(
         [("S1", refs, vals)],
         slot_cache=slot_cache, score_cache=score_cache,
@@ -149,6 +149,7 @@ def test_threaded_scoring_matches_serial_result(isolated_cache, monkeypatch):
     # 병렬 워커 — run() 동기 호출.
     slot_cache = SlotFeatureCache()
     score_cache = SlotScoreCache()
+    from aoi_verification.app.workers.slot_precompute import SlotPrecomputeWorker
     worker = SlotPrecomputeWorker(
         [("S1", refs, vals)], slot_cache=slot_cache, score_cache=score_cache,
     )
