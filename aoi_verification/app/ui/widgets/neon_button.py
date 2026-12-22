@@ -107,6 +107,35 @@ class NeonButton(QuietFocusButton):
         self._press_feedback(False)
         super().mouseReleaseEvent(e)
 
+    # 키보드로 눌러도 같은 눌림을 보인다 — 전에는 마우스로 누를 때만 있었다(모션 검토 2026-12-22).
+    # Space 는 Qt 가 누르는 동안 버튼을 내려 두므로 누름 · 뗌에 맞추고, Enter 는 그 자리에서 바로
+    # 눌리므로(뗌이 다른 창으로 갈 수 있다) 잠깐 들어갔다가 스스로 돌아온다.
+    def keyPressEvent(self, e):  # noqa: N802
+        if not e.isAutoRepeat():
+            if e.key() in (Qt.Key.Key_Space, Qt.Key.Key_Select):
+                self._key_down = True
+                self._press_feedback(True)
+            elif e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and (self.autoDefault() or self.isDefault()):
+                from .. import deferred, motion
+                self._key_down = True
+                self._press_feedback(True)
+                deferred.call_later(self, motion.DUR_PRESS_IN, self._release_key_press)
+        super().keyPressEvent(e)
+
+    def keyReleaseEvent(self, e):  # noqa: N802
+        if not e.isAutoRepeat() and e.key() in (Qt.Key.Key_Space, Qt.Key.Key_Select):
+            self._release_key_press()
+        super().keyReleaseEvent(e)
+
+    def focusOutEvent(self, e):  # noqa: N802
+        self._release_key_press()          # 누른 채 포커스가 떠나면 뗌이 오지 않는다
+        super().focusOutEvent(e)
+
+    def _release_key_press(self) -> None:
+        if getattr(self, "_key_down", False):
+            self._key_down = False
+            self._press_feedback(False)
+
     # role 변경 시 QSS 재적용 ---------------------------------------------
     def setRole(self, role: str) -> None:
         self.setProperty("role", role)

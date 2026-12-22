@@ -3475,7 +3475,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             anim.valueChanged.connect(self._on_journey_tick)
             anim.finished.connect(self._on_journey_done)
             self._journey_anim = anim
-        anim.setEasingCurve(motion.EASE_PRIMARY)
+        anim.setEasingCurve(motion.EASE_PRIMARY if on else motion.EASE_EXIT)   # 접힘 = 퇴장 → 가속
         anim.setDuration(motion.DUR_RAIL_UNFOLD if on else motion.DUR_RAIL_FOLD)
         anim.setStartValue(float(start))
         anim.setEndValue(float(target))
