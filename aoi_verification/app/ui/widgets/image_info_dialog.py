@@ -898,12 +898,12 @@ class ImageInfoDialog(QDialog):
         self._place_float()
 
     def _style_preview(self) -> None:
-        """미리보기 프레임 — 비어 있으면 점선, 사진이 들어오면 실선(검토 화면 썸네일과 같은 관습).
+        """미리보기 프레임 — 비어 있으면 점선, 사진이 들어오면 선 없음(검토 화면 썸네일과 같은 관습).
 
         끌어놓기 표시는 ``drop_overlay`` 가 맡는다."""
-        style = "solid" if self._path is not None else "dashed"
+        line = "solid transparent" if self._path is not None else f"dashed {theme.THUMB_FRAME}"
         self.preview.setStyleSheet(
-            f"border: 1px {style} {theme.THUMB_FRAME};"
+            f"border: 1px {line};"
             f" border-radius: {theme.PROFILE.radius_sm}px; color: {theme.MUTE};")
 
     # ------------------------------------------------------------------
@@ -1348,7 +1348,7 @@ class ImageInfoDialog(QDialog):
         self.scan_view.setText("")
         self.scan_view.setPixmap(pix)
         self.scan_view.setFixedSize(pix.size())
-        self.scan_view.setStyleSheet(f"border: 1px solid {theme.THUMB_FRAME};")
+        self.scan_view.setStyleSheet("border: 1px solid transparent;")
         self.scan_view.setCursor(Qt.CursorShape.PointingHandCursor)
         self.scan_view.setToolTip(i18n.KO.SCAN_IMAGE_OPEN_TIP)
         self.scan_view.setAccessibleName(i18n.KO.SCAN_IMAGE_TITLE)
@@ -1365,7 +1365,7 @@ class ImageInfoDialog(QDialog):
             self.scan_view.setText("")
             self.scan_view.setPixmap(pix)
             self.scan_view.setFixedSize(pix.size())
-            self.scan_view.setStyleSheet(f"border: 1px solid {theme.THUMB_FRAME};")
+            self.scan_view.setStyleSheet("border: 1px solid transparent;")
             self.scan_view.setCursor(Qt.CursorShape.PointingHandCursor)
             self.scan_view.setToolTip(i18n.KO.IMAGE_INFO_OPEN_TIP)
             self.scan_view.setAccessibleName(i18n.KO.SCAN_DEFECT_COLOR_TITLE)

@@ -231,7 +231,7 @@ class SetupPage(QWidget):
 
     # ------------------------------------------------------------------
     def _build(self) -> None:
-        # [왼쪽 메뉴 | 세로선 | 오른쪽 화면 스택].  메뉴는 화면을 바꿔도 그 자리에 남고,
+        # [왼쪽 메뉴 | 오른쪽 화면 스택].  메뉴는 화면을 바꿔도 그 자리에 남고,
         # 오른쪽만 매칭 설정 ↔ 사진 정보 · Wafer Map · GL 히스토그램으로 바뀐다
         # (사용자 요청 2026-10-30: 도구는 팝업이 아니라 창 이동).
         outer = QHBoxLayout(self)
@@ -241,10 +241,6 @@ class SetupPage(QWidget):
         self._tool_pages: dict[str, QWidget] = {}
         self._page_key = "match"
         outer.addWidget(self._build_tool_rail())
-        self._rail_rule = QWidget(self)
-        self._rail_rule.setFixedWidth(1)
-        self._rail_rule.setProperty("role", "vrule")
-        outer.addWidget(self._rail_rule)
         self._pages = QStackedWidget(self)
         outer.addWidget(self._pages, 1)
 
@@ -393,7 +389,7 @@ class SetupPage(QWidget):
         if int(width) < _SIDE_BY_SIDE_MIN_W:
             return False
         # 카드 열이 쓸 수 있는 폭 — 레일이 왼쪽에 서 있으면 그만큼 빼고 잰다.
-        rail = self._tool_rail.width() + 1
+        rail = self._tool_rail.width()
         avail = int(width) - theme.PROFILE.page_margin - theme.PROFILE.section_gap - rail
         need = max([c.minimumSizeHint().width() for c in self._device_cards]
                    + [self._VAL_CARD_MIN_W])
@@ -559,8 +555,7 @@ class SetupPage(QWidget):
         self.val_group, self.val_path_edit, self.val_machine_edit = \
             self._make_machine_group(i18n.KO.SETUP_VAL_GROUP)
         self._build_val_list()
-        self.ref_group.setProperty("joined", True)   # 기준/검증 사이엔 구분선을 두지 않는다
-        self.val_group.body().setContentsMargins(0, 0, 0, 20)   # 구분선 위 숨 쉴 자리
+        self.val_group.body().setContentsMargins(0, 0, 0, 20)   # 다음 묶음과의 사이
         self._device_cards = [self.ref_group, self.val_group]
         self._device_host = host
         # 자기 폭이 정해진 뒤 두 열/한 열을 다시 고른다 — 호스트의 resize 를 직접 듣는다.
@@ -1239,7 +1234,6 @@ class SetupPage(QWidget):
         self._selected_slots: Optional[set] = None
         card = NeonCard(role="card", parent=self)
         card.setProperty("flat", True)
-        card.setProperty("joined", True)     # 아래 허용 오차·구형 줄과 한 덩어리 — 구분선 없음
         card.body().setContentsMargins(0, 12, 0, 2)
         col = card.body()
 
@@ -1337,7 +1331,6 @@ class SetupPage(QWidget):
         _prefs_now = _prefs.load()
         engine_card = NeonCard(role="card-soft", parent=self)
         engine_card.setProperty("flat", True)
-        engine_card.setProperty("joined", True)    # 마지막 섹션 — 바 윗선이 맺음선이다
         engine_card.body().setContentsMargins(0, 2, 0, 12)
 
         # 좌표 매칭 허용 오차 — **항상 이 자리에 있다.**  구형 모드일 땐 비활성으로만
@@ -1556,7 +1549,8 @@ class SetupPage(QWidget):
         도구는 흐린 글자 링크가 아니라 **이름이 보이는 같은 크기 버튼**이다(사용자 요청:
         사이드 기능도 중요)."""
         host = QWidget(self)
-        host.setProperty("role", "rowHost")
+        host.setProperty("role", "toolRail")
+        host.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         col = QVBoxLayout(host)
         self._rail_lay = col
         col.setSpacing(self._RAIL_GAP)
@@ -2038,7 +2032,6 @@ class SetupPage(QWidget):
     def _on_tool_fullscreen(self, on: bool) -> None:
         """맵만 남기는 보기 — 메뉴도 감추고, 창(맨 위 단계 줄·상태바)에 알린다."""
         self._tool_rail.setVisible(not on)
-        self._rail_rule.setVisible(not on)
         self.tool_fullscreen_changed.emit(bool(on))
 
     def _build_action_bar(self) -> QWidget:

@@ -566,7 +566,7 @@ class ZoneOriginDialog(QDialog):
         # 오른쪽 — 값
         det = QFrame(self)
         det.setProperty("role", "ovSide")
-        det.setStyleSheet(f"QFrame[role=\"ovSide\"] {{ border-right: none; border-left: 1px solid {theme.LINE2}; }}")
+        det.setStyleSheet(f"QFrame[role=\"ovSide\"] {{ border: none; }}")
         det.setFixedWidth(DETAIL_W)
         dl = QVBoxLayout(det)
         dl.setContentsMargins(12, 12, 12, 12)

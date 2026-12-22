@@ -487,7 +487,7 @@ class _MatchRow(QFrame):
             lane.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lane.setToolTip(lane_label)
             slot_lay.addWidget(lane)
-        # ★ 조용한 **테두리 버튼**이다(옛 결정: 링크형 — 반복 8행에 테두리가 쌓이지
+        # ★ 조용한 **옅은 면 버튼**이다(옛 결정: 링크형 — 반복 8행에 테두리가 쌓이지
         #   않게).  결정을 바꾼 근거: 사진 더블클릭 확대를 없앤 뒤로 이것이 좌우 비교
         #   뷰어로 가는 **유일하게 눈에 보이는 경로**가 됐다(썸네일 우클릭 메뉴는 발견되지
         #   않는다).  링크는 '눌러도 되는 것'으로 읽히지 않아 기능이 없는 것과 같았다.
@@ -560,7 +560,7 @@ class _MatchRow(QFrame):
         top.addStretch(1)
 
         # 이미지 영역과 우측 점수 컬럼을 1px 헤어라인으로 분리 — 점수가 '떠 있지'
-        # 않고 눈금 컬럼으로 읽히게(C7). 변형별 색은 $row_divider.
+        # 않고 컬럼으로 읽히게(C7). 지금은 보이지 않는 간격이다(음영안).
         rule = QFrame(self)
         rule.setProperty("role", "vrule")
         rule.setFixedWidth(1)
@@ -662,7 +662,7 @@ class _MatchRow(QFrame):
         """사진 밑 점수 — 차순위 타일과 같은 중립 보조색, 초과면 툴팁.
 
         Q7(사용자 결정 2026-12-05): 거리 숫자는 초과여도 중립색이다.  초과는 이 행의
-        '허용 초과' 칩과 빨간 행 테두리가 알린다(예전 C21 '위험색' 을 바꿈).
+        '허용 초과' 칩과 붉은 줄 면이 알린다(예전 C21 '위험색' 을 바꿈).
         """
         over = self._coord_mode and score < 0
         self._val_score_label.setProperty("role", "scoreSmall")
@@ -970,7 +970,7 @@ class _MatchRow(QFrame):
                                else i18n.KO.CHIP_NO_MATCH)
             self._chip.setProperty("chip", "over" if st == "over" else "none")
         self.setProperty("rowState", st if st != "ok" else "")
-        # 거리 숫자는 초과여도 중립색 — 초과는 칩 · 행 테두리가 알린다(Q7, 2026-12-05).
+        # 거리 숫자는 초과여도 중립색 — 초과는 칩 · 붉은 줄 면이 알린다(Q7, 2026-12-05).
         metric_color = theme.MUTE if st == "unmatched" else theme.INK
         # 매치 없음 — 거리에 취소선(짝을 지웠으니 이 거리는 더 이상 결과가 아니다).
         strike = " text-decoration: line-through;" if st == "unmatched" else ""
@@ -1026,7 +1026,7 @@ class _MatchRow(QFrame):
         self._no_match_note.setVisible(unmatched)
         self.btn_toggle.style().unpolish(self.btn_toggle)
         self.btn_toggle.style().polish(self.btn_toggle)
-        # 빨간 테두리·칩·거리 취소선은 상태 프로퍼티로 일괄 적용 (#1).
+        # 줄 면·칩·거리 취소선은 상태 프로퍼티로 일괄 적용 (#1).
         self._apply_state()
         if animate and motion.enabled() and self.isVisible():
             self.layout().activate()
