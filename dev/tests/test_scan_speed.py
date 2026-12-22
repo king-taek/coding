@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -233,3 +234,108 @@ def test_ensure_scans_only_cuts_visible_page_and_next(styled_qapp, tmp_path, mon
     finally:
         dlg._scan_thread = None
         dlg.deleteLater()
+
+
+# ── 결함을 담을 수 있는 Scan 만 열기(2026-12-22) — 고른 Scan 은 폴더 전체를 연 것과 같다 ─────────────
+SAMPLES = Path(__file__).resolve().parents[1] / "좌표 확인"
+
+
+@pytest.mark.parametrize("rel", ["멀티레시피(Height)/GX57527979(T254 FLU-1122N AOI-16)",
+                                 "정보파일 없음(Defects.csv)/35174144EWF6"], ids=["multi-recipe", "2744-scans"])
+def test_near_scans_equal_the_whole_folder_on_real_lists(rel, tmp_path, monkeypatch):
+    """실물 Scan 목록 · Surface.flt — 후보 전부(순서 포함)가 폴더 전체를 연 것과 같고, 몇 장만 연다."""
+    from aoi_verification.app.coords import surface_flt
+    folder = tmp_path / "W"
+    shutil.copytree(SAMPLES / rel, folder)
+    _st, rows = si.parse_manifest(si.decode_ini_bytes((folder / si.SCAN_LIST_NAME).read_bytes()))
+    for name, *_xy in rows:
+        (folder / name).touch()                                   # 사진 실물은 저장소에 없다 — 이름만
+    opened: list = []
+    monkeypatch.setattr(si, "_image_size", lambda p: (opened.append(p), (3168, 1024))[1])
+    recs = surface_flt.load_folder(folder)
+    pts = [(r.actual_x, r.actual_y) for r in recs][:: max(1, len(recs) // 150)]
+    pts += [(x + 1500.0, y - 500.0) for _n, x, y in rows[:: max(1, len(rows) // 60)]]            # Scan 가장자리 근처
+    near, most = [], 0
+    for xy in pts:
+        si._image_size_cached.cache_clear()
+        opened.clear()
+        near.append(si._near_candidates(folder, xy, si.CROP_SIDE_UM))
+        most = max(most, len(opened))
+    whole = [si.resolve_xy(folder, xy) for xy in pts]
+    assert [tuple(c) for _s, c, _ok in near] == [m.candidates for m in whole]
+    assert any(m.ok for m in whole) and all(ok for _s, _c, ok in near)
+    assert most <= 12 < len(rows)
+
+
+def _wafer(tmp_path, *scans) -> Path:
+    """단일 레시피 폴더 — ``scans`` 는 ``(가로 px, 세로 px, 중심 X, 중심 Y)``, 1 px = 1 µm."""
+    folder = tmp_path / "W"
+    folder.mkdir()
+    (folder / "Params_WaferInfo.ini").write_text("[Info]\nRefPixelSizeX=1.0\nRefPixelSizeY=1.0\n")
+    rows = ["Version=1"]
+    for i, (w, h, x, y) in enumerate(scans):
+        _noise_jpeg(folder / f"0.{i}.t.jpeg", w, h)
+        rows.append(f"0.{i}.t.jpeg,{x},{y}")
+    (folder / si.SCAN_LIST_NAME).write_text("\n".join(rows) + "\n")
+    return folder
+
+
+def _color(folder: Path, x: float, y: float) -> Path:
+    p = folder / f"{x}.{y}.c.1.jpeg"
+    p.touch()
+    return p
+
+
+def test_defect_without_scan_does_not_open_the_whole_folder(tmp_path, monkeypatch):
+    """Scan 없는 Defect 는 흔하다(실물 351장 중 210장) — 예전엔 그런 사진 한 장 때문에 폴더 전체를 열었다."""
+    folder = _wafer(tmp_path, *((200, 100, 1000 + i * 150, 2000) for i in range(6)))
+    color = _color(folder, 900000, 900000)
+    opened: list = []
+    real = si._image_size
+    monkeypatch.setattr(si, "_image_size", lambda p: (opened.append(p), real(p))[1])
+    m = si.resolve(color)
+    assert m.status == si.NO_CANDIDATE and len(opened) == 1
+    si.clear_caches()
+    assert m == si.resolve(color, full=True)
+
+
+def test_unreadable_scan_falls_back_to_the_whole_folder(tmp_path):
+    """담았을 Scan 을 못 읽었으면 '후보 없음' 을 믿지 않는다 — 폴더 전체로 되돌아가 같은 결론을 낸다."""
+    folder = _wafer(tmp_path, *((200, 100, 1000 + i * 150, 2000) for i in range(6)))
+    (folder / "0.0.t.jpeg").write_bytes(b"broken")
+    color = _color(folder, 905, 1955)                              # 0번 Scan 만 담는 자리
+    _st, cands, sure = si._near_candidates(folder, (905.0, 1955.0), si.CROP_SIDE_UM)
+    assert not cands and not sure
+    near = si.resolve(color)
+    si.clear_caches()
+    assert near == si.resolve(color, full=True)
+
+
+def test_scan_that_failed_once_is_not_replaced_by_the_second_best(tmp_path, monkeypatch):
+    """가장 알맞은 Scan 을 잠깐 못 읽었으면(NAS 순단) 차선으로 끝내지 않고 폴더 전체로 다시 본다."""
+    folder = _wafer(tmp_path, (1000, 800, 5000, 5000), (1000, 800, 5400, 5000))
+    color = _color(folder, 5020, 5000)                             # 둘 다 담지만 0번이 가운데에 가깝다
+    want = si.resolve(color)
+    assert len(want.candidates) == 2 and want.best.path.name == "0.0.t.jpeg"
+    si.clear_caches()
+    real, failed = si._image_size, []
+
+    def flaky(p):
+        if p.endswith("0.0.t.jpeg") and not failed:
+            failed.append(p)
+            return None
+        return real(p)
+
+    monkeypatch.setattr(si, "_image_size", flaky)
+    assert si.resolve(color) == want and failed
+
+
+def test_scan_sizes_can_differ_within_a_recipe(tmp_path):
+    """담지 못하는 작은 Scan 이 더 가까이 여럿 있어도, 멀리 있는 큰 Scan 을 놓치지 않는다."""
+    small = [(200, 100, 10400 + i * 20, 5000) for i in range(si.NEAREST_SCANS + 1)]    # 중심까지 400 µm~ — 담지 못한다
+    folder = _wafer(tmp_path, *small, (6000, 1000, 12900, 5000))                       # 2,900 µm — 담는다
+    color = _color(folder, 10000, 5000)
+    near = si.resolve(color)
+    assert near.ok and near.best.path.name == f"0.{len(small)}.t.jpeg"
+    si.clear_caches()
+    assert near == si.resolve(color, full=True)
