@@ -104,7 +104,7 @@ def _same(v: np.ndarray, x: float) -> np.ndarray:
     """:func:`rules.same_value` 의 배열판 — 레시피 N 기준을 옮긴 부동소수 끝자리만 같은 값으로 본다."""
     if not np.isfinite(x):
         return v == x
-    return (v == x) | (np.abs(v - x) <= _SAME_REL * np.maximum(np.abs(v), abs(x)))
+    return (v == x) | (np.isfinite(v) & (np.abs(v - x) <= _SAME_REL * np.maximum(np.abs(v), abs(x))))
 
 
 def _mask(f: Filter, v: np.ndarray, low: float) -> np.ndarray:
