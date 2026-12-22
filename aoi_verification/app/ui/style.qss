@@ -558,7 +558,7 @@ QPushButton:hover {
 }
 
 QPushButton:pressed {
-    background-color: $line;
+    background-color: $ghost_fill_p;
 }
 
 QPushButton:focus {
@@ -683,6 +683,9 @@ QPushButton[role="ghost"]:hover {
     color: $ink;
     background-color: $ghost_fill_h;
 }
+QPushButton[role="ghost"]:pressed {
+    background-color: $ghost_fill_p;
+}
 /* 장비·LOT 줄의 ✕ 는 면도 테두리도 없이(사용자 결정 2026-12-05).
    ★ :focus·:disabled 규칙보다 **앞에** 둔다 — 뒤에 두면 포커스 링을 덮는다. */
 QPushButton[edge="none"] {
@@ -693,6 +696,9 @@ QPushButton[edge="none"]:hover {
     color: $danger;
     border-color: transparent;
     background-color: $ghost_fill;
+}
+QPushButton[edge="none"]:pressed {
+    background-color: $ghost_fill_p;
 }
 /* 도구 레일 버튼 — 이름이 왼쪽에서 시작해 한 줄로 훑힌다(가운데 정렬은 세로 목록에서 읽기 느리다). */
 QPushButton[grade="rail"] {
@@ -708,6 +714,9 @@ QPushButton[grade="rail"]:hover {
     background-color: $ghost_fill;
     border: 1px solid transparent;  /* 높이를 그대로 두려 테두리 두께는 남긴다 */
     color: $ink;
+}
+QPushButton[grade="rail"]:pressed {
+    background-color: $ghost_fill_p;
 }
 QPushButton[grade="rail"]:checked {
     background-color: $panel;
@@ -780,7 +789,7 @@ QPushButton[role="ghost"][edge="soft"]:disabled {
 QPushButton:checked {
     background-color: $selected_fill;
     color: $selected_ink;
-    border-color: $selected_ink;
+    border-color: transparent;
 }
 
 /* 옵션 타일 (OptionGroup) — 작은 라디오 대신 '타일 전체가 클릭영역'인 배타 선택.
@@ -800,6 +809,9 @@ QPushButton[role="option"] {
 QPushButton[role="option"]:hover {
     background-color: $ghost_fill_h;
     color: $ink;
+}
+QPushButton[role="option"]:pressed {
+    background-color: $ghost_fill_p;
 }
 QPushButton[role="option"]:checked {
     background-color: $selected_fill;
@@ -843,6 +855,9 @@ QLabel[role="error"] {
 QScrollArea:focus {
     border: $focus_w solid $focus;
     border-radius: $radius_sm;
+}
+QScrollArea[quietFocus="true"]:focus {      /* 마우스로 눌렀을 때(ui/input_mode.py) */
+    border: none;
 }
 
 /* 로딩 패널 — 스크림을 옅게 해도 내용이 읽히도록 불투명 면.
@@ -955,6 +970,10 @@ QPushButton[role="segment"]:hover {
     color: $ink;
     background-color: $ghost_fill_h;
 }
+/* 떼는 순간 고른 면이 미끄러져 들어온다 — 누름이 진하면 진회색 → 옅은 회색으로 번쩍인다. */
+QPushButton[role="segment"]:pressed {
+    background-color: $ghost_fill_h;
+}
 QPushButton[role="segment"]:checked {
     background-color: $selected_fill;
     color: $selected_ink;
@@ -1024,6 +1043,9 @@ QPushButton[role="slotTile"]:checked QLabel[role="slotTileCount"] {
 QPushButton[role="slotTile"]:hover {
     background-color: $ghost_fill_h;
     color: $ink;
+}
+QPushButton[role="slotTile"]:pressed {
+    background-color: $ghost_fill_h;
 }
 QPushButton[role="slotTile"]:checked {
     background-color: $selected_fill;
@@ -1117,8 +1139,7 @@ QPushButton[role="rowAction"]:hover {
     background-color: $ghost_fill_h;
 }
 QPushButton[role="rowAction"]:pressed {
-    background-color: $accent_tint;
-    color: $accent;
+    background-color: $ghost_fill_p;
 }
 /* ★ :focus·:disabled 를 **역할별로 따로** 선언한다.  속성 선택자는 일반
    `QPushButton:focus` 와 특이도가 같고 뒤에 선언돼 있어, 전용 규칙이 없으면 위 border-color
@@ -1647,10 +1668,13 @@ QPushButton[role="chip"]:hover {
     color: $ink;
     background-color: $ghost_fill_h;
 }
+QPushButton[role="chip"]:pressed {
+    background-color: $ghost_fill_p;
+}
 QPushButton[role="chip"]:checked {
     background-color: $selected_fill;
     color: $selected_ink;
-    border-color: $selected_ink;
+    border-color: transparent;
 }
 QPushButton[role="chip"]:disabled {
     color: $disabled_ink;

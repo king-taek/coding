@@ -14,10 +14,11 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPushButton,
+from PyQt6.QtWidgets import (QDialog, QHBoxLayout, QLabel,
                              QSizePolicy, QVBoxLayout)
 
 from ... import i18n
+from ..input_mode import QuietFocusButton
 from .. import theme
 from . import popup_layout
 from .neon_button import NeonButton
@@ -51,7 +52,7 @@ def draw_pair(p: QPainter, r: QRectF, ref_on: bool, val_on: bool, none: bool) ->
                    int(r.right() - 2), int(r.top() + 2))
 
 
-class _Card(QPushButton):
+class _Card(QuietFocusButton):
     """카드 전체가 클릭 영역(집안 관습).  면·테두리·포커스 링은 QSS(role=option)가,
     그림·이름은 직접 그린다."""
 

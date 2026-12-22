@@ -10,11 +10,12 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPushButton,
+from PyQt6.QtWidgets import (QDialog, QHBoxLayout, QLabel,
                              QVBoxLayout)
 
 from ... import i18n
 from ...workers import exporter as ex
+from ..input_mode import QuietFocusButton
 from .. import theme
 from . import popup_layout
 from .neon_button import NeonButton
@@ -26,7 +27,7 @@ BACK = "back"
 _ROW_H = 54
 
 
-class _Row(QPushButton):
+class _Row(QuietFocusButton):
     """줄 전체가 클릭 영역.  면·테두리는 QSS(role=option), 그림·이름은 직접 그린다."""
 
     def __init__(self, key: str, label: str, parent=None) -> None:

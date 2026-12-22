@@ -83,9 +83,10 @@ def test_contrast_has_aa_headroom():
 
 
 def test_surface_ladder_separates_without_lines():
-    """틀 → 본문 → 패널은 선 없이 면만으로 갈린다 — 이웃끼리 1.15:1 이상(예전 1.09 는 안 보였다)."""
+    """틀 → 본문 → 패널은 선 없이 면만으로 갈린다 — 작은 상자는 1.15:1, 넓은 틀은 1.08~1.12
+    (처음 1.18 은 '너무 짙다'는 지적, 사용자 2026-12-22)."""
     c = theme.COLORS
-    assert _ratio(c["chrome"], c["bg"]) >= 1.15
+    assert 1.08 <= _ratio(c["chrome"], c["bg"]) <= 1.12
     assert _ratio(c["bg"], c["panel"]) >= 1.15
     assert _ratio(c["mute"], c["chrome"]) >= 5.0            # 어두워진 틀 위의 흐린 글자
     assert _ratio(theme.TOKENS["selected_ink"], theme.TOKENS["selected_fill"]) >= 5.0
