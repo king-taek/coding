@@ -80,25 +80,30 @@ def _to_rgb(img: Image.Image) -> Image.Image:
 # Public — cached thumbnail / mid generation
 # ---------------------------------------------------------------------------
 def get_thumb_path(src: Path, *,
-                   tier: Optional["config.SizingTier"] = None) -> Path:
+                   tier: Optional["config.SizingTier"] = None,
+                   via_mid: bool = False) -> Path:
     """썸네일 캐시 파일 경로를 보장 (없으면 생성).
 
     ``tier`` 가 주어지면 해당 화질 티어로 생성/캐시.  주어지지 않았고 세션
     티어 (``set_active_tier`` 로 등록) 가 있으면 그것을 사용 — 그래야 백그라
     운드 풀이 pre-warm 한 캐시와 UI 가 같은 파일을 가리킨다.  둘 다 없으면
     기본 200px/Q80 으로 생성.
+
+    ``via_mid`` 면 없을 때 원본 대신 중간 이미지에서 줄여 만든다(중간 이미지도 없으면 먼저 만든다) —
+    둘 다 쓸 화면이 원본을 두 번 읽지 않게.
     """
     if tier is None:
         tier = _active_tier
+    pixels = (lambda: get_mid_path(src, tier=tier)) if via_mid else None
     if tier is None:
         return _ensure_resized(src, size_option="thumb",
                                long_edge=config.Sizing.THUMB_PX,
                                jpeg_q=config.Sizing.THUMB_JPEG_Q,
-                               extra="")
+                               extra="", pixels=pixels)
     return _ensure_resized(src, size_option="thumb",
                            long_edge=int(tier.thumb_px),
                            jpeg_q=int(tier.thumb_q),
-                           extra=f"t{tier.thumb_px}q{tier.thumb_q}")
+                           extra=f"t{tier.thumb_px}q{tier.thumb_q}", pixels=pixels)
 
 
 def get_map_thumb_path(src: Path) -> Path:
@@ -148,7 +153,8 @@ def set_active_tier(tier: Optional["config.SizingTier"]) -> None:
 
 def _ensure_resized(src: Path, *, size_option: str,
                     long_edge: int, jpeg_q: int,
-                    extra: str = "") -> Path:
+                    extra: str = "", pixels=None) -> Path:
+    """``pixels`` — 캐시가 없을 때 원본 대신 읽을 파일을 돌려주는 함수(그때만 부른다)."""
     out = cache.cache_path(src, size_option, extra=extra)  # type: ignore[arg-type]
     try:                                  # exists()+stat() 2회 → stat() 1회로
         if out.stat().st_size > 0 and _jpeg_complete(out):
@@ -157,7 +163,7 @@ def _ensure_resized(src: Path, *, size_option: str,
         pass
     try:
         # JPEG 빠른 디코드를 위해 draft 힌트를 함께 전달.
-        img = _open(src, draft_long_edge=long_edge)
+        img = _open(pixels() if pixels else src, draft_long_edge=long_edge)
     except Exception as exc:  # pragma: no cover — handled by caller
         raise RuntimeError(f"이미지 로드 실패: {src} ({exc})") from exc
     img = _to_rgb(_fit_long_edge(img, long_edge))
