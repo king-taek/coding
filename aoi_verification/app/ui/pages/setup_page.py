@@ -1297,10 +1297,9 @@ class SetupPage(QWidget):
         self._query_switch.setVisible(False)
         self._query_switch.toggled.connect(self._on_query_toggled)
         col.addWidget(self._query_switch)
-        self._query_rows = self._build_query_rows(card)
-        for row in self._query_rows:
-            row.setVisible(False)
-            col.addWidget(row)
+        self._query_panel = self._build_query_panel(card, col.spacing())
+        self._query_panel.setVisible(False)
+        col.addWidget(self._query_panel)
 
         # 교차검증(양방향) — 매칭 전용(추출에서는 숨긴다).  기억하지 않는다 — 앱을 켤
         # 때마다 꺼진 채 시작한다(사용자 결정 2026-10-24).
@@ -1337,10 +1336,12 @@ class SetupPage(QWidget):
         return row
 
     # ── 좌표로 찾기 ────────────────────────────────────────────────────
-    def _build_query_rows(self, card: QWidget) -> tuple:
+    def _build_query_panel(self, card: QWidget, spacing: int) -> QWidget:
         """`찾을 자리 (col, row) (x, y) µm` · `입력 기준 — 허용 오차` 두 줄(사용자 결정 3안).
 
-        두 줄 모두 자동화 수준 줄과 같은 라벨 폭 · 같은 높이다.  값은 입력으로만 바뀐다."""
+        두 줄 모두 자동화 수준 줄과 같은 라벨 폭 · 같은 높이다.  값은 입력으로만 바뀐다.
+        두 줄을 한 묶음(panel)에 담아 돌려준다 — 스위치를 켜고 끌 때 그 묶음의 높이를 몬다
+        (`_show_query_panel`)."""
         self._query_edits: dict = {}
         names = dict(zip(("col", "row", "x", "y"), i18n.KO.COORD_QUERY_FIELDS))
 
@@ -1428,13 +1429,63 @@ class SetupPage(QWidget):
         tol_unit.setProperty("role", "muted")
         basis_lay.addWidget(tol_unit)
         basis_lay.addStretch(1)
-        return spot, basis
+
+        panel = QWidget(card)
+        panel.setProperty("role", "rowHost")
+        panel_lay = QVBoxLayout(panel)
+        panel_lay.setContentsMargins(0, 0, 0, 0)
+        panel_lay.setSpacing(spacing)
+        panel_lay.addWidget(spot)
+        panel_lay.addWidget(basis)
+        return panel
+
+    def _show_query_panel(self, on: bool, *, animate: bool) -> None:
+        """좌표로 찾기 두 줄을 펼치거나 접는다.
+
+        ★ 그냥 `setVisible` 로 바꾸면 줄은 바로 사라지는데 카드 높이는 한두 프레임 늦게 줄어, 그 사이
+          남은 줄들이 벌어졌다 붙는다('지지직', 사용자 신고 2026-12-22 — 칠해진 프레임으로 재현).
+          그래서 LOT 줄(`_open_row` · `_close_row`, P15A)과 같은 방식으로 **높이를 몰고** 매 틱에서
+          밀린 재배치를 끝낸다(`_settle_rows`).
+        펼침은 `DUR_ROW_RESIZE`(감속) + 내용이 `DEP_DELAY_MS` 뒤에 나타나고(원인 = 체크가 먼저),
+        접힘은 `DUR_ROW_SHRINK`(가속)로 더 짧다.  빠르게 번갈아 눌러도 지금 높이에서 이어 간다."""
+        panel = self._query_panel
+        self._query_shown = bool(on)
+        if not (animate and motion.enabled() and self.isVisible()):
+            panel.setVisible(self._query_shown)
+            return
+        if on:
+            h0 = panel.height() if panel.isVisible() else 0
+            panel.setVisible(True)
+            motion.animate_height(panel, h0, panel.sizeHint().height(),
+                                  duration=motion.DUR_ROW_RESIZE, on_tick=self._settle_rows)
+            motion.fade_in(panel, delay_ms=motion.DEP_DELAY_MS, duration=motion.DUR_TILE_IN)
+        elif panel.isVisible():
+            motion.animate_height(panel, panel.height(), 0, duration=motion.DUR_ROW_SHRINK,
+                                  easing=motion.EASE_EXIT, on_tick=self._settle_rows)
+            # 페이드는 높이와 같이 끝난다(`_close_row` 주석과 같은 이유).
+            motion.fade_out(panel, duration=motion.DUR_ROW_SHRINK)
+        anim = getattr(panel, "_motionHeightAnim", None)
+        if anim is not None and not getattr(panel, "_queryHideHooked", False):
+            # 다 접힌 **같은 신호**에서 숨긴다 — 묶음이 풀린 원래 높이가 한 프레임도 비치지 않게.
+            anim.finished.connect(self._on_query_panel_settled)
+            panel._queryHideHooked = True
+        self._settle_rows()
+
+    def _on_query_panel_settled(self) -> None:
+        if not self._query_shown:
+            self._query_panel.hide()
+            self._settle_rows()     # 숨기면 줄 사이 간격 하나가 빠진다 — 카드가 같은 틱에 따라 줄게
 
     def _on_query_toggled(self, on: bool) -> None:
-        for row in self._query_rows:
-            row.setVisible(bool(on) and self._extract_mode)
+        # 시작 버튼 글자('추출 시작' ↔ '좌표로 찾기 시작')도 툭 바뀌지 않게 옛 모습을 얹어 흐린다.
+        moving = motion.enabled() and self.isVisible() and self.start_btn.isVisible()
+        old_text = self.start_btn.text()
+        old_pm = motion.grab_in_place(self.start_btn) if moving else None
+        self._show_query_panel(bool(on) and self._extract_mode, animate=True)
         self._refresh_start_text()
         self._validate()
+        if old_pm is not None and self.start_btn.text() != old_text:
+            motion.crossfade_over(self.start_btn, old_pm, delay_ms=motion.DEP_DELAY_MS)
 
     def is_query_mode(self) -> bool:
         """좌표로 찾기 스위치 — 매칭 모드에서는 숨겨지므로 꺼진 것으로 본다."""
@@ -2459,8 +2510,8 @@ class SetupPage(QWidget):
         self._mode_badge_card.setVisible(not on)
         self._map_switch.setVisible(on)                    # 추출 전용 옵션
         self._query_switch.setVisible(on)
-        for row in self._query_rows:
-            row.setVisible(on and self._query_switch.isChecked())
+        # 화면(매칭 ↔ 추출)이 통째로 바뀌는 자리라 줄은 움직이지 않고 바로 맞춘다.
+        self._show_query_panel(on and self._query_switch.isChecked(), animate=False)
         self._cross_switch.setVisible(not on)              # 매칭 전용 옵션
         self._lot1_slot_btn.setVisible(on)
         # 추출 첫 줄은 [슬롯] 이 더 붙는다 — 800px 창에서 가로 스크롤이 생기지 않게 하한을 낮춘다.
@@ -2482,6 +2533,10 @@ class SetupPage(QWidget):
         self._sync_nav_checked()
         self._refresh_start_text()
         self._validate()
+        if self.isVisible():
+            # 카드 · 줄 십여 개가 한 번에 바뀐다 — 밀린 재배치를 같은 틱에서 끝내지 않으면 몇 프레임 동안
+            # 줄이 벌어지고 밀렸다가 제자리를 찾는다(칠해진 프레임으로 확인, 2026-12-22).
+            self._settle_rows()
         self.extract_mode_changed.emit(on)
 
     def _probe_state(self, text: str) -> Optional[str]:
