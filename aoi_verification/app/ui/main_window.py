@@ -3929,13 +3929,29 @@ class MainWindow(MultiValFlow, QMainWindow):
         elif cur is self._result_page and self._result_page is not None \
                 and self._result_page.has_unsaved_result():
             lost = i18n.KO.CLOSE_LOST_RESULT
-        if lost is None:
+        # 타임머신에 담아 두고 아직 출력하지 않은 Defect — 화면을 만든 적이 없으면 0.
+        setup = getattr(self, "_setup_page", None)
+        tm = setup.tool_dialog("time_machine") if setup is not None else None
+        n = tm.unsaved_basket() if tm is not None else 0
+        if lost is not None:
+            if n:                                    # 두 번 묻지 않는다 — 한 물음에 덧붙인다
+                lost += " · " + i18n.KO.TM_CLOSE_LOST_BASKET_FMT.format(n=n)
+            key = sheets.choose(self, i18n.KO.CLOSE_CONFIRM_TITLE,
+                                i18n.KO.CLOSE_CONFIRM_FMT.format(lost=lost),
+                                [("quit", i18n.KO.CLOSE_CONFIRM_CLOSE, "danger"),
+                                 ("keep", i18n.KO.CLOSE_CONFIRM_KEEP, "primary")],
+                                default="keep")
+            return key == "quit"
+        if not n:
             return True
-        key = sheets.choose(self, i18n.KO.CLOSE_CONFIRM_TITLE,
-                            i18n.KO.CLOSE_CONFIRM_FMT.format(lost=lost),
-                            [("quit", i18n.KO.CLOSE_CONFIRM_CLOSE, "danger"),
-                             ("keep", i18n.KO.CLOSE_CONFIRM_KEEP, "primary")],
-                            default="keep")
+        key = sheets.choose(self, i18n.KO.TM_BASKET_ASK_TITLE, i18n.KO.TM_CLOSE_BASKET_FMT.format(n=n),
+                            [("save", i18n.KO.TM_BASKET_SAVE, "primary"),
+                             ("quit", i18n.KO.TM_CLOSE_BASKET_QUIT, "danger"),
+                             ("cancel", i18n.KO.BTN_CANCEL, "ghost")], default="save")
+        if key == "save":
+            self._show_page(setup)
+            setup.show_page("time_machine")
+            deferred.call_later(tm, 0, tm.save_excel)         # 닫기 이벤트를 먼저 끝낸 뒤 저장 창
         return key == "quit"
 
     def closeEvent(self, event):  # noqa: N802

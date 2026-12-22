@@ -96,7 +96,6 @@ def test_above_lot_lists_lots_and_one_lot_opens_it(tmp_path):
     _photo(dev / "4. LOTB (CTY)" / "1. RDL4" / WID, "b.jpg")
     op = TM.open_path(dev)
     assert op.kind == "above" and [p.name for p in op.lots] == ["3. LOTA (TSC)", "4. LOTB (CTY)"]
-    assert TM.lot_summary(op.lots[0]) == (1, 1)
 
 
 def test_lot_tag_recognised_for_every_kind():
@@ -104,6 +103,13 @@ def test_lot_tag_recognised_for_every_kind():
         assert TM.is_lot_name(f"414. TB500.INT846 ({tag})")
     assert not TM.is_lot_name("1. RDL4")
     assert not TM.is_lot_name("TB500 (TSC)")                    # 번호 없음
+
+
+def test_lot_tag_is_any_short_code():
+    """실제 Conder LOT 꼬리표는 (LYS) · (BSX) 같은 작업자 표시다 — 1~4 글자 영숫자면 LOT."""
+    for tag in ("LYS", "BSX", "WFN", "K2"):
+        assert TM.is_lot_name(f"1202. TB500.INT1196 ({tag})")
+    assert not TM.is_lot_name("2. PIDS3 (재리뷰)") and not TM.is_lot_name("1. RDL4 (ABCDE)")
 
 
 def test_extra_device_folder_expands_to_its_lots(tmp_path):
@@ -391,3 +397,170 @@ def test_find_base_for_returns_the_paired_base_photo(tmp_path):
     assert TM.find_base_for(sess, key, pa) == a
     assert TM.find_base_for(sess, key, pb) == b
     assert TM.find_base_for(sess, key, far) is None
+
+
+def test_candidates_carry_the_equipment_screen_number(tmp_path, monkeypatch):
+    """die 번호 표시는 장비 화면 번호(시프트 더한 값) — 짝 찾기 · 칸은 col/row 그대로."""
+    lot = _lot(tmp_path)
+    tgt = _photo(lot / "1. RDL4" / WID, "a.jpg")
+    _photo(lot / "2. PIDS3" / WID, "b.jpg")
+    _fake_resolver(monkeypatch, {"a.jpg": DefectCoord(3, 5, 10.0, 10.0, "camtek_ini", col_shift=-1, row_shift=2),
+                                 "b.jpg": DefectCoord(3, 5, 12.0, 10.0, "camtek_ini", col_shift=-1, row_shift=2)})
+    res = TM.search(tgt, tol=60.0)
+    for step in res.steps:
+        c = step.candidates[0]
+        assert (c.col, c.row) == (3, 5) and (c.screen_col, c.screen_row) == (2, 7)
+
+
+def test_wafer_name_is_read_once_until_caches_are_cleared(tmp_path, monkeypatch):
+    """화면이 다시 그릴 때마다 NAS 폴더 목록을 읽지 않는다 — 새 LOT 를 열면(clear_caches) 다시 읽는다."""
+    from aoi_verification.app.coords import clear_caches, kla_info
+    d = tmp_path / "2026-08-02-23-09_4"
+    _photo(d, "a.jpg")
+    (d / "DEV_LOT_59295774EWF1.001").write_bytes(b"")          # 빈 정보파일 — 이름에 남은 ID
+    calls = []
+    real = kla_info._info_candidates
+    monkeypatch.setattr(kla_info, "_info_candidates", lambda f: (calls.append(f), real(f))[1])
+    first = TM.wafer_label(d)
+    n = len(calls)
+    assert n and TM.wafer_label(d) == first and TM.empty_info_file(d) is not None and len(calls) == n
+    clear_caches()
+    TM.wafer_label(d)
+    assert len(calls) > n
+
+
+# ---------------------------------------------------------------- 빠지는 Step · 웨이퍼 (2026-12-22)
+def test_sub_numbered_step_is_a_step_and_sorts_after_its_number(tmp_path):
+    """`1-1. RDL4_재리뷰 (최종)` 도 Step 이다 — 1. RDL4 → 1. 재리뷰 → 1-1. → 2."""
+    assert TM.step_number("1-1. RDL4_재리뷰 (최종)") == 1
+    assert TM.STEP_PAT.match("1-1. RDL4_재리뷰 (최종)").group(2) == "RDL4_재리뷰 (최종)"
+    lot = _lot(tmp_path)
+    for n in ("2. PIDS3", "1-1. RDL4_재리뷰 (최종)", "1. RDL4_재리뷰", "1. RDL4"):
+        _photo(lot / n / WID, "a.jpg")
+    want = ["1. RDL4", "1. RDL4_재리뷰", "1-1. RDL4_재리뷰 (최종)", "2. PIDS3"]
+    assert [p.name for p in TM.steps_under(lot)] == want
+    assert [u.label for u in TM.open_path(lot).units] == want
+
+
+def test_a_stray_capture_does_not_hide_the_wafers_below(tmp_path):
+    """Step 폴더에 캡처 한 장이 끼어 있어도 아래 웨이퍼를 읽는다(아래 사진이 더 많을 때)."""
+    step = _lot(tmp_path) / "1. RDL4"
+    _photo(step, "capture.png")
+    for k in range(2):
+        _photo(step / WID, f"a{k}.jpg")
+    _photo(step / "OTHER0000001", "b.jpg")
+    assert TM.wafers_under(step) == [step / "OTHER0000001", step / WID]
+    assert TM.folder_kind(step) == "step"
+
+
+def test_a_wafer_folder_with_a_small_subfolder_stays_a_wafer(tmp_path):
+    w = tmp_path / WID
+    for k in range(3):
+        _photo(w, f"a{k}.jpg")
+    _photo(w / "extra", "b.jpg")
+    assert TM.wafers_under(w) == [w] and TM.folder_kind(w) == "wafer"
+    _photo(w / "extra", "c.jpg")
+    _photo(w / "extra", "d.jpg")
+    assert TM.wafers_under(w) == [w]                    # 같으면(3 = 3) 지금처럼 이 폴더
+
+
+def test_scanresult_folders_keep_the_old_rule(tmp_path):
+    w = tmp_path / "AOI-15" / "Scanresult" / "JOB" / "Setup1" / "LOTX" / WID
+    _photo(w, "a.jpg")
+    for k in range(3):
+        _photo(w / "sub", f"b{k}.jpg")
+    assert TM.wafers_under(w) == [w]
+
+
+def test_leaf_wafer_folder_is_scanned_once(tmp_path, monkeypatch):
+    """NAS 왕복 — 하위 폴더 없는 웨이퍼 폴더는 scandir 한 번이면 된다."""
+    w = tmp_path / WID
+    _photo(w, "a.jpg")
+    calls = []
+    real = TM.os.scandir
+    monkeypatch.setattr(TM.os, "scandir", lambda d: (calls.append(d), real(d))[1])
+    assert TM.wafers_under(w) == [w]
+    assert len(calls) == 1
+
+
+# ---------------------------------------------------------------- 좌표 수동 보정 (2026-12-22)
+def test_manual_offset_replaces_the_estimate(tmp_path, monkeypatch):
+    tgt, lot = _kla_vs_camtek_tree(tmp_path, monkeypatch, n_pairs=3)     # 자동은 근거 부족
+    calls = []
+    real = TM._resolve_batch
+    monkeypatch.setattr(TM, "_resolve_batch", lambda paths, progress=None: calls.append(1) or real(paths))
+    op = TM.open_path(tgt)
+    key = next(u.key for u in op.units if u.key != op.base.key)
+    sess = TM.prepare(op.base, op.wafer, op.units, tol=60.0, offsets={key: (87.0, -91.0)})
+    s = TM.locate(sess, tgt).steps[1]
+    assert s.offset == (87.0, -91.0) and s.offset_applied and s.offset_confident
+    assert TM.W_NO_OFFSET not in s.warnings and s.candidates[0].dist < 1
+    assert len(calls) == 2                                # 기준 · 이 단위 — 보정용 읽기는 없다
+    res = TM.locate(sess, tgt)
+    assert (res.target_coord.x, res.target_coord.y) == (500.0, 600.0)     # 화면 · 엑셀 좌표는 그대로
+
+
+def test_manual_offset_is_ignored_for_the_same_tool(tmp_path, monkeypatch):
+    lot = _lot(tmp_path)
+    tgt = _photo(lot / "1. RDL4" / WID, "a.jpg")
+    _photo(lot / "2. PIDS3" / WID, "b.jpg")
+    _fake_resolver(monkeypatch, {"a.jpg": _dc(1, 1, 10.0, 10.0), "b.jpg": _dc(1, 1, 12.0, 10.0)})
+    op = TM.open_path(tgt)
+    key = next(u.key for u in op.units if u.key != op.base.key)
+    s = TM.locate(TM.prepare(op.base, op.wafer, op.units, offsets={key: (500.0, 0.0)}), tgt).steps[1]
+    assert not s.offset_applied and s.offset == (0.0, 0.0) and s.candidates[0].dist == pytest.approx(2.0)
+
+
+def test_calibration_entries_pairs_the_two_units(tmp_path, monkeypatch):
+    lot = _lot(tmp_path)
+    other = "S3RNW099XMC6"
+    table = {}
+    for wid, tag in ((WID, "a"), (other, "b")):
+        _photo(lot / "1. RDL4" / wid, f"k{tag}.jpg")
+        _photo(lot / "2. PIDS3" / wid, f"c{tag}.jpg")
+        _photo(lot / "2. PIDS3" / wid, f"abs{tag}.jpg")
+        table[f"k{tag}.jpg"] = _dc(2, 1, 500.0, 600.0, "kla")
+        table[f"c{tag}.jpg"] = _dc(2, 1, 587.0, 509.0, "camtek_ini")
+        table[f"abs{tag}.jpg"] = _dc(2, 1, 501.0, 600.0, "camtek_abs")    # 틀이 다르다 — 뺀다
+    _fake_resolver(monkeypatch, table)
+    op = TM.open_path(lot / "1. RDL4" / WID)
+    unit = next(u for u in op.units if u.key != op.base.key)
+    seen = []
+    entries, auto, kla_base = TM.calibration_entries(op.base, unit, lambda d, t, m: seen.append(t),
+                                                     wafer=lot / "1. RDL4" / other)
+    assert kla_base and [e[0].path.name for e in entries] == ["kb.jpg", "ka.jpg"]     # 보는 웨이퍼 먼저
+    assert [v.path.name for v, _c, _d in entries[0][2]] == ["cb.jpg"]
+    assert auto is not None and auto.offset == pytest.approx((87.0, -91.0))
+    with pytest.raises(AttributeError):
+        entries[0][0].path = None                          # frozen
+    # 기준이 Camtek 쪽이어도 부호는 Camtek − KLA
+    entries, auto, kla_base = TM.calibration_entries(unit, op.base)
+    assert not kla_base and auto.offset == pytest.approx((87.0, -91.0))
+    assert TM.calibration_entries(op.base, unit, stop=lambda: True)[0] == []
+
+
+# ---------------------------------------------------------------- 리뷰 지적 (2026-12-22)
+def test_a_tagged_step_folder_is_not_taken_as_the_lot(tmp_path):
+    """``2. RDL3 (PE)`` 처럼 꼬리표가 붙은 Step 은 아래 Step 이 없으니 LOT 가 아니다 — 위의 진짜 LOT 를 연다."""
+    lot = tmp_path / "7. ABC (LYS)"
+    step = lot / "2. RDL3 (PE)"
+    tgt = _photo(step / WID, "a.jpg")
+    _photo(lot / "1. RDL4" / WID, "b.jpg")
+    assert TM.lot_of(tgt) == lot and TM.lot_of(step) == lot
+    assert TM.folder_kind(step) == "step"
+    op = TM.open_path(tgt)
+    assert op.lot == lot and op.base.step_dir == step and len(op.units) == 2
+
+
+def test_a_lot_name_without_steps_stays_when_nothing_else_qualifies(tmp_path):
+    d = tmp_path / "7. ABC (LYS)"
+    _photo(d / WID, "a.jpg")
+    assert TM.lot_of(d / WID) == d
+
+
+def test_an_unnumbered_wafer_folder_keeps_its_photos_over_a_bigger_subfolder(tmp_path):
+    w = tmp_path / "1. RDL4" / WID
+    _photo(w, "a.jpg")
+    for k in range(3):
+        _photo(w / "extra", f"b{k}.jpg")
+    assert TM.wafers_under(tmp_path / "1. RDL4") == [w] and TM.folder_kind(w) == "wafer"

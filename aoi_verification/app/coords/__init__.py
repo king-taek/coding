@@ -34,7 +34,8 @@ def clear_caches() -> None:
     # KLA 빈 정보파일 짝짓기(`read_active_slot`)가 예전엔 앱을 다시 켤 때까지 옛 값을 썼다.
     app = __name__.rsplit(".", 1)[0]
     mods += [m for name, m in list(sys.modules.items())
-             if m is not None and (name.startswith(f"{app}.threshold.") or name == f"{app}.models.lot_info")]
+             if m is not None and (name.startswith(f"{app}.threshold.")
+                               or name in (f"{app}.models.lot_info", f"{app}.models.time_machine"))]
     for mod in mods:
         for obj in vars(mod).values():
             if callable(getattr(obj, "cache_clear", None)) and \

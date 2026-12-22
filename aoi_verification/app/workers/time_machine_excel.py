@@ -58,6 +58,7 @@ class Sheet:
     title: str
     heads: List[Tuple[str, bool]]           # (Step 이름, 기준인가)
     rows: List[Row] = field(default_factory=list)
+    bases: Tuple[Path, ...] = ()            # 줄마다의 기준 사진 — 저장이 끝난 것을 화면이 센다
 
 
 def _corner_text(r: Row) -> str:
