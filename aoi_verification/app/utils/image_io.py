@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .. import config
-from . import cache
+from . import cache, nas_wait
 
 _LOG = logging.getLogger("aoi.image_io")
 
@@ -163,7 +163,8 @@ def _ensure_resized(src: Path, *, size_option: str,
         pass
     try:
         # JPEG 빠른 디코드를 위해 draft 힌트를 함께 전달.
-        img = _open(pixels() if pixels else src, draft_long_edge=long_edge)
+        img = nas_wait.retry(
+            lambda: _open(pixels() if pixels else src, draft_long_edge=long_edge), src)
     except Exception as exc:  # pragma: no cover — handled by caller
         raise RuntimeError(f"이미지 로드 실패: {src} ({exc})") from exc
     img = _to_rgb(_fit_long_edge(img, long_edge))

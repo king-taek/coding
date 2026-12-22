@@ -220,11 +220,11 @@ class ExcelExporter(QThread):
     # ------------------------------------------------------------------
     def run(self) -> None:        # type: ignore[override]
         try:
-            with nas_wait.wait_here(self._stop):
+            with nas_wait.wait_here(nas_wait.Job(self._stop)):
                 self._do_export()
         except (_Cancelled, nas_wait.Stopped):
             return                       # 사용자가 앱을 닫았다 — 조용히 끝낸다
-        except Exception as exc:
+        except (Exception, nas_wait.Lost) as exc:
             self.signals.failed.emit(str(exc))
             return
         self.signals.done.emit(str(self._dst))
@@ -732,10 +732,6 @@ class ExcelExporter(QThread):
         self._prog_done = base + len(paths) - len(todo)
 
         def add(pairs) -> None:
-            if self._stop.is_set():
-                raise _Cancelled
-            if not pairs:                          # 아직 읽는 중 — 취소만 본다
-                return
             self._info.update((str(p), lines) for p, lines in pairs)
             self._prog_done += len(pairs)
             self.signals.progress.emit(self._prog_done, overall, i18n.KO.EXPORT_INFO_PHASE)
@@ -826,20 +822,23 @@ class ExcelExporter(QThread):
         t0 = time.perf_counter()
         workers = max(2, min(4, (os.cpu_count() or 2) - 1))
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(self._scan_one, p): p for p in paths}
-            for done, f in enumerate(as_completed(futures), start=1):
-                if self._stop.is_set():
-                    for g in futures:
-                        g.cancel()
-                    raise _Cancelled
-                try:
-                    self._scan_cache[str(futures[f])] = f.result()
-                except Exception:
-                    # '후보 없음' 이 아니라 '읽다가 실패' 다 — 같은 상태로 뭉개면 원인을 모른다.
-                    _LOG.warning("Scan 확인 실패: %s", futures[f], exc_info=True)
-                    self._scan_cache[str(futures[f])] = (scan_image.UNREADABLE, None, "")
-                self.signals.progress.emit(base + done, overall,
-                                           i18n.KO.SCAN_EXPORT_PHASE)
+            one = nas_wait.inherit(self._scan_one)
+            futures = {pool.submit(one, p): p for p in paths}
+            try:
+                for done, f in enumerate(as_completed(futures), start=1):
+                    if self._stop.is_set():
+                        raise _Cancelled
+                    try:
+                        self._scan_cache[str(futures[f])] = f.result()
+                    except Exception:
+                        # '후보 없음' 이 아니라 '읽다가 실패' 다 — 같은 상태로 뭉개면 원인을 모른다.
+                        _LOG.warning("Scan 확인 실패: %s", futures[f], exc_info=True)
+                        self._scan_cache[str(futures[f])] = (scan_image.UNREADABLE, None, "")
+                    self.signals.progress.emit(base + done, overall,
+                                               i18n.KO.SCAN_EXPORT_PHASE)
+            finally:                               # 취소 · NAS 끊김이면 줄 선 사진은 시작하지 않는다
+                for g in futures:
+                    g.cancel()
         self._prog_done = base + len(paths)
         # 판단은 **이번에 본 사진만**으로 — 여러 검증 장비면 캐시에 앞 장비 사진도 있다.
         mine = [str(p) for p in paths if str(p) in self._scan_cache]
@@ -950,7 +949,9 @@ class ExcelExporter(QThread):
             path = self._embed_image_path(Path(src), force_original=original)
             if self._original_quality or original:
                 # 원본은 장당 수 MB 라 바이트로 쥐고 있으면 메모리가 폭증한다 — 경로로 둔다.
-                xli = XLImage(str(path))
+                xli = nas_wait.retry(lambda: XLImage(str(path)), path)
+                read = xli._data                    # openpyxl 은 결과 파일을 쓸 때 이 경로를 다시 연다
+                xli._data = lambda: nas_wait.retry(read, path)
             else:
                 # ★ 중간 화질 캐시(이미 축소된 작은 JPEG)는 **지금** 읽어 둔다.  경로로 넘기면
                 #   openpyxl 이 저장 시점에야 다시 열어서, 그 사이 사라진 사진 한 장이
@@ -1155,14 +1156,18 @@ class ExcelExporter(QThread):
 
         workers = max(2, (os.cpu_count() or 2) - 1)
         with ThreadPoolExecutor(max_workers=workers) as pool:
+            one = nas_wait.inherit(one)
             futures = [pool.submit(one, p) for p in paths]
-            for done, _f in enumerate(as_completed(futures), start=1):
-                if self._stop.is_set():
-                    for f in futures:
-                        f.cancel()
-                    raise _Cancelled
-                self.signals.progress.emit(base + done, overall,
-                                           i18n.KO.EXPORT_PREPARE_IMAGES)
+            try:
+                for done, f in enumerate(as_completed(futures), start=1):
+                    if self._stop.is_set():
+                        raise _Cancelled
+                    f.result()
+                    self.signals.progress.emit(base + done, overall,
+                                               i18n.KO.EXPORT_PREPARE_IMAGES)
+            finally:                               # 취소 · NAS 끊김이면 줄 선 사진은 시작하지 않는다
+                for g in futures:
+                    g.cancel()
         self._prog_done = base + len(paths)
         _LOG.info("저장 소요 [사진 준비] %.2f초 %d장 (스레드 %d — 로딩 캐시가 있으면 0에 가깝다)",
                   time.perf_counter() - t0, len(paths), workers)

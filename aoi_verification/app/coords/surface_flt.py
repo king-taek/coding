@@ -282,7 +282,7 @@ def _parse_flt(path: Path) -> tuple[RawRecord, ...]:
     side = _sidecar_layout(path)
     if side is not None:
         return _decode(body, *side)
-    if path.with_name(path.name + ".md").exists():
+    if nas_wait.exists(path.with_name(path.name + ".md")):
         _LOG.warning("Surface.flt.md 를 읽지 못해 152 배치로만 확인함: %s", path)
     if body and len(body) % _RECORD_SIZE == 0:
         recs = _decode(body, _RECORD_SIZE, _FIELDS)

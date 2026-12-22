@@ -4,6 +4,7 @@
 - 테스트는 PyQt6/torch/cv2 같은 무거운 의존성을 거의 쓰지 않도록 설계.
 """
 
+import gc
 import sys
 from pathlib import Path
 
@@ -157,7 +158,14 @@ def _flush_deferred_deletes():
         return
     from PyQt6.QtCore import QCoreApplication, QEvent
     if QCoreApplication.instance() is not None:
+        # 배달되지 않은 신호와 닫기만 한 창도 여기서 치운다 — 두면 **뒤의** 시험 도중 파이썬 메모리 정리와 겹쳐 프로세스가
+        # 죽는다(전체 시험 4번 모두, 2026-12-22).  신호: 보낸 객체가 사라지고 그 주소에 새 객체가 생기면 PyQt6 가 이미 치운
+        # 함수를 부른다(PyQt6 만으로 재현).  창: 켜진 로딩 창의 전역 이벤트 필터 · 그리는 도중의 창이 지워진다.
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.MetaCall.value)
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+        from PyQt6.QtWidgets import QApplication
+        if QApplication.topLevelWidgets():
+            gc.collect()
 
 
 @pytest.fixture(autouse=True)

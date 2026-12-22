@@ -265,6 +265,8 @@ class _BgPrepare(QThread):
             try:
                 sess = TM.prepare(self._base, w, units, stop=self.isInterruptionRequested,
                                   offsets=self._offsets)
+            except ConnectionError:
+                return                          # NAS 가 끊겼다 — 웨이퍼마다 다시 기다리지 않는다
             except Exception:
                 _LOG.debug("타임머신 미리 준비 실패: %s", w, exc_info=True)
                 continue

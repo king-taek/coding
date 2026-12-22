@@ -1443,11 +1443,7 @@ def kla_geometry(folder: Path) -> KlaGeometry:
     try:
         info = kla_info._find_info_file(folder)
         if info is not None:
-            def read_head() -> bytes:
-                with info.open("rb") as fh:
-                    return fh.read(kla_info._HEAD_BYTES)
-            head = nas_wait.retry(read_head, info)
-            geom = parse_kla_header(head.decode("utf-8", errors="replace"))
+            geom = parse_kla_header(kla_info.head_text(info))
             if geom is not None:
                 if geom.source == "DiePitch":
                     _LOG.warning(

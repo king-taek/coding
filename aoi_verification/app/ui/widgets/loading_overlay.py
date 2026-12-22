@@ -275,8 +275,8 @@ class _WaferMap(QWidget):
             if not on:
                 self._greyed_at = self._clock.elapsed()   # 파란 물결 → 회색 페이드 시작
             self.update()
-        if on:
-            self.start()
+        if on and self._anim.state() != self._anim.State.Running:
+            self.start()                # 이미 도는 물결은 그대로 — 되풀이해 부르면 매번 처음으로 돌아가 멈춘 듯 보인다
 
     def is_busy(self) -> bool:
         return self._busy

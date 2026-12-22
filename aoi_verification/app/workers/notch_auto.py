@@ -19,6 +19,7 @@ Kendall RDL4 Notch Right: 90° 돌린 뒤 약 635 µm) — 그대로 tol 로 세
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
@@ -29,6 +30,7 @@ from .. import config as _config
 from ..coords import calibration as _calib
 from ..coords import notch
 from ..coords.models import gate_cells
+from ..utils import nas_wait
 from .coord_matcher import _match_neighbors
 
 __all__ = ["AutoNotch", "score_directions", "NotchAutoWorker", "MAX_SLOTS"]
@@ -209,11 +211,22 @@ class NotchAutoWorker(QThread):
                  parent=None) -> None:
         super().__init__(parent)
         self._args = (groups, ref_root, val_root, ref_dir, tol)
+        self._stop = threading.Event()
+        self.nas_lost = ""              # 사진 폴더와 연결이 끊겨 못 셌다 — '방향을 모른다' 와 다르다(화면에 보일 문구)
+
+    def stop(self) -> None:
+        """그만둔다 — 연결을 기다리던 중이어도 바로.  결과는 받는 쪽이 버린다."""
+        self._stop.set()
 
     def run(self) -> None:  # type: ignore[override]
+        res = AutoNotch(None, 0, 0, 0)
         try:
-            self.done.emit(score_directions(*self._args, progress=self.progress.emit,
-                                            stop=self.isInterruptionRequested))
+            with nas_wait.wait_here(nas_wait.Job(self._stop)):
+                res = score_directions(*self._args, progress=self.progress.emit, stop=self._stop.is_set)
+        except nas_wait.Stopped:
+            return
+        except nas_wait.Lost as exc:
+            self.nas_lost = str(exc)
         except Exception:
             _LOG.exception("Notch 자동 감지 실패")
-            self.done.emit(AutoNotch(None, 0, 0, 0))
+        self.done.emit(res)

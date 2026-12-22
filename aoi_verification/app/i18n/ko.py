@@ -137,6 +137,8 @@ MULTI_VAL_MACHINE_PLACEHOLDER = "예) AOI-5"
 MULTI_VAL_DEFAULT_MACHINE_FMT = "검증호기{n}"
 MULTI_VAL_NO_CANDIDATE_FMT = "{machine} · 이 기준 사진의 후보를 찾지 못했습니다"
 MULTI_VAL_LEG_FMT = "검증 장비 {n}/{total} ({machine}) — {msg}"
+# 둘째 검증 장비부터 중지할 때 — 앞 장비에서 끝낸 매칭까지 사라진다는 것을 먼저 말한다.
+MULTI_VAL_LOSS_LINE = "앞 검증 장비의 매칭 결과도 함께 사라집니다."
 MULTI_VAL_RESULT_PICK = "검증 장비:"
 MULTI_VAL_SUMMARY_SHEET = "장비별 요약"
 MULTI_VAL_SUMMARY_COL_SLOT = "슬롯"
@@ -889,6 +891,12 @@ SAVE_DIALOG_TITLE = "결과 엑셀 저장 위치 선택"
 SAVE_FILENAME_FMT = "AOI검증결과_{ref}_vs_{val}_{ts}.xlsx"
 # 저장 결과 시트 제목 — 앱 이름 대신(현택님 2026-11-24).
 SAVE_SUCCESS_TITLE = "저장 완료"
+# 매칭 · 엑셀 저장 도중 사진 폴더(NAS)가 끊겨 돌아오지 않았다(`utils/nas_wait.py`) — 빠뜨린 채 이어 가지 않고 묻는다.
+NAS_LOST_TITLE = "사진 폴더에 연결할 수 없습니다"
+NAS_LOST_FMT = (
+    "사진 폴더와 연결이 끊겨 {sec}초 동안 기다렸지만 돌아오지 않았습니다.\n"
+    "네트워크 연결을 확인한 뒤 다시 시도하세요."
+)
 SAVE_FAIL_TITLE = "저장 실패"
 SAVE_SUCCESS_FMT = "엑셀 저장 완료:\n{path}"
 SAVE_FAIL_FMT = "저장 실패 · {error}"

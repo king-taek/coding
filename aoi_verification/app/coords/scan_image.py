@@ -36,6 +36,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from . import abs_coord, camtek_ini, pixel_size
 from .ini_text import decode_ini_bytes
 
@@ -208,7 +209,7 @@ class ScanMatch:
 # ---------------------------------------------------------------------------
 def _mtime(p: Path) -> int:
     try:
-        return p.stat().st_mtime_ns
+        return nas_wait.retry(p.stat, p).st_mtime_ns
     except OSError:
         return -1
 
@@ -235,15 +236,15 @@ def _index_cached(folder: str, list_mtime: int, dir_mtime: int):
     if list_mtime < 0:
         return NO_MANIFEST, ()
     try:
-        text = decode_ini_bytes((Path(folder) / SCAN_LIST_NAME).read_bytes())
+        lst = Path(folder) / SCAN_LIST_NAME
+        text = decode_ini_bytes(nas_wait.retry(lst.read_bytes, lst))
     except OSError:
         return NO_MANIFEST, ()
     status, rows = parse_manifest(text)
     if status != OK:
         return status, ()
     try:
-        with os.scandir(folder) as it:
-            real = {e.name.casefold(): e.path for e in it}
+        real = _real_names(folder, dir_mtime)
     except OSError:
         return NO_MANIFEST, ()
     found = []
@@ -254,7 +255,7 @@ def _index_cached(folder: str, list_mtime: int, dir_mtime: int):
     if not found:
         return OK, ()
     with ThreadPoolExecutor(max_workers=min(_SIZE_WORKERS, len(found))) as pool:
-        sizes = list(pool.map(lambda r: _image_size(str(r[0])), found))
+        sizes = list(pool.map(nas_wait.inherit(lambda r: _image_size(str(r[0]))), found))
     # 레시피별 픽셀 크기도 여기서 붙인다 — 사진마다 행 전부를 다시 훑지 않게(폴더당 1회).
     return OK, _with_recipe_px(Path(folder), tuple(
         (p, c, wh) for (p, c), wh in zip(found, sizes) if wh is not None))
@@ -262,10 +263,14 @@ def _index_cached(folder: str, list_mtime: int, dir_mtime: int):
 
 def _image_size(path: str) -> Optional[tuple[int, int]]:
     """JPEG 머리만 읽어 (W, H).  전체 디코드하지 않는다."""
-    try:
-        from PIL import Image
+    from PIL import Image
+
+    def head() -> tuple[int, int]:
         with Image.open(path) as im:
             return im.size
+
+    try:
+        return nas_wait.retry(head, path)
     except Exception:
         _LOG.warning("Scan 이미지 머리를 읽지 못해 후보에서 뺍니다: %s", path, exc_info=True)
         return None
@@ -314,8 +319,11 @@ _FRAME_PX = (3168, 1024)
 @lru_cache(maxsize=16)
 def _real_names(folder: str, dir_mtime: int) -> dict:
     """{소문자 파일명: 경로} — 폴더 열거 한 번(폴더 mtime 단위)."""
-    with os.scandir(folder) as it:
-        return {e.name.casefold(): e.path for e in it}
+    def read() -> dict:
+        with os.scandir(folder) as it:
+            return {e.name.casefold(): e.path for e in it}
+
+    return nas_wait.retry(read, folder)
 
 
 _tiles_lock = threading.Lock()
@@ -362,7 +370,7 @@ def _near_candidates(folder: Path, xy, side_um: float, k: Optional[int] = None) 
     if not near:
         return status, [], sure
     with ThreadPoolExecutor(max_workers=min(_SIZE_WORKERS, len(near))) as pool:   # NAS 는 한 장씩 열면 왕복이 쌓인다
-        sizes = list(pool.map(lambda t: _image_size_cached(t[0]), near))
+        sizes = list(pool.map(nas_wait.inherit(lambda t: _image_size_cached(t[0])), near))
     entries = [(Path(path), c, wh, px) for (path, c, px), wh in zip(near, sizes) if wh is not None]
     return status, rank_candidates(xy, entries, None, side_um), sure and len(entries) == len(near)
 
@@ -570,7 +578,8 @@ def _build_spots(folder: Path, has_ini: bool, has_flt: bool) -> tuple[tuple[Spot
 def _manifest_cached(folder: str, list_mtime: int):
     """``(상태, {소문자 파일명: (X, Y)})`` — 목록 파일 한 번 읽기(폴더 · mtime 단위)."""
     try:
-        status, rows = parse_manifest(decode_ini_bytes((Path(folder) / SCAN_LIST_NAME).read_bytes()))
+        lst = Path(folder) / SCAN_LIST_NAME
+        status, rows = parse_manifest(decode_ini_bytes(nas_wait.retry(lst.read_bytes, lst)))
     except OSError:
         return NO_MANIFEST, {}
     return status, {n.casefold(): (x, y) for n, x, y in rows}
@@ -708,8 +717,12 @@ def _decode(path: Path):
         if im is not None:
             _decoded.move_to_end(key)
             return im
-    with Image.open(path) as src:
-        im = src.copy()          # EXIF 회전을 적용하지 않는다(raw 규약)
+
+    def read():
+        with Image.open(path) as src:
+            return src.copy()    # EXIF 회전을 적용하지 않는다(raw 규약)
+
+    im = nas_wait.retry(read, path)
     im.load()
     with _decoded_lock:
         _decoded[key] = im

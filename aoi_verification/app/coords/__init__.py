@@ -39,7 +39,6 @@ def clear_caches() -> None:
     import importlib
     import pkgutil
     import sys
-    nas_wait.forget()
     mods = [importlib.import_module(f"{__name__}.{info.name}") for info in pkgutil.iter_modules(__path__)]
     # 좌표 밖의 폴더 캐시 — 이미 불러온 것만(안 불렀으면 비울 캐시도 없다).  Overkill · Zone 리더와
     # KLA 빈 정보파일 짝짓기(`read_active_slot`)가 예전엔 앱을 다시 켤 때까지 옛 값을 썼다.
@@ -81,7 +80,8 @@ def by_folder(fn, paths, done) -> None:
 
     ``done`` 은 부른 스레드에서 돈다.  거기서 예외가 나면(취소) 그 예외를 바로 낸다 — 일꾼은 읽던 사진 한 장만
     마치고 스스로 끝난다(기다리지 않는다).  새로 끝난 사진이 없어도 :data:`_FLUSH_S` 마다 **빈 목록**으로 부른다 —
-    NAS 연결이 끊겨 일꾼이 기다리는 동안(:mod:`~..utils.nas_wait`)에도 취소가 먹게.
+    NAS 연결이 끊겨 일꾼이 기다리는 동안(:mod:`~..utils.nas_wait`)에도 취소가 먹게.  연결이 끝내 돌아오지 않으면
+    남은 사진을 '값 없음' 으로 채우지 않고 ``ConnectionError`` 를 낸다(부른 쪽도 기다리는 중이면 ``nas_wait.Lost`` 그대로).
 
     일꾼은 ``ThreadPoolExecutor`` 가 아니라 daemon 스레드다.  풀은 파이썬이 끝날 때 줄 선 폴더를 **전부** 읽고서야
     놓아줘, 읽는 도중 창을 닫으면 프로세스가 뒤에 남는다(``ui/thread_pools.py`` 와 같은 이유).
@@ -99,7 +99,7 @@ def by_folder(fn, paths, done) -> None:
     out: SimpleQueue = SimpleQueue()               # 일꾼 → 부른 스레드: 계산한 묶음 또는 예외
     stopped = threading.Event()
 
-    @nas_wait.wait_here(stopped)
+    @nas_wait.wait_here(nas_wait.Job(stopped))
     def work(jobs) -> None:
         try:
             for photos in jobs:                    # 일꾼들이 이터레이터 하나에서 폴더를 하나씩 꺼내 간다
@@ -127,6 +127,10 @@ def by_folder(fn, paths, done) -> None:
                     got = out.get(timeout=_FLUSH_S)
                 except Empty:
                     got = []
+                if nas_wait.asked_to_stop():
+                    raise nas_wait.Stopped
+                if isinstance(got, nas_wait.Lost) and not nas_wait.waiting():
+                    raise ConnectionError(str(got)) from got       # 부른 쪽이 ``except Exception`` 으로 받는다
                 if isinstance(got, BaseException):
                     raise got
                 left -= len(got)
@@ -139,7 +143,8 @@ def resolve_batch(paths, progress=None) -> dict:
     """여러 이미지 경로를 한꺼번에 resolve → {path: DefectCoord | None}.
 
     ``progress(done, total)`` 을 주면 해석 진행을 알린다(로딩바용 — 폴더마다 첫 장은
-    INI 파싱으로 느리고 나머지는 캐시 적중이라, 수천 장이면 busy 로는 멈춘 듯 보인다).
+    INI 파싱으로 느리고 나머지는 캐시 적중이라, 수천 장이면 busy 로는 멈춘 듯 보인다).  아직 읽은 것이 없으면
+    ``(0, 0)`` = busy 로 부른다 — 첫 사진 전에 연결이 끊겨 기다릴 때도 취소가 먹게.
 
     INI/KLA 파일은 폴더별로 한 번만 파싱(lru_cache 활용)하므로
     같은 폴더 내 여러 이미지를 반복 파싱하지 않는다.  폴더가 여럿이면 동시에 읽는다(:func:`by_folder`).
@@ -156,8 +161,8 @@ def resolve_batch(paths, progress=None) -> dict:
 
     def add(pairs) -> None:
         result.update(pairs)
-        if progress is not None and result:
-            progress(len(result), len(paths))
+        if progress is not None:
+            progress(len(result), len(paths) if result else 0)
 
     by_folder(resolve, paths, add)
     result = {p: result[p] for p in paths}         # 들어온 순서대로 — 끝난 순서가 새지 않게

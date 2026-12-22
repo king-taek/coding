@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from collections import defaultdict
 from dataclasses import replace
@@ -38,7 +39,7 @@ from ..models.slot import (LOT_SEP, ImageItem, ScanResult, drop_empty_unmatched,
                            push_one_sided_to_unmatched,
                            rename_slots_by_wafer_id, scan, scan_lots, typo_pairs,
                            wafer_ids_from_broken_info)
-from ..utils import paths, wafer_id, wakelock
+from ..utils import nas_wait, paths, wafer_id, wakelock
 from ..utils import prefs as _prefs
 from ..utils.prefs import AutomationLevel, EngineMode
 from ..workers import thumb_plan      # 순수 로직(Qt·numpy 없음) — 무거운 썸네일러와 별개
@@ -181,7 +182,8 @@ class _CalibPrepWorker(QThread):
     ``(entries, auto)`` 를 낸다(:mod:`coords.calibration`).  자동 계산은
     ``AUTO_TIME_LIMIT_S`` 에서 표 모으기를 멈추고 모인 표로 판단한다.  믿을 만하면
     수동 화면이 필요 없으니 ``entries`` 를 만들지 않는다(빈 목록).  실패하면
-    ``([], None)`` — 보정을 건너뛰고 매칭은 그대로 진행한다."""
+    ``([], None)`` — 보정을 건너뛰고 매칭은 그대로 진행한다.  NAS 가 끊겨 못 읽은 것만은
+    ``nas_lost`` 에 문구를 남긴다 — 화면이 다시 할지 묻는다."""
 
     progress = pyqtSignal(int, int)
     ready = pyqtSignal(object)
@@ -194,35 +196,49 @@ class _CalibPrepWorker(QThread):
         self._notch_dirs = tuple(notch_dirs or ())
         self._groups = groups
         self._src_is_kla = kla_side == "ref"
+        self._stop = threading.Event()
+        self.nas_lost = ""
+
+    def stop(self) -> None:
+        self._stop.set()
 
     def run(self) -> None:  # type: ignore[override]
         try:
-            from ..coords import calibration as cal
-            from ..coords import resolve_batch
-            paths = [it.path for refs, vals in self._groups for it in (*refs, *vals)]
-            coords = resolve_batch(paths, self.progress.emit)
-            if self._notch_dirs:       # 보정 후보도 같은 방향으로 맞춘 좌표로 본다
-                from ..coords import notch
-                coords = notch.apply_notch(
-                    coords, lambda p: notch.notch_for_path(self._notch_dirs, p))
-
-            def c_of(it):
-                c = coords.get(it.path)
-                return c if c is not None and c.source in self._DIE_LOCAL else None
-
-            groups = [([(it, c_of(it)) for it in refs], [(v, c_of(v)) for v in vals])
-                      for refs, vals in self._groups]
-            # 실행 전체 슬롯으로 한 번 — 웨이퍼 한 장씩이면 결함이 몰린 곳에서 틀린다.
-            auto = cal.auto_offset(
-                [([c for _k, c in s if c], [c for _k, c in o if c]) for s, o in groups],
-                src_is_kla=self._src_is_kla,
-                deadline=time.monotonic() + cal.AUTO_TIME_LIMIT_S)
-            entries = ([] if cal.is_confident(auto)
-                       else cal.build_entries(groups, src_is_kla=self._src_is_kla))
-            self.ready.emit((entries, auto))
+            with nas_wait.wait_here(nas_wait.Job(self._stop)):
+                self.ready.emit(self._prepare())
+        except nas_wait.Stopped:
+            return
+        except nas_wait.Lost as exc:
+            self.nas_lost = str(exc)
+            self.ready.emit(([], None))
         except Exception:
             _LOG.exception("좌표 보정 준비 실패 — 보정 없이 진행")
             self.ready.emit(([], None))
+
+    def _prepare(self) -> tuple:
+        from ..coords import calibration as cal
+        from ..coords import resolve_batch
+        paths = [it.path for refs, vals in self._groups for it in (*refs, *vals)]
+        coords = resolve_batch(paths, self.progress.emit)
+        if self._notch_dirs:       # 보정 후보도 같은 방향으로 맞춘 좌표로 본다
+            from ..coords import notch
+            coords = notch.apply_notch(
+                coords, lambda p: notch.notch_for_path(self._notch_dirs, p))
+
+        def c_of(it):
+            c = coords.get(it.path)
+            return c if c is not None and c.source in self._DIE_LOCAL else None
+
+        groups = [([(it, c_of(it)) for it in refs], [(v, c_of(v)) for v in vals])
+                  for refs, vals in self._groups]
+        # 실행 전체 슬롯으로 한 번 — 웨이퍼 한 장씩이면 결함이 몰린 곳에서 틀린다.
+        auto = cal.auto_offset(
+            [([c for _k, c in s if c], [c for _k, c in o if c]) for s, o in groups],
+            src_is_kla=self._src_is_kla,
+            deadline=time.monotonic() + cal.AUTO_TIME_LIMIT_S)
+        entries = ([] if cal.is_confident(auto)
+                   else cal.build_entries(groups, src_is_kla=self._src_is_kla))
+        return entries, auto
 
 class _CoordQueryWorker(QThread):
     """좌표로 찾기 — 좌표 읽기(INI/.001 파싱)와 거르기를 백그라운드에서(`coords/coord_query.py`).
@@ -1877,12 +1893,17 @@ class MainWindow(MultiValFlow, QMainWindow):
         """L3 — 매칭 직전 준비(Notch 확인 · KLA 폴더 확인 · 좌표 보정 준비)의 [중지].
 
         참조를 끊으면 늦게 온 결과는 기존 확인(sender 비교)이 버린다."""
-        self._bg_check = None
-        self._notch_worker = None
-        self._calib_worker = None
+        self._drop_prep_workers()
         self._calib_next = None
         self._loading.hide_overlay()
         self._on_match_cancelled()
+
+    def _drop_prep_workers(self) -> None:
+        """매칭 직전 준비 일꾼을 버린다 — 멈추라 하지 않으면 뒤에서 NAS 를 계속 읽는다(끊겼으면 30초까지 되풀이)."""
+        for w in (self._bg_check, self._notch_worker, self._calib_worker):
+            if w is not None:
+                w.stop()
+        self._bg_check = self._notch_worker = self._calib_worker = None
 
     def _cancel_scan(self) -> None:
         """스캔 취소 — 워커를 멈추고 세션 상태를 깨끗이 되돌린다.
@@ -2299,23 +2320,45 @@ class MainWindow(MultiValFlow, QMainWindow):
             return
         self._loading.show_overlay(i18n.KO.KLA_SIDE_CHECKING, cancelable=True)
         self._loading.set_progress(0, 0, i18n.KO.KLA_SIDE_CHECKING)     # busy — 0 에 멈추지 않는다
-        w = BgCall(self._kla_camtek_side)
+        w = BgCall(self._kla_camtek_side, wait_nas=True)
         w.done.connect(self._on_kla_side)
         self._bg_check = w
         start_detached(w, _LIVE_SCANS)
 
+    def _ask_prep_lost(self, msg: str, again) -> None:
+        """매칭 직전 준비가 사진 폴더를 끝내 읽지 못했다 — '방향 모름' · 'KLA 아님' · '가까운 짝 없음' 으로 이어 가지 않고
+        묻는다(그대로 가면 보정 없이 매칭한다).  ``again`` 이 그 준비를 다시 한다."""
+        self._loading.hide_overlay()
+        stop = not sheets.nas_lost(self, msg)
+        if stop and self._leg_idx and self.isVisible():       # 앞 검증 장비의 결과까지 사라진다
+            stop = self._ask_back_to_setup(i18n.KO.JOURNEY_BACK_TO_SETUP_BODY)
+        if self._calib_next is None or not self.isVisible():
+            return                          # 묻는 동안 세션이 접혔거나 창을 닫았다
+        if not stop:
+            again()
+            return
+        self._calib_next = None             # 매칭 [중지] 와 같은 정리
+        self._on_match_cancelled()
+
     def _on_kla_side(self, _gen: int, side, _err: str = "") -> None:
-        if self.sender() is not self._bg_check:
+        w = self.sender()
+        if w is not self._bg_check:
             return                          # 새 세션으로 밀려난 옛 판정
         self._bg_check = None
         if self._input is None or self._calib_next is None:
             self._loading.hide_overlay()
             return                          # 그 사이 세션이 접혔다(스캔이 없으면 예전처럼 side None → Stage 2)
+        if w.nas_lost:
+            self._ask_prep_lost(w.nas_lost, self._after_notch)
+            return
         if side is None:
             self._loading.hide_overlay()
             self._start_stage2()
             return
         self._calib_side = side
+        self._start_calib_prep(side)
+
+    def _start_calib_prep(self, side: str) -> None:
         queue, pool, _auto = self._calib_next
         groups = []
         for slot_name in sorted(pool):
@@ -2354,7 +2397,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 폴더의 Notch 표기(KLA 정보파일 헤더)도 일꾼에서 읽는다 — 슬롯마다 폴더 전체 열거라
         # 덮개가 뜨기도 전에 창이 멈췄다(최적화 검토 6).
         w = BgCall(lambda: (guess("ref_dir"), guess("val_dir")),
-                   failed=(notch.DEFAULT, notch.DEFAULT))
+                   failed=(notch.DEFAULT, notch.DEFAULT), wait_nas=True)
         w.done.connect(self._on_notch_guess)
         self._bg_check = w
         start_detached(w, _LIVE_SCANS)
@@ -2362,11 +2405,15 @@ class MainWindow(MultiValFlow, QMainWindow):
 
     def _on_notch_guess(self, _gen: int, dirs, _err: str = "") -> None:
         """폴더에서 읽은 Notch 표기를 받아 자동 감지(네 방향 점수)를 띄운다."""
-        if self.sender() is not self._bg_check:
+        w = self.sender()
+        if w is not self._bg_check:
             return                          # 새 세션으로 밀려난 옛 판정
         self._bg_check = None
         if self._input is None or self._scan is None or self._calib_next is None:
             self._loading.hide_overlay()
+            return
+        if w.nas_lost:
+            self._ask_prep_lost(w.nas_lost, self._start_notch_auto)
             return
         from ..workers.notch_auto import NotchAutoWorker
         sr = self._scan
@@ -2397,6 +2444,9 @@ class MainWindow(MultiValFlow, QMainWindow):
         w.wait()
         if self._input is None or self._scan is None or self._calib_next is None:
             self._loading.hide_overlay()
+            return
+        if getattr(w, "nas_lost", ""):
+            self._ask_prep_lost(w.nas_lost, self._start_notch_auto)
             return
         ref_dir, val_dir, auto_args = self._notch_guess
         if self._notch_needs_confirm(ref_dir, res):
@@ -2446,11 +2496,15 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._loading.set_progress(done, total, i18n.KO.COORD_CAL_LOADING)
 
     def _on_calib_ready(self, result) -> None:
-        if self.sender() is not self._calib_worker:
+        w = self.sender()
+        if w is not self._calib_worker:
             return                          # 새 세션으로 밀려난 옛 준비
         self._calib_worker = None
         self._loading.hide_overlay()
         if self._input is None or self._scan is None:
+            return
+        if getattr(w, "nas_lost", ""):
+            self._ask_prep_lost(w.nas_lost, lambda: self._start_calib_prep(self._calib_side))
             return
         entries, auto = result
         from ..coords import calibration as cal
@@ -2500,6 +2554,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         queue, pool, auto_mode = nxt
         reverse = self._cross_stage == "B"
         self._match_page.set_reverse(reverse, cross=bool(self._cross_stage))
+        self._match_page.has_earlier = self._leg_idx > 0
         self._match_page.load_state(
             queue=queue,
             val_pool_by_slot=pool,
@@ -3348,9 +3403,7 @@ class MainWindow(MultiValFlow, QMainWindow):
     def _new_session(self) -> None:
         session_mod.clear()
         # 준비 중인 좌표 보정은 버린다(뒤늦은 ready 는 `_on_calib_ready` 가 무시한다).
-        self._calib_worker = None
-        self._notch_worker = None
-        self._bg_check = None
+        self._drop_prep_workers()
         self._query_worker = None
         self._calib_next = None
         self._coord_offset = None
@@ -3790,8 +3843,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         # ★ 매칭 계산은 반드시 버린다 — 남기면 다음 매칭이 옛 후보를 재사용한다.
         if self._match_page is not None:
             self._match_page.discard_run()
-        self._calib_worker = None
-        self._notch_worker = None
+        self._drop_prep_workers()
         self._calib_next = None
         self._coord_offset = None
         self._notch_dirs = ()

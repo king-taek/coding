@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -19,6 +20,7 @@ from ..similarity.pipeline import Feature
 from ..similarity.slot_features import (SlotFeatureCache, SlotScoreCache, _load_slot_scores,
                                         _save_slot_scores, _score_signature, _stat_mtime,
                                         _worker_count, extract_each)
+from ..utils import nas_wait
 
 _LOG = logging.getLogger("aoi.match")
 
@@ -60,14 +62,23 @@ class SlotPrecomputeWorker(QThread):
         self._score_cache = score_cache
         self._release_after_slot = bool(release_after_slot)
         self._cfg = cfg                 # 강화/KLA 전처리 설정 (extract 에 전달)
-        self._stop = False
+        self._stop = threading.Event()
+        self.nas_lost = False           # ``failed`` 가 NAS 끊김 때문인가 — 화면이 다시 시도할지 묻는다
+        self.unreadable: set[str] = set()     # 못 읽는 사진(`nas_wait.Job.bad`) — 화면이 한 검증의 일꾼들에게 같은 것을 준다
         self.signals = _PrecomputeSignals()
 
     def stop(self) -> None:
-        self._stop = True
+        self._stop.set()
 
     def run(self) -> None:        # type: ignore[override]
-        self._run_sequential()
+        try:
+            with nas_wait.wait_here(nas_wait.Job(self._stop, self.unreadable)):
+                self._run_sequential()
+        except nas_wait.Stopped:
+            return                       # [중지] — 조용히 끝낸다
+        except nas_wait.Lost as exc:
+            self.nas_lost = True
+            self.signals.failed.emit(str(exc))
 
     # ------------------------------------------------------------------
     def _run_sequential(self) -> None:
@@ -88,7 +99,7 @@ class SlotPrecomputeWorker(QThread):
             score_sig = _score_signature(self._cfg) if persist else ""
             done = 0
             for slot_idx, (slot, refs, vals) in enumerate(self._tasks):
-                if self._stop:
+                if self._stop.is_set():
                     return
                 if not refs or not vals:
                     self.signals.slot_finished.emit(
@@ -115,7 +126,7 @@ class SlotPrecomputeWorker(QThread):
                 for ri, (r, feat) in enumerate(extract_each(
                         refs, cfg=self._cfg, side="ref",
                         failed="기준 특징 추출 실패 — 이 기준은 점수가 없습니다: %s"), start=1):
-                    if self._stop:
+                    if self._stop.is_set():
                         return
                     if feat is not None:
                         ref_feats[r.path] = feat
@@ -234,7 +245,7 @@ class SlotPrecomputeWorker(QThread):
                 except StopIteration:
                     break
             while inflight:
-                if self._stop:
+                if self._stop.is_set():
                     pool.shutdown(wait=False, cancel_futures=True)
                     return out_map
                 finished, inflight = wait(

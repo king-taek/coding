@@ -434,6 +434,23 @@ def test_slot_maps_progress_sums_ref_and_val(tmp_path):
     assert seen == [(2, 3), (3, 3)]        # 기준 2장 → 검증 1장, 총량은 합산 3
 
 
+def test_slot_maps_is_busy_until_the_first_photo(monkeypatch):
+    """아직 한 장도 못 읽었으면(NAS 가 끊겨 기다린다) 0 에 멈춘 막대가 아니라 busy(총량 0)로 알린다."""
+    import aoi_verification.app.coords as coords
+    from aoi_verification.app.models.result import FinalResult
+
+    def read(paths, progress):
+        progress(0, 0)
+        progress(len(paths), len(paths))
+        return {}
+    monkeypatch.setattr(coords, "resolve_batch", read)
+    result = FinalResult(mode="single", ref_machine="1", val_machine="2", matches=[],
+                         slot_images={"S1": ([Path("a.jpeg"), Path("b.jpeg")], [Path("c.jpeg")])})
+    seen: list[tuple[int, int]] = []
+    wm.slot_maps(result, "S1", progress=lambda d, t: seen.append((d, t)))
+    assert seen == [(0, 0), (2, 3), (2, 3), (3, 3)]
+
+
 # ---------------------------------------------------------------------------
 # Qt — 뷰 · 시트 · 엑셀
 # ---------------------------------------------------------------------------

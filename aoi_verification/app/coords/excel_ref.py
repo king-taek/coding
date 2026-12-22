@@ -52,7 +52,7 @@ def kla_slot_ids(folder: Path) -> tuple:
     WaferID 이므로 폴더 이름이 곧 WaferID 다.  이게 KLA 로 인식돼야 KLA↔Camtek 좌표 보정·
     슬롯 번호 표기가 일반 KLA 폴더와 같게 돈다."""
     f = Path(folder)
-    if not (f.parent / SIDECAR_NAME).is_file():
+    if not nas_wait.is_file(f.parent / SIDECAR_NAME):
         return None, None
     rec = _load_all(str(f.parent)).get("slots", {}).get(f.name)
     if not rec or not rec.get("kla"):

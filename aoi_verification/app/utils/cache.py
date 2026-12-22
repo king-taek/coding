@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Literal
 
-from . import paths
+from . import nas_wait, paths
 
 SizeOption = Literal["thumb", "mid", "feature"]
 
@@ -38,7 +38,7 @@ def memo_mtime(src) -> float:
     v = _mtime_cache.get(ap)
     if v is None:
         try:
-            v = os.stat(ap).st_mtime
+            v = nas_wait.retry(lambda: os.stat(ap), ap).st_mtime
         except OSError:
             # 실패(NAS 순단·아직 없는 파일)는 메모하지 않는다 — 0.0 이 세션 내내 굳으면 그
             # 사진의 캐시 키가 실제 mtime 으로 바뀌지 못해 다른 사진과 섞이고 재생성도 안 된다.

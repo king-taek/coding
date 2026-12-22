@@ -949,6 +949,14 @@ def save_failed(parent, err) -> bool:
                   default="retry") == "retry"
 
 
+def nas_lost(parent, msg: str) -> bool:
+    """매칭 도중 사진 폴더(NAS)와 연결이 끊겨 멈췄다(`utils/nas_wait.py`) — True = [다시 시도]."""
+    return choose(parent, i18n.KO.NAS_LOST_TITLE, msg,
+                  [("retry", i18n.KO.BTN_RETRY_SAVE, "primary"),
+                   ("stop", i18n.KO.BTN_STOP, "ghost")],
+                  default="retry") == "retry"
+
+
 def info(parent, title: str, text: str, buttons=_SB.Ok, default=_SB.NoButton):
     """``QMessageBox.information`` 대체."""
     return _message(parent, title, text, buttons=buttons, default=default,

@@ -25,7 +25,7 @@ import logging
 import os
 import threading
 from collections import OrderedDict
-from concurrent.futures import Future
+from concurrent.futures import Future, wait
 from pathlib import Path
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
@@ -57,7 +57,7 @@ def extract_each(items: Iterable[ImageItem], *, cfg=None, side: Optional[str] = 
 
     디코드 · ORB 가 GIL 을 놓아 스레드로 나뉜다.  예전엔 한 장씩 뽑았다(사용자 PC 실측 2026-12-22: 초당 18 → 114장,
     특징 값은 같음).  ``side`` 가 없으면 항목의 쪽을 쓴다.  실패한 사진은 ``failed`` 문구로 남기고 ``None`` 을 낸다.
-    받는 쪽이 도중에 그만두면 아직 시작하지 않은 사진은 뽑지 않는다(뽑던 사진은 기다리지 않는다).
+    받는 쪽이 도중에 그만두거나 [중지] 되면 아직 시작하지 않은 사진은 뽑지 않는다(뽑던 사진은 기다리지 않는다).
 
     일꾼은 daemon 스레드다 — 스레드 풀은 파이썬이 끝날 때 줄 선 사진을 **전부** 뽑고서야 놓아줘, 도중에 창을
     닫으면 프로세스가 뒤에 남는다(``coords.by_folder`` 와 같은 이유)."""
@@ -74,7 +74,7 @@ def extract_each(items: Iterable[ImageItem], *, cfg=None, side: Optional[str] = 
             _LOG.warning(failed, it.path, exc_info=True)
             return None
 
-    @nas_wait.wait_here(stopped)                   # 연결이 끊기면 그 사진을 빼지 않고 기다렸다 다시 뽑는다
+    @nas_wait.wait_here(nas_wait.Job(stopped))     # 연결이 끊기면 그 사진을 빼지 않고 기다렸다 다시 뽑는다
     def work() -> None:
         for i in order:
             if stopped.is_set():
@@ -88,6 +88,10 @@ def extract_each(items: Iterable[ImageItem], *, cfg=None, side: Optional[str] = 
         for _ in range(min(_worker_count(), len(items))):
             threading.Thread(target=work, name="extract", daemon=True).start()
         for it, feat in zip(items, feats):
+            while not feat.done():                 # 연결이 끊겨 한 장도 안 끝나는 동안에도 [중지] 를 본다
+                wait([feat], timeout=0.3)
+                if nas_wait.asked_to_stop():
+                    raise nas_wait.Stopped
             yield it, feat.result()
     finally:
         stopped.set()

@@ -113,7 +113,7 @@ class NotchDialog(QDialog):
         self.auto_btn.setEnabled(True)
         self.ok_btn.setEnabled(True)
         if res.direction is None:
-            self.status.setText(i18n.KO.NOTCH_AUTO_UNSURE)
+            self.status.setText(w is not None and w.nas_lost or i18n.KO.NOTCH_AUTO_UNSURE)
             return
         self.val_group.set_current_key(res.direction)
         self.status.setText(i18n.KO.NOTCH_AUTO_FOUND_FMT.format(
@@ -128,7 +128,7 @@ class NotchDialog(QDialog):
                 w.done.disconnect(self._on_auto_done)
             except (TypeError, RuntimeError):
                 pass
-            w.requestInterruption()
+            w.stop()
         super().done(code)
 
     def _row(self, root, side: str, machine: str, opts, current: str) -> OptionGroup:

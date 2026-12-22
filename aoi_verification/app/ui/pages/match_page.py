@@ -168,6 +168,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         # (ref, val) 쌍 점수 사전 계산 캐시 — load_state 시 한 번에 채워서
         # 매 reference 마다 점수 재계산을 회피한다.
         self._score_cache = SlotScoreCache()
+        self._unreadable: set[str] = set()       # 못 읽는 사진 — 기본 모드 일꾼들이 함께 쓴다(기준마다 다시 기다리지 않게)
         self._precompute_worker: Optional[SlotPrecomputeWorker] = None
         # 수동 모드 한정: 슬롯 단위 스트리밍 사전 계산 상태.
         self._streaming_precompute: bool = False
@@ -470,6 +471,7 @@ class MatchPage(ProgressRowMixin, QWidget):
     #   계산은 방향을 모른다(큐 쪽을 ``ref_path`` 로 담는다).  바뀌는 것은 문구뿐이다.
     _reverse = False
     _cross = False
+    has_earlier = False          # 앞 검증 장비의 결과가 있다 — 중지하면 그것까지 사라진다(창이 매칭 전에 넣는다)
 
     def set_reverse(self, on: bool, cross: bool = False) -> None:
         """교차검증 방향 표기 — ``load_state`` **전에** 부른다(표제는 거기서 갱신)."""
@@ -522,7 +524,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._start_precompute()
 
     # ------------------------------------------------------------------
-    def _start_precompute(self) -> None:
+    def _start_precompute(self, retry: bool = False) -> None:
         """슬롯별 (ref, val) 점수를 사전 계산.
 
         - 자동 모드: 모든 슬롯의 모든 쌍을 한 번에 (ThreadPoolExecutor 병렬)
@@ -531,6 +533,8 @@ class MatchPage(ProgressRowMixin, QWidget):
         - 수동 모드: 첫 슬롯이 끝나면 곧장 매칭 시작 + 나머지 슬롯은
           백그라운드에서 슬롯 단위로 진행 (메모리 절약을 위해 features 는
           슬롯 처리 직후 폐기).
+
+        ``retry`` — NAS 가 끊겨 [다시 시도] 했다: 기본 모드는 이미 다 채점한 슬롯을 건너뛴다.
         """
         if self._state is None:
             return
@@ -553,8 +557,13 @@ class MatchPage(ProgressRowMixin, QWidget):
         for r in self._state.queue:
             refs_by_slot[r.slot].append(r)
         tasks: list[tuple[str, list[ImageItem], list[ImageItem]]] = []
+        skip_scored = retry and not (EngineMode.is_efficiency(self._engine_cfg.engine)
+                                     or EngineMode.is_coordinate(self._engine_cfg.engine))
         for slot, refs in refs_by_slot.items():
             vals = self._state.val_pool.get(slot, [])
+            if skip_scored and all(self._score_cache.has_all_pairs(slot, r.path, [v.path for v in vals])
+                                   for r in refs):
+                continue
             if refs and vals:
                 tasks.append((slot, refs, vals))
         total_pairs = sum(len(r) * len(v) for _, r, v in tasks)
@@ -635,6 +644,7 @@ class MatchPage(ProgressRowMixin, QWidget):
                 cfg=self._engine_cfg,
                 parent=self,
             )
+            self._precompute_worker.unreadable = self._unreadable
         self._precompute_worker.signals.progress.connect(
             self._on_precompute_progress
         )
@@ -795,6 +805,9 @@ class MatchPage(ProgressRowMixin, QWidget):
             pass
         self._waiting_for_slot = None
         self._streaming_precompute = False
+        if getattr(self._precompute_worker, "nas_lost", False):
+            self._ask_nas_lost(msg, lambda: self._start_precompute(retry=True))
+            return
         # 좌표 매칭 모드에서 좌표 없음 오류 — 사용자에게 안내 후 설정 화면 복귀.
         # 좌표 모드는 어떤 실패든(Notch · 예외 포함) 멈춘다 — 사진 유사도로 몰래 넘어가지 않는다.
         if self._coord_mode:
@@ -815,6 +828,19 @@ class MatchPage(ProgressRowMixin, QWidget):
         # 신호도 못 받아 Stage 2 에 갇힌다.  빈 큐는 '끝'과 같으므로 그렇게 알린다.
         if self._state is not None:
             self._advance()             # queue 가 비어 있으므로 finished 를 낸다
+
+    def _ask_nas_lost(self, msg: str, again) -> None:
+        """사진 폴더와 연결이 끊겨 워커가 멈췄다 — 빠뜨린 채 이어 가지 않고 묻는다.  ``again`` 이 멈춘 일을 다시 한다."""
+        stop = not sheets.nas_lost(self, msg)
+        if stop and self.isVisible():
+            stop = self._confirm_cancel()
+        if not self.isVisible():
+            return                      # 묻는 동안 창을 닫았다 — '이어하기' 기록을 지우지 않는다(두 물음 모두)
+        if not stop:
+            again()
+            return
+        self.discard_run()
+        self.cancelled.emit()
 
     def _on_precompute_finished(self) -> None:
         if not self._precompute_signal_is_current():
@@ -969,9 +995,10 @@ class MatchPage(ProgressRowMixin, QWidget):
         내렸다가 '아니오' 면 그대로 되돌린다."""
         done, total = self._cancel_progress()
         # ★ 교차검증 2차는 아직 한 게 없어도 묻는다 — 중지하면 끝낸 **1차 매칭·검토**
-        #   까지 사라진다(B1).  문구 첫 줄도 그 사실을 말한다.
-        cross_b = self._reverse and self._cross
-        if done <= 0 and not cross_b:
+        #   까지 사라진다(B1).  문구 첫 줄도 그 사실을 말한다.  둘째 검증 장비부터도 같다(앞 장비의 매칭).
+        lost = (i18n.KO.CROSS_FIRST_LOSS_LINE if self._reverse and self._cross
+                else i18n.KO.MULTI_VAL_LOSS_LINE if self.has_earlier else "")
+        if done <= 0 and not lost:
             return True                      # 아직 한 것이 없다 — 묻지 않는다
         from PyQt6.QtWidgets import QMessageBox
         was_visible = self._loading.isVisible()
@@ -981,7 +1008,7 @@ class MatchPage(ProgressRowMixin, QWidget):
             self._loading.hide()
         r = sheets.ask(
             self, i18n.KO.MATCH_CANCEL_CONFIRM_TITLE,
-            ((i18n.KO.CROSS_FIRST_LOSS_LINE + "\n\n") if cross_b else "")
+            (lost + "\n\n" if lost else "")
             + i18n.KO.MATCH_CANCEL_CONFIRM_FMT.format(done=done, total=total),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
@@ -1060,6 +1087,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._slot_cache = SlotFeatureCache(keep_lookahead=False)
         self._score_cache = SlotScoreCache()
         self._review_scores = SlotScoreCache()
+        self._unreadable = set()
 
     def _stop_precompute_worker(self) -> None:
         """현재 precompute 워커의 시그널을 모두 끊고 중단 + 대기.
@@ -1245,6 +1273,7 @@ class MatchPage(ProgressRowMixin, QWidget):
             slot_cache=None if part else self._slot_cache,
             cfg=cfg,
         )
+        self._worker.unreadable = self._unreadable
         self._worker.signals.progress.connect(self._on_matcher_progress)
         self._worker.signals.done.connect(
             partial(self._on_partial_matcher_done, val_items, cached_scores) if part
@@ -1267,6 +1296,9 @@ class MatchPage(ProgressRowMixin, QWidget):
             self._loading.hide_overlay()
         except Exception:
             pass
+        if getattr(self._worker, "nas_lost", False):
+            self._ask_nas_lost(msg, self._advance)      # 못 읽은 사진을 '매치 없음' 으로 굳히지 않는다
+            return
         if self.bg_status_label is not None and msg:
             self.bg_status_label.setText(msg)
         # 후보 0개와 동일 경로 — 자동이면 '매칭 없음' 확정, 수동이면 안내.

@@ -94,6 +94,18 @@ def _find_info_file(folder: Path) -> Optional[Path]:
     return None
 
 
+def _head(info: Path) -> bytes:
+    def read() -> bytes:
+        with info.open("rb") as fh:
+            return fh.read(_HEAD_BYTES)
+    return nas_wait.retry(read, info)
+
+
+def head_text(info: Path) -> str:
+    """정보파일의 앞 :data:`_HEAD_BYTES` 글자."""
+    return _head(info).decode("utf-8", errors="replace")
+
+
 def _info_candidates(folder: Path) -> list[Path]:
     """폴더의 정보파일 후보 — ``.001`` 을 앞에, 그다음 나머지 비-사진 파일.
 
@@ -101,10 +113,10 @@ def _info_candidates(folder: Path) -> list[Path]:
     없을 수도** 있다.  좌표용 :func:`_find_info_file` 은 후보가 2개면 어느 것이 정보파일인지
     확신할 수 없어 None 을 주지만, WaferID 판독은 후보를 **전부** 훑어 첫 성공값을 쓴다."""
     try:
-        files = [p for p in folder.iterdir()
+        files = [p for p in nas_wait.iterdir(folder)
                  if p.suffix.lower() not in _NON_INFO_SUFFIXES
                  and not p.name.startswith('.')
-                 and p.is_file()]      # ★ stat 은 맨 뒤 — `_find_info_file` 주석 참조
+                 and nas_wait.is_file(p)]      # ★ stat 은 맨 뒤 — `_find_info_file` 주석 참조
     except OSError:
         return []
     files.sort(key=lambda p: (p.suffix.lower() != '.001', p.name.lower()))
@@ -125,11 +137,9 @@ def read_header_ids(folder: Path) -> tuple[Optional[str], Optional[str]]:
         return ids
     for p in _info_candidates(folder):
         try:
-            with p.open("rb") as fh:
-                head = fh.read(_HEAD_BYTES)
+            text = decode_ini_bytes(_head(p))
         except OSError:
             continue
-        text = decode_ini_bytes(head)
         m = _WAFER_ID_PAT.search(text)
         if not m:
             continue

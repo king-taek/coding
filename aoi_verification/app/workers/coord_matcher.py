@@ -170,6 +170,7 @@ class CoordScheduler(QThread):
         self.number_risk: tuple = ()
         # 두 Scanresult 스캔의 번호 출발점이 달라 매칭에서만 맞춘 슬롯 → (dc, dr)(`_scan_start`).
         self.start_shifts: Dict[str, Tuple[int, int]] = {}
+        self.nas_lost = False           # ``failed`` 가 NAS 끊김 때문인가 — 화면이 다시 시도할지 묻는다
 
         _dflt = _config.DEFAULT_COORD_TOLERANCE
         tol = getattr(cfg, "coord_tolerance", _dflt) if cfg is not None else _dflt
@@ -185,11 +186,12 @@ class CoordScheduler(QThread):
 
     def run(self) -> None:        # type: ignore[override]
         try:
-            with nas_wait.wait_here(self._stop):
+            with nas_wait.wait_here(nas_wait.Job(self._stop)):
                 self._run()
         except nas_wait.Stopped:
             return                       # [중지] — 조용히 끝낸다
-        except Exception as exc:
+        except (Exception, nas_wait.Lost) as exc:
+            self.nas_lost = isinstance(exc, nas_wait.Lost)
             self.signals.failed.emit(str(exc))
 
     # ------------------------------------------------------------------
@@ -206,7 +208,8 @@ class CoordScheduler(QThread):
             if self._stop.is_set():
                 return v.path, None
             try:
-                return v.path, sim.extract(v.path, cfg=self._cfg, side="val", need_orb=True)
+                return v.path, nas_wait.retry(
+                    lambda: sim.extract(v.path, cfg=self._cfg, side="val", need_orb=True), v.path)
             except Exception:
                 return v.path, None        # 채점이 다시 읽어 보고 실패로 빼며 경고를 남긴다(예전과 같다)
 
@@ -230,7 +233,7 @@ class CoordScheduler(QThread):
                     progress_cb=_on_pair, stop_cb=self._stop.is_set,
                 )
             except Exception:
-                # 기준 사진 1장이 못 읽히면(깨진 파일·NAS 끊김) ``sim.extract`` 가 던져
+                # 기준 사진 1장이 못 읽히면(깨진 파일) ``sim.extract`` 가 던져
                 # 예전엔 **실행 전체가 중단**됐다.  좌표 경로와 똑같이 이 ref 만
                 # 빈 결과 + 실패 목록으로 처리하고 나머지는 계속한다.
                 _LOG.warning("좌표 폴백 채점 실패 — 이 기준은 매치 실패로 처리합니다: %s",
@@ -239,8 +242,8 @@ class CoordScheduler(QThread):
             return [(c.item.path, float(c.score)) for c in cands], False
 
         with ThreadPoolExecutor(max_workers=_worker_count()) as pool:
-            feats = {p: f for p, f in pool.map(_feature, vals) if f is not None}
-            outcomes = list(pool.map(_one, refs))
+            feats = {p: f for p, f in pool.map(nas_wait.inherit(_feature), vals) if f is not None}
+            outcomes = list(pool.map(nas_wait.inherit(_one), refs))
         for ref, got in zip(refs, outcomes):          # 기준 순서대로 기록(예전과 같은 순서)
             if got is None:                            # 멈춤 — 시작하지 않은 기준은 남기지 않는다
                 break
@@ -270,12 +273,10 @@ class CoordScheduler(QThread):
         #   이 단계만 수십 초인데, ``progress`` 를 안 넘겨 그동안 바가 '좌표 파싱 중…'
         #   라벨만 띄운 채 멈춰 있었다.  ``resolve_batch`` 는 이미 콜백 계약을 갖고
         #   있다(웨이퍼 맵이 쓰는 그것) — 여기서 안 쓰고 있었을 뿐이다.
-        def parsed(done: int, total: int) -> None:
-            if self._stop.is_set():                # 남은 폴더를 뒤에서 계속 읽지 않는다 — 새로 시작한 실행과 겹친다
-                raise nas_wait.Stopped
-            self.signals.progress.emit(done, total)
-
-        coord_cache: Dict[Path, object] = _resolve_batch(all_paths, parsed)
+        coord_cache: Dict[Path, object] = _resolve_batch(
+            all_paths,
+            lambda done, total: self.signals.progress.emit(done, total),
+        )
         # 번호 경고는 **원래 좌표**로 센다 — 아래 보정 사본은 매칭 전용이다.
         self.number_risk = _number_risk.count_by_slot(
             ((slot, [it.path for it in (*refs, *vals)]) for slot, refs, vals in self._tasks),

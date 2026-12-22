@@ -737,6 +737,8 @@ def prepare(base_unit: Unit, base_wafer: Path, units: Sequence[Unit], *, tol: Op
         say(i - 1, total, u.label)
         try:
             tab = _prepare_unit(u, photos, own_wafers, ids, stop, tol, (offsets or {}).get(u.key))
+        except ConnectionError:                         # NAS 가 끊겼다 — 단위마다 다시 기다리지 않고 알린다
+            raise
         except Exception:                               # 한 단위가 깨져도 나머지는 계속
             _LOG.warning("타임머신 Step 읽기 실패: %s", u.step_dir, exc_info=True)
             tab = _UnitTable(u, StepResult(u.step_dir, u.label, u.number, unit=u, warnings=[W_FRAME]))
