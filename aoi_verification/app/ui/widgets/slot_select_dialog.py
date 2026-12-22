@@ -37,8 +37,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable, Optional
 
-from PyQt6.QtCore import QObject, QSize, Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QFontMetrics
+from PyQt6.QtCore import QObject, QRectF, QSize, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtGui import QFontMetrics, QPainter, QPainterPath, QPixmap
 from PyQt6.QtWidgets import (QApplication, QDialog, QGridLayout, QHBoxLayout,
                              QLabel, QLineEdit, QScrollArea, QSizePolicy,
                              QVBoxLayout, QWidget)
@@ -175,8 +175,26 @@ class _SlotTile(NeonButton):
     def mousePressEvent(self, event):  # noqa: N802
         # 바뀌기 전 모습 — release 에서 토글되면 이 그림에서 새 모습으로 넘어간다(16안).
         from .. import motion
-        self._before = self.grab() if motion.enabled() else None
+        # 뒤 바탕까지 불투명하게 찍는다 — 타일 면이 반투명이라 그냥 찍으면 새 면과 겹쳐 어둡게 번쩍인다.
+        self._before = self._rounded_look() if motion.enabled() else None
         super().mousePressEvent(event)
+
+    def _rounded_look(self) -> QPixmap:
+        """지금 모습(불투명) — 둥근 모서리 밖은 비운다(눌림 효과가 네모로 어둡게 칠하지 않게)."""
+        from .. import motion
+        src = motion.grab_in_place(self)
+        out = QPixmap(src.size())
+        out.setDevicePixelRatio(src.devicePixelRatio())
+        out.fill(Qt.GlobalColor.transparent)
+        path = QPainterPath()
+        r = theme.PROFILE.radius_sm
+        path.addRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), r, r)
+        p = QPainter(out)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setClipPath(path)
+        p.drawPixmap(0, 0, src)
+        p.end()
+        return out
 
     def mouseReleaseEvent(self, event):  # noqa: N802
         super().mouseReleaseEvent(event)        # 안에서 놓았으면 여기서 토글된다

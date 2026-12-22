@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QPropertyAnimation, Qt
-from PyQt6.QtWidgets import QPushButton
 
 from .. import theme
+from ..input_mode import QuietFocusButton
 
 
-class NeonButton(QPushButton):
+class NeonButton(QuietFocusButton):
     """role 속성 기반 색상 분기(QSS).  색/보더는 전부 style.qss 가 칠한다.
 
     '도면' 은 무광 제도 시트라 글로우를 쓰지 않는다 — 프레스 피드백은 레이아웃을
@@ -32,7 +32,8 @@ class NeonButton(QPushButton):
 
         예전 opacity 0.92 딥은 눌렸는지 거의 안 보였다(실제 화면 녹화 비교)."""
         from .. import motion
-        if not motion.enabled():
+        # 세그먼트는 고른 면이 옆 칸으로 미끄러진다 — 줄었다 커지는 효과까지 겹치면 튄다.
+        if not motion.enabled() or self.property("role") == "segment":
             return
         if self._press_eff is None:
             self._press_eff = motion.PressEffect(self)

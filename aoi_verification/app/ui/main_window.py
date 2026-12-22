@@ -3735,6 +3735,12 @@ class MainWindow(MultiValFlow, QMainWindow):
             return
         self._rail.set_criteria(f"{name} {value}")
 
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        if getattr(self, "_input_mode", None) is None and self.windowHandle() is not None:
+            from .input_mode import InputModeWatcher
+            self._input_mode = InputModeWatcher(self)
+
     def _show_page(self, w: QWidget, *, animate: bool = True) -> None:
         """페이지 전환 — 들어오는 화면이 흐름 방향으로 슬라이드+페이드 진입(ease-out).
 
