@@ -752,9 +752,17 @@ class ImageInfoDialog(QDialog):
         self.scan_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.scan_view.setWordWrap(True)
         self.scan_view.clicked.connect(self._on_scan_view_clicked)
-        lay.addWidget(self.scan_title)
-        lay.addWidget(self.scan_view, alignment=Qt.AlignmentFlag.AlignTop
-                      | Qt.AlignmentFlag.AlignHCenter)
+        # 제목 · 칸을 한 묶음에 담는다 — Scan 이 있으면 그 묶음의 높이가 열린다(`motion.reveal`).
+        # 칸은 크기가 고정이라(`setFixedSize`) 칸 자체가 아니라 묶음을 몬다.
+        self._scan_pane = QWidget(host)
+        box_lay = QVBoxLayout(self._scan_pane)
+        box_lay.setContentsMargins(0, 0, 0, 0)
+        box_lay.setSpacing(lay.spacing())
+        box_lay.addWidget(self.scan_title)
+        box_lay.addWidget(self.scan_view, alignment=Qt.AlignmentFlag.AlignTop
+                          | Qt.AlignmentFlag.AlignHCenter)
+        self._scan_pane._revealParts = (self.scan_title, self.scan_view)
+        lay.addWidget(self._scan_pane)
         self._set_scan_visible(False)
         lay.addStretch(1)
         self._preview_host = host
@@ -1223,8 +1231,7 @@ class ImageInfoDialog(QDialog):
     # Scan image
     # ------------------------------------------------------------------
     def _set_scan_visible(self, on: bool) -> None:
-        self.scan_title.setVisible(on)
-        self.scan_view.setVisible(on)
+        motion.reveal(self._scan_pane, on)
 
     def _clear_scan(self) -> None:
         """이전 사진의 Scan 칸 · Defect 넘기기를 치운다."""

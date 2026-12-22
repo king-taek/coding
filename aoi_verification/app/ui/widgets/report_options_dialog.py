@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import QButtonGroup, QCheckBox, QDialog, QHBoxLayout, QLabe
 from ... import i18n
 from .neon_button import NeonButton, chip_button
 from .popup_layout import dialog_row
+from .check_box import CheckBox
 
 _KO = i18n.KO
 SIZES = (200, 400, 800)
@@ -40,7 +41,7 @@ class ReportOptionsDialog(QDialog):
         self.checks = {}
         for key, text in (("drop_samples", _KO.REPORT_OPT_DROP), ("keep_samples", _KO.REPORT_OPT_KEEP),
                           ("scan", _KO.REPORT_OPT_SCAN), ("map", _KO.REPORT_OPT_MAP)):
-            cb = QCheckBox(text, self)
+            cb = CheckBox(text, self)
             cb.setChecked(getattr(opts, key))
             root.addWidget(cb)
             self.checks[key] = cb

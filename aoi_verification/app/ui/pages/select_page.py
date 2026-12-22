@@ -131,7 +131,11 @@ class _SidePanel(QFrame):
         #   쌓으면 각 버튼이 패널 폭을 통째로 써서 세 자리 장수까지 여유가 있고,
         #   클릭 대상도 커진다(하우스 관습: 클릭 대상은 크고 명확하게).
         self._inline_buttons: list[NeonButton] = []
-        self._inline_row = QVBoxLayout()
+        # 두 버튼을 한 묶음에 담는다 — 사진을 고르면 그 묶음의 높이가 열린다(`motion.reveal`).
+        # 전에는 버튼이 툭 생기며 아래 목록을 밀었다.
+        self._inline_host = QWidget(self)
+        self._inline_host.hide()
+        self._inline_row = QVBoxLayout(self._inline_host)
         self._inline_row.setContentsMargins(0, 0, 0, 0)
         self._inline_row.setSpacing(6)
         if self._inline_select and self._actions:
@@ -147,7 +151,8 @@ class _SidePanel(QFrame):
                 # 줄을 통째로 나눠 갖는다 — 글자가 늘어도(세 자리 장수) 잘리지 않는다.
                 self._inline_row.addWidget(btn, 1)
                 self._inline_buttons.append(btn)
-        outer.addLayout(self._inline_row)
+        self._inline_host._revealParts = tuple(self._inline_buttons)
+        outer.addWidget(self._inline_host)
 
         # 스크롤 영역 ---------------------------------------------------
         self._scroll = QScrollArea(self)
@@ -324,7 +329,10 @@ class _SidePanel(QFrame):
         for btn in getattr(self, "_inline_buttons", ()):
             fmt = btn.property("labelFmt") or "{n}"
             btn.setText(fmt.format(n=n))
-            btn.setVisible(n > 0)
+        host = getattr(self, "_inline_host", None)
+        if host is not None:
+            from .. import motion
+            motion.reveal(host, n > 0 and bool(self._inline_buttons))
 
     def _fire_inline_action(self, action_id: str) -> None:
         items = self.inline_selected_items()
@@ -644,7 +652,8 @@ class SelectPage(ProgressRowMixin, QWidget):
                 remaining[it.slot] += 1
         cur = self._current.slot if self._current is not None else None
         show = self._is_single_slot_mode() and len(remaining) > 1
-        host.setVisible(show)
+        from .. import motion
+        motion.reveal(host, show)
         if not show:
             return
         key = (tuple(sorted(remaining.items())), cur)

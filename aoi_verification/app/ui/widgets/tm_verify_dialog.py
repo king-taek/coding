@@ -324,8 +324,12 @@ class TimeMachineVerifyDialog(QDialog):
             return
         self._review = _Review(rows, self)
         self._review.finished.connect(self._ask_save)
-        self._setup.hide()
-        self._root.addWidget(self._review)
+
+        def change() -> None:
+            self._setup.hide()
+            self._root.addWidget(self._review)
+        from .. import motion
+        motion.swap_over(self._setup, change)       # 준비 → 검토: 옛 모습의 사본을 얹어 흐린다(모션 후보 9)
         self._review.setFocus()
 
     def _on_failed(self, detail: str) -> None:
@@ -350,13 +354,19 @@ class TimeMachineVerifyDialog(QDialog):
         self._show_setup(_KO.TMV_SAVED_FMT.format(path=path))
 
     def _show_setup(self, text: str) -> None:
+        def change() -> None:
+            if self._review is not None:
+                self._review.close_pool()
+                self._review.setParent(None)
+                self._review.deleteLater()
+                self._review = None
+            self._setup.show()
+            self.status.setText(text)
         if self._review is not None:
-            self._review.close_pool()
-            self._review.setParent(None)
-            self._review.deleteLater()
-            self._review = None
-        self._setup.show()
-        self.status.setText(text)
+            from .. import motion
+            motion.swap_over(self._review, change)  # 검토 → 준비
+        else:
+            change()
 
     def reject(self) -> None:
         if self._worker is not None:

@@ -2393,3 +2393,20 @@ def test_chip_flash_fades_in_place_without_rebuilding(styled_qapp, tmp_path, mon
         assert faded == [(lit[0], motion.dur(motion.DUR_SLOW))]
     finally:
         dlg.deleteLater()
+
+
+def test_closing_detail_band_fades_with_its_height(styled_qapp, tmp_path, monkeypatch):
+    """상세 띠가 닫힐 때 내용도 높이와 같이 흐려진다(모션 후보 13, 2026-12-22 — 전에는 높이만 접혔다)."""
+    from aoi_verification.app.ui import motion
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    try:
+        dlg._set_tab("keep")
+        _open_first_detail(T, dlg, styled_qapp)
+        band = dlg._band
+        assert band is not None
+        monkeypatch.setattr(motion, "enabled", lambda: True)
+        dlg._close_band(band)
+        assert band.graphicsEffect() is not None and band._motionHeightAnim.duration() == motion.DUR_ROW_SHRINK
+    finally:
+        dlg.deleteLater()

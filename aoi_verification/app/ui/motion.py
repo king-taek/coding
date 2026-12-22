@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import os
 
-from PyQt6.QtCore import (QEasingCurve, QEvent, QObject, QParallelAnimationGroup,
+from PyQt6.QtCore import (QCoreApplication, QEasingCurve, QEvent, QObject, QParallelAnimationGroup,
                           QPoint, QPointF, QPropertyAnimation, QRectF,
                           QSequentialAnimationGroup, QTimer, QVariantAnimation,
                           pyqtProperty)
@@ -154,6 +154,7 @@ TOAST_LEAVE_PX = 4       # 17 — 토스트가 사라지며 올라가는 거리
 DUR_FADE_OUT = 120       # 2차 P3A·P12A·P15A — 사라지는 옛 문구·줄(가속, 등장보다 짧게)
 DUR_MAP_ROTATE = 220     # 2차 P6A — 노치를 바꾸면 Wafer map 그림이 실제 각도만큼 도는 시간
 DEP_DELAY_MS = 40        # 2차 P12A — 원인(스위치)이 먼저 움직이고 결과(종속 줄)가 이만큼 뒤에
+DUR_SPLASH_OUT = 180     # 시작 로딩 화면이 걷히는 시간(가속) — 모션 후보 10(2026-12-22)
 
 
 def _ease_material_decelerate() -> QEasingCurve:
@@ -445,35 +446,160 @@ def animate_height(widget, h0: int, h1: int, *, duration: int,
     ★ ``on_tick`` — 높이를 바꾼 직후 매 프레임 부른다.  스크롤 영역 안에서는 이 높이 변화가 호스트를 키우고 줄이는
       재배치가 한 프레임 늦어, 그 틈에 위쪽 줄이 눌려 아래위로 출렁인다 — 부르는 쪽이 밀린 재배치를 같은 틱에서 끝낸다.
     헤드리스면 아무것도 안 한다(레이아웃이 곧바로 새 높이를 준다)."""
-    if not enabled() or int(h0) == int(h1):
+    _animate_extent(widget, "Height", h0, h1, duration, easing, on_tick)
+
+
+def animate_width(widget, w0: int, w1: int, *, duration: int,
+                  easing=EASE_PRIMARY, on_tick=None) -> None:
+    """:func:`animate_height` 의 가로판 — 옆으로 열리고 닫히는 칩(모션 검토 2026-12-22)."""
+    _animate_extent(widget, "Width", w0, w1, duration, easing, on_tick)
+
+
+def _animate_extent(widget, axis: str, v0: int, v1: int, duration: int, easing, on_tick) -> None:
+    """``axis`` 는 ``"Height"`` · ``"Width"`` — Qt 의 ``setFixed…`` · ``minimum…`` 이름 그대로다."""
+    if not enabled() or int(v0) == int(v1):
         return
-    widget._motionHeightTick = on_tick
-    anim = getattr(widget, "_motionHeightAnim", None)
+    setattr(widget, f"_motion{axis}Tick", on_tick)
+    anim = getattr(widget, f"_motion{axis}Anim", None)
     if anim is None:
-        widget._motionHeightMin = widget.minimumHeight()
+        setattr(widget, f"_motion{axis}Min", getattr(widget, f"minimum{axis}")())
         anim = QVariantAnimation(widget)
-        anim.valueChanged.connect(lambda v: _height_tick(widget, int(v)))
-        anim.finished.connect(lambda: _release_height(widget))
-        widget._motionHeightAnim = anim
+        anim.valueChanged.connect(lambda v: _extent_tick(widget, axis, int(v)))
+        anim.finished.connect(lambda: _release_extent(widget, axis))
+        setattr(widget, f"_motion{axis}Anim", anim)
     anim.stop()
-    anim.setStartValue(float(h0))
-    anim.setEndValue(float(h1))
+    anim.setStartValue(float(v0))
+    anim.setEndValue(float(v1))
     anim.setDuration(int(duration))
     anim.setEasingCurve(easing)
-    widget.setFixedHeight(int(h0))
+    getattr(widget, f"setFixed{axis}")(int(v0))
     anim.start()
 
 
-def _height_tick(widget, h: int) -> None:
-    widget.setFixedHeight(h)
-    cb = getattr(widget, "_motionHeightTick", None)
+def _extent_tick(widget, axis: str, v: int) -> None:
+    getattr(widget, f"setFixed{axis}")(v)
+    cb = getattr(widget, f"_motion{axis}Tick", None)
     if cb is not None:
-        cb(h)
+        cb(v)
+
+
+def _release_extent(widget, axis: str) -> None:
+    getattr(widget, f"setMinimum{axis}")(getattr(widget, f"_motion{axis}Min", 0))
+    getattr(widget, f"setMaximum{axis}")(16777215)          # QWIDGETSIZE_MAX
+
+
+def _height_tick(widget, h: int) -> None:
+    _extent_tick(widget, "Height", h)
 
 
 def _release_height(widget) -> None:
-    widget.setMinimumHeight(getattr(widget, "_motionHeightMin", 0))
-    widget.setMaximumHeight(16777215)          # QWIDGETSIZE_MAX
+    _release_extent(widget, "Height")
+
+
+def settle_layout(_v: int = 0) -> None:
+    """밀린 재배치를 **지금** 끝낸다 — 높이 · 폭을 바꾼 그 틱에서 부른다.
+
+    레이아웃은 다음 이벤트 처리로 미뤄지는데(줄 → 카드 → … → 스크롤 안 위젯까지 겹겹이), 그 사이
+    한 프레임이 칠해지면 다른 줄이 벌어지거나 출렁인다(`setup_page._settle_rows` 의 실측)."""
+    for _ in range(10):
+        QCoreApplication.sendPostedEvents(None, int(QEvent.Type.LayoutRequest))
+
+
+def reveal(panel, on: bool, *, animate: bool = True, horizontal: bool = False,
+           in_ms: int = DUR_ROW_RESIZE, out_ms: int = DUR_ROW_SHRINK,
+           delay_ms: int = DEP_DELAY_MS) -> None:
+    """딸린 줄 · 띠 · 칩(``panel``)을 펼치거나 접는다 — `setVisible` 대신 쓴다(모션 검토 2026-12-22).
+
+    ★ 그냥 `setVisible` 로 바꾸면 그것은 바로 사라지는데 담고 있는 카드는 한두 프레임 늦게 줄어, 그 사이
+      남은 줄들이 벌어졌다 붙는다('지지직', 사용자 신고 — 칠해진 프레임으로 재현).  그래서 **크기를 몰고**
+      매 틱에서 밀린 재배치를 끝낸다(:func:`settle_layout`).
+    펼침은 ``in_ms``(감속) + 내용이 ``delay_ms`` 뒤에 나타나고, 접힘은 ``out_ms``(가속)로 더 짧다.
+    빠르게 번갈아 불러도 지금 크기에서 이어 가고, 같은 상태로 다시 부르면 움직이지 않는다.
+
+    부모가 지금 화면에 보일 때만 움직인다 — 화면을 만드는 중(전환 스냅샷을 찍기 전)이면 바로 맞춘다.
+    ``panel._revealParts`` 가 있으면 그 안의 위젯들도 같이 보이고 숨긴다(다 접힌 **뒤에** 숨긴다) — 밖에서
+    그 위젯의 `isHidden()` 을 보는 코드가 예전과 같은 답을 얻게.  ``horizontal`` 이면 폭으로 연다."""
+    on = bool(on)
+    was = getattr(panel, "_revealShown", None)
+    panel._revealShown = on
+    parts = getattr(panel, "_revealParts", ())
+    if on:
+        for w in parts:
+            w.setVisible(True)
+    if was is on and panel.isVisible() == on:
+        return              # 같은 상태로 다시 불림 — 다시 움직이지 않는다
+    parent = panel.parentWidget()
+    if (not (animate and enabled() and parent is not None and parent.isVisible())
+            or (not on and not panel.isVisible())):
+        old = getattr(panel, "_revealFade", None)
+        if old is not None:
+            old.stop()
+        for axis in ("Height", "Width"):          # 움직이던 중이면 묶음을 풀고 바로 맞춘다
+            anim = getattr(panel, f"_motion{axis}Anim", None)
+            if anim is not None and anim.state() == anim.State.Running:
+                anim.stop()
+                _release_extent(panel, axis)
+        if panel.graphicsEffect() is not None and old is not None:
+            panel.setGraphicsEffect(None)
+        panel.setVisible(on)
+        for w in parts:
+            w.setVisible(on)
+        return
+    old = getattr(panel, "_revealFade", None)
+    if old is not None:
+        old.stop()          # 움직이는 도중에 뒤집혔다 — 새 페이드가 옛 이펙트를 지우기 전에 멈춘다
+    axis = "Width" if horizontal else "Height"
+    move = animate_width if horizontal else animate_height
+    size = (lambda: panel.width()) if horizontal else (lambda: panel.height())
+    if on:
+        v0 = size() if panel.isVisible() else 0
+        running = getattr(panel, f"_motion{axis}Anim", None)
+        if running is not None and running.state() == running.State.Running:
+            running.stop()
+            _release_extent(panel, axis)
+        # 목표는 sizeHint 가 아니라 **레이아웃이 실제로 준 크기**다 — 줄바꿈되는 글 · 늘어나는 칸은
+        # sizeHint 와 달라, 그 값으로 몰면 끝에서 한 번 더 튄다.  재고 나서 곧바로 v0 으로 묶는다(칠 틈 없음).
+        panel.setVisible(True)
+        settle_layout()
+        move(panel, v0, size(), duration=in_ms, on_tick=settle_layout)
+        panel._revealFade = fade_in(panel, delay_ms=delay_ms, duration=min(DUR_TILE_IN, in_ms))
+    else:
+        move(panel, size(), 0, duration=out_ms, easing=EASE_EXIT, on_tick=settle_layout)
+        # 페이드는 크기와 같이 끝난다 — 먼저 끝나면 이펙트가 떨어져 마지막 몇 프레임 옛 모습이 비친다.
+        panel._revealFade = fade_out(panel, duration=out_ms)
+    anim = getattr(panel, f"_motion{axis}Anim", None)
+    if anim is not None and not getattr(panel, "_revealHooked", False):
+        # 다 접힌 **같은 신호**에서 숨긴다 — 묶음이 풀린 원래 크기가 한 프레임도 비치지 않게.
+        anim.finished.connect(lambda p=panel: _reveal_settled(p))
+        panel._revealHooked = True
+    settle_layout()
+
+
+def _reveal_settled(panel) -> None:
+    if not getattr(panel, "_revealShown", True):
+        panel.hide()
+        for w in getattr(panel, "_revealParts", ()):
+            w.setVisible(False)
+        settle_layout()     # 숨기면 줄 사이 간격 하나가 빠진다 — 담은 카드가 같은 틱에 따라 줄게
+
+
+def swap_over(widget, change, *, duration: int = DUR_TILE_TOGGLE, easing=EASE_PRIMARY,
+              own: bool = False) -> None:
+    """``widget`` 자리의 내용이 통째로 바뀔 때 — 지금 모습을 찍어 두고 ``change()`` 로 바꾼 뒤, 옛 모습을
+    그 위에 얹어 흐린다(빈 화면 ↔ 내용 · 타일 ↔ 표 · 검색 거르기, 모션 검토 2026-12-22).
+
+    살아 있는 위젯에 이펙트를 걸지 않는다 — 사본만 흐린다(도구 화면에 직접 걸었을 때 첫 프레임이 검게
+    나왔다).  보이지 않거나 헤드리스면 ``change()`` 만 부른다.
+    ``own`` 이면 창에서 그 자리를 찍지 않고 **그 위젯만** 그려 찍는다 — 바탕을 스스로 다 칠하는 위젯이고,
+    그 위에 다른 덮개(로딩 화면)가 떠 있을 수 있을 때(덮개가 사본에 같이 찍히지 않게)."""
+    if not enabled() or not widget.isVisible() or widget.width() <= 0 or widget.height() <= 0:
+        change()
+        return
+    old = widget.grab() if own else grab_in_place(widget)
+    parent, geometry = widget.parentWidget(), widget.geometry()    # ``change`` 가 위젯을 떼거나 지워도 된다
+    change()
+    settle_layout()
+    _ghost_over(parent, geometry, old, duration=duration, easing=easing)
 
 
 def ensure_visible_animated(area, host, widget, *, margin: int = 40) -> None:
@@ -881,15 +1007,20 @@ def crossfade_over(widget, pixmap, *, duration: int = DUR_TILE_TOGGLE,
       painted by one painter at a time' 경고를 낸다(실측) — 그래서 형제로 둔다.
     ★ 숨겨진 위젯이어도 마지막 자리(geometry)가 남아 있어 '사라지는 모습' 에도 쓴다.
     ``delay_ms`` 동안은 옛 모습이 그대로 덮여 있다(원인 먼저, 결과 나중)."""
+    _ghost_over(widget.parentWidget(), widget.geometry(), pixmap,
+                duration=duration, delay_ms=delay_ms, easing=easing)
+
+
+def _ghost_over(parent, geometry, pixmap, *, duration: int, delay_ms: int = 0, easing=EASE_PRIMARY) -> None:
+    """``parent`` 위 ``geometry`` 자리에 ``pixmap`` 사본을 얹고 흐려 없앤다(:func:`crossfade_over` 의 몸통)."""
     from PyQt6.QtCore import Qt
-    parent = widget.parentWidget()
     if not enabled() or parent is None or pixmap is None or pixmap.isNull():
         return
     ghost = QLabel(parent)
     ghost.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
     ghost.setStyleSheet("background: transparent;")
     ghost.setPixmap(pixmap)
-    ghost.setGeometry(widget.geometry())
+    ghost.setGeometry(geometry)
     ghost.show()
     ghost.raise_()
     _run_offset_fade(ghost, offset_from=(0, 0), offset_to=(0, 0),
