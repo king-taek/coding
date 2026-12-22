@@ -249,6 +249,20 @@ def test_view_larger_reads_as_a_button(qapp):
         qapp.processEvents()
 
 
+def test_collapse_button_only_when_there_is_something_to_fold(qapp):
+    """후보가 첫 줄에 다 들어가면 '접기' 는 나오지 않는다 — 빈 줄만 남아 행이 30px 넘게 높았다(제안 B2, 2026-12-22)."""
+    from aoi_verification.app.ui.pages.match_review_page import _MatchRow
+    from aoi_verification.app.models.slot import ImageItem
+    for n, folds in ((1, False), (30, True)):
+        runners = [(ImageItem(slot="S1", path=Path(f"/tmp/c{i}.jpg"), side="val"), -0.6 - i * 0.01)
+                   for i in range(n)]
+        row = _MatchRow(_m("S1", -0.5), runners_up=runners, thumb_px=140, coord_mode=True)
+        row._visible_lines = 3
+        row._layout_runner_tiles()
+        assert (not row.btn_less.isHidden() if row.btn_less is not None else False) is folds, n
+        row.deleteLater()
+
+
 def test_neon_button_is_matte_and_role_driven(qapp):
     """'도면' 은 무광 — 어떤 role 도 글로우/그림자 이펙트를 달지 않는다(색은 QSS)."""
     from aoi_verification.app.ui import theme

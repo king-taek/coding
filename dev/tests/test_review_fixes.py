@@ -439,6 +439,29 @@ def test_a_matched_ref_can_never_be_reported_unmatched(styled_qapp, tmp_path):
 # ---------------------------------------------------------------------------
 # 10. 결과를 다시 그릴 때 옛 통계 타일이 남던 문제 (검사관 라운드 2 — B-02)
 # ---------------------------------------------------------------------------
+def test_excel_save_block_sits_right_under_the_summary(styled_qapp, tmp_path):
+    """엑셀 옵션 · 파일 이름 · [엑셀로 저장] 은 요약 바로 아래 한 카드다(제안 B4, 사용자 결정 2026-12-22)."""
+    from PyQt6.QtCore import QPoint
+    from aoi_verification.app.models.result import FinalResult
+    from aoi_verification.app.ui.pages.result_page import ResultPage
+
+    page = ResultPage()
+    page.resize(1280, 800)
+    page.show()
+    page.show_result(FinalResult(mode="single", ref_machine="TB-15", val_machine="K-6",
+                                 matches=_matches(2, tmp_path), unmatched_refs=[]))
+    styled_qapp.processEvents()
+    card = page._save_card
+    for w in (page.export_btn, page.unmatched_original_chk, page.original_quality_chk,
+              page.save_target_label):
+        assert card.isAncestorOf(w)
+    summary = page._summary_card
+    gap = (card.mapTo(page, QPoint(0, 0)).y()
+           - summary.mapTo(page, QPoint(0, summary.height())).y())
+    assert 0 <= gap <= 24, f"요약과 저장 묶음 사이가 {gap}px"
+    page.deleteLater()
+
+
 def test_summary_rerender_does_not_accumulate_tiles(styled_qapp, tmp_path):
     """통계 타일은 `addLayout` 으로 들어간 중첩 레이아웃 안에 있다.
 
