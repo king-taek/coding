@@ -2365,3 +2365,31 @@ def test_reloading_keeps_the_zone_and_says_undo_was_cleared(styled_qapp, tmp_pat
         assert dlg._zone == z2 and seen == []
     finally:
         dlg.deleteLater()
+
+
+def test_chip_flash_fades_in_place_without_rebuilding(styled_qapp, tmp_path, monkeypatch):
+    """반짝임이 끝날 때 줄을 다시 만들지 않고 색만 내리며 옅어진다(모션 검토 2026-12-22 — 전에는 툭 꺼졌다)."""
+    from aoi_verification.app.ui import motion
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    a, lot = _lot_setup(tmp_path)
+    _no_load(monkeypatch, T)
+    monkeypatch.setattr(motion, "enabled", lambda: True)
+    dlg = T.ThresholdPreviewDialog()
+    try:
+        _prime(dlg, T, a, lot)
+        dlg.set_folders([a, lot])
+        dlg.resize(1200, 800)
+        dlg.show()
+        styled_qapp.processEvents()
+        dlg.add_folders([a])                                       # 이미 있는 폴더 → 그 줄이 반짝인다
+        styled_qapp.processEvents()
+        lit = [c for c in dlg.findChildren(T._FolderRow) if c.property("flash") == "on"]
+        assert len(lit) == 1
+        faded = []
+        monkeypatch.setattr(motion, "crossfade_over", lambda w, pm, **k: faded.append((w, k.get("duration"))))
+        dlg._clear_flash()
+        assert dlg._flash == {} and lit[0].property("flash") == ""
+        assert lit[0] in dlg.findChildren(T._FolderRow)            # 같은 줄이다 — 다시 만들지 않았다
+        assert faded == [(lit[0], motion.dur(motion.DUR_SLOW))]
+    finally:
+        dlg.deleteLater()

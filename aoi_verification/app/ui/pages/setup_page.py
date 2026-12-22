@@ -1341,7 +1341,7 @@ class SetupPage(QWidget):
 
         두 줄 모두 자동화 수준 줄과 같은 라벨 폭 · 같은 높이다.  값은 입력으로만 바뀐다.
         두 줄을 한 묶음(panel)에 담아 돌려준다 — 스위치를 켜고 끌 때 그 묶음의 높이를 몬다
-        (`_show_query_panel`)."""
+        (`_reveal_panel`)."""
         self._query_edits: dict = {}
         names = dict(zip(("col", "row", "x", "y"), i18n.KO.COORD_QUERY_FIELDS))
 
@@ -1439,41 +1439,59 @@ class SetupPage(QWidget):
         panel_lay.addWidget(basis)
         return panel
 
-    def _show_query_panel(self, on: bool, *, animate: bool) -> None:
-        """좌표로 찾기 두 줄을 펼치거나 접는다.
+    def _reveal_panel(self, panel: QWidget, on: bool, *, animate: bool) -> None:
+        """스위치에 딸린 줄 묶음(``panel``)을 펼치거나 접는다 — 좌표로 찾기 · 유사도 매치.
 
         ★ 그냥 `setVisible` 로 바꾸면 줄은 바로 사라지는데 카드 높이는 한두 프레임 늦게 줄어, 그 사이
           남은 줄들이 벌어졌다 붙는다('지지직', 사용자 신고 2026-12-22 — 칠해진 프레임으로 재현).
           그래서 LOT 줄(`_open_row` · `_close_row`, P15A)과 같은 방식으로 **높이를 몰고** 매 틱에서
           밀린 재배치를 끝낸다(`_settle_rows`).
         펼침은 `DUR_ROW_RESIZE`(감속) + 내용이 `DEP_DELAY_MS` 뒤에 나타나고(원인 = 체크가 먼저),
-        접힘은 `DUR_ROW_SHRINK`(가속)로 더 짧다.  빠르게 번갈아 눌러도 지금 높이에서 이어 간다."""
-        panel = self._query_panel
-        self._query_shown = bool(on)
-        if not (animate and motion.enabled() and self.isVisible()):
-            panel.setVisible(self._query_shown)
+        접힘은 `DUR_ROW_SHRINK`(가속)로 더 짧다.  빠르게 번갈아 눌러도 지금 높이에서 이어 간다.
+
+        ``panel._revealParts`` 가 있으면 그 안의 줄들도 같이 보이고 숨긴다(다 접힌 뒤에 숨긴다) —
+        밖에서 그 줄의 `isHidden()` 을 보는 코드가 예전과 같은 답을 얻게."""
+        on = bool(on)
+        was = getattr(panel, "_revealShown", None)
+        panel._revealShown = on
+        parts = getattr(panel, "_revealParts", ())
+        if on:
+            for w in parts:
+                w.setVisible(True)
+        if was is on and panel.isVisible() == on:
+            return              # 같은 상태로 다시 불림(하위 선택만 바뀜 등) — 다시 움직이지 않는다
+        if not (animate and motion.enabled() and self.isVisible()) or (not on and not panel.isVisible()):
+            panel.setVisible(on)
+            for w in parts:
+                w.setVisible(on)
             return
+        old_fade = getattr(panel, "_revealFade", None)
+        if old_fade is not None:
+            old_fade.stop()     # 움직이는 도중에 뒤집혔다 — 새 페이드가 옛 이펙트를 지우기 전에 멈춘다
         if on:
             h0 = panel.height() if panel.isVisible() else 0
             panel.setVisible(True)
             motion.animate_height(panel, h0, panel.sizeHint().height(),
                                   duration=motion.DUR_ROW_RESIZE, on_tick=self._settle_rows)
-            motion.fade_in(panel, delay_ms=motion.DEP_DELAY_MS, duration=motion.DUR_TILE_IN)
-        elif panel.isVisible():
+            fade = motion.fade_in(panel, delay_ms=motion.DEP_DELAY_MS, duration=motion.DUR_TILE_IN)
+        else:
             motion.animate_height(panel, panel.height(), 0, duration=motion.DUR_ROW_SHRINK,
                                   easing=motion.EASE_EXIT, on_tick=self._settle_rows)
             # 페이드는 높이와 같이 끝난다(`_close_row` 주석과 같은 이유).
-            motion.fade_out(panel, duration=motion.DUR_ROW_SHRINK)
+            fade = motion.fade_out(panel, duration=motion.DUR_ROW_SHRINK)
+        panel._revealFade = fade
         anim = getattr(panel, "_motionHeightAnim", None)
-        if anim is not None and not getattr(panel, "_queryHideHooked", False):
+        if anim is not None and not getattr(panel, "_revealHooked", False):
             # 다 접힌 **같은 신호**에서 숨긴다 — 묶음이 풀린 원래 높이가 한 프레임도 비치지 않게.
-            anim.finished.connect(self._on_query_panel_settled)
-            panel._queryHideHooked = True
+            anim.finished.connect(lambda p=panel: self._on_panel_settled(p))
+            panel._revealHooked = True
         self._settle_rows()
 
-    def _on_query_panel_settled(self) -> None:
-        if not self._query_shown:
-            self._query_panel.hide()
+    def _on_panel_settled(self, panel: QWidget) -> None:
+        if not panel._revealShown:
+            panel.hide()
+            for w in getattr(panel, "_revealParts", ()):
+                w.setVisible(False)
             self._settle_rows()     # 숨기면 줄 사이 간격 하나가 빠진다 — 카드가 같은 틱에 따라 줄게
 
     def _on_query_toggled(self, on: bool) -> None:
@@ -1481,7 +1499,7 @@ class SetupPage(QWidget):
         moving = motion.enabled() and self.isVisible() and self.start_btn.isVisible()
         old_text = self.start_btn.text()
         old_pm = motion.grab_in_place(self.start_btn) if moving else None
-        self._show_query_panel(bool(on) and self._extract_mode, animate=True)
+        self._reveal_panel(self._query_panel, bool(on) and self._extract_mode, animate=True)
         self._refresh_start_text()
         self._validate()
         if old_pm is not None and self.start_btn.text() != old_text:
@@ -1611,7 +1629,14 @@ class SetupPage(QWidget):
             activate_on_arrow=True, parent=engine_card,
         )
         self.legacy_group.selection_changed.connect(self._on_legacy_sub_changed)
-        engine_card.body().addWidget(self.legacy_group)
+        # 하위 선택 · 임계치 두 줄은 한 묶음에 담는다 — 스위치를 켜고 끌 때 그 묶음의 높이를 몬다
+        # (`_reveal_panel`).  전에는 투명도만 움직이고 카드 높이는 툭 바뀌었다.
+        self._legacy_panel = QWidget(engine_card)
+        self._legacy_panel.setProperty("role", "rowHost")
+        legacy_lay = QVBoxLayout(self._legacy_panel)
+        legacy_lay.setContentsMargins(0, 0, 0, 0)
+        legacy_lay.setSpacing(engine_card.body().spacing())
+        legacy_lay.addWidget(self.legacy_group)
 
         # 임계치 슬라이더 (구형 모드 전용 파라미터)
         self._threshold_row = QWidget(engine_card)
@@ -1635,13 +1660,17 @@ class SetupPage(QWidget):
         sl_row.addWidget(self.slider, stretch=1)
         sl_row.addWidget(self.threshold_label)
         sl_row.addStretch(1)          # 상한 폭을 넘는 여백은 오른쪽으로
-        engine_card.body().addWidget(self._threshold_row)
+        legacy_lay.addWidget(self._threshold_row)
+        self._legacy_panel._revealParts = (self.legacy_group, self._threshold_row)
+        engine_card.body().addWidget(self._legacy_panel)
 
         # 지금 어느 파라미터가 유효한지 문장으로 — 비활성 컨트롤의 이유를 말해준다.
         self._engine_inert_hint = QLabel("", engine_card)
         self._engine_inert_hint.setProperty("role", "muted")
         self._engine_inert_hint.setWordWrap(True)
-        engine_card.body().addWidget(self._engine_inert_hint)
+        # 구형 모드일 때만 글이 있다 — 묶음 맨 아래에 두어 같이 펼쳐지고 접히게 한다(밖에 두면 스위치
+        # 바로 밑에 먼저 나타났다가 묶음이 열리며 밀려 내려갔다).
+        legacy_lay.addWidget(self._engine_inert_hint)
 
         self._sync_engine_controls()
         return engine_card
@@ -1689,29 +1718,18 @@ class SetupPage(QWidget):
 
         지금 어느 엔진이 도는지는 `_engine_inert_hint` 한 줄과 상단 모드 배지가 말한다."""
         legacy_on = self.legacy_switch.isChecked()
-        # P12A — 원인(스위치 노브)이 먼저, 결과(종속 줄)가 40ms 뒤에 바뀐다.  옛 모습을
-        # 찍어 두었다가 그 위에 얹어 흐린다(허용 오차 줄 회색↔활성, 사라지는 줄).
+        # P12A — 원인(스위치 노브)이 먼저, 결과(종속 줄)가 40ms 뒤에 바뀐다.  허용 오차 줄은 옛
+        # 모습을 찍어 두었다가 그 위에 얹어 흐리고(회색↔활성), 하위 선택 · 임계치 묶음은 높이로
+        # 펼쳐지고 접힌다(`_reveal_panel` — 좌표로 찾기와 같은 모션).
         dep = motion.enabled() and self.isVisible()
-        was_on = self.legacy_group.isVisible()
         tol_pm = (motion.grab_in_place(self._tol_row)
                   if dep and self._tol_row.isVisible()
                   and self._tol_row.isEnabled() == legacy_on else None)
-        gone = ([(w, motion.grab_in_place(w))
-                 for w in (self.legacy_group, self._threshold_row)]
-                if dep and was_on and not legacy_on else [])
-        self.legacy_group.setVisible(legacy_on)
-        self._threshold_row.setVisible(legacy_on)
+        self._reveal_panel(self._legacy_panel, legacy_on, animate=True)
         self._tol_row.setVisible(True)
         self._tol_row.setEnabled(not legacy_on)
         if tol_pm is not None:
             motion.crossfade_over(self._tol_row, tol_pm, delay_ms=motion.DEP_DELAY_MS)
-        if dep and legacy_on and not was_on:
-            for w in (self.legacy_group, self._threshold_row):
-                motion.fade_in(w, delay_ms=motion.DEP_DELAY_MS,
-                               duration=motion.DUR_TILE_TOGGLE)
-        for w, pm in gone:          # 자리는 즉시 접히고 옛 모습만 빠르게 빠진다
-            motion.crossfade_over(w, pm, duration=motion.DUR_FADE_OUT,
-                                  easing=motion.EASE_EXIT)
         if legacy_on:
             short = (i18n.KO.ENGINE_MODE_EFFICIENCY_SHORT
                      if self.legacy_group.current_key() == EngineMode.EFFICIENCY
@@ -2511,7 +2529,7 @@ class SetupPage(QWidget):
         self._map_switch.setVisible(on)                    # 추출 전용 옵션
         self._query_switch.setVisible(on)
         # 화면(매칭 ↔ 추출)이 통째로 바뀌는 자리라 줄은 움직이지 않고 바로 맞춘다.
-        self._show_query_panel(on and self._query_switch.isChecked(), animate=False)
+        self._reveal_panel(self._query_panel, on and self._query_switch.isChecked(), animate=False)
         self._cross_switch.setVisible(not on)              # 매칭 전용 옵션
         self._lot1_slot_btn.setVisible(on)
         # 추출 첫 줄은 [슬롯] 이 더 붙는다 — 800px 창에서 가로 스크롤이 생기지 않게 하한을 낮춘다.
