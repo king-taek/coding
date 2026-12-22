@@ -21,6 +21,15 @@
 
 ENTRIES = [
     {
+        "id": "2026-12-22b-coord-query",
+        "date": "2026-12-22",
+        "headline": "좌표로 찾기\n적은 자리의 Defect 를 모든 슬롯에서 찾습니다",
+        "summary": "Defect 추출에서 [좌표로 찾기] 를 켜고 col · row · x · y 를 적으면 그 자리의 사진만 선별 화면에 나옵니다.\n"
+                   "비운 칸은 상관없음입니다 — x · y 만 적으면 모든 die 의 같은 자리를 찾습니다.",
+        "others": [],
+        "notice": "적은 값과 폴더의 장비가 다르면(KLA 값으로 Camtek 폴더) 보정 없이 찾습니다 — 사진을 직접 확인하세요.",
+    },
+    {
         "id": "2026-12-22-time-machine",
         "date": "2026-12-22",
         "headline": "Defect 타임머신\n같은 자리를 다른 Step 스캔과 비교합니다",

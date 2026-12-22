@@ -224,6 +224,32 @@ class _CalibPrepWorker(QThread):
             _LOG.exception("좌표 보정 준비 실패 — 보정 없이 진행")
             self.ready.emit(([], None))
 
+class _CoordQueryWorker(QThread):
+    """좌표로 찾기 — 좌표 읽기(INI/.001 파싱)와 거르기를 백그라운드에서(`coords/coord_query.py`).
+
+    ``slots`` 는 slot → 사진 경로들.  ``done`` 으로 ``(SearchResult | None, 오류 문구)`` 를 낸다.
+    부모 없이 만들고 `start_detached` 로 띄운다(`_CalibPrepWorker` 주석과 같은 이유)."""
+
+    progress = pyqtSignal(int, int)
+    done = pyqtSignal(object, str)
+
+    def __init__(self, slots: dict, query) -> None:
+        super().__init__()
+        self._slots = slots
+        self._query = query
+
+    def run(self) -> None:  # type: ignore[override]
+        try:
+            from ..coords import coord_query, resolve_batch
+            paths_ = [p for ps in self._slots.values() for p in ps]
+            coords = resolve_batch(paths_, self.progress.emit)
+            self.done.emit(coord_query.search(self._slots, coords, self._query,
+                                              coord_query.pitch_y_of), "")
+        except Exception as exc:
+            _LOG.exception("좌표로 찾기 실패")
+            self.done.emit(None, str(exc) or exc.__class__.__name__)
+
+
 class MainWindow(MultiValFlow, QMainWindow):
 
     # 좁은 창에서도 동작하도록 충분히 작게 (#2 — 사용자 요청: 좌우 스크롤
@@ -378,6 +404,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._notch_worker = None
         self._notch_guess = None
         self._bg_check = None                # 지금 도는 폴더 판정(`BgCall`) — 늦게 온 결과를 가른다
+        self._query_worker = None            # 지금 도는 좌표로 찾기(`_CoordQueryWorker`)
         self._calib_next = None
         self._calib_worker = None
         self._calib_side = None
@@ -1409,7 +1436,7 @@ class MainWindow(MultiValFlow, QMainWindow):
 
     def _show_scan_overlay(self) -> None:
         self._loading.show_overlay(self._leg_message(i18n.KO.LOAD_SCAN),
-                                   cancelable=True, step=(1, 3),
+                                   cancelable=True, step=self._load_step(1),
                                    steps=self._journey_steps())
 
     def _launch_scan(self, inp: SetupInput) -> None:
@@ -1617,7 +1644,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 썸네일 단계는 가장 오래 걸리므로 [중지] 로 건너뛸 수 있게 한다(#C2).
         self._loading.show_overlay(
             i18n.KO.LOAD_THUMBNAIL, cancelable=True,
-            step=(2, 3), steps=self._journey_steps(),
+            step=self._load_step(2), steps=self._journey_steps(),
             cancel_label=i18n.KO.BTN_SKIP)
         # 좌표 매칭은 썸네일을 보지 않는다 — 검증 사진은 매칭 후보로 나온 것만 뒤에서
         # 만들고, 여기서는 기준 사진만 기다린다(사용자 결정 2026-10-26).
@@ -2715,10 +2742,23 @@ class MainWindow(MultiValFlow, QMainWindow):
     def _is_extract(self) -> bool:
         return bool(getattr(self._input, "extract", False))
 
+    def _coord_query(self):
+        """이 실행의 좌표로 찾기 조건(`CoordQuery`) — 없으면 ``None``(추출에서만 있다)."""
+        return getattr(self._input, "coord_query", None) if self._is_extract() else None
+
     def _journey_steps(self) -> tuple:
         """로딩 오버레이의 단계 이름 — 추출에는 매칭이 없어 마지막 단계 이름만 다르다."""
+        if self._coord_query() is not None:
+            return i18n.KO.COORD_QUERY_LOAD_JOURNEY_STEPS
         return (i18n.KO.EXTRACT_LOAD_JOURNEY_STEPS if self._is_extract()
                 else i18n.KO.LOAD_JOURNEY_STEPS)
+
+    def _load_step(self, n: int) -> tuple:
+        """세 단계 여정의 ``n`` 번째 → ``(번호, 전체)``.  좌표로 찾기는 '좌표 읽기' 가 둘째에 끼어
+        네 단계다(`_journey_steps`) — 스캔은 1, 썸네일부터 한 칸씩 밀린다."""
+        if self._coord_query() is None:
+            return n, 3
+        return (n if n == 1 else n + 1), 4
 
     def _extract_after_scan(self, sr: ScanResult) -> None:
         """스캔 직후 — 사진 없는 슬롯을 빼고, KLA 면 slot명을 WaferID 로 바꾼 뒤 썸네일로."""
@@ -2754,11 +2794,74 @@ class MainWindow(MultiValFlow, QMainWindow):
     def _extract_after_kla_check(self, res) -> None:
         sr, is_kla = res
         # 이름은 **해석이 끝난 뒤** 센다 — KLA 면 그 사이 slot명이 WaferID 로 바뀐다.
-        proceed = lambda: self._continue_start_after_scan(sorted(sr.slots))  # noqa: E731
+        proceed = lambda: self._extract_after_names(sr)  # noqa: E731
         if is_kla:
             self._resolve_kla_extract(sr, on_done=proceed)
         else:
             proceed()
+
+    def _extract_after_names(self, sr: ScanResult) -> None:
+        """slot명이 정해진 뒤 — 좌표로 찾기면 조건에 맞는 사진만 남기고, 아니면 바로 썸네일로."""
+        query = self._coord_query()
+        if query is None:
+            self._continue_start_after_scan(sorted(sr.slots))
+            return
+        self._loading.show_overlay(i18n.KO.PHASE_COORD_PARSE, step=(2, 4),
+                                   steps=self._journey_steps())
+        self._loading.set_progress(0, 0, i18n.KO.PHASE_COORD_PARSE)   # busy — 0 에 멈추지 않는다
+        worker = _CoordQueryWorker(
+            {name: [it.path for it in s.ref_images] for name, s in sr.slots.items()}, query)
+        worker.progress.connect(self._on_coord_query_progress)
+        worker.done.connect(self._on_coord_query_done)
+        self._query_worker = worker
+        start_detached(worker, _LIVE_SCANS)
+
+    def _on_coord_query_progress(self, done: int, total: int) -> None:
+        if self.sender() is self._query_worker:
+            self._loading.set_progress(done, total, i18n.KO.PHASE_COORD_PARSE)
+
+    def _on_coord_query_done(self, res, err: str) -> None:
+        if self.sender() is not self._query_worker:
+            return                          # 새 세션으로 밀려난 옛 찾기
+        self._query_worker = None
+        sr, query = self._scan, self._coord_query()
+        if sr is None or query is None:
+            return
+        self._loading.hide_overlay()
+        title = i18n.KO.COORD_QUERY_SWITCH
+        if res is None or not res.found:
+            wakelock.release()              # 세션이 여기서 끝난다(Setup 에 그대로 남는다)
+            sheets.warn(self, title, i18n.KO.COORD_QUERY_FAILED_FMT.format(error=err)
+                        if res is None else self._coord_query_report(res, query, found=False))
+            return
+        for name in list(sr.slots):
+            keep = res.hits.get(name)
+            if not keep:
+                sr.slots.pop(name)
+                continue
+            by_path = {it.path: it for it in sr.slots[name].ref_images}
+            sr.slots[name].ref_images[:] = [by_path[p] for p in keep]      # 가까운 순
+        sheets.info(self, title, self._coord_query_report(res, query, found=True))
+        if self._scan is not sr:
+            return                          # 알림을 읽는 사이 새 세션이 시작됐다
+        self._continue_start_after_scan(sorted(sr.slots))
+
+    @staticmethod
+    def _coord_query_report(res, query, *, found: bool) -> str:
+        """찾기 결과 알림 — 찾은 수(또는 없음) + 판정하지 못한 사진 + 보정 없음 경고."""
+        from ..coords import coord_query as cq
+        lines = [i18n.KO.COORD_QUERY_FOUND_FMT.format(total=res.total, found=res.found,
+                                                     wafers=len(res.hits))
+                 if found else i18n.KO.COORD_QUERY_NONE]
+        if res.no_coord:
+            lines.append(i18n.KO.COORD_QUERY_NO_COORD_FMT.format(n=res.no_coord))
+        if res.no_pitch:
+            lines.append(i18n.KO.COORD_QUERY_NO_PITCH_FMT.format(n=res.no_pitch))
+        if res.cross:
+            basis = (i18n.KO.COORD_QUERY_BASIS_KLA if query.basis == cq.BASIS_KLA
+                     else i18n.KO.COORD_QUERY_BASIS_CAMTEK)
+            lines.append(i18n.KO.COORD_QUERY_CROSS_FMT.format(basis=basis, n=res.cross))
+        return "\n\n".join(lines)
 
     @staticmethod
     def _has_kla_info(sr: ScanResult) -> bool:
@@ -2773,7 +2876,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         """KLA 폴더의 slot명 = WaferID — **정보파일 우선, OCR 폴백**(매칭과 같은 순서).
 
         OCR 은 정보파일에서 못 읽은 폴더에만, 백그라운드 워커에서 돈다."""
-        self._loading.show_overlay(i18n.KO.LOAD_KLA_INFO, step=(1, 3),
+        self._loading.show_overlay(i18n.KO.LOAD_KLA_INFO, step=self._load_step(1),
                                    steps=self._journey_steps(), cancelable=True)
         info: dict[str, str] = {}
         read_jobs = [("ref", name, slot.ref_dir)
@@ -2801,7 +2904,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                     for n, s in sorted(sr.slots.items()) if n not in info]
             if jobs and wafer_id.ocr_available():
                 from ..workers.wafer_id_ocr import WaferIdOcrWorker
-                self._loading.show_overlay(i18n.KO.LOAD_KLA_OCR, step=(1, 3),
+                self._loading.show_overlay(i18n.KO.LOAD_KLA_OCR, step=self._load_step(1),
                                            steps=self._journey_steps(), cancelable=True,
                                            cancel_label=i18n.KO.BTN_SKIP)
                 worker = WaferIdOcrWorker(jobs, parent=self)
@@ -3248,6 +3351,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._calib_worker = None
         self._notch_worker = None
         self._bg_check = None
+        self._query_worker = None
         self._calib_next = None
         self._coord_offset = None
         self._notch_dirs = ()
