@@ -275,25 +275,34 @@ def test_basket_survives_while_the_new_base_is_still_loading(styled_qapp, tmp_pa
         dlg.close()
 
 
-def test_device_folder_shows_lot_tiles(styled_qapp, tmp_path):
-    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
-    dev = tmp_path / "113. DEV"
-    for name in ("1. AAA (S)", "2. BBB (S)"):
+def _device(root):
+    dev = root / "113. DEV"
+    for name in ("1. AAA (LYS)", "2. BBB (BSX)"):
         d = dev / name / "1. RDL4" / WID
         d.mkdir(parents=True)
         (d / f"R_X_LIVE_RDL4_NMT_{WID}_2_0_6112.7_31800.4_Bump.jpg").write_bytes(b"")
+    return dev
+
+
+@pytest.mark.parametrize("answer,picks", [("pick", 1), ("close", 0)])
+def test_device_folder_asks_for_a_lot_folder(styled_qapp, tmp_path, monkeypatch, answer, picks):
+    """LOT 가 여럿인 폴더 — 타일 대신 'LOT 폴더를 골라 주세요' 창.  보던 화면 · 담은 것은 그대로."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    a, dev = _lot(tmp_path / "A"), _device(tmp_path)
     dlg = TimeMachineDialog()
     dlg.resize(1200, 800)
     dlg.show()
     try:
-        dlg.open_path(dev)
-        assert _wait(styled_qapp, lambda: dlg.stack.currentWidget() is dlg._lots_scroll)
-        from PyQt6.QtWidgets import QPushButton
-        tiles = [b for b in dlg._lots_scroll.widget().findChildren(QPushButton)]
-        assert len(tiles) == 2
-        tiles[1].click()
+        dlg.open_path(a)
         assert _wait(styled_qapp, lambda: _ready(dlg))
-        assert dlg._opened.lot.name == "2. BBB (S)"
+        dlg.toggle_take()
+        picked = []
+        monkeypatch.setattr(dlg, "_on_pick", lambda: picked.append(1))
+        asked = _answer(monkeypatch, answer)
+        dlg.open_path(dev)
+        assert _wait(styled_qapp, lambda: bool(asked))
+        assert asked == [i18n.KO.TM_ABOVE_TITLE] and len(picked) == picks
+        assert dlg._opened.lot == a and len(dlg._basket) == 1 and _ready(dlg)
     finally:
         dlg.close()
 
@@ -447,7 +456,8 @@ def test_save_during_prepare_can_wait_until_read(styled_qapp, tmp_path, monkeypa
         dlg.save_excel()
         assert not opened                                   # 아직 저장 창을 열지 않는다
         dlg._on_prepared(dlg._gen)
-        assert len(opened) == 1                             # 다 읽은 뒤 연다
+        assert _wait(styled_qapp, lambda: len(opened) == 1)  # 다 읽은 뒤 연다(빠진 표는 그 전에 채운다)
+        dlg._session.tables.pop(other.key, None)
         _answer(monkeypatch, "now")                         # 지금 저장 — 안 읽은 칸은 '읽지 않음'
         dlg._prep = _FakePrep()
         dlg._pending.add(other.key)
@@ -749,5 +759,488 @@ def test_top_button_reads_output(styled_qapp):
     dlg = TimeMachineDialog()
     try:
         assert dlg.excel_btn.text() == "출력"
+    finally:
+        dlg.close()
+
+
+# ------------------------------------------------------------------ 개선 2026-12-22 (4 · 5 · 6 · 7 · 10 · 11)
+def _open(qapp, path):
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    dlg = TimeMachineDialog()
+    dlg.resize(1300, 850)
+    dlg.show()
+    dlg.open_path(path)
+    assert _wait(qapp, lambda: _ready(dlg) and dlg._result is not None)
+    return dlg
+
+
+def _other(dlg):
+    return [u for u in dlg._units if u.key != dlg._base.key][0]
+
+
+def _slow_prepare(monkeypatch):
+    """``TM.prepare`` 가 기준을 읽은 뒤 문이 열릴 때까지 표를 내지 않는다."""
+    import threading
+    from aoi_verification.app.models import time_machine as TM
+    gate, real = threading.Event(), TM.prepare
+
+    def slow(*a, **k):
+        on_start = k.get("on_start")
+
+        def started(s):
+            if on_start:
+                on_start(s)
+            gate.wait(10)
+        return real(*a, **dict(k, on_start=started))
+    monkeypatch.setattr(TM, "prepare", slow)
+    return gate
+
+
+def test_die_number_shown_is_the_equipment_screen_number(styled_qapp, tmp_path, monkeypatch):
+    from aoi_verification.app.coords.models import DefectCoord
+    from aoi_verification.app.models import time_machine as TM
+    monkeypatch.setattr(TM, "_resolve_batch", lambda paths, progress=None: {
+        p: DefectCoord(3, 5, 10.0, 10.0, "camtek_ini", col_shift=-1) for p in paths})
+    dlg = _open(styled_qapp, _lot(tmp_path))
+    try:
+        base = dlg._result.steps[0]
+        cand = base.candidates[0]
+        assert dlg.tile_status(base, cand, "base").startswith(i18n.KO.TM_TILE_BASE_FMT.format(c=2, r=5))
+        dlg.toggle_take()
+        row = dlg.build_sheet().rows[0]
+        assert (row.col, row.row) == (2, 5)
+    finally:
+        dlg.close()
+
+
+def test_adding_nothing_new_does_not_strand_the_read(styled_qapp, tmp_path, monkeypatch):
+    """읽는 중 이미 있는 폴더를 더해도 앞 읽기가 끝까지 간다('읽는 중' 에 멈추지 않는다)."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    gate = _slow_prepare(monkeypatch)
+    lot = _lot(tmp_path)
+    dlg = TimeMachineDialog()
+    dlg.show()
+    try:
+        dlg.open_path(lot)
+        assert _wait(styled_qapp, lambda: dlg._session is not None)
+        said = []
+        monkeypatch.setattr(dlg, "_say", lambda t, **k: said.append(t))
+        dlg.add_folders([lot])
+        assert _wait(styled_qapp, lambda: i18n.KO.TM_NOTICE_ADDED_NONE in said)
+        gate.set()
+        assert _wait(styled_qapp, lambda: _ready(dlg) and not dlg._pending, 5000)
+    finally:
+        gate.set()
+        dlg.close()
+
+
+@pytest.mark.parametrize("bad", ["empty", "device"])
+def test_failed_open_resumes_the_stopped_read(styled_qapp, tmp_path, monkeypatch, bad):
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    gate = _slow_prepare(monkeypatch)
+    _answer(monkeypatch, "close")
+    if bad == "empty":
+        target = tmp_path / "empty"
+        target.mkdir()
+    else:
+        target = _device(tmp_path)
+    dlg = TimeMachineDialog()
+    dlg.show()
+    try:
+        dlg.open_path(_lot(tmp_path / "A"))
+        assert _wait(styled_qapp, lambda: dlg._session is not None)
+        dlg.open_path(target)
+        gate.set()
+        assert _wait(styled_qapp, lambda: _ready(dlg) and not dlg._pending
+                     and _other(dlg).key in dlg._session.tables, 5000)
+    finally:
+        gate.set()
+        dlg.close()
+
+
+def test_cancel_while_looking_halts_instead_of_reading_forever(styled_qapp, tmp_path, monkeypatch):
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    gate = _slow_prepare(monkeypatch)
+    dlg = TimeMachineDialog()
+    dlg.show()
+    try:
+        dlg.open_path(_lot(tmp_path / "A"))
+        assert _wait(styled_qapp, lambda: dlg._session is not None)
+        dlg.open_path(_device(tmp_path))
+        dlg._cancel()
+        gate.set()
+        styled_qapp.processEvents()
+        assert not dlg._pending and dlg._halted == {_other(dlg).key}
+    finally:
+        gate.set()
+        dlg.close()
+
+
+def _unread(dlg):
+    """담은 Defect 의 세션에서 다른 Step 표가 빠진 상태."""
+    dlg._stop_bgprep()
+    dlg.toggle_take()
+    other = _other(dlg)
+    dlg._session.tables.pop(other.key)
+    return other
+
+
+def test_output_reads_missing_steps_first(styled_qapp, tmp_path, monkeypatch):
+    dlg = _open(styled_qapp, _lot(tmp_path))
+    try:
+        other = _unread(dlg)
+        opened = []
+        monkeypatch.setattr(dlg._xlsx_picker, "open", lambda *a, **k: opened.append(a))
+        dlg.save_excel()
+        assert _wait(styled_qapp, lambda: bool(opened))
+        assert other.key in dlg._session.tables
+        assert dlg._pending_excel.rows[0].cells[1].status == i18n.KO.TM_EXCEL_ST_MATCH
+        assert _wait(styled_qapp, lambda: not dlg._loading.isVisible(), 3000)
+    finally:
+        dlg.close()
+
+
+@pytest.mark.parametrize("how", ["cancel", "fail"])
+def test_output_is_not_saved_when_filling_is_cancelled_or_fails(styled_qapp, tmp_path, monkeypatch, how):
+    from aoi_verification.app.models import time_machine as TM
+    dlg = _open(styled_qapp, _lot(tmp_path))
+    try:
+        _unread(dlg)
+        opened, said = [], []
+        monkeypatch.setattr(dlg._xlsx_picker, "open", lambda *a, **k: opened.append(a))
+        if how == "fail":
+            monkeypatch.setattr(TM, "prepare", lambda *a, **k: (_ for _ in ()).throw(OSError("NAS")))
+        monkeypatch.setattr(dlg, "_say", lambda t, **k: said.append(t))
+        dlg.save_excel()
+        if how == "cancel":
+            dlg._cancel()
+        assert _wait(styled_qapp, lambda: bool(said))
+        for _ in range(20):
+            styled_qapp.processEvents()
+        assert opened == [] and _wait(styled_qapp, lambda: not dlg._loading.isVisible(), 3000)
+    finally:
+        dlg.close()
+
+
+def _many_lot(root, n=40):
+    lot = root / "3. LOT (S)"
+    base = lot / "1. RDL4" / WID
+    base.mkdir(parents=True)
+    (base / f"R_X_LIVE_RDL4_NMT_{WID}_2_0_6112.7_31800.4_Bump.jpg").write_bytes(b"")
+    val = lot / "2. PIDS3" / WID
+    val.mkdir(parents=True)
+    for k in range(n):                                      # 전부 허용오차 안
+        (val / f"R_X_LIVE_PIDS3_NMT_{WID}_2_0_{6113.0 + k:.1f}_31800.4_Bump.jpg").write_bytes(b"")
+    return lot
+
+
+def test_more_button_reaches_every_candidate(styled_qapp, tmp_path):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QPushButton
+    from aoi_verification.app.ui.widgets.time_machine_dialog import _Pic, _Tile
+    dlg = _open(styled_qapp, _many_lot(tmp_path))
+    try:
+        dlg.resize(1300, 420)                               # 세로 스크롤이 생기게
+        styled_qapp.processEvents()
+
+        def tile():
+            return [t for t in dlg.cards_scroll.widget().findChildren(_Tile) if not t.res.is_target][0]
+
+        def small():
+            return [p for p in tile().findChildren(_Pic) if p.property("role") == "tmSmall"]
+
+        def more():
+            return tile().findChildren(QPushButton)[0]
+        per = (dlg.tile_w() + 4) // 56
+        shown = per * 2 - 1
+        assert len(small()) == shown and more().text() == i18n.KO.TM_MORE_FMT.format(n=40 - shown)
+        assert more().focusPolicy() == Qt.FocusPolicy.NoFocus and more().toolTip()
+        QTest.mouseClick(more(), Qt.MouseButton.LeftButton)
+        styled_qapp.processEvents()
+        assert len(small()) == shown + 24
+        QTest.mouseClick(more(), Qt.MouseButton.LeftButton)
+        styled_qapp.processEvents()
+        assert len(small()) == 40 and more().text() == i18n.KO.TM_LESS
+        sb = dlg.cards_scroll.verticalScrollBar()
+        sb.setValue(sb.maximum())
+        at = sb.value()
+        assert at > 0
+        dlg.choose(dlg._result.steps[1], small()[-1].path)  # 고르고 다시 그려도 그 자리 · 편 그대로
+        styled_qapp.processEvents()
+        assert len(small()) == 40 and dlg.cards_scroll.verticalScrollBar().value() == at
+        QTest.mouseClick(more(), Qt.MouseButton.LeftButton)
+        styled_qapp.processEvents()
+        assert len(small()) == shown
+        assert dlg.tile_status(dlg._result.steps[1], dlg._result.steps[1].candidates[0], "match").startswith(
+            i18n.KO.TM_TILE_MATCH_N_FMT.format(d=dlg._result.steps[1].candidates[0].dist, n=40))
+    finally:
+        dlg.close()
+
+
+def test_unsaved_basket_counts_what_no_file_holds(styled_qapp, tmp_path, monkeypatch):
+    dlg = _open(styled_qapp, _lot(tmp_path, n_defects=2))
+    try:
+        assert dlg.unsaved_basket() == 0
+        dlg.toggle_take()
+        assert dlg.unsaved_basket() == 1
+        dlg._last_excel = (tmp_path / "a.xlsx", dlg.build_sheet())
+        monkeypatch.setattr(dlg, "_offer_open", lambda: None)
+        dlg._on_excel_done(str(tmp_path / "a.xlsx"))
+        assert dlg.unsaved_basket() == 0
+        dlg.next_defect()
+        dlg.toggle_take()
+        assert dlg.unsaved_basket() == 1                    # 저장 뒤에 담은 것만
+        dlg.prev_defect()
+        dlg.toggle_take()
+        dlg.toggle_take()
+        assert dlg.unsaved_basket() == 2                    # 빼고 다시 담으면 다시 미저장
+    finally:
+        dlg.close()
+
+
+@pytest.mark.parametrize("answer,closes,saves", [("save", False, 1), ("quit", True, 0), ("cancel", False, 0)])
+def test_closing_the_app_asks_about_the_basket(styled_qapp, monkeypatch, answer, closes, saves):
+    from types import SimpleNamespace
+    mw = pytest.importorskip("aoi_verification.app.ui.main_window")
+    saved, shown, asked = [], [], []
+    tm = SimpleNamespace(unsaved_basket=lambda: 2, save_excel=lambda: saved.append(1))
+    setup = SimpleNamespace(tool_dialog=lambda k: tm, show_page=shown.append)
+    page = object()
+    win = SimpleNamespace(_close_without_asking=False, _stack=SimpleNamespace(currentWidget=lambda: page),
+                          _select_page=None, _match_page=None, _match_review_page=None, _result_page=None,
+                          _setup_page=setup, _show_page=lambda w: None)
+    monkeypatch.setattr(mw.sheets, "choose",
+                        lambda _p, title, text, *a, **k: asked.append((title, text)) or answer)
+    monkeypatch.setattr(mw.deferred, "call_later", lambda _o, _ms, fn: fn())
+    assert mw.MainWindow._confirm_close(win) is closes
+    assert asked == [(i18n.KO.TM_BASKET_ASK_TITLE, i18n.KO.TM_CLOSE_BASKET_FMT.format(n=2))]
+    assert len(saved) == saves and shown == (["time_machine"] if saves else [])
+    win._setup_page = None                                  # 화면이 아직 없다
+    assert mw.MainWindow._confirm_close(win) is True
+
+
+def test_ui_thread_does_not_list_folders_after_the_read(styled_qapp, tmp_path, monkeypatch):
+    from aoi_verification.app.coords import kla_info
+    dlg = _open(styled_qapp, _two_wafer_lot(tmp_path, n=2) / "1. RDL4" / WID)
+    try:
+        assert _wait(styled_qapp, lambda: len(dlg._strip) == 4 and len(dlg._sess_cache) == 2)
+        calls = []
+        real = kla_info._info_candidates
+        monkeypatch.setattr(kla_info, "_info_candidates", lambda f: (calls.append(f), real(f))[1])
+        dlg.next_defect()
+        dlg._fill_film()
+        styled_qapp.processEvents()
+        assert calls == []
+    finally:
+        dlg.close()
+
+
+def test_background_read_resumes_and_fills_holes(styled_qapp, tmp_path):
+    """읽어 둔 웨이퍼로 가도 미리 읽기를 다시 켜고, 표가 빠진 세션도 채운다."""
+    dlg = _open(styled_qapp, _two_wafer_lot(tmp_path, n=2) / "1. RDL4" / WID)
+    try:
+        assert _wait(styled_qapp, lambda: len(dlg._sess_cache) == 2 and len(dlg._strip) == 4)
+        other = _other(dlg)
+        far = next(s for k, s in dlg._sess_cache.items() if s is not dlg._session)
+        far.tables.pop(other.key)
+        dlg._stop_bgprep()
+        dlg._start_prepare()                                # 읽어 둔 웨이퍼 — 빠진 칸 없음
+        assert _wait(styled_qapp, lambda: other.key in far.tables, 5000)
+    finally:
+        dlg.close()
+
+
+# ------------------------------------------------------------------ 좌표 수동 보정 (2026-12-22)
+def _kla_lot(tmp_path, monkeypatch, steps=("2. PIDS3",)):
+    """기준 KLA ↔ Camtek — 쌍이 3개뿐이라 자동 보정은 실패한다.  Camtek − KLA = (87, −91)."""
+    from aoi_verification.app.coords.models import DefectCoord
+    from aoi_verification.app.models import time_machine as TM
+    lot = tmp_path / "3. LOT (S)"
+    table = {}
+    for wid in (WID, "S3RNW099XMC6"):
+        for i in range(3):
+            x, y = 100.0 + 2500 * i, 200.0 + 2300 * i
+            for step, tag, dx, dy, src in [("1. RDL4", "k", 0, 0, "kla")] + [
+                    (s, f"c{n}", 87, -91, "camtek_live") for n, s in enumerate(steps)]:
+                d = lot / step / wid
+                d.mkdir(parents=True, exist_ok=True)
+                name = f"{tag}{wid}_{i}.jpg"
+                (d / name).write_bytes(b"")
+                table[name] = DefectCoord(2 + i, 1, x + dx, y + dy, src)
+    monkeypatch.setattr(TM, "_resolve_batch", lambda paths, progress=None: {p: table.get(p.name) for p in paths})
+    return lot
+
+
+def _pick_all(monkeypatch, seen=None):
+    """보정 창 대신 — 기준 사진마다 첫 후보를 눌러 고르고 [보정 적용]."""
+    from PyQt6.QtWidgets import QDialog
+    from aoi_verification.app.ui.widgets import time_machine_dialog as M
+
+    def run(dlg, **_kw):
+        for key in [e[0] for e in dlg._entries]:
+            dlg._on_src_clicked(key)
+            dlg._on_cand_clicked(dlg._cand_tiles[0].key)
+        dlg._on_apply()
+        if seen is not None:
+            seen.append(dlg)
+        return QDialog.DialogCode.Accepted
+    monkeypatch.setattr(M.sheets, "run", run)
+
+
+def test_banner_and_manual_calibration(styled_qapp, tmp_path, monkeypatch):
+    lot = _kla_lot(tmp_path, monkeypatch)
+    dlg = _open(styled_qapp, lot / "1. RDL4" / WID)
+    try:
+        other = _other(dlg)
+        assert _wait(styled_qapp, lambda: len(dlg._sess_cache) == 2)
+        assert dlg.cal_bar.isVisible()
+        assert dlg.cal_label.text() == "좌표 보정 실패. 수동 보정 진행해주세요."
+        assert dlg.cal_btn.text() == "좌표 수동 보정" and dlg.cal_bar.toolTip() == "2. PIDS3"
+        dlg.toggle_unit(other.key)                          # 숨긴 Step 은 띠를 내지 않는다
+        assert not dlg.cal_bar.isVisible()
+        dlg.toggle_unit(other.key)
+        dlg.toggle_take()
+        before = dlg._result.steps[1].candidates[0].dist
+        shown = []
+        _pick_all(monkeypatch, shown)
+        dlg.cal_btn.click()
+        assert _wait(styled_qapp, lambda: bool(shown) and _ready(dlg) and other.key in dlg._session.tables)
+        assert len(shown[0]._entries) == 6                  # 짝 웨이퍼 전부
+        step = dlg._result.steps[1]
+        assert before > 100 and step.candidates[0].dist < 1 and step.offset == pytest.approx((87.0, -91.0))
+        assert not dlg.cal_bar.isVisible() and dlg.unsaved_basket() == 1
+        # 다른 웨이퍼의 세션도 새 값으로 다시 채운다
+        assert _wait(styled_qapp, lambda: all(
+            other.key in s.tables and s.tables[other.key].base.offset_applied for s in dlg._sess_cache.values()))
+        assert _wait(styled_qapp, lambda: not dlg._loading.isVisible(), 3000)     # 덮개는 흐려지며 사라진다
+        dlg.open_path(_lot(tmp_path / "B"))                 # 새 LOT — 값은 버린다
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._base.lot_dir.parent.name == "B")
+        assert dlg._manual_offsets == {}
+    finally:
+        dlg.close()
+
+
+def test_manual_calibration_asks_which_step_and_says_when_nothing_pairs(styled_qapp, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QMenu
+    from aoi_verification.app.models import time_machine as TM
+    lot = _kla_lot(tmp_path, monkeypatch, steps=("2. PIDS3", "3. RDL3"))
+    dlg = _open(styled_qapp, lot / "1. RDL4" / WID)
+    try:
+        assert dlg.cal_bar.toolTip() == "2. PIDS3\n3. RDL3"
+        names, said, picked = [], [], []
+
+        def menu_exec(menu, *_a):
+            names.extend(a.text() for a in menu.actions())
+            return menu.actions()[1]
+        monkeypatch.setattr(QMenu, "exec", menu_exec)
+        monkeypatch.setattr(TM, "calibration_entries",
+                            lambda base, unit, *a, **k: picked.append(unit.label) or ([], None, True))
+        monkeypatch.setattr(dlg, "_say", lambda t, **k: said.append(t))
+        dlg.cal_btn.click()
+        assert _wait(styled_qapp, lambda: bool(said))
+        assert names == ["2. PIDS3", "3. RDL3"] and picked == ["3. RDL3"]
+        assert said == [i18n.KO.TM_CAL_NO_PAIRS] and _wait(styled_qapp, lambda: not dlg._loading.isVisible(), 3000)
+        assert dlg.cal_bar.isVisible() and dlg._manual_offsets == {}
+    finally:
+        dlg.close()
+
+
+def test_closing_the_app_asks_once_when_other_things_are_lost_too(styled_qapp, monkeypatch):
+    from types import SimpleNamespace
+    mw = pytest.importorskip("aoi_verification.app.ui.main_window")
+    asked = []
+    tm = SimpleNamespace(unsaved_basket=lambda: 2)
+    page = object()
+    win = SimpleNamespace(_close_without_asking=False, _stack=SimpleNamespace(currentWidget=lambda: page),
+                          _select_page=None, _match_page=page, _match_review_page=None, _result_page=None,
+                          _setup_page=SimpleNamespace(tool_dialog=lambda k: tm))
+    monkeypatch.setattr(mw.sheets, "choose",
+                        lambda _p, _t, text, opts, **k: asked.append((text, [o[0] for o in opts])) or "quit")
+    assert mw.MainWindow._confirm_close(win) is True
+    lost = i18n.KO.CLOSE_LOST_MATCH + " · " + i18n.KO.TM_CLOSE_LOST_BASKET_FMT.format(n=2)
+    assert asked == [(i18n.KO.CLOSE_CONFIRM_FMT.format(lost=lost), ["quit", "keep"])]
+
+
+# ------------------------------------------------------------------ 리뷰 지적 (2026-12-22)
+@pytest.mark.parametrize("who", ["_fill", "_cal"])
+def test_keys_do_nothing_while_output_or_calibration_reads(styled_qapp, tmp_path, monkeypatch, who):
+    """덮개를 쓰는 읽기 중 ← → · Space · 기준 바꾸기 · 붙여 넣기는 아무것도 하지 않는다 — 덮개도 그대로."""
+    from types import SimpleNamespace
+    _answer(monkeypatch, "cancel")
+    dlg = _open(styled_qapp, _two_wafer_lot(tmp_path) / "1. RDL4" / WID)
+    try:
+        dlg._loading.show_overlay("x")
+        setattr(dlg, who, SimpleNamespace(requestInterruption=lambda: None, signals=None))
+        before = (dlg._gen, dlg._base.key, dlg._wafer, dlg._idx, list(dlg._basket))
+        for _ in range(3):
+            dlg.next_defect()
+        dlg.toggle_take()
+        dlg._on_base_changed(1)
+        dlg._on_paths([str(_other(dlg).step_dir)])
+        dlg.film.setCurrentRow(3)                           # 아래 줄에 초점이 있을 때의 ← →
+        assert (dlg._gen, dlg._base.key, dlg._wafer, dlg._idx, list(dlg._basket)) == before
+        assert dlg.film.currentRow() == 0 and dlg._loading.isVisible()
+        dlg._start_prepare()                                # 읽어 둔 웨이퍼를 다시 그려도 덮개는 남는다
+        dlg._on_failed(dlg._gen, "NAS")
+        assert dlg._loading.isVisible()
+    finally:
+        setattr(dlg, who, None)
+        dlg.close()
+
+
+def test_offset_applied_while_the_wafer_is_still_reading_restarts_it(styled_qapp, tmp_path, monkeypatch):
+    import threading
+    from aoi_verification.app.models import time_machine as TM
+    lot = _two_wafer_lot(tmp_path)
+    dlg = _open(styled_qapp, lot / "1. RDL4" / WID)
+    gate, real, got = threading.Event(), TM.prepare, []
+
+    def slow(*a, **k):                                      # 기준을 읽기 전에 멈춘다
+        got.append(k.get("offsets"))
+        gate.wait(10)
+        return real(*a, **k)
+    try:
+        dlg._stop_bgprep()
+        dlg._sess_cache.clear()
+        monkeypatch.setattr(TM, "prepare", slow)
+        dlg._reset_defects()
+        dlg._start_prepare()
+        base, other = dlg._base.key, _other(dlg).key
+        dlg._apply_offset(base, other, (1.0, 2.0))
+        assert _wait(styled_qapp, lambda: {other: (1.0, 2.0)} in got, 3000)
+    finally:
+        gate.set()
+        dlg.close()
+
+
+def test_closing_and_esc_stop_the_calibration_read(styled_qapp, tmp_path):
+    from types import SimpleNamespace
+    from PyQt6.QtCore import QEvent, Qt
+    from PyQt6.QtGui import QKeyEvent
+    dlg = _open(styled_qapp, _lot(tmp_path))
+    stopped = []
+    fake = SimpleNamespace(requestInterruption=lambda: stopped.append(1), signals=None)
+    try:
+        dlg._cal = fake
+        # 덮개가 떠 있으면 앱 필터가 키를 먼저 삼킨다 — 창의 Esc 처리만 따로 본다
+        dlg.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
+        assert stopped == [1] and dlg._cal is None and dlg.isVisible()
+        dlg._cal = fake
+        dlg.done(0)
+        assert stopped == [1, 1]
+    finally:
+        dlg.close()
+
+
+def test_cancelling_the_add_scan_restarts_the_background_read(styled_qapp, tmp_path, monkeypatch):
+    dlg = _open(styled_qapp, _two_wafer_lot(tmp_path) / "1. RDL4" / WID)
+    try:
+        assert _wait(styled_qapp, lambda: len(dlg._sess_cache) == 2)
+        started = []
+        monkeypatch.setattr(dlg, "_start_bgprep", lambda: started.append(1))
+        dlg.add_folders([tmp_path])
+        dlg._cancel()
+        assert started == [1]
     finally:
         dlg.close()

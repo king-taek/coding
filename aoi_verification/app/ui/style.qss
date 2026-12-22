@@ -2087,7 +2087,30 @@ QListWidget[role="tmFilm"] {
     background: transparent;
     outline: 0;
 }
-QPushButton[role="tmLot"] {
-    text-align: left;
-    padding: 8px 14px;
+QFrame[role="tmCal"] {
+    background: $warn_tint;
+    border-radius: 6px;
+    margin: 4px 12px 0 12px;
+}
+QFrame[role="tmCal"] QLabel {
+    background: transparent;
+    color: $ink;
+    font-weight: 600;
+}
+QFrame[role="tmCal"] QPushButton {
+    padding: 0px 10px;
+    min-height: 0;
+}
+QPushButton[role="tmMore"] {
+    background: $panel;
+    border: 1px solid $line;
+    border-radius: 4px;
+    color: $ink;
+    font-weight: 700;
+    padding: 0;
+    min-width: 0;
+    min-height: 0;
+}
+QPushButton[role="tmMore"]:hover {
+    border-color: $accent;
 }

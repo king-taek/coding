@@ -38,7 +38,7 @@ from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayou
 from ... import i18n
 from ...coords import clear_caches
 from ...models import time_machine as TM
-from ...utils import paths
+from ...utils import image_io, paths
 from ...workers import time_machine_excel as TX
 from .. import theme
 from ..deferred import call_later
@@ -47,8 +47,9 @@ from ..drop_overlay import drag_paths, drop_clear, dropped_paths
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FolderPicker, SavePicker, start_for_scan_folder
 from ..teardown import tolerate_teardown
-from . import photo_menu
+from . import menus, photo_menu
 from . import sheet_host as sheets
+from .coord_calibration_dialog import MAX_SRC_TILES, CoordCalibrationDialog
 from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
 from .no_wheel_slider import SizeRow
@@ -65,6 +66,7 @@ TILE_W = 260                       # 사진 칸 폭 기본값 — 아래 줄 오
 TILE_MIN, TILE_MAX = 160, 420
 BIG_PX = 320                       # 큰 사진을 줄여 읽는 긴 변(칸 폭이 바뀌어도 같은 그림을 다시 쓴다)
 SMALL_PX = 52
+MORE_STEP = 24                     # [+N] 을 누를 때마다 더 펴는 작은 후보 수
 FILM_PX = 72
 FILM_MAX = 3000                    # 아래 줄에 올리는 결함 수(웨이퍼를 이어 붙인 전체) — 넘으면 알린다(← → 는 전부 옮긴다)
 FILM_DIV = 22                      # 웨이퍼가 바뀌는 칸 앞의 띠(웨이퍼 이름) 폭
@@ -175,6 +177,11 @@ class _ThumbJob(QThread):
             self.ready.emit(self._gen, path, px, img)
 
 
+def _offsets_of(manual: dict, base_key) -> dict:
+    """손으로 정한 보정값 중 기준 ``base_key`` 에 쓸 것 — {상대 단위 key: (dx, dy)}(Camtek − KLA 라 기준을 바꿔도 같다)."""
+    return {k: v for pair, v in manual.items() if base_key in pair for k in pair if k != base_key}
+
+
 class _Prepare(QThread):
     """기준 웨이퍼를 두고 단위들의 좌표 · 보정을 준비한다(:func:`TM.prepare`) — 표가 되는 대로 하나씩 올린다."""
 
@@ -185,9 +192,10 @@ class _Prepare(QThread):
         done = pyqtSignal(int)
         failed = pyqtSignal(int, str)
 
-    def __init__(self, gen: int, base: TM.Unit, wafer: Path, units: list) -> None:
+    def __init__(self, gen: int, base: TM.Unit, wafer: Path, units: list, manual: dict) -> None:
         super().__init__()
         self._gen, self._base, self._wafer, self._units = gen, base, wafer, list(units)
+        self._offsets = _offsets_of(manual, base.key)
         self.signals = self._Sig()
 
     def run(self) -> None:      # type: ignore[override]
@@ -198,7 +206,7 @@ class _Prepare(QThread):
                        progress=lambda d, t, m: sig.progress.emit(d, t, m),
                        stop=self.isInterruptionRequested,
                        on_start=lambda s: sig.started.emit(g, s),
-                       on_table=lambda k, t: sig.table.emit(g, k, t))
+                       on_table=lambda k, t: sig.table.emit(g, k, t), offsets=self._offsets)
             if not self.isInterruptionRequested():
                 sig.done.emit(g)
         except Exception as exc:
@@ -206,27 +214,99 @@ class _Prepare(QThread):
             sig.failed.emit(g, str(exc) or exc.__class__.__name__)
 
 
-class _BgPrepare(QThread):
-    """지금 웨이퍼를 다 읽은 뒤 기준 단위의 다른 웨이퍼들을 차례로 미리 준비한다 — 아래 줄의 짝 수 배지가
-    가 보지 않은 웨이퍼에도 뜨게.  화면 세션은 건드리지 않고 다 된 세션만 ``ready`` 로 올린다."""
-    ready = pyqtSignal(int, object)          # 세대, 세션
+class _FillTables(QThread):
+    """[출력] 전에 담은 Defect 의 세션에서 빠진 Step 표를 채운다(:func:`TM.prepare`) — ``jobs`` = [(세션, 단위들)]."""
 
-    def __init__(self, gen: int, base: TM.Unit, wafers: list, units: list) -> None:
+    class _Sig(QObject):
+        progress = pyqtSignal(int, int, str)
+        done = pyqtSignal(int, object)               # [(세션, 새로 읽은 세션)]
+        failed = pyqtSignal(int, str)
+
+    def __init__(self, gen: int, jobs: list, manual: dict) -> None:
         super().__init__()
-        self._gen, self._base, self._wafers, self._units = gen, base, list(wafers), list(units)
+        self._gen, self._jobs, self._manual = gen, list(jobs), dict(manual)
+        self.signals = self._Sig()
 
     def run(self) -> None:      # type: ignore[override]
-        for w in self._wafers:
+        sig, out, at = self.signals, [], 0
+        total = sum(len(units) for _s, units in self._jobs)      # 웨이퍼 × Step
+        try:
+            for sess, units in self._jobs:
+                got = TM.prepare(sess.base_unit, sess.base_wafer, units, tol=sess.tol,
+                                 progress=lambda d, t, m, at=at: sig.progress.emit(at + d, total, m),
+                                 stop=self.isInterruptionRequested,
+                                 offsets=_offsets_of(self._manual, sess.base_unit.key))
+                if self.isInterruptionRequested():
+                    return
+                out.append((sess, got))
+                at += len(units)
+        except Exception as exc:
+            _LOG.warning("타임머신 빠진 Step 읽기 실패", exc_info=True)
+            sig.failed.emit(self._gen, str(exc) or exc.__class__.__name__)
+            return
+        sig.done.emit(self._gen, out)
+
+
+class _BgPrepare(QThread):
+    """지금 웨이퍼를 다 읽은 뒤 기준 단위의 다른 웨이퍼들을 차례로 미리 준비한다 — 아래 줄의 짝 수 배지가
+    가 보지 않은 웨이퍼에도 뜨게.  화면 세션은 건드리지 않고 다 된 세션만 ``ready`` 로 올린다.
+    ``jobs`` = [(웨이퍼, 단위들)] — 읽어 둔 세션이 있는 웨이퍼는 빠진 단위만 온다."""
+    ready = pyqtSignal(int, object)          # 세대, 세션
+
+    def __init__(self, gen: int, base: TM.Unit, jobs: list, manual: dict) -> None:
+        super().__init__()
+        self._gen, self._base, self._jobs = gen, base, list(jobs)
+        self._offsets = _offsets_of(manual, base.key)
+
+    def run(self) -> None:      # type: ignore[override]
+        for w, units in self._jobs:
             if self.isInterruptionRequested():
                 return
             try:
-                sess = TM.prepare(self._base, w, self._units, stop=self.isInterruptionRequested)
+                sess = TM.prepare(self._base, w, units, stop=self.isInterruptionRequested,
+                                  offsets=self._offsets)
             except Exception:
                 _LOG.debug("타임머신 미리 준비 실패: %s", w, exc_info=True)
                 continue
             if self.isInterruptionRequested():
                 return                          # 멈추라 했다 — 덜 찬 표는 올리지 않는다
             self.ready.emit(self._gen, sess)
+
+
+class _CalPrep(QThread):
+    """[좌표 수동 보정] 창에 줄 자료 — 좌표 읽기(:func:`TM.calibration_entries`)와 창이 여는 순간 화면 스레드가
+    읽을 기준 사진 썸네일을 미리 만든다(``main_window._CalibPrepWorker`` 와 같은 일)."""
+
+    class _Sig(QObject):
+        progress = pyqtSignal(int, int)
+        done = pyqtSignal(int, object)               # (entries, auto, 기준이 KLA 인가)
+        failed = pyqtSignal(int, str)
+
+    def __init__(self, gen: int, base: TM.Unit, unit: TM.Unit, wafer: Optional[Path]) -> None:
+        super().__init__()
+        self._gen, self._base, self._unit, self._wafer = gen, base, unit, wafer
+        self.signals = self._Sig()
+
+    def run(self) -> None:      # type: ignore[override]
+        sig = self.signals
+        try:
+            got = TM.calibration_entries(self._base, self._unit, lambda d, t, m: sig.progress.emit(d, t),
+                                         self.isInterruptionRequested, wafer=self._wafer)
+            shown = got[0][:MAX_SRC_TILES]
+            for i, e in enumerate(shown, start=1):
+                if self.isInterruptionRequested():
+                    return
+                try:
+                    image_io.get_thumb_path(e[0].path)
+                except Exception:                    # 못 만든 사진은 창이 빈 칸으로 보인다
+                    _LOG.debug("보정 썸네일 실패: %s", e[0].path, exc_info=True)
+                sig.progress.emit(i, len(shown))
+        except Exception as exc:
+            _LOG.warning("타임머신 좌표 보정 준비 실패", exc_info=True)
+            sig.failed.emit(self._gen, str(exc) or exc.__class__.__name__)
+            return
+        if not self.isInterruptionRequested():
+            sig.done.emit(self._gen, got)
 
 
 class _Pic(QLabel):
@@ -361,15 +441,27 @@ class _Tile(QFrame):
             grid.setSpacing(4)
             grid.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
             per = max(1, (w + 4) // (SMALL_PX + 4))
-            for i, c in enumerate(res.candidates[:per * 2]):
+            n, shown = len(res.candidates), len(res.candidates)
+            folded = n > per * 2                              # 두 줄을 넘으면 마지막 칸은 [+N] · [접기]
+            if folded:
+                shown = min(n, per * 2 - 1 + MORE_STEP * dlg.more_of(res))
+            for i, c in enumerate(res.candidates[:shown]):
                 p = _Pic(c.path, SMALL_PX, SMALL_PX, self,
-                         f"{_KO.TM_CAND_DIST_FMT.format(d=c.dist)} ({c.col}, {c.row})\n{_KO.TM_CAND_TIP}",
+                         f"{_KO.TM_CAND_DIST_FMT.format(d=c.dist)} ({c.screen_col}, {c.screen_row})\n{_KO.TM_CAND_TIP}",
                          role="tmSmall")
                 p.set_picked(cand is not None and c.path == cand.path)
                 p.clicked.connect(self._choose)
                 p.double_clicked.connect(self._open_large)
                 dlg.want(c.path, SMALL_PX, p.set_image)
                 grid.addWidget(p, i // per, i % per)
+            if folded:
+                b = _nf(QPushButton(_KO.TM_MORE_FMT.format(n=n - shown) if shown < n else _KO.TM_LESS, self))
+                b.setProperty("role", "tmMore")
+                b.setFixedSize(SMALL_PX, SMALL_PX)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.setToolTip(_KO.TM_MORE_TIP if shown < n else _KO.TM_LESS_TIP)
+                b.clicked.connect(lambda _c=False, full=shown >= n: dlg.show_more(res, full))
+                grid.addWidget(b, shown // per, shown % per)
             v.addLayout(grid)
         v.addStretch(1)
 
@@ -600,6 +692,17 @@ class TimeMachineDialog(QDialog):
         self._choices: Dict[Tuple[Path, tuple], Path] = {}   # (기준 사진, 단위 key) → 고른 후보
         self._stopped = False
         self._gen = 0                                # 열기 · 준비 세대 — 늦게 온 옛 결과는 버린다
+        self._add_gen = 0                            # 더하기 살피기 세대 — 앞 읽기를 끊지 않게 따로
+        self._fill: Optional[_FillTables] = None     # [출력] 전에 빠진 Step 읽기
+        self._fill_gen = 0
+        # 손으로 정한 KLA↔Camtek 보정값 {두 단위 key: (dx, dy)} — 저장하지 않고 새 LOT 를 열면 비운다(사용자 결정).
+        self._manual_offsets: Dict[frozenset, Tuple[float, float]] = {}
+        self._cal: Optional[_CalPrep] = None
+        self._cal_gen = 0
+        self._cal_pair: Optional[tuple] = None       # 보정 중인 (기준 key, 단위 key)
+        self._saved_photos: set = set()              # 엑셀에 들어간 담은 Defect
+        self._cand_more: Dict[Tuple[Path, tuple], int] = {}   # (기준 사진, 단위 key) → [+N] 을 누른 수
+        self._cards_of: Optional[Path] = None        # 지금 그려 둔 칸의 기준 사진(스크롤 유지용)
         self._merge = False                          # 준비 중인 것이 '더한 단위'(지금 세션에 합친다)
         self._later_add: List[Path] = []             # 여러 개를 넣었을 때 첫째를 연 뒤 비교에 더할 것
         self._bg: Optional[BgCall] = None
@@ -729,16 +832,23 @@ class TimeMachineDialog(QDialog):
         al.addWidget(self.alert_label, 1)
         self.alert.setVisible(False)
         root.addWidget(self.alert)
+        self.cal_bar = QFrame(self)                  # KLA↔Camtek 자동 보정 실패 — 얇은 한 줄
+        self.cal_bar.setProperty("role", "tmCal")
+        cl = QHBoxLayout(self.cal_bar)
+        cl.setContentsMargins(16, 2, 8, 2)
+        cl.setSpacing(12)
+        self.cal_label = QLabel(_KO.TM_CAL_BANNER, self.cal_bar)
+        cl.addWidget(self.cal_label)
+        self.cal_btn = _nf(NeonButton(_KO.TM_CAL_BTN, role="ghost", parent=self.cal_bar))
+        self.cal_btn.setFixedHeight(26)              # 띠가 얇게 — 누를 곳 24px 이상은 지킨다
+        self.cal_btn.clicked.connect(self._on_calibrate)
+        cl.addWidget(self.cal_btn)
+        cl.addStretch(1)
+        self.cal_bar.setVisible(False)
+        root.addWidget(self.cal_bar)
 
         self.stack = QStackedWidget(self)
         root.addWidget(self.stack, 1)
-        # 0 — LOT 보다 위 폴더: LOT 고르기 타일
-        self._lots_scroll = QScrollArea(self.stack)
-        self._lots_scroll.setWidgetResizable(True)
-        self._lots_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self._lots_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.stack.addWidget(self._lots_scroll)
-        # 1 — 본 화면
         main = QWidget(self.stack)
         ml = QVBoxLayout(main)
         ml.setContentsMargins(0, 0, 0, 0)
@@ -860,6 +970,8 @@ class TimeMachineDialog(QDialog):
 
     # ------------------------------------------------------------------ 열기 · 넣기(하나의 입구)
     def _on_pick(self) -> None:
+        if self._overlay_taken():
+            return
         start = str(self._opened.lot or self._opened.path) if self._opened is not None else start_for_scan_folder()
         self._picker.open(_KO.TM_PICK_TITLE, start)
 
@@ -870,7 +982,7 @@ class TimeMachineDialog(QDialog):
     def route(self, paths_: List[Path]) -> None:
         """[열기] · 끌어 놓기 · 붙여 넣기의 단일 입구 — 넣은 것에 맞춰 연다 · 옮긴다 · 더한다 · 묻는다."""
         paths_ = [Path(p) for p in paths_ if p]
-        if not paths_:
+        if not paths_ or self._overlay_taken():      # 붙여 넣기 · Ctrl+O 도 읽는 중에는 안 받는다
             return
         if len(paths_) > 1:
             self._route_many(paths_)
@@ -1000,15 +1112,15 @@ class TimeMachineDialog(QDialog):
     def open_path(self, path) -> None:
         """사진 · 폴더 하나를 새로 연다(어디를 넣어도 LOT 로 맞춘다) — 폴더 살피기는 일꾼 스레드."""
         self._gen += 1
+        self._add_gen += 1
+        self._stop_fill()
+        self._stop_cal()
         self._stop_prep()
         self._loading.show_overlay(_KO.TM_OPENING, cancelable=True, cancel_label=_KO.BTN_CANCEL)
         self._loading.set_progress(0, 0, _KO.TM_OPENING)
         p = Path(path)
 
-        def work():
-            op = TM.open_path(p)
-            return op, ([(lt, TM.lot_summary(lt)) for lt in op.lots] if op.kind == "above" else [])
-        bg = BgCall(work, gen=self._gen)
+        bg = BgCall(lambda: TM.open_path(p), gen=self._gen)
         bg.done.connect(self._on_opened)
         self._bg = bg
         start_detached(bg, _LIVE)
@@ -1016,22 +1128,21 @@ class TimeMachineDialog(QDialog):
     def _on_opened(self, gen: int, result, err: str) -> None:
         if gen != self._gen:
             return
-        if err or result is None:
-            self._loading.hide_overlay()
-            self._say(_KO.TM_FAILED_FMT.format(detail=err or "—"), kind="warn")
-            return
-        op, lots = result
-        if op.kind == "above":
-            self._loading.hide_overlay()
-            self._show_lots(lots)
-            return
-        if op.kind == "none" or op.base is None or op.wafer is None:
+        op = result
+        if err or op is None or op.kind in ("above", "none") or op.base is None or op.wafer is None:
             self._loading.hide_overlay()
             self._later_add = []
-            self._say(_KO.TM_NOTHING, kind="warn")
+            self._resume_prepare()
+            if err or op is None:
+                self._say(_KO.TM_FAILED_FMT.format(detail=err or "—"), kind="warn")
+            elif op.kind == "above":
+                self._ask_lot_folder(op)
+            else:
+                self._say(_KO.TM_NOTHING, kind="warn")
             return
         clear_caches()                    # 새 LOT — 폴더 단위 캐시를 비운다(좌표 규칙: 검증을 새로 시작할 때)
         self._sess_cache.clear()
+        self._manual_offsets.clear()
         self._opened = op
         self._units = list(op.units)
         self._hidden = set()
@@ -1043,27 +1154,26 @@ class TimeMachineDialog(QDialog):
             self._say(_KO.TM_NOTICE_CORRECTED_FMT.format(lot=op.lot.name))
         self._start_prepare(overlay=True)
 
-    def _show_lots(self, lots: list) -> None:
-        box = QWidget()
-        v = QVBoxLayout(box)
-        v.setContentsMargins(24, 16, 24, 16)
-        v.setSpacing(8)
-        head = QLabel(_KO.TM_ABOVE_FMT.format(n=len(lots)), box)
-        head.setStyleSheet("font-weight: 700;")
-        v.addWidget(head)
-        for lot, (n_step, n_wafer) in lots:
-            b = QPushButton(f"{lot.name}\n{_KO.TM_LOT_TILE_FMT.format(s=n_step, w=n_wafer)}", box)
-            b.setMinimumHeight(56)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setProperty("role", "tmLot")
-            b.clicked.connect(lambda _c=False, d=lot: self.open_path(d))
-            v.addWidget(b)
-        v.addStretch(1)
-        self._lots_scroll.setWidget(box)
-        self.stack.setCurrentWidget(self._lots_scroll)
-        self._empty_open.set_empty(False)
-        self.loaded_label.setText("")
+    def _ask_lot_folder(self, op: TM.Opened) -> None:
+        """LOT 가 여럿인 폴더(디바이스 · 고객) — 고르지 않고 LOT 폴더를 골라 달라고 한다."""
+        if sheets.choose(self, _KO.TM_ABOVE_TITLE, _KO.TM_ABOVE_FMT.format(name=op.path.name, n=len(op.lots)),
+                         [("pick", _KO.TM_ABOVE_PICK, "primary"), ("close", _KO.MSG_BTN_CLOSE, "ghost")],
+                         default="pick") == "pick":
+            self._on_pick()
+
+    def _resume_prepare(self) -> None:
+        """새로 연 것이 없다 — 열기가 세워 둔 앞 읽기를 이어 간다."""
+        if self._base is None:
+            return
+        if self._session is None:
+            if not self._stopped:
+                self._start_prepare()
+            return
+        more = [u for u in self._units if u.key in self._pending]
+        if more:
+            self._start_prepare(merge=more)
+        else:
+            self._start_bgprep()
 
     # ------------------------------------------------------------------ 준비
     def _reset_defects(self, keep_basket: bool = False) -> None:
@@ -1072,6 +1182,7 @@ class TimeMachineDialog(QDialog):
         self._idx = 0
         if not keep_basket:
             self._basket, self._basket_of, self._choices = [], {}, {}
+            self._saved_photos, self._cand_more = set(), {}
 
     def _start_prepare(self, merge: Optional[List[TM.Unit]] = None, overlay: bool = False) -> None:
         if self._base is None or self._wafer is None:
@@ -1087,11 +1198,15 @@ class TimeMachineDialog(QDialog):
             self._halted = set()
             cached = self._sess_cache.get((self._base.key, str(self._wafer)))
             if cached is not None:                   # 이 기준 · 웨이퍼는 이미 읽었다 — 다시 쓰고, 없는 칸만 더 읽는다
-                self._loading.hide_overlay()
+                if not self._overlay_taken():
+                    self._loading.hide_overlay()
+                self._pending = set()                # 앞 웨이퍼를 읽던 표시는 버린다
                 self._use_session(cached)
                 missing = [u for u in self._units if u.key != self._base.key and u.key not in cached.tables]
                 if missing:
                     self._start_prepare(merge=missing)
+                else:
+                    self._start_bgprep()
                 return
             units = list(self._units)
             self._session, self._result = None, None
@@ -1100,10 +1215,10 @@ class TimeMachineDialog(QDialog):
         if overlay:
             self._loading.show_overlay(_KO.TM_LOADING, cancelable=True, cancel_label=_KO.BTN_CANCEL)
             self._loading.set_progress(0, 0, _KO.TM_LOADING)
-        else:
+        elif not self._overlay_taken():
             self._loading.hide_overlay()
         self._set_prep(0, 0)
-        th = _Prepare(self._gen, self._base, self._wafer, units)
+        th = _Prepare(self._gen, self._base, self._wafer, units, self._manual_offsets)
         th.signals.progress.connect(self._on_progress)
         th.signals.started.connect(self._on_started)
         th.signals.table.connect(self._on_table)
@@ -1133,12 +1248,20 @@ class TimeMachineDialog(QDialog):
         base = self._base
         if base is None or self._prep is not None or len(self._wafer_order()) < 2:
             return
-        todo = [w for w in self._wafer_order() if (base.key, str(w)) not in self._sess_cache and w != self._wafer]
-        if not todo:
+        jobs = []
+        for w in self._wafer_order():
+            if w == self._wafer:
+                continue
+            have = self._sess_cache.get((base.key, str(w)))
+            units = [u for u in self._units if u.key not in self._halted          # 사용자가 멈춘 칸은 뺀다
+                     and (have is None or (u.key != base.key and u.key not in have.tables))]
+            if units:
+                jobs.append((w, units))
+        if not jobs:
             return
         seen = self._film_wafers_in_view()
-        todo.sort(key=lambda w: (w not in seen, self._wafer_order().index(w)))
-        job = _BgPrepare(self._bgprep_gen, base, todo, list(self._units))
+        jobs.sort(key=lambda j: j[0] not in seen)        # 보이는 웨이퍼 먼저(그 안에서는 원래 순서)
+        job = _BgPrepare(self._bgprep_gen, base, jobs, self._manual_offsets)
         job.ready.connect(self._on_bgprep)
         self._bgprep = job
         start_detached(job, _LIVE)
@@ -1147,8 +1270,11 @@ class TimeMachineDialog(QDialog):
         if gen != self._bgprep_gen or self._base is None or sess.base_unit.key != self._base.key:
             return
         key = (sess.base_unit.key, str(sess.base_wafer))
-        if key in self._sess_cache:
-            return
+        have = self._sess_cache.get(key)
+        if have is not None:                             # 빠진 표만 합친다
+            for k, tab in sess.tables.items():
+                have.tables.setdefault(k, tab)
+            sess = have
         sess.units = list(self._units)
         self._sess_cache[key] = sess
         self.film.viewport().update()
@@ -1184,9 +1310,24 @@ class TimeMachineDialog(QDialog):
             self._stop_excel()
             self._loading.hide_overlay()
             return
-        preparing = self._prep is not None
+        if self._fill is not None:                       # 출력 전 읽기 — 멈추면 저장도 하지 않는다
+            self._stop_fill()
+            self._loading.hide_overlay()
+            self._say(_KO.TM_STOPPED)
+            self._start_bgprep()
+            return
+        if self._cal is not None:                        # 보정 자료 읽기만 멈춘다(읽던 Step 은 계속)
+            self._stop_cal()
+            self._loading.hide_overlay()
+            self._say(_KO.TM_STOPPED)
+            self._start_bgprep()
+            return
+        # 열기가 살피느라 앞 읽기를 세워 둔 중이어도 '읽던 것' 이다.
+        preparing = (self._prep is not None or bool(self._pending)
+                     or (self._base is not None and self._session is None))
         self._excel_after_prep = False
         self._gen += 1
+        self._add_gen += 1
         self._stop_prep()
         self._loading.hide_overlay()
         self._later_add = []
@@ -1203,12 +1344,14 @@ class TimeMachineDialog(QDialog):
             self._session, self._result = None, None
             self._render()
         self._say(_KO.TM_STOPPED)
+        if not preparing:                                # 더하기 살피기만 멈췄다 — 미리 읽기는 다시 켠다
+            self._start_bgprep()
 
     def _on_progress(self, done: int, total: int, msg: str) -> None:
         if self._prep is None or self.sender() is not self._prep.signals:
             return                                   # 멈춘 옛 준비가 늦게 보낸 진행
 
-        if self._loading.isVisible():
+        if self._loading.isVisible() and not self._overlay_taken():
             text = _KO.TM_LOADING_STEP_FMT.format(name=msg) if msg and msg != _KO.TM_LOADING else _KO.TM_LOADING
             self._loading.set_progress(done, total, text)
         self._set_prep(done, total)
@@ -1220,7 +1363,8 @@ class TimeMachineDialog(QDialog):
         self._excel_after_prep = False
         self._pending = set()
         self._set_prep(None, None)
-        self._loading.hide_overlay()
+        if not self._overlay_taken():
+            self._loading.hide_overlay()
         self._say(_KO.TM_FAILED_FMT.format(detail=detail), kind="warn")
         self._render()
 
@@ -1228,7 +1372,8 @@ class TimeMachineDialog(QDialog):
         """기준 웨이퍼를 읽었다 — 다른 Step 표를 기다리지 않고 기준 사진부터 보인다."""
         if gen != self._gen or self._merge:
             return
-        self._loading.hide_overlay()
+        if not self._overlay_taken():
+            self._loading.hide_overlay()
         # 일꾼이 계속 채우는 표와 섞이지 않게 화면 몫은 따로 둔다(표는 시그널로 하나씩 받는다).
         self._use_session(dataclasses.replace(sess, units=list(sess.units), tables={}))
         self._sess_cache[(sess.base_unit.key, str(sess.base_wafer))] = self._session
@@ -1272,7 +1417,8 @@ class TimeMachineDialog(QDialog):
         self._merge = False
         self._pending = set()
         self._set_prep(None, None)
-        self._loading.hide_overlay()
+        if not self._overlay_taken():
+            self._loading.hide_overlay()
         self._table_timer.stop()
         self._redraw_after_tables()
         if not self._later_add:
@@ -1289,6 +1435,9 @@ class TimeMachineDialog(QDialog):
         return [u for u in self._units if u.wafer_dirs]
 
     def _on_base_changed(self, i: int) -> None:
+        if self._overlay_taken():
+            self._render_head()                      # 콤보를 지금 기준으로 되돌린다
+            return
         units = self._base_units()
         if not 0 <= i < len(units) or self._base is None or units[i].key == self._base.key:
             return
@@ -1313,8 +1462,8 @@ class TimeMachineDialog(QDialog):
                 self._later_add = list(folders[1:])
                 self.open_path(folders[0])
             return
-        self._gen += 1
-        gen = self._gen
+        self._add_gen += 1
+        gen = self._add_gen
         have = list(self._units)
         dirs = [Path(f) if Path(f).is_dir() or not Path(f).suffix else Path(f).parent for f in folders]
         self._loading.show_overlay(_KO.TM_OPENING, cancelable=True, cancel_label=_KO.BTN_CANCEL)
@@ -1332,7 +1481,7 @@ class TimeMachineDialog(QDialog):
         start_detached(bg, _LIVE)
 
     def _on_extra(self, gen: int, result, err: str) -> None:
-        if gen != self._gen:
+        if gen != self._add_gen:
             return
         self._loading.hide_overlay()
         if err or result is None:
@@ -1388,7 +1537,7 @@ class TimeMachineDialog(QDialog):
 
     def _go_row(self, row: int) -> None:
         """아래 줄 ``row`` 의 Defect 로 — 다른 웨이퍼면 그 웨이퍼로 넘어간다(담은 Defect 는 그대로)."""
-        if not 0 <= row < len(self._strip):
+        if not 0 <= row < len(self._strip) or self._overlay_taken():     # 덮개 뒤에서 옮기면 덮개가 사라진다
             return
         wafer, photo = self._strip[row]
         sess = self._session
@@ -1398,6 +1547,9 @@ class TimeMachineDialog(QDialog):
             self._goto_wafer(wafer, photo)
 
     def _on_film_row(self, row: int) -> None:
+        if self._overlay_taken():
+            self._select_film(self._here())          # 목록이 스스로 옮긴 선택을 되돌린다
+            return
         if row >= 0 and row != self._strip_row.get(self._here(), -1):
             self._go_row(row)
 
@@ -1417,9 +1569,10 @@ class TimeMachineDialog(QDialog):
 
     def toggle_take(self) -> None:
         """기준 사진의 ☆ · Space — 이 Defect 를 엑셀에 넣을 것으로 담거나 뺀다."""
-        if self._result is None:
+        if self._result is None or self._overlay_taken():
             return
         p = self._result.target
+        self._saved_photos.discard(p)                    # 빼거나 다시 담으면 다시 미저장
         if p in self._basket:
             self._basket.remove(p)
             self._basket_of.pop(p, None)
@@ -1437,6 +1590,20 @@ class TimeMachineDialog(QDialog):
         if self._result is None or res.unit is None:
             return None
         return self._choices.get((self._result.target, res.unit.key))
+
+    def unsaved_basket(self) -> int:
+        """담았지만 아직 엑셀로 저장하지 않은 Defect 수 — 앱을 닫기 전에 묻는다."""
+        return sum(1 for p in self._basket if p not in self._saved_photos)
+
+    def more_of(self, res: TM.StepResult) -> int:
+        return self._cand_more.get((self._result.target, res.unit.key), 0) if self._result and res.unit else 0
+
+    def show_more(self, res: TM.StepResult, fold: bool) -> None:
+        """작은 후보의 [+N] · [접기]."""
+        if self._result is None or res.unit is None:
+            return
+        self._cand_more[(self._result.target, res.unit.key)] = 0 if fold else self.more_of(res) + 1
+        self._render_cards()
 
     def choose(self, res: TM.StepResult, path: Path) -> None:
         """칸의 작은 후보를 눌러 고른다 — 엑셀에 그 사진이 들어간다."""
@@ -1462,11 +1629,12 @@ class TimeMachineDialog(QDialog):
     def tile_status(self, res: TM.StepResult, cand: Optional[TM.Candidate], state: str) -> str:
         """칸 아래 짧은 상태 — 장비는 섞일 때만, 웨이퍼 이름은 기준과 다를 때만 붙인다."""
         if state == "base":
-            text = _KO.TM_TILE_BASE_FMT.format(c=cand.col, r=cand.row) if cand else ""
+            text = _KO.TM_TILE_BASE_FMT.format(c=cand.screen_col, r=cand.screen_row) if cand else ""
         elif state == "picked":
             text = _KO.TM_TILE_PICKED_FMT.format(d=cand.dist)
         elif state == "match":
-            text = _KO.TM_TILE_MATCH_FMT.format(d=cand.dist)
+            n = len(res.candidates)
+            text = (_KO.TM_TILE_MATCH_N_FMT if n > 1 else _KO.TM_TILE_MATCH_FMT).format(d=cand.dist, n=n)
         elif state == "cands":
             text = _KO.TM_TILE_CANDS_FMT.format(n=len(res.candidates), d=cand.dist)
         else:
@@ -1495,12 +1663,13 @@ class TimeMachineDialog(QDialog):
     # ------------------------------------------------------------------ 그리기
     def _render(self) -> None:
         has = self._base is not None
-        self._empty_open.set_empty(not has and self.stack.currentWidget() is not self._lots_scroll)
+        self._empty_open.set_empty(not has)
         if has:
             self.stack.setCurrentWidget(self._main)
         self._render_head()
         self._render_steps()
         self._render_alert()
+        self._render_cal_bar()
         self.body.setCurrentIndex(1 if self._stopped else 0)
         # 아래 줄은 다른 웨이퍼를 읽는 동안에도 남긴다(웨이퍼를 이어 붙인 줄 — 사용자 고름 '1A')
         self._foot.setVisible(not self._stopped and bool(self._strip))
@@ -1629,6 +1798,116 @@ class TimeMachineDialog(QDialog):
         self.alert_label.setText(text)
         self.alert.setVisible(bool(text))
 
+    # ------------------------------------------------------------------ 좌표 수동 보정
+    def _cal_failed(self) -> List[TM.Unit]:
+        """보이는 Step 중 KLA↔Camtek 어긋남을 못 구한 것."""
+        sess = self._session
+        if sess is None:
+            return []
+        out = []
+        for u in self._units:
+            tab = sess.tables.get(u.key)
+            if (tab is not None and u.key != sess.base_unit.key and u.key not in self._hidden
+                    and TM.W_NO_OFFSET in tab.base.warnings):
+                out.append(u)
+        return out
+
+    def _render_cal_bar(self) -> None:
+        failed = self._cal_failed()
+        self.cal_bar.setToolTip("\n".join(u.label for u in failed))
+        self.cal_bar.setVisible(bool(failed))
+
+    def _on_calibrate(self) -> None:
+        failed = self._cal_failed()
+        if not failed:
+            return
+        unit = failed[0]
+        if len(failed) > 1:
+            menu = menus.make(self)
+            acts = {menu.addAction(u.label): u for u in failed}
+            act = menu.exec(self.cal_btn.mapToGlobal(self.cal_btn.rect().bottomLeft()))
+            menu.deleteLater()
+            if act is None:
+                return
+            unit = acts[act]
+        sess = self._session
+        if sess is None:
+            return
+        self._stop_cal()
+        self._stop_bgprep()
+        self._loading.show_overlay(_KO.COORD_CAL_LOADING, cancelable=True, cancel_label=_KO.BTN_CANCEL)
+        self._loading.set_progress(0, 0, _KO.COORD_CAL_LOADING)
+        th = _CalPrep(self._cal_gen, sess.base_unit, unit, sess.base_wafer)
+        th.signals.progress.connect(self._on_cal_progress)
+        th.signals.done.connect(self._on_cal_ready)
+        th.signals.failed.connect(self._on_cal_failed)
+        self._cal, self._cal_pair = th, (sess.base_unit.key, unit.key)
+        start_detached(th, _LIVE)
+
+    def _stop_cal(self) -> None:
+        self._cal_gen += 1
+        if self._cal is not None:
+            self._cal.requestInterruption()
+        self._cal = None
+
+    def _overlay_taken(self) -> bool:
+        """로딩 덮개를 출력 전 읽기 · 보정 자료 읽기가 쓰는 중 — Step 읽기는 건드리지 않는다."""
+        return self._fill is not None or self._cal is not None
+
+    def _on_cal_progress(self, done: int, total: int) -> None:
+        if self._cal is not None and self.sender() is self._cal.signals:
+            self._loading.set_progress(done, total, _KO.COORD_CAL_LOADING)
+
+    def _on_cal_failed(self, gen: int, detail: str) -> None:
+        if gen != self._cal_gen:
+            return
+        self._cal = None
+        self._loading.hide_overlay()
+        self._say(_KO.TM_FAILED_FMT.format(detail=detail), kind="warn")
+        self._start_bgprep()
+
+    def _on_cal_ready(self, gen: int, result) -> None:
+        if gen != self._cal_gen:
+            return
+        self._cal = None
+        self._loading.hide_overlay()
+        entries, auto, kla_base = result
+        if not entries:
+            self._say(_KO.TM_CAL_NO_PAIRS, kind="warn")
+            self._start_bgprep()
+            return
+        dlg = CoordCalibrationDialog(entries, kla_side="ref" if kla_base else "val",
+                                     hint=auto.offset if auto is not None else None, auto=auto,
+                                     tolerance=self.tol(), parent=self)
+        ok = sheets.run(dlg, full_bleed=True) == QDialog.DialogCode.Accepted
+        if gen != self._cal_gen:                     # 창이 떠 있는 동안 다른 것을 열었다
+            return
+        if ok and dlg.offset is not None:
+            self._apply_offset(*self._cal_pair, dlg.offset)
+        else:
+            self._start_bgprep()
+
+    def _apply_offset(self, base_key, unit_key, offset) -> None:
+        """손으로 정한 값을 기억하고, 그 두 단위를 맞춘 표를 버려 새 값으로 다시 읽는다(담은 Defect 는 그대로)."""
+        pair = frozenset((base_key, unit_key))
+        self._manual_offsets[pair] = offset
+        self._stop_bgprep()
+        for s in [self._session, *self._sess_cache.values()]:
+            if s is not None and s.base_unit.key in pair:
+                for k in pair - {s.base_unit.key}:
+                    s.tables.pop(k, None)
+        sess = self._session
+        if sess is None and self._prep is not None:      # 지금 웨이퍼를 읽는 중 — 옛 값으로 읽고 있으니 다시 읽는다
+            self._start_prepare(overlay=self._loading.isVisible())
+            return
+        more = [u for u in self._units
+                if sess is not None and u.key in pair and u.key != sess.base_unit.key and u.key not in sess.tables]
+        if more:
+            self._start_prepare(merge=more)          # 다른 웨이퍼는 다 읽은 뒤 미리 읽기가 채운다
+            self._redraw_after_tables()
+        else:
+            self._start_bgprep()
+
     def _cols(self) -> int:
         w = self.cards_scroll.viewport().width() - 2 * GRID_GAP
         return max(1, (w + GRID_GAP) // (self._tile_w + 4 + GRID_GAP))
@@ -1649,7 +1928,12 @@ class TimeMachineDialog(QDialog):
                     tiles.append(_Tile(None, self, pending=u))
         for i, t in enumerate(tiles):
             grid.addWidget(t, i // cols, i % cols, Qt.AlignmentFlag.AlignTop)
+        target = self._result.target if self._result is not None else None
+        bar = self.cards_scroll.verticalScrollBar()
+        at = bar.value() if target == self._cards_of else 0       # 같은 Defect 를 다시 그리면 그 자리
+        self._cards_of = target
         self.cards_scroll.setWidget(box)
+        bar.setValue(at)
         self._prefetch()
         self._flush_thumbs()
         self._want_visible_film()
@@ -1675,6 +1959,8 @@ class TimeMachineDialog(QDialog):
             return
 
         def work():
+            for w in order:
+                TM.wafer_label(w)                        # 화면 스레드가 처음 읽지 않게
             return [(w, TM.list_photos(w)) for w in order]
         bg = BgCall(work, gen=self._strip_gen, failed=[])
         bg.done.connect(self._on_strip)
@@ -1981,14 +2267,14 @@ class TimeMachineDialog(QDialog):
             label = TM.wafer_label(ws.base_wafer)
             if label not in wafers:
                 wafers.append(label)
-            rows.append(TX.Row(label, tc.col if tc else None, tc.row if tc else None,
+            rows.append(TX.Row(label, tc.screen_col if tc else None, tc.screen_row if tc else None,
                                tc.x if tc else None, tc.y if tc else None, tuple(cells)))
         lots = list(dict.fromkeys(self._lot_name(ws.base_unit) or ws.base_unit.label for _p, ws in picked))
         lot = " · ".join(lots)                           # 다른 LOT 을 기준으로 담은 줄이 섞이면 둘 다
         wafer = wafers[0] if len(wafers) == 1 else _KO.TM_EXCEL_WAFERS_FMT.format(n=len(wafers))
         base = picked[0][1].base_unit.label if len(bases) == 1 else _KO.TM_EXCEL_BASES_FMT.format(n=len(bases))
         title = _KO.TM_EXCEL_TITLE_FMT.format(lot=lot, wafer=wafer, base=base)
-        return TX.Sheet(title, heads, rows)
+        return TX.Sheet(title, heads, rows, tuple(p for p, _s in picked))
 
     def save_excel(self) -> None:
         sheet = self.build_sheet()
@@ -2005,6 +2291,71 @@ class TimeMachineDialog(QDialog):
                 self._say(_KO.TM_EXCEL_WAIT_NOTICE)
             if choice != "now":
                 return
+        jobs = self._missing_tables()
+        if jobs:
+            self._fill_tables(jobs)
+            return
+        self._ask_save_path(sheet)
+
+    def _missing_tables(self) -> list:
+        """담은 Defect 의 세션마다 표가 없는 엑셀 열 — 기준 칸, 지금 세션의 읽는 중 · 멈춘 칸은 뺀다."""
+        sessions = list({id(s): s for _p, s in self._basket_rows()}.values())
+        units = self._excel_units(sessions)
+        jobs = []
+        for ws in sessions:
+            skip = (self._pending | self._halted) if ws is self._session else set()
+            missing = [u for u in units
+                       if u.key != ws.base_unit.key and u.key not in ws.tables and u.key not in skip]
+            if missing:
+                jobs.append((ws, missing))
+        return jobs
+
+    def _fill_tables(self, jobs: list) -> None:
+        self._stop_fill()
+        self._stop_bgprep()
+        self._loading.show_overlay(_KO.LOAD_EXPORT, cancelable=True, cancel_label=_KO.BTN_CANCEL)
+        self._loading.set_progress(0, sum(len(u) for _s, u in jobs), _KO.LOAD_EXPORT)
+        th = _FillTables(self._fill_gen, jobs, self._manual_offsets)
+        th.signals.progress.connect(self._on_fill_progress)
+        th.signals.done.connect(self._on_filled)
+        th.signals.failed.connect(self._on_fill_failed)
+        self._fill = th
+        start_detached(th, _LIVE)
+
+    def _stop_fill(self) -> None:
+        self._fill_gen += 1
+        if self._fill is not None:
+            self._fill.requestInterruption()
+        self._fill = None
+
+    def _on_fill_progress(self, done: int, total: int, msg: str) -> None:
+        if self._fill is not None and self.sender() is self._fill.signals:
+            self._loading.set_progress(done, total, _KO.TM_FILL_FMT.format(name=msg))
+
+    def _on_filled(self, gen: int, result: list) -> None:
+        if gen != self._fill_gen:
+            return
+        self._fill = None
+        self._loading.hide_overlay()
+        for ws, got in result:
+            for k, tab in got.tables.items():
+                ws.tables.setdefault(k, tab)
+            ws.units = list(self._units)
+        self._redraw_after_tables()
+        self._start_bgprep()
+        sheet = self.build_sheet()
+        if sheet is not None:
+            self._ask_save_path(sheet)
+
+    def _on_fill_failed(self, gen: int, detail: str) -> None:
+        if gen != self._fill_gen:
+            return
+        self._fill = None
+        self._loading.hide_overlay()
+        self._say(_KO.TM_FAILED_FMT.format(detail=detail), kind="warn")
+        self._start_bgprep()
+
+    def _ask_save_path(self, sheet: TX.Sheet) -> None:
         rows = self._basket_rows()
         unit = self._session.base_unit if self._session is not None else (rows[0][1].base_unit if rows else None)
         lot = (self._lot_name(unit) if unit is not None else "") or "Defect"
@@ -2043,6 +2394,7 @@ class TimeMachineDialog(QDialog):
 
     def _on_excel_done(self, path: str) -> None:
         self._loading.hide_overlay()
+        self._saved_photos.update(self._last_excel[1].bases if self._last_excel else ())
         self._saved = Path(path)
         self.saved_line.show_saved(path)
         call_later(self, 0, self._offer_open)
@@ -2085,7 +2437,7 @@ class TimeMachineDialog(QDialog):
         return super().eventFilter(obj, ev)
 
     def keyPressEvent(self, e):         # noqa: N802
-        if e.key() == Qt.Key.Key_Escape and self._prep is not None:
+        if e.key() == Qt.Key.Key_Escape and (self._prep is not None or self._overlay_taken()):
             self._cancel()
             e.accept()
             return
@@ -2113,6 +2465,8 @@ class TimeMachineDialog(QDialog):
     def done(self, r: int) -> None:     # type: ignore[override]
         """창을 닫으면 도는 찾기 · 사진 읽기 · 엑셀 저장도 멈춘다."""
         self._stop_excel()
+        self._stop_fill()
+        self._stop_cal()
         self._stop_bgprep()
         for th in (self._prep, *self._thumb_jobs, *self._film_jobs):
             if th is not None:
