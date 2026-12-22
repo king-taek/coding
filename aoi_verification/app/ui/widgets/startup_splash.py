@@ -164,4 +164,20 @@ class StartupSplash(QWidget):
         window.activateWindow()
         if self._busy is not None:
             self._busy.stop()
-        self.close()
+        from .. import motion
+        if not (motion.enabled() and self.isVisible()):
+            self.close()
+            return
+        # 툭 닫히지 않고 흐려지며 걷힌다(180ms 가속, 모션 후보 10).  늘 맨 위 창이라 메인 창 위에서 보인다.
+        from PyQt6.QtCore import QVariantAnimation
+        fade = self._fade = QVariantAnimation(self)
+        fade.setStartValue(1.0)
+        fade.setEndValue(0.0)
+        fade.setDuration(motion.DUR_SPLASH_OUT)
+        fade.setEasingCurve(motion.EASE_EXIT)
+        fade.valueChanged.connect(self._on_fade)
+        fade.finished.connect(self.close)
+        fade.start()
+
+    def _on_fade(self, v) -> None:
+        self.setWindowOpacity(float(v))

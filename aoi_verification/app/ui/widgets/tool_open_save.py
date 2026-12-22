@@ -181,6 +181,11 @@ class EmptyOpen(QWidget):
             if not self.isVisibleTo(self._host):
                 self.show()
                 self.raise_()           # 로딩 막은 그 뒤에 뜨면 스스로 위로 올라온다(LoadingOverlay.show_overlay)
+        elif self.isVisibleTo(self._host):
+            # 빈 화면이 내용으로 툭 바뀌지 않게, 빈 화면의 사본을 얹어 흐리며 걷는다(모션 후보 7).
+            # 살아 있는 화면에는 이펙트를 걸지 않는다 — 사본만 흐린다(`motion.swap_over`).
+            from .. import motion
+            motion.swap_over(self, self.hide, duration=motion.DUR_PAGE_ENTER, own=True)
         else:
             self.hide()
 

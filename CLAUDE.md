@@ -499,6 +499,10 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
   손가락 커서를 준다. 참조 패턴: `widgets/bulk_select_dialog.py`(`_SelectTile`/`_relayout_grids`),
   `widgets/slot_select_dialog.py`(`_SlotTile`). 그리드는 viewport 폭 기반으로 열 수를 동적
   계산해 **가로 스크롤이 생기지 않게** 한다.
+- **화면이 툭 바뀌지 않게**(사용자 결정 2026-12-22 '14곳 전부'): 줄 · 띠 · 칩을 보이고 숨길 때는 `setVisible` 대신
+  `motion.reveal`(크기를 몰고 매 틱 재배치를 끝낸다 — 그냥 숨기면 카드가 한두 프레임 늦게 줄어 남은 줄이 벌어졌다 붙는다),
+  큰 영역이 통째로 바뀔 때는 `motion.swap_over`(옛 모습의 **사본**을 얹어 흐린다 — 살아 있는 화면에 이펙트를 걸지 마라),
+  체크박스는 `widgets/check_box.CheckBox` 를 쓴다. 떨림은 테스트로 안 잡힌다 — 창에 칠해진 프레임을 잡아 확인한다.
 - 공통 버튼은 `widgets/neon_button.py`(`NeonButton`, role=primary/ghost) 를 쓴다.
 - 사용자 노출 문자열은 `app/i18n/ko.py` 에 모은다(한국어). 위젯에 직접 하드코딩하지 않는다.
 

@@ -418,7 +418,7 @@ def test_setup_toggles_are_checkboxes_box_first(qapp):
     page = sp.SetupPage()
     try:
         for box in (page.legacy_switch, page._cross_switch, page._map_switch):
-            assert type(box) is QCheckBox, type(box)
+            assert isinstance(box, QCheckBox), type(box)       # 하위 클래스 `CheckBox`(체크가 톡 나타남)도 체크박스다
             assert box.layoutDirection() == Qt.LayoutDirection.LeftToRight
         assert importlib.util.find_spec(
             "aoi_verification.app.ui.widgets.switch_row") is None, "옛 스위치 위젯이 남아 있다"

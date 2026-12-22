@@ -241,17 +241,24 @@ class OptionGroup(QWidget):
             return
         new = next((k for k, b in self._buttons.items() if b is btn), "")
         old, self._prev_key = self._prev_key, new
-        if (self._role != "segment" or not new or not old or new == old
-                or not motion.enabled() or not self.isVisible()):
+        if not new or not old or new == old or not motion.enabled() or not self.isVisible():
             return
         a, b = self._buttons[old].geometry(), self._buttons[new].geometry()
-        if a.top() != b.top():
+        if self._role == "segment" and a.top() != b.top():
             return                                  # 두 줄로 접혔으면 미끄러질 길이 없다
         # 막 닫힌 시트의 퇴장 잔상이 위에 떠 있으면 색을 읽을 수 없다(덮개가 바탕색이 돼 버튼이
         # 통째로 사라졌다 나타났다 — '일부 슬롯만' → 취소, 실측).  그때는 바로 바꾼다.
         from .sheet_host import host_for
         host = host_for(self)
         if host is not None and host.isVisible() and not host._stack:
+            return
+        if self._role != "segment":
+            # 타일형 — 미끄러질 면이 없다.  바뀌는 두 타일의 옛 모습을 얹어 흐린다(모션 후보 14).
+            # 전에는 세그먼트만 움직이고 타일은 색이 툭 바뀌었다.
+            looks = self._capture_looks()
+            for key, was_checked in ((old, True), (new, False)):
+                motion.crossfade_over(self._buttons[key], looks[(key, was_checked)],
+                                      duration=motion.DUR_TILE_TOGGLE)
             return
         start = None
         if self._slide is not None:                 # 연타 — 지금 자리에서 이어 간다

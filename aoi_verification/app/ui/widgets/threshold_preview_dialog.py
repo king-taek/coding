@@ -4182,6 +4182,10 @@ class ThresholdPreviewDialog(QDialog):
             return
         motion.animate_height(band, h, 0, duration=motion.DUR_ROW_SHRINK, easing=motion.EASE_EXIT,
                               on_tick=_settle_layout)
+        # 내용도 높이와 같이 흐려진다(모션 후보 13) — 전에는 내용이 또렷한 채 높이만 접혔다.
+        for b in band.findChildren(NeonButton):
+            b.drop_press_effect()           # 방금 누른 버튼의 눌림 이펙트와 겹치지 않게
+        motion.fade_out(band, duration=motion.DUR_ROW_SHRINK)
         band._motionHeightAnim.finished.connect(band.dispose, Qt.ConnectionType.SingleShotConnection)
 
     def _more(self) -> None:

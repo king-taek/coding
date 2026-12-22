@@ -37,6 +37,7 @@ from ..widgets.neon_card import NeonCard
 from ..widgets.no_wheel_slider import InputOnlyDoubleSpinBox, NoWheelSlider
 from ..widgets.option_group import OptionGroup
 from ..widgets import sheet_host as sheets
+from ..widgets.check_box import CheckBox
 
 # 조용히 삼키던 사실을 남기는 로거 — `main._setup_logging` 이 캐시 폴더의 app.log 로
 # 보낸다(`ui/main_window.py` 와 같은 이름 규칙).
@@ -1021,11 +1022,11 @@ class SetupPage(QWidget):
 
     def show_resume_offer(self, on_load, on_clear) -> None:
         self._resume_cbs = (on_load, on_clear)
-        self._resume_bar.show()
+        motion.reveal(self._resume_bar, True)       # 화면 전체를 툭 밀지 않게 높이로 펼친다
 
     def hide_resume_offer(self) -> None:
         self._resume_cbs = None
-        self._resume_bar.hide()
+        motion.reveal(self._resume_bar, False)
 
     def _resume_pick(self, load: bool) -> None:
         cbs = self._resume_cbs
@@ -1283,7 +1284,7 @@ class SetupPage(QWidget):
         # Defect 추출 전용 — 엑셀에 Wafer Map 시트를 넣을지(사용자 결정: 끌 수 있게).
         # 추출 모드에서만 보인다(`set_extract_mode`).  마지막 선택을 기억한다.
         # ★ 앱의 켜기/끄기는 모두 체크박스다 — 상자가 글자 왼쪽(F10, 현택님 2026-11-24).
-        self._map_switch = QCheckBox(i18n.KO.EXTRACT_WAFER_MAP_SWITCH, card)
+        self._map_switch = CheckBox(i18n.KO.EXTRACT_WAFER_MAP_SWITCH, card)
         self._map_switch.setChecked(bool(getattr(_prefs_now, "extract_wafer_map", True)))
         self._map_switch.toggled.connect(
             lambda on: _prefs.patch(extract_wafer_map=bool(on)))
@@ -1292,7 +1293,7 @@ class SetupPage(QWidget):
 
         # 좌표로 찾기 — Defect 추출 전용(`coords/coord_query.py`).  기억하지 않는다 — 앱을 켤
         # 때마다 꺼진 채 · 빈 칸으로 시작한다(판정 조건이라 지난번 값이 조용히 남으면 안 된다).
-        self._query_switch = QCheckBox(i18n.KO.COORD_QUERY_SWITCH, card)
+        self._query_switch = CheckBox(i18n.KO.COORD_QUERY_SWITCH, card)
         self._query_switch.setToolTip(i18n.KO.COORD_QUERY_TOOLTIP)
         self._query_switch.setVisible(False)
         self._query_switch.toggled.connect(self._on_query_toggled)
@@ -1303,7 +1304,7 @@ class SetupPage(QWidget):
 
         # 교차검증(양방향) — 매칭 전용(추출에서는 숨긴다).  기억하지 않는다 — 앱을 켤
         # 때마다 꺼진 채 시작한다(사용자 결정 2026-10-24).
-        self._cross_switch = QCheckBox(i18n.KO.CROSS_SWITCH, card)
+        self._cross_switch = CheckBox(i18n.KO.CROSS_SWITCH, card)
         self._cross_switch.toggled.connect(self.cross_mode_changed)
         col.addWidget(self._cross_switch)
 
@@ -1441,58 +1442,8 @@ class SetupPage(QWidget):
 
     def _reveal_panel(self, panel: QWidget, on: bool, *, animate: bool) -> None:
         """스위치에 딸린 줄 묶음(``panel``)을 펼치거나 접는다 — 좌표로 찾기 · 유사도 매치.
-
-        ★ 그냥 `setVisible` 로 바꾸면 줄은 바로 사라지는데 카드 높이는 한두 프레임 늦게 줄어, 그 사이
-          남은 줄들이 벌어졌다 붙는다('지지직', 사용자 신고 2026-12-22 — 칠해진 프레임으로 재현).
-          그래서 LOT 줄(`_open_row` · `_close_row`, P15A)과 같은 방식으로 **높이를 몰고** 매 틱에서
-          밀린 재배치를 끝낸다(`_settle_rows`).
-        펼침은 `DUR_ROW_RESIZE`(감속) + 내용이 `DEP_DELAY_MS` 뒤에 나타나고(원인 = 체크가 먼저),
-        접힘은 `DUR_ROW_SHRINK`(가속)로 더 짧다.  빠르게 번갈아 눌러도 지금 높이에서 이어 간다.
-
-        ``panel._revealParts`` 가 있으면 그 안의 줄들도 같이 보이고 숨긴다(다 접힌 뒤에 숨긴다) —
-        밖에서 그 줄의 `isHidden()` 을 보는 코드가 예전과 같은 답을 얻게."""
-        on = bool(on)
-        was = getattr(panel, "_revealShown", None)
-        panel._revealShown = on
-        parts = getattr(panel, "_revealParts", ())
-        if on:
-            for w in parts:
-                w.setVisible(True)
-        if was is on and panel.isVisible() == on:
-            return              # 같은 상태로 다시 불림(하위 선택만 바뀜 등) — 다시 움직이지 않는다
-        if not (animate and motion.enabled() and self.isVisible()) or (not on and not panel.isVisible()):
-            panel.setVisible(on)
-            for w in parts:
-                w.setVisible(on)
-            return
-        old_fade = getattr(panel, "_revealFade", None)
-        if old_fade is not None:
-            old_fade.stop()     # 움직이는 도중에 뒤집혔다 — 새 페이드가 옛 이펙트를 지우기 전에 멈춘다
-        if on:
-            h0 = panel.height() if panel.isVisible() else 0
-            panel.setVisible(True)
-            motion.animate_height(panel, h0, panel.sizeHint().height(),
-                                  duration=motion.DUR_ROW_RESIZE, on_tick=self._settle_rows)
-            fade = motion.fade_in(panel, delay_ms=motion.DEP_DELAY_MS, duration=motion.DUR_TILE_IN)
-        else:
-            motion.animate_height(panel, panel.height(), 0, duration=motion.DUR_ROW_SHRINK,
-                                  easing=motion.EASE_EXIT, on_tick=self._settle_rows)
-            # 페이드는 높이와 같이 끝난다(`_close_row` 주석과 같은 이유).
-            fade = motion.fade_out(panel, duration=motion.DUR_ROW_SHRINK)
-        panel._revealFade = fade
-        anim = getattr(panel, "_motionHeightAnim", None)
-        if anim is not None and not getattr(panel, "_revealHooked", False):
-            # 다 접힌 **같은 신호**에서 숨긴다 — 묶음이 풀린 원래 높이가 한 프레임도 비치지 않게.
-            anim.finished.connect(lambda p=panel: self._on_panel_settled(p))
-            panel._revealHooked = True
-        self._settle_rows()
-
-    def _on_panel_settled(self, panel: QWidget) -> None:
-        if not panel._revealShown:
-            panel.hide()
-            for w in getattr(panel, "_revealParts", ()):
-                w.setVisible(False)
-            self._settle_rows()     # 숨기면 줄 사이 간격 하나가 빠진다 — 카드가 같은 틱에 따라 줄게
+        높이를 몰고 매 틱에서 재배치를 끝내는 일은 `motion.reveal` 이 한다(그 docstring 참조)."""
+        motion.reveal(panel, on, animate=animate and self.isVisible())
 
     def _on_query_toggled(self, on: bool) -> None:
         # 시작 버튼 글자('추출 시작' ↔ '좌표로 찾기 시작')도 툭 바뀌지 않게 옛 모습을 얹어 흐린다.
@@ -1613,7 +1564,7 @@ class SetupPage(QWidget):
         #   자체를 없애 같은 실수가 재발할 수 없게 한다.
         _legacy_on, _legacy_sub = self._resolved_legacy_state(_prefs_now)
 
-        self.legacy_switch = QCheckBox(i18n.KO.LEGACY_SWITCH_TITLE, engine_card)
+        self.legacy_switch = CheckBox(i18n.KO.LEGACY_SWITCH_TITLE, engine_card)
         self.legacy_switch.setChecked(_legacy_on)
         # 언제 이 모드를 쓰는지는 툴팁으로 — 화면을 조용하게 유지한다.
         self.legacy_switch.setToolTip(i18n.KO.LEGACY_MODE_HINT)
