@@ -1119,7 +1119,8 @@ def _pixmap(photo, size: int, kind: str = "") -> QPixmap:
     return image_io.load_thumb_qpixmap(photo, size, kind=kind) if kind else image_io.cached_tile_pixmap(photo, size)
 
 
-THUMB_WORKERS = 3           # 썸네일을 동시에 몇 장 만들까(NAS 에서 원본을 읽는 일이라 GIL 을 놓는다)
+THUMB_WORKERS = 4           # 사진(썸네일 · 큰 그림)을 동시에 몇 장 만들까(NAS 에서 원본을 읽는 일이라 GIL 을 놓는다)
+PICK_BIG_WAIT = 10          # [Defect 고르기] 가 부탁한 큰 그림 중 줄에 남기는 최근 것 — 지나간 사진은 버린다
 SCAN_WORKERS = 5            # Scan 원본을 동시에 몇 개 디코드할까 — NAS 지연이 커서 나눠 읽으면 그만큼 줄고, 디코드(PIL)는 GIL 을 놓는다
 SCAN_CACHE_WORKERS = 16     # 캐시된 Crop 의 원본 확인(stat)을 동시에 몇 개 — NAS 왕복이 대부분이다
 SCAN_BATCH = 16             # 잘라 낸 Crop 을 이만큼 모일 때마다 화면에 넘긴다
@@ -1922,6 +1923,7 @@ class ThresholdPreviewDialog(QDialog):
         self._pick_refresh.setInterval(PICK_REFRESH_MS)
         self._pick_refresh.timeout.connect(self._refresh_pick_now)
         self._pick_wanted: set = set()    # 팝업이 요청한 (경로, 크기, 종류) — 타일을 다시 그려도 취소되지 않게
+        self._review_fresh = False        # 리뷰 결과를 막 불러왔다 — 다음 [Defect 고르기] 는 그 목록부터 연다
         self._pick_extra: dict = {}       # 팝업이 요청한 Scan Crop 대기 Defect — key_of → Defect
         self._rec_zones: set = set()      # 마지막 추천이 바꾼 Zone — 고름이 바뀌면 이 Zone 들만 다시 계산
         self._scans: dict = {}            # (웨이퍼 폴더, Defect.index) → Scan 에서 잘라 온 QImage — 폴더를 더하고 빼도 남는다
@@ -1932,7 +1934,9 @@ class ThresholdPreviewDialog(QDialog):
         self._thumb_bus = _ThumbBus(self)      # 사진 썸네일 · 상세 중간 이미지는 백그라운드에서 만들고 GUI 가 받아 올린다
         self._thumb_bus.ready.connect(self._on_thumb)
         self._thumb_pool = thread_pool(THUMB_WORKERS, "overkill-thumb")    # 앱을 닫으면 줄 선 작업은 버린다
-        self._mid_pool = thread_pool(1, "overkill-mid")
+        self._queue: dict = {"mid": {}, "thumb": {}}     # 줄 선 작업(키 → None, 앞이 먼저) — 큰 그림 줄을 먼저 비운다
+        self._q_lock = threading.Lock()
+        self._file_locks = [threading.Lock() for _ in range(64)]    # 같은 사진의 큰 그림 · 썸네일을 두 일꾼이 함께 만들지 않게
         self._wanted: set = set()              # 지금 화면에 필요한 (경로, 크기, 종류) — 여기서 빠진 대기 작업은 건너뛴다(취소)
         self._pending: set = set()             # 이미 맡긴 작업
         self._detail_pic: Optional[tuple] = None
@@ -3546,7 +3550,42 @@ class ThresholdPreviewDialog(QDialog):
         if key in self._pending:
             return
         self._pending.add(key)
-        (self._mid_pool if kind == "mid" else self._thumb_pool).submit(self._thumb_job, Path(photo), int(size), kind)
+        with self._q_lock:
+            self._queue[kind][key] = None
+        self._thumb_pool.submit(self._thumb_run)        # 맡긴 수만큼 꺼낸다 — 무엇을 꺼낼지는 꺼낼 때 정한다
+
+    def _next_thumb(self) -> Optional[tuple]:
+        """줄에서 다음에 만들 것 — 큰 그림(지금 보는 사진)이 먼저, 그다음 썸네일.  비었으면 None."""
+        with self._q_lock:
+            for q in (self._queue["mid"], self._queue["thumb"]):
+                if q:
+                    key = next(iter(q))
+                    del q[key]
+                    return key
+        return None
+
+    def _thumb_run(self) -> None:
+        """워커 스레드 — 줄에서 하나 꺼내 만든다."""
+        key = self._next_thumb()
+        if key is not None:
+            self._thumb_job(Path(key[0]), key[1], key[2])
+
+    def _want_first(self, keys: list) -> None:
+        """[Defect 고르기] 가 방금 부탁한 것을 줄 맨 앞으로(부탁한 순서 그대로) — 지나간 큰 그림은 줄에서 뺀다."""
+        dropped = []
+        with self._q_lock:
+            for kind, q in self._queue.items():
+                front = [k for k in keys if k in q]
+                if front:
+                    q = self._queue[kind] = {**dict.fromkeys(front), **q}
+                if kind == "mid":
+                    dropped = [k for k in q if k in self._pick_wanted][PICK_BIG_WAIT:]
+                    for k in dropped:
+                        del q[k]
+        for k in dropped:
+            self._pending.discard(k)
+            self._wanted.discard(k)
+            self._pick_wanted.discard(k)
 
     def _thumb_job(self, path: Path, size: int, kind: str) -> None:
         """워커 스레드 — 화면에서 빠진 것은 건너뛰고, QImage 까지만 만든다(QPixmap 금지)."""
@@ -3556,7 +3595,10 @@ class ThresholdPreviewDialog(QDialog):
             if key not in self._wanted:
                 skipped = True
                 return
-            tp = image_io.get_mid_path(path) if kind == "mid" else image_io.get_thumb_path(path)
+            # [Defect 고르기] 의 썸네일은 큰 그림을 거쳐 만든다 — 원본(NAS)을 한 번만 읽고, 그 사진으로 넘어가면 바로 선명하다.
+            with self._file_locks[hash(key[0]) % len(self._file_locks)]:
+                tp = (image_io.get_mid_path(path) if kind == "mid"
+                      else image_io.get_thumb_path(path, via_mid=key in self._pick_wanted))
             img = image_io.read_qimage_fit(tp, size)
             if img is None:
                 return
@@ -4362,6 +4404,7 @@ class ThresholdPreviewDialog(QDialog):
         if self._mode != "auto":                     # 고른 것은 자동 추천의 [적용] 으로 반영한다 — 창에서 [고르기] 를 눌렀을 때만 넘어간다
             self.set_mode("auto")
         self._add_marks(picked, over)
+        self._review_fresh = bool(picked or over)
 
     def _add_marks(self, picked: dict, over: dict) -> None:
         """가져온 것(리뷰 결과)을 고르는 중에 더한다 — 한 Defect 는 한쪽에만.  Z 로 한 번에 되돌린다."""
@@ -4431,12 +4474,15 @@ class ThresholdPreviewDialog(QDialog):
         for k in self.zone_keys():
             name, rec = w.label(k)
             zones.append((k, f"{name}" + (f"  · {rec}" if rec else "")))
+        review = self._review_lists()
+        start = next((k for k, _t, items in review if items), None) if self._review_fresh else None
+        self._review_fresh = False
         dlg = OverkillPickDialog(zones=zones, zone=self._zone, items_of=self._pick_items, key_of=key_of,
                                  pixmap_of=self._pick_pixmap, request_pics=self._pick_request,
                                  caption_of=self._pick_caption, picked=self._stage_picked, overkill=self._stage_over,
                                  preview=self._pick_preview,
                                  enlarge=lambda d: self._enlarge_tile(key_of(d)),
-                                 path_of=self._photo_path, parent=self)
+                                 path_of=self._photo_path, review=review, start=start, parent=self)
         dlg.applied.connect(self._on_pick_dialog_applied)
         dlg.finished.connect(self._on_pick_closed)
         self._pick_dlg = dlg
@@ -4461,6 +4507,17 @@ class ThresholdPreviewDialog(QDialog):
         if self._pick_dlg is not None:
             self._pick_dlg.refresh_pics()
 
+    def _review_lists(self) -> list:
+        """팝업의 리뷰 목록 — 사람이 분류를 바꾼 Defect 중 지금 Defect · Overkill 로 고른 것(모든 Zone, Zone 목록 순서)."""
+        ds = [d for z in self.zone_keys() for d in self._in_zone(z)
+              if CL.changed(d) and (self._pic(d) is not None or self._scan_pending(d))]
+        out = []
+        for side, marks, fmt in (("defect", self._stage_picked, _KO.OVERKILL_PICK_REVIEW_DEFECT_FMT),
+                                 ("overkill", self._stage_over, _KO.OVERKILL_PICK_REVIEW_OVERKILL_FMT)):
+            items = [d for d in ds if key_of(d) in marks]
+            out.append((("review", side), fmt.format(n=len(items)), items))
+        return out
+
     def _pick_items(self, zone_key) -> list:
         """팝업 목록 — 그 Zone 의 Defect 중 사진이 있거나 Scan Crop 을 자르는 중인 것(타일과 같은 기준, 폴더 칩은 따지지 않는다)."""
         return [d for d in self._in_zone(zone_key) if self._pic(d) is not None or self._scan_pending(d)]
@@ -4476,20 +4533,25 @@ class ThresholdPreviewDialog(QDialog):
 
     def _pick_request(self, ds, size: int) -> None:
         kind = "thumb" if size <= Sizing.THUMB_PX else "mid"
+        keys = []
         for d in ds:
             photo = self._pic(d)
-            if isinstance(photo, QImage):
+            if isinstance(photo, QImage) or (photo is not None and self._pick_pixmap(d, size) is not None):
                 continue
             if photo is not None:
+                keys.append((str(photo), int(size), kind))
+                self._pick_wanted.add(keys[-1])
                 self._want(photo, size, kind)
-                self._pick_wanted.add((str(photo), int(size), kind))
             elif self._scan_pending(d):
                 self._pick_extra[key_of(d)] = d
+        self._want_first(keys)
         if self._pick_extra:
             self._ensure_scans(list(self._pick_extra.values()))
 
     def _pick_caption(self, d: P.Defect) -> str:
         parts = [self._class_name(d.bin)]
+        if CL.changed(d):
+            parts.append(_KO.OVERKILL_PICK_REVIEW_CLASS_FMT.format(name=self._class_name(abs(d.cls))))
         z = self._w.zones.get((d.zone_dir, d.zone))
         has_len = d.by_filter and z is not None and any(f.feature == R.FEATURE_LENGTH for fs in z.bundles.values() for f in fs)
         for feat, name, unit, _step, dec in _FEATURES:

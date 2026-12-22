@@ -298,3 +298,60 @@ def test_up_down_do_nothing_only_left_right_move(styled_qapp):
     QTest.keyClick(dlg, Qt.Key.Key_Up)
     assert dlg.current_key() == start and dlg.picked() == {} and dlg.overkill() == {}
     dlg.close()
+
+
+# ---------------------------------------------------------------- 리뷰 결과 고치기(현택님 2026-12-22)
+def _review_dlg(env, start=("review", "defect")):
+    """리뷰 결과 = Defect a0 · b1 · b2, Overkill a3 (두 구역에 걸침)."""
+    a, b = env.data["a"], env.data["b"]
+    df, ov = [a[0], b[1], b[2]], [a[3]]
+    key = lambda d: (d.zone, d.n)      # noqa: E731
+    return OverkillPickDialog(
+        zones=[("a", "구역 A"), ("b", "구역 B")], zone="a", items_of=lambda z: env.data[z], key_of=key,
+        pixmap_of=lambda d, s: _pm(), request_pics=lambda ds, s: None, caption_of=lambda d: f"cap {d.zone}{d.n}",
+        picked={key(d): d for d in df}, overkill={key(d): d for d in ov}, preview=env._preview,
+        enlarge=env.enlarged.append, start=start,
+        review=[(("review", "defect"), "리뷰 Defect 3", df), (("review", "overkill"), "리뷰 Overkill 1", ov)])
+
+
+def test_review_walks_already_marked_photos_in_every_zone(styled_qapp):
+    dlg = _review_dlg(Env())
+    assert dlg.current_key() == ("a", 0) and dlg.combo.isHidden()
+    dlg.btn_def.click()                                    # 그대로 둠
+    assert dlg.current_key() == ("b", 1) and dlg.caption.text() == "구역 B · cap b1"
+    dlg.btn_over.click()                                   # Overkill 로 고침
+    assert dlg.current_key() == ("b", 2) and not dlg.done_label.isVisibleTo(dlg)
+    assert set(dlg.picked()) == {("a", 0), ("b", 2)} and set(dlg.overkill()) == {("a", 3), ("b", 1)}
+    dlg.btn_def.click()
+    assert dlg.current_key() == ("b", 2) and dlg.done_label.isVisibleTo(dlg)      # 끝 — 처음으로 돌지 않는다
+
+
+def test_review_undo_returns_to_the_changed_photo_in_the_same_list(styled_qapp):
+    dlg = _review_dlg(Env())
+    dlg.btn_over.click()
+    dlg.btn_undo.click()
+    assert dlg.current_key() == ("a", 0) and set(dlg.picked()) == {("a", 0), ("b", 1), ("b", 2)}
+    assert dlg.view_btns[("review", "defect")].isChecked()
+
+
+def test_review_tile_click_stays_in_list_and_outside_goes_to_zone(styled_qapp):
+    env = Env()
+    dlg = _review_dlg(env)
+    dlg._goto(env.data["b"][2])
+    assert dlg.view_btns[("review", "defect")].isChecked() and dlg.current_key() == ("b", 2)
+    dlg._goto(env.data["a"][3])                            # 이 목록에 없는 사진 — 그 구역으로
+    assert dlg.view_btns[None].isChecked() and not dlg.combo.isHidden() and dlg.current_key() == ("a", 3)
+
+
+def test_review_buttons_switch_lists(styled_qapp):
+    dlg = _review_dlg(Env(), start=None)
+    assert dlg.view_btns[None].isChecked() and dlg.current_key() == ("a", 1)       # 구역 보기 — 안 고른 첫 사진
+    dlg.view_btns[("review", "overkill")].click()
+    assert dlg.current_key() == ("a", 3) and dlg.combo.isHidden()
+    dlg.view_btns[None].click()
+    assert dlg.current_key() == ("a", 1) and dlg._zone == "a"
+
+
+def test_no_review_keeps_the_window_as_before(styled_qapp):
+    dlg = Env().make()
+    assert dlg.view_btns == {} and not dlg.combo.isHidden()
