@@ -311,6 +311,17 @@ def test_unreadable_scan_falls_back_to_the_whole_folder(tmp_path):
     assert near == si.resolve(color, full=True)
 
 
+def test_unreadable_nearest_scan_does_not_hide_a_big_one(tmp_path, monkeypatch):
+    """가장 가까운 Scan 을 못 읽으면 크기를 몰라 어디까지 볼지 모른다 — 그때도 폴더 전체로 되돌아간다(독립 검토 2026-12-22)."""
+    monkeypatch.setattr(si, "_FRAME_PX", (100, 50))                # 지금까지 본 것보다 큰 Scan
+    folder = _wafer(tmp_path, (200, 240, 5000, 5000), (200, 240, 5000, 5223))
+    (folder / "0.1.t.jpeg").write_bytes(b"broken")
+    color = _color(folder, 5000, 5115)                             # 0번이 담지만 깨진 1번이 더 가깝다
+    near = si.resolve(color)
+    si.clear_caches()
+    assert near.ok and near == si.resolve(color, full=True)
+
+
 def test_scan_that_failed_once_is_not_replaced_by_the_second_best(tmp_path, monkeypatch):
     """가장 알맞은 Scan 을 잠깐 못 읽었으면(NAS 순단) 차선으로 끝내지 않고 폴더 전체로 다시 본다."""
     folder = _wafer(tmp_path, (1000, 800, 5000, 5000), (1000, 800, 5400, 5000))

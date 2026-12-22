@@ -37,6 +37,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from .ini_text import decode_ini_bytes, read_ini_text
 from .models import (CAMTEK_COL_OFFSET, CAMTEK_PITCH_X, CAMTEK_PITCH_Y,
                      DEFAULT_WAFER_DIAMETER, KLA_ZERO_X, KLA_ZERO_Y)
@@ -387,7 +388,7 @@ def _ini_text(path: Path) -> Optional[str]:
 
 @lru_cache(maxsize=1024)
 def _ini_text_cached(path: Path) -> str:
-    return decode_ini_bytes(path.read_bytes())      # OSError 는 캐시되지 않고 위로
+    return decode_ini_bytes(nas_wait.retry(path.read_bytes, path))      # OSError 는 캐시되지 않고 위로
 
 
 def _search_dirs(folder: Path) -> list[Path]:
@@ -713,7 +714,7 @@ def _dielut_by_recipe(folder: Path) -> dict[Optional[int], frozenset[tuple[int, 
     """``DieLut.dat`` 칸을 레시피(``RecipeNum``)별로 — 번호가 없는 레코드는 키 ``None``.  없으면 빈 dict."""
     p = folder / _DIELUT_FILE
     try:
-        st = p.stat()
+        st = nas_wait.retry(p.stat, p)
     except OSError:
         return {}
     try:
@@ -726,7 +727,7 @@ def _dielut_by_recipe(folder: Path) -> dict[Optional[int], frozenset[tuple[int, 
 @lru_cache(maxsize=256)
 def _dielut_records(p: Path, _mtime_ns: int, _size: int
                     ) -> tuple[tuple[Optional[int], frozenset[tuple[int, int]]], ...]:
-    txt = p.read_bytes().decode("utf-8", "replace")     # OSError 는 위로 — 캐시하지 않는다
+    txt = nas_wait.retry(p.read_bytes, p).decode("utf-8", "replace")     # OSError 는 위로 — 캐시하지 않는다
     by: dict[Optional[int], set[tuple[int, int]]] = {}
     for m in _DIELUT_REC.finditer(txt):
         kv = dict(_DIELUT_ATTR.findall(m.group(1)))
@@ -775,7 +776,7 @@ def _int_key(path: Path, key: str) -> Optional[int]:
 @lru_cache(maxsize=256)
 def _recipe_label_shifts(folder: Path) -> tuple[tuple[int, tuple[int, int]], ...]:
     # 폴더를 못 읽으면(OSError) 위로 올린다 — 빈 값을 캐시하면 순단 한 번이 실행 내내 굳는다(A4).
-    names = sorted(f.name for f in folder.iterdir() if _RECIPE_PI.match(f.name))
+    names = sorted(f.name for f in nas_wait.iterdir(folder) if _RECIPE_PI.match(f.name))
     if not names:
         return ()
     base = folder / _EXPORT_FILE
@@ -1208,8 +1209,8 @@ def _lot_cells(folder: Path, px: float, py: float
         return own
     dia, (cx, cy), _ = key
     r = dia / 2.0
-    siblings = sorted(p for p in folder.parent.iterdir()     # OSError 는 캐시하지 않고 위로
-                      if p != folder and (p / _DIE_MAP_FILE).is_file())
+    siblings = sorted(p for p in nas_wait.iterdir(folder.parent)     # OSError 는 캐시하지 않고 위로
+                      if p != folder and nas_wait.is_file(p / _DIE_MAP_FILE))
     union: set[tuple[int, int]] = set()
     for sib in siblings:
         sib_key = _grid_key(sib, px, py)
@@ -1284,8 +1285,9 @@ def die_map_cells(folder: Path, px: float, py: float
     for base in _search_dirs(folder):
         dat = base / _DIE_MAP_FILE
         try:
-            st = dat.stat()
-            md = Path(str(dat) + ".md").stat()
+            st = nas_wait.retry(dat.stat, dat)
+            side = Path(str(dat) + ".md")
+            md = nas_wait.retry(side.stat, side)
         except OSError:
             continue
         got = _dat_cells(dat, st.st_mtime_ns, st.st_size, md.st_mtime_ns, px, py)
@@ -1309,7 +1311,7 @@ def _dat_cells(dat: Path, _mtime_ns: int, _size: int, _md_mtime_ns: int,
     if vt_x != _VT_DOUBLE or vt_y != _VT_DOUBLE:
         return None
     try:
-        data = dat.read_bytes()
+        data = nas_wait.retry(dat.read_bytes, dat)
     except OSError:
         return None
     if rec <= 0 or not data or len(data) % rec:
@@ -1441,8 +1443,10 @@ def kla_geometry(folder: Path) -> KlaGeometry:
     try:
         info = kla_info._find_info_file(folder)
         if info is not None:
-            with info.open("rb") as fh:
-                head = fh.read(kla_info._HEAD_BYTES)
+            def read_head() -> bytes:
+                with info.open("rb") as fh:
+                    return fh.read(kla_info._HEAD_BYTES)
+            head = nas_wait.retry(read_head, info)
             geom = parse_kla_header(head.decode("utf-8", errors="replace"))
             if geom is not None:
                 if geom.source == "DiePitch":

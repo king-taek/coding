@@ -22,6 +22,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from .models import (CAMTEK_COL_OFFSET, NUMBER_WARN_NO_GRID, NUMBER_WARN_NO_TABLE,
                      NUMBER_WARN_PITCH_UNCHECKED, NUMBER_WARN_TABLE_EDGE, DefectCoord)
 from .wafer_geometry import (EXPORT_EDGE_SOURCE_TAG, CamtekGeometry, FALLBACK_CAMTEK,
@@ -45,7 +46,7 @@ _SECTION_PAT = re.compile(r'\[([^\]]+)\]')
 def _find_ini(folder: Path) -> Optional[Path]:
     for name in _INI_CANDIDATES:
         p = folder / name
-        if p.exists():
+        if nas_wait.exists(p):
             return p
     return None
 
@@ -353,7 +354,7 @@ def _sections(folder: Path) -> tuple:
     if ini is None:
         return ()
     try:
-        st = ini.stat()
+        st = nas_wait.retry(ini.stat, ini)
     except OSError as e:
         raise _ReadFailed(ini) from e
     return _parse_sections(ini, st.st_mtime_ns, st.st_size)

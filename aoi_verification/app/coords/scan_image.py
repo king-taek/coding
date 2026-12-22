@@ -306,7 +306,8 @@ def resolve_xy_many(folder, xys, side_um: float = CROP_SIDE_UM) -> list:
 # NAS 에서 분 단위다(사용자 실측 2026-12-13: 3,680장에 98초, Y: 드라이브).
 NEAREST_SCANS = 12
 
-# 지금까지 본 가장 큰 Scan(px).  **어디까지 열어 볼까**에만 쓴다 — 담겼는지는 늘 그 Scan 의 실제 크기로 정한다.
+# 지금까지 본 가장 큰 Scan(px) — 세로는 AOI-16 의 1792 도 이 두 배 안이다.  **어디까지 열어 볼까**에만 쓴다: 담겼는지는
+# 늘 그 Scan 의 실제 크기로 정한다.
 _FRAME_PX = (3168, 1024)
 
 
@@ -347,21 +348,23 @@ def _near_candidates(folder: Path, xy, side_um: float, k: Optional[int] = None) 
     def far(tile) -> float:
         return math.hypot(tile[1][0] - xy[0], tile[1][1] - xy[1])
 
-    near = []
+    near, sure = [], True
     for n, rows in tiles.items():
         px = pixel_size.scan_pixel_size_xy_recipe(folder, n)
         if px is None:
             continue
-        w, h = _image_size_cached(min(rows, key=far)[0]) or (0, 0)
+        wh = _image_size_cached(min(rows, key=far)[0])
+        sure = sure and wh is not None             # 크기를 모르면 어디까지 볼지도 모른다
+        w, h = wh or (0, 0)
         rx, ry = max(w, _FRAME_PX[0]) * px[0], max(h, _FRAME_PX[1]) * px[1]
         near += [(path, c, px) for path, c in rows if abs(c[0] - xy[0]) <= rx and abs(c[1] - xy[1]) <= ry]
     near = sorted(near, key=far)[:k]
     if not near:
-        return status, [], True
+        return status, [], sure
     with ThreadPoolExecutor(max_workers=min(_SIZE_WORKERS, len(near))) as pool:   # NAS 는 한 장씩 열면 왕복이 쌓인다
         sizes = list(pool.map(lambda t: _image_size_cached(t[0]), near))
     entries = [(Path(path), c, wh, px) for (path, c, px), wh in zip(near, sizes) if wh is not None]
-    return status, rank_candidates(xy, entries, None, side_um), len(entries) == len(near)
+    return status, rank_candidates(xy, entries, None, side_um), sure and len(entries) == len(near)
 
 
 def find_scan_near(folder, xy, side_um: float = CROP_SIDE_UM, k: int = NEAREST_SCANS) -> Optional[Candidate]:

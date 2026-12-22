@@ -23,6 +23,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from . import excel_ref
 from .models import NUMBER_WARN_KLA_GUESS, DefectCoord
 from .wafer_geometry import KLA_CENTER_SOURCE, kla_geometry
@@ -73,7 +74,7 @@ def _find_info_file(folder: Path) -> Optional[Path]:
     # 폴더가 없거나 읽을 수 없으면 OSError — 호출자(resolve)가 전체 실행을 중단하지 않게 None.
     try:
         # 1순위: .001 확장자
-        for p in folder.glob("*.001"):
+        for p in nas_wait.glob(folder, "*.001"):
             return p
         # 2순위: .jpg/.pass 가 아닌 파일 (확장자 없는 파일 포함), .pass 제외
         # ★ 조건 순서를 바꾸지 마라 — `is_file()` 은 파일 하나당 stat 이라 **맨 뒤**에 둔다.
@@ -81,10 +82,10 @@ def _find_info_file(folder: Path) -> Optional[Path]:
         #   보면 되는 확장자로 먼저 거르면 stat 대상은 정보파일 후보 1~2개뿐이다.
         #   세 조건 모두 부작용이 없어 순서를 바꿔도 결과는 같다(`test_kla_info_file_lookup`).
         candidates = [
-            p for p in folder.iterdir()
+            p for p in nas_wait.iterdir(folder)
             if p.suffix.lower() not in _NON_INFO_SUFFIXES
             and not p.name.startswith('.')
-            and p.is_file()
+            and nas_wait.is_file(p)
         ]
     except OSError:
         return None

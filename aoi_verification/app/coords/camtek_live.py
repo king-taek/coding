@@ -58,6 +58,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple, Optional
 
+from ..utils import nas_wait
 from .models import NUMBER_WARN_SHIFT_DOUBT, NUMBER_WARN_SHIFT_UNKNOWN, DefectCoord
 
 _LOG = logging.getLogger("aoi.coords")
@@ -227,12 +228,12 @@ def _lot_shift(lot_folder: Path) -> tuple[tuple[int, int], bool, bool]:
     # 슬롯 폴더마다 그 슬롯의 맵을 찾는다 — 맵 이름과 폴더 이름이 조금 달라 :func:`wafer_txt._named_like` 로
     # 맵을 찾는 슬롯도 투표에 넣는다(예전엔 '<맵 이름> 폴더' 만 봐서 빠졌다 — 좌표 점검 2026-12-05 L9).
     # 폴더 · 맵을 못 읽으면 OSError 를 그대로 올린다(캐시되지 않게 — :func:`_lot_shift_safe`).
-    slots = sorted(p for p in lot_folder.iterdir() if p.is_dir())[:_MAX_LOT_TXT]
+    slots = sorted(p for p in nas_wait.iterdir(lot_folder) if nas_wait.is_dir(p))[:_MAX_LOT_TXT]
     for slot in slots:
         wt = wafer_txt.load_strict(slot)
         if wt is None or not wt.bad:
             continue
-        stems = [f.stem for f in slot.iterdir()]
+        stems = [f.stem for f in nas_wait.iterdir(slot)]
         for stem in stems:
             got = parse_live_name(stem)
             if got is None:

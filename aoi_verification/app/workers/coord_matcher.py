@@ -55,6 +55,7 @@ from ..coords import scan_start as _scan_start
 from ..coords.models import gate_cells
 from .. import i18n
 from ..models.slot import ImageItem
+from ..utils import nas_wait
 from .matcher import score_ref_classical
 from .. import config as _config
 
@@ -184,7 +185,10 @@ class CoordScheduler(QThread):
 
     def run(self) -> None:        # type: ignore[override]
         try:
-            self._run()
+            with nas_wait.wait_here(self._stop):
+                self._run()
+        except nas_wait.Stopped:
+            return                       # [중지] — 조용히 끝낸다
         except Exception as exc:
             self.signals.failed.emit(str(exc))
 
@@ -266,10 +270,12 @@ class CoordScheduler(QThread):
         #   이 단계만 수십 초인데, ``progress`` 를 안 넘겨 그동안 바가 '좌표 파싱 중…'
         #   라벨만 띄운 채 멈춰 있었다.  ``resolve_batch`` 는 이미 콜백 계약을 갖고
         #   있다(웨이퍼 맵이 쓰는 그것) — 여기서 안 쓰고 있었을 뿐이다.
-        coord_cache: Dict[Path, object] = _resolve_batch(
-            all_paths,
-            lambda done, total: self.signals.progress.emit(done, total),
-        )
+        def parsed(done: int, total: int) -> None:
+            if self._stop.is_set():                # 남은 폴더를 뒤에서 계속 읽지 않는다 — 새로 시작한 실행과 겹친다
+                raise nas_wait.Stopped
+            self.signals.progress.emit(done, total)
+
+        coord_cache: Dict[Path, object] = _resolve_batch(all_paths, parsed)
         # 번호 경고는 **원래 좌표**로 센다 — 아래 보정 사본은 매칭 전용이다.
         self.number_risk = _number_risk.count_by_slot(
             ((slot, [it.path for it in (*refs, *vals)]) for slot, refs, vals in self._tasks),

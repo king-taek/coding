@@ -17,6 +17,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
+from ..utils import nas_wait
 from .ini_text import read_ini_text
 
 _SECTION = re.compile(r"\[[^\]]*\]")
@@ -64,9 +65,9 @@ def _zone_dirs(folder: Path) -> list[str]:
     extra = []
     try:
         # is_dir() 은 **맨 뒤** — 항목마다 NAS 왕복이라, 앞에 두면 폴더의 사진 수만큼 물었다(엑셀 저장이 느린 큰 원인).
-        extra = sorted((d.name for d in folder.iterdir()
+        extra = sorted((d.name for d in nas_wait.iterdir(folder)
                         if ZONE_DIR_RE.match(d.name)
-                        and d.name.lower() not in {x.lower() for x in _ZONE_SUBDIRS} and d.is_dir()),
+                        and d.name.lower() not in {x.lower() for x in _ZONE_SUBDIRS} and nas_wait.is_dir(d)),
                        key=lambda n: int(ZONE_DIR_RE.match(n).group(1)))
     except OSError:
         pass
@@ -93,7 +94,7 @@ def zone_map(folder: Path) -> tuple:
     try:
         for sub in _zone_dirs(folder):
             try:
-                files = sorted((folder / sub).glob("*.ini"))
+                files = sorted(nas_wait.glob(folder / sub, "*.ini"))
             except OSError:
                 files = []
             for zid, nm in _scan(files).items():
@@ -102,7 +103,7 @@ def zone_map(folder: Path) -> tuple:
             out = _scan(folder / fn for fn in _PREFERRED)
         if not out:
             try:
-                out = _scan(sorted(folder.glob("*.ini")))
+                out = _scan(sorted(nas_wait.glob(folder, "*.ini")))
             except OSError:
                 pass
     except Exception:
@@ -113,7 +114,7 @@ def zone_map(folder: Path) -> tuple:
 @lru_cache(maxsize=256)
 def _recipe_zone_map(folder: Path, recipe: int) -> tuple:
     try:
-        return tuple(sorted(_scan(sorted((folder / _recipe_dir(recipe)).glob("*.ini"))).items()))
+        return tuple(sorted(_scan(sorted(nas_wait.glob(folder / _recipe_dir(recipe), "*.ini"))).items()))
     except Exception:
         return ()
 

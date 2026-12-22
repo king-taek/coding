@@ -12,9 +12,10 @@ import logging
 import threading
 import time
 from pathlib import Path
-from queue import SimpleQueue
+from queue import Empty, SimpleQueue
 from typing import Optional
 
+from ..utils import nas_wait
 from . import camtek_ini, camtek_live, excel_ref, kla_info
 from .models import DefectCoord
 
@@ -38,6 +39,7 @@ def clear_caches() -> None:
     import importlib
     import pkgutil
     import sys
+    nas_wait.forget()
     mods = [importlib.import_module(f"{__name__}.{info.name}") for info in pkgutil.iter_modules(__path__)]
     # 좌표 밖의 폴더 캐시 — 이미 불러온 것만(안 불렀으면 비울 캐시도 없다).  Overkill · Zone 리더와
     # KLA 빈 정보파일 짝짓기(`read_active_slot`)가 예전엔 앱을 다시 켤 때까지 옛 값을 썼다.
@@ -78,10 +80,14 @@ def by_folder(fn, paths, done) -> None:
       18폴더: 파일 접근 110 → 880번, 빨라지지도 않았다).
 
     ``done`` 은 부른 스레드에서 돈다.  거기서 예외가 나면(취소) 그 예외를 바로 낸다 — 일꾼은 읽던 사진 한 장만
-    마치고 스스로 끝난다(기다리지 않는다).
+    마치고 스스로 끝난다(기다리지 않는다).  새로 끝난 사진이 없어도 :data:`_FLUSH_S` 마다 **빈 목록**으로 부른다 —
+    NAS 연결이 끊겨 일꾼이 기다리는 동안(:mod:`~..utils.nas_wait`)에도 취소가 먹게.
 
     일꾼은 ``ThreadPoolExecutor`` 가 아니라 daemon 스레드다.  풀은 파이썬이 끝날 때 줄 선 폴더를 **전부** 읽고서야
-    놓아줘, 읽는 도중 창을 닫으면 프로세스가 뒤에 남는다(``ui/thread_pools.py`` 와 같은 이유)."""
+    놓아줘, 읽는 도중 창을 닫으면 프로세스가 뒤에 남는다(``ui/thread_pools.py`` 와 같은 이유).
+
+    ★ ``fn`` 이 부르는 코드는 파일을 :mod:`~..utils.nas_wait` 로 읽는다 — 그냥 읽으면 연결이 끊긴 순간의 폴더 여럿이
+      한꺼번에 '파일 없음' 이 된다."""
     lots: dict = {}
     for p in paths:
         lots.setdefault(p.parent.parent, {}).setdefault(p.parent, []).append(p)
@@ -93,6 +99,7 @@ def by_folder(fn, paths, done) -> None:
     out: SimpleQueue = SimpleQueue()               # 일꾼 → 부른 스레드: 계산한 묶음 또는 예외
     stopped = threading.Event()
 
+    @nas_wait.wait_here(stopped)
     def work(jobs) -> None:
         try:
             for photos in jobs:                    # 일꾼들이 이터레이터 하나에서 폴더를 하나씩 꺼내 간다
@@ -116,7 +123,10 @@ def by_folder(fn, paths, done) -> None:
                 threading.Thread(target=work, args=(jobs,), name="coords", daemon=True).start()
             left = sum(map(len, batch))
             while left:
-                got = out.get()
+                try:
+                    got = out.get(timeout=_FLUSH_S)
+                except Empty:
+                    got = []
                 if isinstance(got, BaseException):
                     raise got
                 left -= len(got)
@@ -146,7 +156,7 @@ def resolve_batch(paths, progress=None) -> dict:
 
     def add(pairs) -> None:
         result.update(pairs)
-        if progress is not None:
+        if progress is not None and result:
             progress(len(result), len(paths))
 
     by_folder(resolve, paths, add)

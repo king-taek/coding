@@ -28,7 +28,7 @@ from .. import i18n
 from ..models import multi_val
 from ..models.result import EXTRACT_MODE, FinalResult, MatchResult, MissEntry
 from ..models.slot import lot_of, slot_label
-from ..utils import image_io
+from ..utils import image_io, nas_wait
 
 # 저장 단계별 소요 시간(app.log) — 느린 단계를 실측으로 가리기 위해.  화면에는 안 나간다.
 _LOG = logging.getLogger("aoi.export")
@@ -220,8 +220,9 @@ class ExcelExporter(QThread):
     # ------------------------------------------------------------------
     def run(self) -> None:        # type: ignore[override]
         try:
-            self._do_export()
-        except _Cancelled:
+            with nas_wait.wait_here(self._stop):
+                self._do_export()
+        except (_Cancelled, nas_wait.Stopped):
             return                       # 사용자가 앱을 닫았다 — 조용히 끝낸다
         except Exception as exc:
             self.signals.failed.emit(str(exc))
@@ -733,6 +734,8 @@ class ExcelExporter(QThread):
         def add(pairs) -> None:
             if self._stop.is_set():
                 raise _Cancelled
+            if not pairs:                          # 아직 읽는 중 — 취소만 본다
+                return
             self._info.update((str(p), lines) for p, lines in pairs)
             self._prog_done += len(pairs)
             self.signals.progress.emit(self._prog_done, overall, i18n.KO.EXPORT_INFO_PHASE)
@@ -789,7 +792,7 @@ class ExcelExporter(QThread):
         for p in seen.values():
             folder = p.parent
             if folder not in has_list:
-                has_list[folder] = (folder / scan_image.SCAN_LIST_NAME).is_file()
+                has_list[folder] = nas_wait.is_file(folder / scan_image.SCAN_LIST_NAME)
             if has_list[folder]:
                 out.append(p)
         return out

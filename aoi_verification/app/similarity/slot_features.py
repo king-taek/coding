@@ -31,6 +31,7 @@ from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 from ..models.slot import ImageItem
 from ..utils import cache as _cache
+from ..utils import nas_wait
 from . import pipeline as _pipeline
 from .pipeline import Feature
 
@@ -67,11 +68,13 @@ def extract_each(items: Iterable[ImageItem], *, cfg=None, side: Optional[str] = 
 
     def one(it: ImageItem) -> Optional[Feature]:
         try:
-            return _pipeline.extract(it.path, cfg=cfg, side=side or getattr(it, "side", "val"))
+            return nas_wait.retry(
+                lambda: _pipeline.extract(it.path, cfg=cfg, side=side or getattr(it, "side", "val")), it.path)
         except Exception:
             _LOG.warning(failed, it.path, exc_info=True)
             return None
 
+    @nas_wait.wait_here(stopped)                   # 연결이 끊기면 그 사진을 빼지 않고 기다렸다 다시 뽑는다
     def work() -> None:
         for i in order:
             if stopped.is_set():

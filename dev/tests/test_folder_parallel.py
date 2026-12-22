@@ -96,7 +96,7 @@ def test_big_folder_reports_every_fifty_photos():
     big = [Path(f"/x/A/0/{i}.jpg") for i in range(170)]
     small = [Path(f"/x/A/1/{i}.jpg") for i in range(10)]
     chunks: list = []
-    coords.by_folder(lambda p: p.name, big + small, chunks.append)
+    coords.by_folder(lambda p: p.name, big + small, lambda got: got and chunks.append(got))      # 빈 목록 = 아직 읽는 중
     assert max(map(len, chunks)) == 50
     assert [p for c in chunks for p, _v in c if p in big] == big                   # 한 폴더 안에서는 차례대로
     assert chunks[0][0][0] == big[0] and dict(sum(chunks, [])) == {p: p.name for p in big + small}
@@ -113,7 +113,8 @@ def test_error_while_reading_is_raised_not_swallowed():
 def test_slow_photos_are_reported_before_the_chunk_is_full():
     """느린 NAS 에서는 50장이 차기 전에도 알린다 — [중지] 는 알릴 때 먹는다."""
     chunks: list = []
-    coords.by_folder(lambda p: time.sleep(0.04), [Path(f"/x/A/0/{i}.jpg") for i in range(30)], chunks.append)
+    coords.by_folder(lambda p: time.sleep(0.04), [Path(f"/x/A/0/{i}.jpg") for i in range(30)],
+                     lambda got: got and chunks.append(got))
     assert len(chunks) >= 3 and sum(map(len, chunks)) == 30
 
 
@@ -167,12 +168,31 @@ def test_cancel_leaves_the_remaining_folders_unread():
             time.sleep(0.3)                    # 취소되는 동안 읽던 폴더
 
     def done(pairs) -> None:
-        if pairs[0][0] == paths[1]:
+        if pairs and pairs[0][0] == paths[1]:
             raise Stop
 
     with pytest.raises(Stop):
         coords.by_folder(fn, paths, done)
     assert len(read) <= 2 + coords._FOLDER_WORKERS
+
+
+def test_stopped_match_does_not_keep_reading_behind(monkeypatch):
+    """[중지] 뒤에도 옛 실행이 남은 폴더를 계속 읽었다 — 바로 다시 시작하면 NAS 를 함께 쓰고, 못 읽은 값이 새 실행의 캐시에 들어간다."""
+    pytest.importorskip("PyQt6.QtCore")
+    from aoi_verification.app.models.slot import ImageItem
+    from aoi_verification.app.workers.coord_matcher import CoordScheduler
+    read: list = []
+    monkeypatch.setattr(coords, "resolve", lambda p: (read.append(p), time.sleep(0.05))[0])
+    refs = [ImageItem(slot="S", side="ref", path=Path(f"/x/A/{w}/{i}.jpg")) for w in range(20) for i in range(20)]
+    w = CoordScheduler([("S", refs, [])])
+    t = threading.Thread(target=w.run)                      # 앱에서는 QThread 가 부른다
+    t.start()
+    time.sleep(1.2)
+    w.stop()
+    t.join(2)
+    n = len(read)
+    time.sleep(0.2)
+    assert not t.is_alive() and 0 < n < 300 and len(read) <= n + coords._FOLDER_WORKERS
 
 
 # ── 사진마다 NAS 에 다시 묻지 않는다 ────────────────────────────────────

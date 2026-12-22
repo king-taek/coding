@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from .models import DefectCoord
 
 __all__ = ["SIDECAR_NAME", "resolve", "photo_key"]
@@ -37,7 +38,7 @@ def _has_sidecar(root: str) -> bool:
     """루트에 사이드카가 있나 — 모든 사진이 이 파서를 먼저 거치므로 사진마다 stat 하지 않게
     루트 단위로 기억한다(검증 시작 때 비운다).  사이드카는 엑셀을 풀 때 임시 폴더에 쓰고
     폴더째 이름을 바꿔 생기므로, 그 루트의 사진 경로가 알려진 뒤에 새로 생기는 일은 없다."""
-    return (Path(root) / SIDECAR_NAME).is_file()
+    return nas_wait.is_file(Path(root) / SIDECAR_NAME)
 
 
 def _load(root: str) -> dict:

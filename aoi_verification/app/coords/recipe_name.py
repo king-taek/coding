@@ -19,6 +19,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
+from ..utils import nas_wait
 from .ini_text import read_ini_text
 
 _SECTION = re.compile(r"\[[^\]]*\]")
@@ -83,7 +84,7 @@ def recipe_map(folder: Path) -> tuple:
             out = _scan(folder / fn for fn in _PREFERRED)
         if not out:
             try:
-                out = _scan(sorted(folder.glob("*.ini")))
+                out = _scan(sorted(nas_wait.glob(folder, "*.ini")))
             except OSError:
                 pass
         if not out:

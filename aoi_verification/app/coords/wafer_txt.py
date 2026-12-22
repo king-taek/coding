@@ -51,6 +51,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from .ini_text import decode_ini_bytes
 
 __all__ = ["WaferTxt", "parse", "load"]
@@ -161,14 +162,14 @@ def load_strict(slot_folder: Path) -> Optional[WaferTxt]:
     실행 내내 굳지 않게 한다(좌표 점검 2026-12-05 L6)."""
     p = slot_folder.parent / f"{slot_folder.name}.txt"
     wafer = slot_folder.name
-    if not p.is_file():
+    if not nas_wait.is_file(p):
         p = _named_like(slot_folder)
         if p is None:
             return None
         wafer = p.stem
-    if p.stat().st_size > _MAX_BYTES:
+    if nas_wait.retry(p.stat, p).st_size > _MAX_BYTES:
         return None
-    text = decode_ini_bytes(p.read_bytes())
+    text = decode_ini_bytes(nas_wait.retry(p.read_bytes, p))
     try:
         return parse(text, p, wafer) if text else None
     except Exception:
@@ -193,7 +194,7 @@ def _named_like(slot_folder: Path) -> Optional[Path]:
     tok = (slot_folder.name.split() or [""])[0].lower()
     if not tok:
         return None
-    maps = [q for q in slot_folder.parent.iterdir() if q.suffix.lower() == ".txt"]
+    maps = [q for q in nas_wait.iterdir(slot_folder.parent) if q.suffix.lower() == ".txt"]
     cand = [q for q in maps if tok in q.stem.lower() and 2 * len(tok) > len(q.stem)]
     if len(maps) < 2 or len(cand) != 1:
         return None

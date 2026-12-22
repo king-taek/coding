@@ -24,6 +24,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from .surface_flt import sidecar_table
 
 __all__ = ["HeightRecord", "load_folder", "has_flt", "nearest", "HEIGHT_PHOTO_TYPE"]
@@ -47,7 +48,7 @@ HeightRecord = namedtuple("HeightRecord", ["x", "y", "zone", "height", "recipe",
 def _find(folder: Path) -> Optional[Path]:
     for name in _FLT_NAMES:
         p = folder / name
-        if p.exists():
+        if nas_wait.exists(p):
             return p
     return None
 
@@ -61,9 +62,9 @@ def has_flt(folder: Path) -> bool:
 
 def _layout(flt: Path) -> Optional[tuple[int, dict]]:
     md = flt.with_name(flt.name + ".md")
-    if not md.exists():
+    if not nas_wait.exists(md):
         return None
-    side = sidecar_table(md.read_bytes())
+    side = sidecar_table(nas_wait.retry(md.read_bytes, md))
     if side is None:
         return None
     size, table = side
@@ -94,7 +95,7 @@ def load_folder(folder: Path) -> tuple[HeightRecord, ...]:
             _LOG.warning("Height.flt.md 가 없거나 읽지 못해 Height 정보 없음으로 처리: %s", flt)
             return ()
         size, fields = lay
-        data = flt.read_bytes()
+        data = nas_wait.retry(flt.read_bytes, flt)
         out = []
         for base in range(0, len(data) - size + 1, size):
             vals = dict.fromkeys(HeightRecord._fields)

@@ -17,6 +17,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
+
 __all__ = ["read_ini_text", "decode_ini_bytes"]
 
 
@@ -36,6 +38,6 @@ def decode_ini_bytes(data: bytes) -> str:
 def read_ini_text(path: Path) -> Optional[str]:
     """INI 파일 → 텍스트.  못 읽으면 ``None``."""
     try:
-        return decode_ini_bytes(path.read_bytes())
+        return decode_ini_bytes(nas_wait.retry(path.read_bytes, path))
     except OSError:
         return None
