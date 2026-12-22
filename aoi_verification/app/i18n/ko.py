@@ -730,6 +730,7 @@ BTN_BACK_TO_SELECT = "선별로 돌아가기"
 LOAD_SCAN = "폴더 스캔 중"          # 여정 규칙은 LOAD_JOURNEY_STEPS 주석 참조
 LOAD_EXPORT = "엑셀로 저장 중"
 EXPORT_WRITING = "엑셀 파일 쓰는 중"
+EXPORT_INFO_PHASE = "엑셀로 저장 중 — 사진 정보 읽기"
 
 # ── 경고/안내 모달 ─────────────────────────────────────────────────────────
 WARN_SAME_PATH_TITLE = "경로 확인"

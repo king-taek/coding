@@ -207,6 +207,8 @@ class ExcelExporter(QThread):
         self._path_side: dict[str, set[str]] = {}
         # 경로 → (상태, Crop JPEG, Scan 파일명).  파일명은 셀 값으로 적는다(사진 뒤에 숨는다).
         self._scan_cache: dict[str, tuple[str, Optional[bytes], str]] = {}
+        # 경로 → 셀에 적을 계측 · 좌표 줄 — `_info_prepass` 가 채운다(없으면 행을 채울 때 읽는다).
+        self._info: dict[str, list[str]] = {}
 
     def stop(self) -> None:
         """진행 중인 저장을 취소한다 — 파일을 쓰기 **전에** 멈춘다."""
@@ -371,8 +373,8 @@ class ExcelExporter(QThread):
                      [r for r in rows_input if isinstance(r[2], MissEntry)])
         prewarm = ([u.path for u in self._result.unmatched_refs]
                    if self._extract else [])
-        return (len(self._scan_paths()) + len(prewarm) + len(unmatched)
-                + len(rows_input) + len(self._wafer_map_rows()))
+        return (len(self._info_paths()) + len(self._scan_paths()) + len(prewarm)
+                + len(unmatched) + len(rows_input) + len(self._wafer_map_rows()))
 
     def _emit_sheets(self, wb, ws, *, count_progress: bool = True) -> None:
         """지금 결과(`self._result`) 하나의 시트들을 만든다 — ``ws`` 는 양식 시트."""
@@ -398,16 +400,20 @@ class ExcelExporter(QThread):
         map_rows = self._wafer_map_rows()
         prewarm = ([u.path for u in self._result.unmatched_refs]
                    if self._extract else [])
+        info_paths = self._info_paths()
         scan_paths = self._scan_paths()
         if count_progress:
             self._prog_done = 0
             self._prog_total = (
-                len(scan_paths)                                      # Scan 확인
+                len(info_paths)                                      # 사진 정보 읽기
+                + len(scan_paths)                                    # Scan 확인
                 + len(prewarm)                                       # 사진 준비(추출)
                 + len(unmatched_rows)                                # 미매칭 시트
                 + len(rows_input)                                    # 요약 시트
                 + len(map_rows)                                      # Wafer map 시트
             )
+        if info_paths:
+            self._info_prepass(info_paths)
         self._scan_prepass(scan_paths)
         if self._scan_cols:
             self._insert_scan_columns(ws)
@@ -697,6 +703,49 @@ class ExcelExporter(QThread):
         if self._original_quality or force_original:
             return Path(src)
         return image_io.get_mid_path(Path(src))
+
+    # ------------------------------------------------------------------
+    # 사진 정보(계측 · 좌표 줄) 미리 읽기
+    # ------------------------------------------------------------------
+    def _info_paths(self) -> list[Path]:
+        """정보를 미리 읽을 사진 — 이번 결과의 사진 전부(중복 없이).
+
+        폴더가 하나면 빈 목록이다 — 동시에 읽을 폴더가 없어 행을 채울 때 읽는 것과 같다."""
+        paths = [Path(p) for m in self._result.matches for p in (m.ref_path, m.val_path)]
+        paths += [Path(u.path) for u in self._result.unmatched_refs]
+        paths = list(dict.fromkeys(paths))
+        return paths if len({p.parent for p in paths}) > 1 else []
+
+    def _info_prepass(self, paths: list[Path]) -> None:
+        """사진마다 셀에 적을 정보 줄을 폴더 여럿에서 **동시에** 읽어 둔다 → ``self._info``.
+
+        정보는 웨이퍼 폴더의 파일(INI · Surface.flt …)에서 나와 폴더마다 첫 사진이 느리다.  예전엔 행을
+        채우며 한 폴더씩 차례로 읽어, 사용자 PC 저장 시간의 절반 이상이 이 기다림이었다(실측 2026-12-22:
+        94행 저장 46.6초 중 25.6초).  값은 그대로다 — 같은 함수(:func:`coords.single_info.defect_lines`)를
+        먼저 부를 뿐이다.  폴더 캐시를 함께 쓰는 Recipe 분류 · Scan 확인 · Wafer Map 도 같이 빨라진다."""
+        from ..coords import by_folder, single_info
+
+        base, overall = self._prog_done, self._prog_total or len(paths)
+        t0 = time.perf_counter()
+        todo = [p for p in paths if str(p) not in self._info]     # 여러 장비면 기준 사진은 이미 읽었다
+        self._prog_done = base + len(paths) - len(todo)
+
+        def add(pairs) -> None:
+            if self._stop.is_set():
+                raise _Cancelled
+            self._info.update((str(p), lines) for p, lines in pairs)
+            self._prog_done += len(pairs)
+            self.signals.progress.emit(self._prog_done, overall, i18n.KO.EXPORT_INFO_PHASE)
+
+        by_folder(single_info.defect_lines, todo, add)
+        _LOG.info("저장 소요 [사진 정보] %.2f초 %d장 (폴더 %d곳)", time.perf_counter() - t0,
+                  len(todo), len({p.parent for p in todo}))
+
+    def _info_lines(self, path) -> list[str]:
+        """사진의 계측 · 좌표 줄 — 미리 읽어 둔 것이 있으면 그것, 없으면 지금 읽는다."""
+        from ..coords import single_info
+        lines = self._info.get(str(path))
+        return single_info.defect_lines(Path(path)) if lines is None else lines
 
     # ------------------------------------------------------------------
     # ------------------------------------------------------------------
@@ -1307,7 +1356,7 @@ class ExcelExporter(QThread):
         name = Path(path).name
         # geometry(Surface.flt) + 좌표(col/row/x/y, 매칭단계 메커니즘 재사용).
         # 좌표는 Surface.flt 유무와 무관하므로 미지원 자재 행에도 붙는다.
-        blocks = self._geometry_blocks(path) + self._coord_blocks(path)
+        blocks = self._info_blocks(self._info_lines(path))
         # ★ 28안 ② — 파일명을 **빨강 굵은 글씨에서** 아래 geometry·좌표
         #   줄과 같은 8pt 로 내린다.  '미매칭' 이라는 구분은 이제 **행
         #   틴트**가 담당하므로 글씨가 혼자 소리칠 이유가 없어졌다.
@@ -1335,15 +1384,14 @@ class ExcelExporter(QThread):
         """매치 행 사진 칸의 셀 값 — 파일명 + 계측·좌표 줄.  **사진 뒤에 숨는다.**
 
         줄 문자열은 :func:`coords.single_info.defect_lines` 가 만든다 — 미매칭 행
-        D열(`_geometry_blocks` + `_coord_blocks`)·단일 사진 정보 화면과 **같은 생산자**
+        D열(`_write_info_cell`)·단일 사진 정보 화면과 **같은 생산자**
         라 세 곳의 수치가 같다.  서식도 미매칭 D열과 같다(8pt 검정, 가운데, 줄바꿈)
         — 사진을 치우면 미매칭 칸과 같은 모양으로 드러난다.
         rich text 를 못 쓰는 openpyxl 에서는 파일명만 남는다(미매칭 행과 같은 폴백)."""
         from openpyxl.styles import Alignment, Font
-        from ..coords import single_info
 
         name = Path(src).name
-        blocks = self._info_blocks(single_info.defect_lines(Path(src)))
+        blocks = self._info_blocks(self._info_lines(src))
         cell = ws[f"{col}{row}"]
         if blocks:
             from openpyxl.cell.rich_text import CellRichText, TextBlock
@@ -1377,26 +1425,6 @@ class ExcelExporter(QThread):
             return [TextBlock(small, "\n" + t) for t in lines]
         except Exception:
             return []
-
-    @staticmethod
-    def _geometry_blocks(path) -> list:
-        """미매칭 행 D열 파일명 아래에 덧붙일 결함 measurement 블록.
-
-        표기 문자열은 :func:`coords.single_info.geometry_lines` 가 만든다 —
-        단일 사진 정보 화면과 **같은 값**이 나오도록 생산자를 하나로 둔 것이다.
-        """
-        from ..coords import single_info
-        return ExcelExporter._info_blocks(single_info.geometry_lines(Path(path)))
-
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _coord_blocks(path) -> list:
-        """미매칭 행 D열에 덧붙일 좌표(col/row/x/y) 블록.
-
-        표기 문자열은 :func:`coords.single_info.coord_lines` 가 만든다.
-        """
-        from ..coords import single_info
-        return ExcelExporter._info_blocks(single_info.coord_lines(Path(path)))
 
     # ------------------------------------------------------------------
     # Wafer map 시트

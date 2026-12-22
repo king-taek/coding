@@ -124,7 +124,7 @@ class _MapBuild(QThread):
         def report(msg, done=0, total=0):
             # ★ [중지] 를 계산 안에서도 본다 — 예전엔 화면만 멈추고 폴더 훑기 · 좌표 계산은 끝까지
             #   돌았다(PR #260 자동 리뷰).  단계가 바뀔 때와 ``resolve_batch`` 가 50장마다 부르는 진행
-            #   보고가 곧 확인 지점이라, 멈춘 뒤 많아야 50장까지만 더 읽는다.
+            #   보고가 곧 확인 지점이라, 멈춘 뒤 많아야 50장(폴더를 여럿 읽던 중이면 폴더마다)까지만 더 읽는다.
             if self.isInterruptionRequested():
                 raise _BuildStopped
             self.signals.progress.emit(t, done, total, msg)

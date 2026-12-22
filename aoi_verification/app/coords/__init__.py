@@ -9,15 +9,23 @@
 from __future__ import annotations
 
 import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from queue import SimpleQueue
 from typing import Optional
 
 from . import camtek_ini, camtek_live, excel_ref, kla_info
 from .models import DefectCoord
 
-__all__ = ["resolve", "resolve_batch", "clear_caches", "DefectCoord"]
+__all__ = ["resolve", "resolve_batch", "by_folder", "clear_caches", "DefectCoord"]
 
 _LOG = logging.getLogger("aoi.coords")
+
+# 폴더 몇 곳을 동시에 읽을까 — 정보파일을 읽는 시간은 대부분 NAS 대기다(사용자 PC 실측 2026-12-22,
+# 장비 4대: 폴더 8곳씩 읽으면 폴더당 818 → 309 ms, 좌표는 같음).
+_FOLDER_WORKERS = 8
+_CHUNK = 50                 # 사진 몇 장마다 알리나 — 진행 막대가 움직이고, 취소도 이만큼만 더 읽고 멈춘다
 
 
 def clear_caches() -> None:
@@ -56,6 +64,54 @@ def resolve(image_path: Path) -> Optional[DefectCoord]:
     return kla_info.resolve(image_path)
 
 
+def by_folder(fn, paths, done) -> None:
+    """사진마다 ``fn(path)`` 를 **폴더째로 나눠 동시에** 계산해, 많아야 :data:`_CHUNK` 장씩 ``done([(path, 값), …])`` 로 넘긴다.
+
+    폴더의 정보파일은 첫 사진이 읽어 캐시에 올리고 나머지는 캐시를 쓴다 — 그래서 한 폴더를 두 스레드가 동시에
+    맡지 않는다(같은 파일을 겹쳐 읽지 않고, 값은 차례로 부른 것과 같다).
+
+    ★ LOT(폴더의 부모)마다 첫 폴더의 첫 묶음을 **먼저** 끝낸다.  LOT 전체를 훑는 계산(형제 die 맵 · LOT 맵 대조)도
+      캐시에 올라 나머지가 쓴다 — 한꺼번에 시작하면 스레드마다 LOT 을 다시 훑는다(실물 Conder LOT
+      18폴더: 파일 접근 110 → 880번, 빨라지지도 않았다).
+
+    ``done`` 은 부른 스레드에서 돈다.  거기서 예외가 나면(취소) 나머지는 읽지 않고 그 예외를 낸다."""
+    lots: dict = {}
+    for p in paths:
+        lots.setdefault(p.parent.parent, {}).setdefault(p.parent, []).append(p)
+    first, rest = [], []
+    for lot in lots.values():
+        head, *others = lot.values()
+        first.append(head[:_CHUNK])
+        rest += [photos for photos in (head[_CHUNK:], *others) if photos]
+    out: SimpleQueue = SimpleQueue()               # 일꾼 → 부른 스레드: 계산한 묶음 또는 예외
+    stopped = threading.Event()
+
+    def one(photos) -> None:
+        try:
+            for i in range(0, len(photos), _CHUNK):
+                if stopped.is_set():
+                    return
+                out.put([(p, fn(p)) for p in photos[i:i + _CHUNK]])
+        except BaseException as e:                 # 삼키지 않는다 — 부른 쪽이 다시 낸다
+            out.put(e)
+
+    pool = ThreadPoolExecutor(max_workers=_FOLDER_WORKERS)
+    try:
+        for batch in (first, rest):
+            for photos in batch:
+                pool.submit(one, photos)
+            left = sum(map(len, batch))
+            while left:
+                got = out.get()
+                if isinstance(got, BaseException):
+                    raise got
+                left -= len(got)
+                done(got)
+    finally:
+        stopped.set()
+        pool.shutdown(cancel_futures=True)
+
+
 def resolve_batch(paths, progress=None) -> dict:
     """여러 이미지 경로를 한꺼번에 resolve → {path: DefectCoord | None}.
 
@@ -63,7 +119,7 @@ def resolve_batch(paths, progress=None) -> dict:
     INI 파싱으로 느리고 나머지는 캐시 적중이라, 수천 장이면 busy 로는 멈춘 듯 보인다).
 
     INI/KLA 파일은 폴더별로 한 번만 파싱(lru_cache 활용)하므로
-    같은 폴더 내 여러 이미지를 반복 파싱하지 않는다.
+    같은 폴더 내 여러 이미지를 반복 파싱하지 않는다.  폴더가 여럿이면 동시에 읽는다(:func:`by_folder`).
 
     ★ **한 실행 안에서 Camtek 좌표 프레임을 통일한다.**  die pitch 검산은 웨이퍼 폴더마다
     독립이라, ref 웨이퍼는 통과하고 val 웨이퍼는 실패할 수 있다.  그러면 한쪽은 die-내부
@@ -73,12 +129,15 @@ def resolve_batch(paths, progress=None) -> dict:
     절대좌표 비교는 die-내부보다 오히려 엄격하다).
     """
     result: dict = {}
-    paths = list(paths)
-    total = len(paths)
-    for i, p in enumerate(paths, start=1):
-        result[p] = resolve(p)
-        if progress is not None and (i % 50 == 0 or i == total):
-            progress(i, total)
+    paths = list(dict.fromkeys(paths))
+
+    def add(pairs) -> None:
+        result.update(pairs)
+        if progress is not None:
+            progress(len(result), len(paths))
+
+    by_folder(resolve, paths, add)
+    result = {p: result[p] for p in paths}         # 들어온 순서대로 — 끝난 순서가 새지 않게
 
     sources = {c.source for c in result.values() if c is not None}
 

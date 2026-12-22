@@ -63,9 +63,10 @@ def _zone_dirs(folder: Path) -> list[str]:
     """``Zones`` · ``Recipe2-Zones`` 다음에 ``Recipe3-Zones`` 이상(멀티 레시피 4개, AOI-16 T254 관측 2026-11-23)."""
     extra = []
     try:
+        # is_dir() 은 **맨 뒤** — 항목마다 NAS 왕복이라, 앞에 두면 폴더의 사진 수만큼 물었다(엑셀 저장이 느린 큰 원인).
         extra = sorted((d.name for d in folder.iterdir()
-                        if d.is_dir() and ZONE_DIR_RE.match(d.name)
-                        and d.name.lower() not in {x.lower() for x in _ZONE_SUBDIRS}),
+                        if ZONE_DIR_RE.match(d.name)
+                        and d.name.lower() not in {x.lower() for x in _ZONE_SUBDIRS} and d.is_dir()),
                        key=lambda n: int(ZONE_DIR_RE.match(n).group(1)))
     except OSError:
         pass

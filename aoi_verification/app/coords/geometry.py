@@ -97,10 +97,24 @@ def _nearest(records: tuple[RawRecord, ...],
     return best
 
 
+# 결과 파일이 **있다**고 확인한 (파서, 폴더) — 사진마다 다시 묻지 않는다(느린 NAS 에서 한 번에 14~26 ms).
+# '없다' 는 기억하지 않는다 — 장비가 스캔을 마치며 나중에 쓸 수 있다.
+_FLT_SEEN: set = set()
+
+
+def _has_flt(mod, folder: Path) -> bool:
+    key = (mod.__name__, folder)
+    if key not in _FLT_SEEN:
+        if not mod.has_flt(folder):
+            return False
+        _FLT_SEEN.add(key)
+    return True
+
+
 def _resolve_height(image_path: Path, folder: Path) -> GeometryResult:
     """Height 사진(사진 정보 ``Type=2``) → Height.flt 레코드.  Surface.flt 로는 **절대** 가지 않는다 —
     예전에는 옆에 있는 다른 Surface Defect 의 값이 붙었다(AOI-16 T254 Height 사진 6장, 관측 2026-11-23)."""
-    if not height_flt.has_flt(folder):
+    if not _has_flt(height_flt, folder):
         # 결과 파일이 하나도 없으면 예전처럼 '미지원 자재' — Surface.flt 만 있으면 '정보 없음'.
         return GeometryResult("no_data" if surface_flt.has_flt(folder) else "no_flt", None)
     xy = abs_coord.absolute_xy(Path(image_path))
@@ -166,7 +180,7 @@ def resolve(image_path: Path) -> GeometryResult:
         photo_type = camtek_ini.load_type_folder(folder).get(Path(image_path).stem.lower())
         if photo_type == height_flt.HEIGHT_PHOTO_TYPE:
             return _resolve_height(Path(image_path), folder)
-        if not surface_flt.has_flt(folder):
+        if not _has_flt(surface_flt, folder):
             return GeometryResult("no_flt", None)
         records = surface_flt.load_folder(folder)
         xy = abs_coord.absolute_xy(Path(image_path))
