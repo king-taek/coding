@@ -272,3 +272,31 @@ def test_start_button_label_crossfades_on_toggle(styled_qapp, shown_extract_page
     page._query_switch.setChecked(True)
     assert (page.start_btn, motion.DEP_DELAY_MS) in faded        # 체크가 먼저, 글자가 뒤따라
     assert page.start_btn.text() == i18n.KO.BTN_COORD_QUERY_START
+
+
+def test_switching_match_and_extract_settles_layout_in_the_same_tick(styled_qapp, tmp_path):
+    """매칭 ↔ Defect 추출 전환 — 바꾼 그 자리에서 줄들이 이미 제자리여야 한다.
+
+    밀린 재배치를 다음 프레임으로 넘기면 몇 프레임 동안 줄이 벌어지고 밀렸다(칠해진 프레임 4장,
+    2026-12-22).  이벤트를 돌리기 **전**의 자리와 돌린 **뒤**의 자리가 같아야 한다."""
+    from aoi_verification.app.ui.pages.setup_page import SetupPage
+
+    (tmp_path / "a.jpg").write_bytes(b"x")
+    page = SetupPage()
+    page.resize(1280, 900)
+    page.show()
+    page.ref_path_edit.setText(str(tmp_path))
+    _spin(styled_qapp, 30)
+
+    def spots():
+        return [w.mapTo(page, w.rect().topLeft())
+                for w in (page.auto_group, page._map_switch, page._query_switch, page._sec_mode)
+                if not w.isHidden()]
+    try:
+        for on in (True, False, True):
+            page.set_extract_mode(on)
+            now = spots()
+            _spin(styled_qapp, 40)
+            assert now == spots(), on
+    finally:
+        page.deleteLater()

@@ -2533,6 +2533,10 @@ class SetupPage(QWidget):
         self._sync_nav_checked()
         self._refresh_start_text()
         self._validate()
+        if self.isVisible():
+            # 카드 · 줄 십여 개가 한 번에 바뀐다 — 밀린 재배치를 같은 틱에서 끝내지 않으면 몇 프레임 동안
+            # 줄이 벌어지고 밀렸다가 제자리를 찾는다(칠해진 프레임으로 확인, 2026-12-22).
+            self._settle_rows()
         self.extract_mode_changed.emit(on)
 
     def _probe_state(self, text: str) -> Optional[str]:
