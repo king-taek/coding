@@ -225,10 +225,11 @@ class _MapPanel(QWidget):
         b.setCursor(Qt.CursorShape.PointingHandCursor)
         b.setAutoDefault(False)
         b.setStyleSheet(
-            f"QPushButton{{border:1px solid {theme.LINE_STRONG};border-radius:14px;padding:5px 12px;"
-            f"color:{theme.INK};background:transparent;}}"
-            f"QPushButton:hover{{border-color:{theme.ACCENT};}}"
-            f"QPushButton:checked{{border-color:{theme.ACCENT};background:{theme.ACCENT_TINT_SOFT};}}")
+            f"QPushButton{{border:1px solid transparent;border-radius:14px;padding:5px 12px;"
+            f"color:{theme.INK};background:{theme.TOKENS['seg_fill']};}}"
+            f"QPushButton:hover{{background:{theme.TOKENS['ghost_fill_h']};}}"
+            f"QPushButton:checked{{color:{theme.TOKENS['selected_ink']};background:{theme.TOKENS['selected_fill']};}}"
+            f"QPushButton:focus{{border:2px solid {theme.TOKENS['focus']};padding:4px 11px;}}")
         b.clicked.connect(lambda _=False, m=mode: self._set_mode(m))
         return b
 

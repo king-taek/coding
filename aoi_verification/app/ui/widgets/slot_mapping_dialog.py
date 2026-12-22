@@ -48,6 +48,7 @@ _GAP = 26                                   # 묶은 쌍 두 사진 사이 간�
 #   배경도 팔레트에 없던 파랑 리터럴 대신 강조 틴트를 쓴다.
 def _list_sel_qss() -> str:
     return (
+        "QListWidget { border: none; border-radius: 8px; }"
         "QListWidget::item { border: 2px solid transparent; border-radius: 8px;"
         " padding: 2px; margin: 1px; }"
         f"QListWidget::item:selected {{ border: 2px solid {theme.ACCENT};"

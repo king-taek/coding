@@ -279,9 +279,8 @@ class JourneyRail(QWidget):
 
         h, w, d = self.height(), self.width(), self.MARK_D
         cy = h // 2
-        # 아래 경계선 — 레일이 콘텐츠와 같은 면으로 번지지 않게.
-        p.setPen(QPen(line))
-        p.drawLine(0, h - 1, w, h - 1)
+        # 바탕보다 어두운 '틀' 면 — 왼쪽 메뉴와 이어지고 경계선은 없다.
+        p.fillRect(self.rect(), QColor(theme.CHROME))
 
         # ★ QFont 는 참조로 넘어간다 — 매번 복사본을 만들지 않으면 setBold 한 번이
         #   모든 글꼴에 번져 레일 전체가 굵어진다.

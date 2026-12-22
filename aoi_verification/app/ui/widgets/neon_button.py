@@ -114,7 +114,7 @@ class NeonButton(QPushButton):
 
 
 def chip_button(text: str = "", parent=None, *, checked: bool = False) -> NeonButton:
-    """켜고 끄는 작은 칩 한 벌(점검 S19) — 켜짐 = 강조색 테두리 · 옅은 면 · 강조색 글자.
+    """켜고 끄는 작은 칩 한 벌(점검 S19) — 켜짐 = 파란 면 · 짙은 파란 글자.
 
     보고서 사진 크기 · Overkill 'Defect/Overkill' · 'Defect 표시' · 분류 가져오기 · GL 'ROI 별로 보기'
     가 화면마다 다른 이름표 · 높이로 따로 그리던 것을 모았다.  칩은 마우스로만 누른다(포커스 없음) —

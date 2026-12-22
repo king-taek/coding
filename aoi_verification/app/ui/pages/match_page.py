@@ -389,6 +389,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         grid_host_layout.setSpacing(0)
         self._right_scroll = QScrollArea(grid_host)
         self._right_scroll.setWidgetResizable(True)
+        self._right_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         self._right_host = QWidget()
         self._right_grid = QGridLayout(self._right_host)
         self._right_grid.setContentsMargins(4, 4, 4, 4)
