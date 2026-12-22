@@ -370,3 +370,30 @@ def test_s20_apply_with_no_changes_and_missing_photos(styled_qapp, tmp_path, mon
         assert not dlg._overlay_on and len(dlg._picked) + len(dlg._overkill) == 14
     finally:
         dlg.deleteLater()
+
+
+def test_s30_pick_window_opens_on_review_results_right_after_loading(styled_qapp, tmp_path, monkeypatch):
+    """불러온 직후 [Defect 고르기] 는 리뷰 결과부터 연다 — 고쳐서 [적용] 하면 반영된다(현택님 2026-12-22)."""
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    shown = _capture(monkeypatch, T)
+    dlg = _dlg(T, styled_qapp, _copy(FS_UBM, tmp_path), mode="auto")
+    try:
+        monkeypatch.setattr(dlg, "_pic", lambda d: Path(f"/x/{d.index}.jpg"))
+        monkeypatch.setattr(dlg, "_want", lambda *a: None)
+        _classify_apply(dlg, shown)
+        nd, no = len(dlg._stage_picked), len(dlg._stage_over)
+        assert nd and no
+        dlg.open_pick_dialog()
+        pd = shown[-1]
+        assert pd.view_btns[("review", "defect")].isChecked() and len(pd._items) == nd
+        assert pd.view_btns[("review", "overkill")].text() == T._KO.OVERKILL_PICK_REVIEW_OVERKILL_FMT.format(n=no)
+        d = pd._items[0]
+        assert T._KO.OVERKILL_PICK_REVIEW_CLASS_FMT.format(name=dlg._class_name(abs(d.cls))) in pd.caption.text()
+        pd.btn_over.click()
+        pd.btn_apply.click()
+        _wait(dlg, styled_qapp)
+        assert T.key_of(d) in dlg._overkill and T.key_of(d) not in dlg._picked
+        dlg.open_pick_dialog()                       # 다음부터는 예전처럼 Zone 보기로 열린다
+        assert shown[-1].view_btns[None].isChecked()
+    finally:
+        dlg.deleteLater()
