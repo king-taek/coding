@@ -505,3 +505,25 @@ def test_reopening_slot_select_and_cancelling_keeps_the_choice(qapp, tmp_path,
         assert page.scope_group.current_key() == "all"
     finally:
         page.deleteLater()
+
+
+def test_start_row_has_no_band(styled_qapp, monkeypatch):
+    """시작 줄은 바탕과 같은 면이다 — 하단 띠를 없앴다(사용자 결정 2026-12-22)."""
+    from PyQt6.QtCore import QPoint
+    from aoi_verification.app.ui import main_window as mw
+    monkeypatch.setattr(mw.MainWindow, "_start_backend_import_async", lambda self: None)
+    win = mw.MainWindow()
+    win.resize(1400, 900)
+    win.show()
+    try:
+        styled_qapp.processEvents()
+        page = win._setup_page
+        top = page._bar_host.mapTo(win, QPoint(3, 0))   # 글자·버튼이 없는 왼쪽 여백
+        img = win.grab().toImage()
+        above = img.pixelColor(top.x(), top.y() - 20)
+        for y in range(top.y(), top.y() + page._bar_host.height()):
+            assert img.pixelColor(top.x(), y) == above
+        assert page.start_btn.isVisible()
+    finally:
+        win._loading.hide_overlay()
+        win.close()

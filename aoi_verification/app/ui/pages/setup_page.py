@@ -2035,10 +2035,10 @@ class SetupPage(QWidget):
         self.tool_fullscreen_changed.emit(bool(on))
 
     def _build_action_bar(self) -> QWidget:
-        """고정 시작 바 — 판정 기준(왼쪽) · 시작할 수 없는 이유 · [검증 시작](오른쪽)."""
+        """고정 시작 줄 — 판정 기준(왼쪽) · 시작할 수 없는 이유 · [검증 시작](오른쪽).
+
+        띠처럼 보이는 면·선은 두지 않는다(사용자 결정 2026-12-22 '바탕만 없애기')."""
         host = QWidget(self)
-        host.setProperty("role", "actionBar")      # 본문과 다른 면 — 고정된 바닥임을 보인다
-        host.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         bar = QHBoxLayout(host)
         bar.setContentsMargins(0, 0, 0, 0)
         # ★ 자리 계약: 판정 기준 배지 → stretch → 힌트 → 주 액션(start_btn).

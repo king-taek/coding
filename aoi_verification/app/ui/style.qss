@@ -626,7 +626,7 @@ QPushButton[role="primary"]:pressed {
    primary 는 비활성이어도 청사진 테두리 그대로 남아 '누를 수 있어 보이는 못 누르는 버튼'이 된다.
    ★ 주석에도 달러 토큰을 쓰지 마라 — Template.substitute 가 주석을 구분하지 않는다. */
 QPushButton[role="primary"]:disabled {
-    background-color: $disabled_fill;
+    background-color: $seg_fill;      /* 바탕 위에 바로 앉아도 버튼 자리가 보이게(시작 줄 띠를 없앤 뒤) */
     color: $disabled_ink;
     border: 2px solid transparent;
     font-weight: 600;
