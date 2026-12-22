@@ -195,3 +195,71 @@ def test_worker_signal_disconnect_blocks_late_emit(isolated_cache, monkeypatch):
     assert received == [], (
         "disconnect 이후의 emit 은 어떤 핸들러로도 라우팅되지 않아야 함"
     )
+
+
+# ── 특징은 여러 스레드가 나눠 뽑는다(2026-12-22, 사용자 PC 실측 초당 18 → 114장) ───────────────────
+def test_extract_each_keeps_order_and_leaves_failures_out(monkeypatch, caplog):
+    import time
+
+    from aoi_verification.app.similarity import pipeline, slot_features as sf
+
+    def fake(p, **kw):
+        i = int(p.stem)
+        time.sleep(0.02 if i == 0 else 0)                  # 첫 장이 가장 늦게 끝나도 순서는 그대로
+        if i == 3:
+            raise OSError("못 읽음")
+        return (p, kw["side"])
+
+    monkeypatch.setattr(pipeline, "extract", fake)
+    items = _items("S", 6)
+    got = list(sf.extract_each(items, side="ref", failed="실패: %s"))
+    assert [it for it, _f in got] == items
+    assert [f for _it, f in got] == [None if i == 3 else (it.path, "ref") for i, it in enumerate(items)]
+    assert [r.getMessage() for r in caplog.records] == [f"실패: {items[3].path}"]
+
+
+def test_extract_each_stops_when_the_caller_stops(monkeypatch):
+    import time
+
+    from aoi_verification.app.similarity import pipeline, slot_features as sf
+
+    done = []
+
+    def fake(p, **_kw):
+        if int(p.stem):
+            time.sleep(0.2)
+        done.append(p)
+
+    monkeypatch.setattr(pipeline, "extract", fake)
+    for _ in sf.extract_each(_items("S", 500), failed="%s"):
+        break                                               # [중지] — 남은 사진은 뽑지 않는다
+    assert len(done) <= 1 + 2 * sf._worker_count()
+
+
+def test_parallel_features_equal_one_by_one(isolated_cache, tmp_path):
+    """실제 추출(CLAHE · pHash · ORB) 값이 한 장씩 뽑은 것과 비트까지 같다."""
+    import shutil
+
+    import numpy as np
+    import pytest
+
+    cv2 = pytest.importorskip("cv2")
+    from aoi_verification.app.similarity import pipeline, slot_features as sf
+    from aoi_verification.app.utils import paths
+
+    rng = np.random.default_rng(0)
+    items = []
+    for i in range(12):
+        img = cv2.GaussianBlur(rng.integers(0, 255, (300, 400, 3), np.uint8), (0, 0), 2)
+        p = tmp_path / f"{i}.png"
+        cv2.imwrite(str(p), img)
+        items.append(ImageItem(slot="S", path=p, side="val"))
+    alone = {it.path: pipeline.extract(it.path, side="val") for it in items}
+    shutil.rmtree(paths.feature_cache_dir())                # 저장해 둔 값을 읽는 것이 아니라 다시 계산하게
+    together = sf.SlotFeatureCache().build("S", items)
+    assert list(together) == list(alone)
+    for p, a in alone.items():
+        b = together[p]
+        assert a.orb_kp == b.orb_kp > 0
+        for name in ("phash", "orb_desc", "orb_xy", "roi_gray"):
+            assert np.array_equal(getattr(a, name), getattr(b, name)), name

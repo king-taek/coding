@@ -25,8 +25,9 @@ import logging
 import os
 import threading
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 from ..models.slot import ImageItem
 from ..utils import cache as _cache
@@ -47,6 +48,27 @@ except Exception:
 def _worker_count() -> int:
     """ThreadPoolExecutor 워커 수 — CPU 코어 -1 (UI 응답성 확보)."""
     return max(2, (os.cpu_count() or 2) - 1)
+
+
+def extract_each(items: Iterable[ImageItem], *, cfg=None, side: Optional[str] = None,
+                 failed: str) -> Iterator[Tuple[ImageItem, Optional[Feature]]]:
+    """사진마다 ``(항목, Feature)`` 를 **들어온 순서대로** 낸다 — 추출은 여러 스레드가 나눠 한다.
+
+    디코드 · ORB 가 GIL 을 놓아 스레드로 나뉜다.  예전엔 한 장씩 뽑았다(사용자 PC 실측 2026-12-22: 초당 18 → 114장,
+    특징 값은 같음).  ``side`` 가 없으면 항목의 쪽을 쓴다.  실패한 사진은 ``failed`` 문구로 남기고 ``None`` 을 낸다.
+    받는 쪽이 도중에 그만두면 아직 시작하지 않은 사진은 뽑지 않는다."""
+    def one(it: ImageItem) -> Tuple[ImageItem, Optional[Feature]]:
+        try:
+            return it, _pipeline.extract(it.path, cfg=cfg, side=side or getattr(it, "side", "val"))
+        except Exception:
+            _LOG.warning(failed, it.path, exc_info=True)
+            return it, None
+
+    pool = ThreadPoolExecutor(max_workers=_worker_count())
+    try:
+        yield from pool.map(one, items)
+    finally:
+        pool.shutdown(cancel_futures=True)
 
 
 # ---------------------------------------------------------------------------
@@ -219,20 +241,17 @@ class SlotFeatureCache:
 
         # 누락된 항목만 새로 추출 (디스크 캐시가 있다면 거의 무비용).
         # 검증측 특징 캐시이므로 side='val' (중앙 30% crop 의 side 별 적용).
-        for idx, it in enumerate(items_list, start=1):
-            if it.path in existing:
-                _tick(idx)
-                continue
-            try:
-                existing[it.path] = _pipeline.extract(
-                    it.path, cfg=cfg, side=getattr(it, "side", "val"),
-                )
-            except Exception:
-                # 단일 이미지 실패는 이 사진만 빠진다 — 호출자가 빈 dict 로 처리.
-                # 조용히 삼키면 '왜 이 후보가 없지' 를 추적할 수 없으므로 남긴다.
-                _LOG.warning("특징 추출 실패 — 이 사진은 후보에서 빠집니다: %s",
-                             it.path, exc_info=True)
-            _tick(idx)
+        todo = [it for it in items_list if it.path not in existing]
+        done = total - len(todo)
+        for i in range(1, done + 1):
+            _tick(i)
+        # 단일 이미지 실패는 이 사진만 빠진다 — 호출자가 빈 dict 로 처리.
+        # 조용히 삼키면 '왜 이 후보가 없지' 를 추적할 수 없으므로 남긴다.
+        for it, feat in extract_each(todo, cfg=cfg, failed="특징 추출 실패 — 이 사진은 후보에서 빠집니다: %s"):
+            if feat is not None:
+                existing[it.path] = feat
+            done += 1
+            _tick(done)
 
         with self._lock:
             self._slots[slot] = existing

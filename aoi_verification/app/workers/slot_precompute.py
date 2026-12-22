@@ -18,7 +18,7 @@ from ..similarity import pipeline as _pipeline
 from ..similarity.pipeline import Feature
 from ..similarity.slot_features import (SlotFeatureCache, SlotScoreCache, _load_slot_scores,
                                         _save_slot_scores, _score_signature, _stat_mtime,
-                                        _worker_count)
+                                        _worker_count, extract_each)
 
 _LOG = logging.getLogger("aoi.match")
 
@@ -112,16 +112,13 @@ class SlotPrecomputeWorker(QThread):
                 )
                 # 2) ref features (sim.extract 가 디스크 캐시 자동 사용)
                 ref_feats: Dict[Path, Feature] = {}
-                for ri, r in enumerate(refs, start=1):
+                for ri, (r, feat) in enumerate(extract_each(
+                        refs, cfg=self._cfg, side="ref",
+                        failed="기준 특징 추출 실패 — 이 기준은 점수가 없습니다: %s"), start=1):
                     if self._stop:
                         return
-                    try:
-                        ref_feats[r.path] = _pipeline.extract(
-                            r.path, cfg=self._cfg, side="ref",
-                        )
-                    except Exception:
-                        _LOG.warning("기준 특징 추출 실패 — 이 기준은 점수가 없습니다: %s",
-                                     r.path, exc_info=True)
+                    if feat is not None:
+                        ref_feats[r.path] = feat
                     self.signals.progress.emit(len(vals) + ri, feat_total)
 
                 # 3) 모든 (ref, val) 쌍 점수 — ThreadPoolExecutor 로 병렬 (#5).
