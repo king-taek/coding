@@ -371,8 +371,8 @@ class SetupPage(QWidget):
         run_card = self._build_run_options_card()
         eng_card = self._build_engine_card()
         self._setting_cards = (run_card, eng_card)
-        # 교차검증은 유사도 엔진 쪽 옵션과 한 묶음 — 오른쪽 카드 맨 위로 옮긴다.
-        eng_card.body().insertWidget(0, self._cross_switch)
+        # 교차검증은 유사도 엔진 쪽 옵션과 한 묶음 — 오른쪽 카드의 허용 오차 아래로 옮긴다.
+        eng_card.body().insertWidget(1, self._cross_switch)
         # '2 방식' 은 자동화·범위(왼쪽) | 교차검증·엔진(오른쪽) 한 줄 — 좁으면 위아래.
         self._mode_row = QWidget(self)
         self._mode_row.setProperty("role", "rowHost")
@@ -431,8 +431,8 @@ class SetupPage(QWidget):
             while self._mode_lay.count():
                 self._mode_lay.takeAt(0)
             top = Qt.AlignmentFlag.AlignTop      # 한쪽이 커져도 다른 쪽 높이는 그대로
-            self._mode_lay.addWidget(run, 1, top)
-            self._mode_lay.addWidget(eng, 1, top)
+            self._mode_lay.addWidget(run, 2, top)
+            self._mode_lay.addWidget(eng, 3, top)
             self._mode_lay.setDirection(
                 QBoxLayout.Direction.LeftToRight if getattr(self, "_wide", False)
                 else QBoxLayout.Direction.TopToBottom)
@@ -1508,7 +1508,7 @@ class SetupPage(QWidget):
         _prefs_now = _prefs.load()
         engine_card = NeonCard(role="card-soft", parent=self)
         engine_card.setProperty("flat", True)
-        engine_card.body().setContentsMargins(0, 2, 0, 12)
+        engine_card.body().setContentsMargins(0, 12, 0, 12)
 
         # 좌표 매칭 허용 오차 — **항상 이 자리에 있다.**  구형 모드일 땐 비활성으로만
         # 보인다(숨기면 아래 구형 스위치가 위로 튄다 — `_sync_engine_controls` 참조).
@@ -1518,9 +1518,10 @@ class SetupPage(QWidget):
         self._tol_row.setProperty("role", "rowHost")
         _tol_layout = QHBoxLayout(self._tol_row)
         _tol_layout.setContentsMargins(0, 0, 0, 0)
-        _tol_layout.setSpacing(6)
+        _tol_layout.setSpacing(10)
         _tol_label = QLabel(i18n.KO.COORD_TOLERANCE_LABEL, self._tol_row)
         _tol_label.setToolTip(i18n.KO.COORD_TOLERANCE_TOOLTIP)
+        _tol_label.setFixedWidth(self._SEGMENT_LABEL_W)      # 왼쪽 열 라벨과 같은 폭
         # ★ 값은 **입력으로만** 바꾼다 — −/+ 버튼 · ↑↓ 키 · 휠 증감을 모두 끈다(사용자 결정
         #   2026-12-02, 개선안 S1 '−/+ 없애자' · '화살표 키 기능 삭제').  허용 오차는 판정
         #   기준이라, 지나가며 누른 키 하나가 값을 바꾸지 않게 한다.
@@ -1546,7 +1547,6 @@ class SetupPage(QWidget):
         self.coord_tol_spin.setMinimumWidth(120)
         _tol_layout.addWidget(_tol_label)
         _tol_layout.addWidget(self.coord_tol_spin)
-        _tol_layout.addStretch()
         engine_card.body().addWidget(self._tol_row)
 
         # 기준 폴더에서 읽어낸 die 크기 — 허용 오차를 자재에 맞게 정하도록 돕는다.
@@ -1556,7 +1556,7 @@ class SetupPage(QWidget):
         self._die_hint = QLabel("", engine_card)
         self._die_hint.setProperty("role", "muted")
         self._die_hint.setWordWrap(True)
-        engine_card.body().addWidget(self._die_hint)
+        _tol_layout.addWidget(self._die_hint, 1)         # 값 바로 옆 — 빈 줄을 만들지 않는다
 
         # ── 구형(유사도) 모드 — 명시적 스위치 ─────────────────────────────
         # ★ 접이식 섹션을 쓰지 않는다.  예전에는 '섹션이 펼쳐졌는가'가 곧 엔진 모드였고,

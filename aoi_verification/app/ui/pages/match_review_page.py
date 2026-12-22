@@ -907,7 +907,8 @@ class _MatchRow(QFrame):
                 self.btn_more.setText(
                     i18n.KO.RUNNERUP_MORE_ROW_FMT.format(n=remaining))
         if self.btn_less is not None:
-            self.btn_less.setVisible(self._visible_lines > 1)
+            # 접었을 때보다 더 보이고 있을 때만 — 후보가 한 줄뿐이면 접을 것이 없어 빈 줄만 남는다.
+            self.btn_less.setVisible(need > (fc or gc))
 
     def _on_more(self) -> None:
         """‘후보 한 줄 더 보기’ — 표시 줄 수를 1 늘린다 (#5).

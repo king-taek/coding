@@ -346,9 +346,9 @@ QLabel[role="plusTile"] {
 /* 결과 요약 통계 타일 — 검증의 종착 화면에서 '몇 장이 맞았고 몇 장이 문제인가' 를
    스크롤 없이 읽히게 한다.  수치는 모노(자릿수 정렬), 캡션은 본문 서체. */
 QFrame[role="statTile"] {
-    background-color: $bg;
+    background-color: transparent;
     border: none;
-    border-radius: $radius_sm;
+    border-radius: 0px;
 }
 QLabel[role="statValue"] {
     font-family: $font_mono;
@@ -398,7 +398,6 @@ QLabel[chip="ok"] {
     border-radius: $chip_radius;
     padding: $chip_pad;
     letter-spacing: $chip_ls;
-    font-family: $font_mono;
     font-size: $font_caption_sz;
     font-weight: 700;
 }
@@ -410,7 +409,6 @@ QLabel[chip="over"] {
     border-radius: $chip_radius;
     padding: $chip_pad;
     letter-spacing: $chip_ls;
-    font-family: $font_mono;
     font-size: $font_caption_sz;
     font-weight: 700;
 }
@@ -422,7 +420,6 @@ QLabel[chip="none"] {
     border-radius: $chip_radius;
     padding: $chip_pad;
     letter-spacing: $chip_ls;
-    font-family: $font_mono;
     font-size: $font_caption_sz;
     font-weight: 700;
 }
@@ -509,7 +506,7 @@ QLabel[role="colHead"] {
     color: $mute;
     font-size: $font_caption_sz;
     font-weight: 700;
-    letter-spacing: 1px;
+    letter-spacing: 0px;
 }
 
 /* '매치 없음' 으로 표시한 줄 아래 안내 한 줄(안 A) — 결과에 '미매칭' 으로 나간다는 것. */
@@ -1214,6 +1211,8 @@ QDoubleSpinBox[stepper="outside"]::down-button {
 /* 허용 오차 값 — 숫자는 고정폭(개선안 S1, 2026-12-02).  '도면' 의 모노 수치. */
 QDoubleSpinBox[stepper="outside"] {
     font-family: $font_mono;
+    min-height: 22px;
+    padding: 4px 12px;
 }
 /* ★ 순서 주의 — Qt 는 `위젯::서브컨트롤:상태` 만 인식한다.
    `QSlider:disabled::sub-page` 처럼 상태를 앞에 쓰면 규칙이 **무시**돼, 무효해진
