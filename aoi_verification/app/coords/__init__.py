@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from concurrent.futures import ThreadPoolExecutor
+import time
 from pathlib import Path
 from queue import SimpleQueue
 from typing import Optional
@@ -25,7 +25,8 @@ _LOG = logging.getLogger("aoi.coords")
 # 폴더 몇 곳을 동시에 읽을까 — 정보파일을 읽는 시간은 대부분 NAS 대기다(사용자 PC 실측 2026-12-22,
 # 장비 4대: 폴더 8곳씩 읽으면 폴더당 818 → 309 ms, 좌표는 같음).
 _FOLDER_WORKERS = 8
-_CHUNK = 50                 # 사진 몇 장마다 알리나 — 진행 막대가 움직이고, 취소도 이만큼만 더 읽고 멈춘다
+_CHUNK = 50                 # 사진 몇 장마다 알리나 — 진행 막대가 움직인다
+_FLUSH_S = 0.3              # 느린 NAS 에서는 50장이 차기 전에도 이만큼마다 알린다 — 취소도 그때 먹는다
 
 
 def clear_caches() -> None:
@@ -66,7 +67,8 @@ def resolve(image_path: Path) -> Optional[DefectCoord]:
 
 
 def by_folder(fn, paths, done) -> None:
-    """사진마다 ``fn(path)`` 를 **폴더째로 나눠 동시에** 계산해, 많아야 :data:`_CHUNK` 장씩 ``done([(path, 값), …])`` 로 넘긴다.
+    """사진마다 ``fn(path)`` 를 **폴더째로 나눠 동시에** 계산해, 많아야 :data:`_CHUNK` 장씩(느리면 :data:`_FLUSH_S` 마다)
+    ``done([(path, 값), …])`` 로 넘긴다.
 
     폴더의 정보파일은 첫 사진이 읽어 캐시에 올리고 나머지는 캐시를 쓴다 — 그래서 한 폴더를 두 스레드가 동시에
     맡지 않는다(같은 파일을 겹쳐 읽지 않고, 값은 차례로 부른 것과 같다).
@@ -75,7 +77,11 @@ def by_folder(fn, paths, done) -> None:
       캐시에 올라 나머지가 쓴다 — 한꺼번에 시작하면 스레드마다 LOT 을 다시 훑는다(실물 Conder LOT
       18폴더: 파일 접근 110 → 880번, 빨라지지도 않았다).
 
-    ``done`` 은 부른 스레드에서 돈다.  거기서 예외가 나면(취소) 나머지는 읽지 않고 그 예외를 낸다."""
+    ``done`` 은 부른 스레드에서 돈다.  거기서 예외가 나면(취소) 그 예외를 바로 낸다 — 일꾼은 읽던 사진 한 장만
+    마치고 스스로 끝난다(기다리지 않는다).
+
+    일꾼은 ``ThreadPoolExecutor`` 가 아니라 daemon 스레드다.  풀은 파이썬이 끝날 때 줄 선 폴더를 **전부** 읽고서야
+    놓아줘, 읽는 도중 창을 닫으면 프로세스가 뒤에 남는다(``ui/thread_pools.py`` 와 같은 이유)."""
     lots: dict = {}
     for p in paths:
         lots.setdefault(p.parent.parent, {}).setdefault(p.parent, []).append(p)
@@ -87,20 +93,27 @@ def by_folder(fn, paths, done) -> None:
     out: SimpleQueue = SimpleQueue()               # 일꾼 → 부른 스레드: 계산한 묶음 또는 예외
     stopped = threading.Event()
 
-    def one(photos) -> None:
+    def work(jobs) -> None:
         try:
-            for i in range(0, len(photos), _CHUNK):
-                if stopped.is_set():
-                    return
-                out.put([(p, fn(p)) for p in photos[i:i + _CHUNK]])
+            for photos in jobs:                    # 일꾼들이 이터레이터 하나에서 폴더를 하나씩 꺼내 간다
+                got, since = [], time.monotonic()
+                for p in photos:
+                    if stopped.is_set():
+                        return
+                    got.append((p, fn(p)))
+                    if len(got) == _CHUNK or time.monotonic() - since > _FLUSH_S:
+                        out.put(got)
+                        got, since = [], time.monotonic()
+                if got:
+                    out.put(got)
         except BaseException as e:                 # 삼키지 않는다 — 부른 쪽이 다시 낸다
             out.put(e)
 
-    pool = ThreadPoolExecutor(max_workers=_FOLDER_WORKERS)
     try:
         for batch in (first, rest):
-            for photos in batch:
-                pool.submit(one, photos)
+            jobs = iter(batch)
+            for _ in range(min(_FOLDER_WORKERS, len(batch))):
+                threading.Thread(target=work, args=(jobs,), name="coords", daemon=True).start()
             left = sum(map(len, batch))
             while left:
                 got = out.get()
@@ -110,7 +123,6 @@ def by_folder(fn, paths, done) -> None:
                 done(got)
     finally:
         stopped.set()
-        pool.shutdown(cancel_futures=True)
 
 
 def resolve_batch(paths, progress=None) -> dict:

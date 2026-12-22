@@ -111,6 +111,9 @@ def _has_flt(mod, folder: Path) -> bool:
     return True
 
 
+_has_flt.cache_clear = _FLT_SEEN.clear          # 검증을 새로 시작하면 다시 묻는다(`coords.clear_caches`)
+
+
 def _resolve_height(image_path: Path, folder: Path) -> GeometryResult:
     """Height 사진(사진 정보 ``Type=2``) → Height.flt 레코드.  Surface.flt 로는 **절대** 가지 않는다 —
     예전에는 옆에 있는 다른 Surface Defect 의 값이 붙었다(AOI-16 T254 Height 사진 6장, 관측 2026-11-23)."""

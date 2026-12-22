@@ -5,7 +5,8 @@
 
 - 값은 한 장씩 부른 것과 똑같다(실물 LOT 넷 — Camtek INI · Conder 파일명 · KLA 정보파일).
 - 한 폴더를 두 스레드가 동시에 맡지 않고, LOT 마다 첫 폴더를 먼저 읽는다(LOT 전체를 훑는 계산을 겹쳐 하지 않게).
-- 사진이 많은 폴더도 50장마다 알린다(진행 막대가 멈추지 않게).  취소하면 나머지는 읽지 않는다.
+- 사진이 많은 폴더도 50장마다 알린다(진행 막대가 멈추지 않게).  취소하면 일꾼마다 읽던 사진 한 장까지만 읽는다.
+- 읽는 도중 앱을 닫아도 남은 폴더를 읽느라 프로세스가 뒤에 남지 않는다(위험 점검 2026-12-22 에서 찾음).
 - 엑셀은 정보를 미리 읽어도 셀 글자가 같고, 진행 총량은 하나이며 줄지 않는다.
 - 사진마다 NAS 에 '폴더인가 · 파일이 있나' 를 다시 묻지 않는다(저장이 느렸던 숨은 원인).
 """
@@ -14,6 +15,8 @@ from __future__ import annotations
 import os
 import random
 import shutil
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -67,7 +70,7 @@ def test_batch_keeps_the_input_order_and_fills_the_bar():
     assert list(out) == paths
     done = [d for d, _t in seen]
     assert done == sorted(done) and {t for _d, t in seen} == {n} and seen[-1] == (n, n)
-    assert len(seen) == len({p.parent for p in paths})                    # 폴더마다 한 번 — 바가 계속 움직인다
+    assert len(seen) >= len({p.parent for p in paths})                    # 적어도 폴더마다 한 번 — 바가 계속 움직인다
 
 
 def test_one_thread_per_folder_and_first_folder_of_each_lot_first():
@@ -94,7 +97,7 @@ def test_big_folder_reports_every_fifty_photos():
     small = [Path(f"/x/A/1/{i}.jpg") for i in range(10)]
     chunks: list = []
     coords.by_folder(lambda p: p.name, big + small, chunks.append)
-    assert [len(c) for c in chunks if c[0][0] in big] == [50, 50, 50, 20]
+    assert max(map(len, chunks)) == 50
     assert [p for c in chunks for p, _v in c if p in big] == big                   # 한 폴더 안에서는 차례대로
     assert chunks[0][0][0] == big[0] and dict(sum(chunks, [])) == {p: p.name for p in big + small}
 
@@ -105,6 +108,50 @@ def test_error_while_reading_is_raised_not_swallowed():
 
     with pytest.raises(ZeroDivisionError):
         coords.by_folder(fn, [Path(f"/x/A/{w}/0.jpg") for w in range(9)], lambda pairs: None)
+
+
+def test_slow_photos_are_reported_before_the_chunk_is_full():
+    """느린 NAS 에서는 50장이 차기 전에도 알린다 — [중지] 는 알릴 때 먹는다."""
+    chunks: list = []
+    coords.by_folder(lambda p: time.sleep(0.04), [Path(f"/x/A/0/{i}.jpg") for i in range(30)], chunks.append)
+    assert len(chunks) >= 3 and sum(map(len, chunks)) == 30
+
+
+def test_cancel_stops_inside_a_folder_and_does_not_wait():
+    """[중지] 뒤에는 일꾼마다 읽던 사진 한 장까지만 — 예전엔 폴더의 남은 사진(많아야 50장)을 다 읽고서야 놓아줬다."""
+    paths = [Path(f"/x/{lot}/0/{i}.jpg") for lot in "ABCD" for i in range(50)]
+    read: list = []
+
+    def fn(p: Path) -> None:
+        read.append(p)
+        time.sleep(0.05)
+
+    class Stop(Exception):
+        pass
+
+    def done(pairs) -> None:
+        raise Stop
+
+    with pytest.raises(Stop):
+        coords.by_folder(fn, paths, done)
+    n = len(read)
+    time.sleep(0.3)
+    assert n < 60 and len(read) <= n + 4                    # 200장 중 처음 0.3초어치만 읽었고, 뒤에도 이어 읽지 않는다
+
+
+def test_closing_the_app_does_not_wait_for_the_remaining_folders():
+    """좌표를 읽는 도중 창을 닫으면 프로세스가 바로 끝난다 — 스레드 풀이면 줄 선 폴더를 다 읽을 때까지 남는다."""
+    code = ("import sys, threading, time; sys.path.insert(0, sys.argv[1])\n"
+            "from pathlib import Path\n"
+            "from aoi_verification.app import coords\n"
+            "paths = [Path(f'/x/A/{w}/0.jpg') for w in range(400)]\n"
+            "read = lambda p: time.sleep(0.4)\n"
+            "threading.Thread(target=coords.by_folder, args=(read, paths, lambda got: None), daemon=True).start()\n"
+            "time.sleep(1); print(time.time(), flush=True)\n")
+    root = str(Path(__file__).resolve().parents[2])
+    got = subprocess.run([sys.executable, "-c", code, root], capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    assert time.time() - float(got.stdout) < 5                                     # 다 읽으면 20초다
 
 
 def test_cancel_leaves_the_remaining_folders_unread():
@@ -149,7 +196,6 @@ def test_measurements_ask_once_per_folder_whether_the_file_exists(monkeypatch):
     for mod in (surface_flt, height_flt):
         real = mod.has_flt
         monkeypatch.setattr(mod, "has_flt", lambda f, real=real: (asked.append(f), real(f))[1])
-    monkeypatch.setattr(geometry, "_FLT_SEEN", set())
     got = [geometry.resolve(folder / n).status for n in _names(folder)]
     assert got.count("ok") > 100 and len(asked) == 2                              # Surface.flt 한 번 · Height.flt 한 번
 
@@ -166,6 +212,19 @@ def test_measurement_file_written_later_is_noticed(tmp_path):
     later = [geometry.resolve(folder / n) for n in photos]
     assert later == [geometry.resolve(src / n) for n in photos]
     assert [g.status for g in later].count("ok") > 100
+
+
+def test_new_run_asks_again_whether_the_measurement_file_exists(tmp_path):
+    """'있다' 는 한 번의 검증 동안만 기억한다 — 그 사이 사라졌으면 예전처럼 '미지원 자재' 로 적는다."""
+    src = ROOT / "멀티레시피(Height)" / "GX57527979(T254 FLU-1122N AOI-16)"
+    folder = tmp_path / "W"
+    shutil.copytree(src, folder)
+    photos = _names(src)
+    assert "ok" in {geometry.resolve(folder / n).status for n in photos}
+    for name in ("Surface.flt", "Height.flt"):
+        (folder / name).unlink()
+    coords.clear_caches()
+    assert {geometry.resolve(folder / n).status for n in photos} == {"no_flt"}
 
 
 # ── 엑셀 저장 ────────────────────────────────────────────────────────────
@@ -226,7 +285,7 @@ def test_excel_text_is_the_same_as_reading_row_by_row(isolated_cache, tmp_path, 
     done = [d for d, _t in bar]
     assert len({t for _d, t in bar}) == 1 and done == sorted(done) and done[-1] == bar[0][1]
     info = [d for d, _t, m in seen if m == i18n.KO.EXPORT_INFO_PHASE]
-    assert len(info) == 6 and info[-1] == 9                                       # 폴더 6곳 · 사진 9장
+    assert len(info) >= 6 and info[-1] == 9                                       # 폴더 6곳 · 사진 9장
 
 
 def test_one_folder_is_not_read_ahead(tmp_path):
