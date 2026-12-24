@@ -388,6 +388,37 @@ def optic_key_names(folder: Path) -> dict:
     return out
 
 
+_EQUIP_DIR = re.compile(r"(?i)^(?:4F-)?AOI-\d+$")
+_MACHINE = re.compile(r"(?im)^\s*Machine\s*=[ \t]*(\S.*?)\s*$")
+_SETUP_JOB = re.compile(r"(?i)^[a-z]:[\\/]+job[\\/]+([^\\/]+)")
+
+
+def scan_source(folder: Path) -> tuple:
+    r"""웨이퍼 폴더가 **어느 장비 · 어느 Job** 의 스캔인가 → ``(장비, Job)`` — 모르면 ``""``(차이 표에 적는다).
+
+    장비 = 경로의 ``AOI-n`` · ``4F-AOI-n`` 폴더(현택님이 부르는 이름), 없으면(복사해 온 폴더) ``ScanLog.ini Machine``
+    (장비 일련번호 ``EagleT_108783``).  Job = 경로의 ``Scanresult`` 다음 폴더
+    (``P:\AOI-22\Scanresult\<Job>\<Setup>\<LOT>\<웨이퍼>``), 없으면 ``Params_WaferInfo.ini SetupPath`` 의
+    ``c:\job\<Job>\…`` — ``AOI-22\<LOT>`` 처럼 옮겨 둔 폴더의 LOT 을 Job 으로 읽지 않는다.  경로로 알면 파일을 읽지 않는다."""
+    folder = Path(folder)
+    parts = [x for x in re.split(r"[\\/]+", str(folder)) if x]      # UNC(\\서버\AOI-22\…)도 폴더 하나씩
+    lower = [x.lower() for x in parts]
+    equip = next((x for x in parts if _EQUIP_DIR.match(x)), "")
+    j = lower.index("scanresult") + 1 if "scanresult" in lower else len(parts)
+    job = parts[j] if j < len(parts) - 1 else ""                    # 맨 끝 폴더는 웨이퍼
+    if not equip:
+        for name in ("ScanLog.ini", "scanlog.ini", "Scanlog.Org"):
+            m = _MACHINE.search(read_ini_text(folder / name) or "")
+            if m:
+                equip = m.group(1)
+                break
+    if not job:
+        m = _SETUP_PATH.search(read_ini_text(folder / "Params_WaferInfo.ini") or "")
+        m = _SETUP_JOB.match(m.group(1).strip()) if m else None
+        job = m.group(1).strip() if m else ""
+    return equip, job
+
+
 def same_recipe(a: tuple, b: tuple) -> bool:
     """:func:`recipe_identity` 둘이 같은 레시피인가 — 한쪽이라도 모르는 칸(빈 값)은 비교하지 않는다(증거가 아니다).
 
