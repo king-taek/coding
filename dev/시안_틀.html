@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>시안 틀</title>
+<meta name="claude:search" content="앱 화면 시안을 만들 때 복사해 쓰는 틀 — 앱의 색 · 글꼴 · 버튼 · 고르는 칸">
+<!--
+시안 틀 — 앱 화면을 '눌러 보는 시안' 으로 만들 때 이 파일을 복사해서 쓴다(CLAUDE.md '현택님과 일하는 방식' 1).
+
+1. 고칠 곳은 셋이다: 제목과 안 이름(.kit) · 앱 화면(.screen) · 고르는 칸(.pick). 쓰지 않는 화면과 '부품' 화면은 지운다.
+2. 안마다 다른 곳에만 data-only="지금" · "A" · "A B" 처럼 붙인다. 안 붙인 곳은 모든 안에 보인다.
+   처음 보여 줄 화면과 안은 맨 아래 <script> 의 START · PLAN 이다.
+3. 누르면 움직이게: data-go="화면 이름" · data-open="표-시트" · data-open="질문" · data-close. 하나만 고르는 버튼 묶음은 .seg 로 감싼다.
+4. 이름과 숫자는 받은 자료의 값으로 바꾼다. 사진은 <canvas data-photo="번호"> 가 합성으로 그린다(실제 Defect 사진 금지).
+5. 앱 화면 안에는 설명 문장을 넣지 않는다.
+6. Artifact 로 올릴 때는 글꼴 두 개(aoi_verification/app/ui/assets/font/ 의 NanumSquareR.ttf · NanumSquareB.ttf)를
+   index.html 옆에 같은 이름으로 함께 올린다(여러 파일을 올리는 도구). 빠지면 맑은 고딕으로 보여 앱과 달라진다.
+
+색과 모서리는 ui/theme.py 와 같아야 한다 — dev/tests/test_mockup_kit.py 가 대조한다. 앱 색을 바꾸면 여기도 고친다.
+-->
+<style>
+@font-face{font-family:NanumSquare;font-weight:400;src:url("NanumSquareR.ttf"),url("../aoi_verification/app/ui/assets/font/NanumSquareR.ttf")}
+@font-face{font-family:NanumSquare;font-weight:700;src:url("NanumSquareB.ttf"),url("../aoi_verification/app/ui/assets/font/NanumSquareB.ttf")}
+
+/* ── 앱 색 (theme.TOKENS 와 같은 이름, _ 는 - 로) ── */
+:root{
+  --chrome:#E3DFD6; --tool-bg:#E8E4DC; --bg:#ECE9E2; --panel:#FBFAF7; --elev:#FFFFFF; --viewer-bg:#000000;
+  --line:#89836F; --line2:#B7B2A6; --line-strong:#847F75; --edge-soft:#C9C5BB; --thumb-frame:#A39D8F;
+  --ink:#1B1A17; --ink2:#3D3B35; --mute:#5A574E; --viewer-ink:#AEA798; --disabled-ink:#9C9991;
+  --accent:#2C5A86; --accent-hover:#356B9C; --accent-pressed:#244B70; --selected-fill:#C7D6E4; --selected-ink:#1B3A58; --focus:#2B4C6F;
+  --pass:#3B6438; --danger:#A5271E; --warn:#8C4A0F;
+  --radius:9px; --radius-sm:6px;
+  --ghost:rgb(27 26 23/.067); --ghost-h:rgb(27 26 23/.11); --ghost-p:rgb(27 26 23/.14); --seg:rgb(27 26 23/.055); --off:rgb(27 26 23/.016);
+  --accent-tint:rgb(44 90 134/.094); --danger-tint:rgb(165 39 30/.11); --danger-soft:rgb(165 39 30/.059); --warn-tint:rgb(140 74 15/.118); --pass-tint:rgb(59 100 56/.118);
+  --font:NanumSquare,"Malgun Gothic","Apple SD Gothic Neo",sans-serif; --mono:"JetBrains Mono",Consolas,ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+
+/* ── 시안 바깥 (앱이 아닌 곳) ── */
+:root{color-scheme:light dark; --k-bg:light-dark(#f2f4f5,#111619); --k-card:light-dark(#fff,#1a2125); --k-ink:light-dark(#182026,#e7ebed); --k-mute:light-dark(#55616a,#a6b0b7); --k-line:light-dark(#d5dbdf,#313b41); --k-on:light-dark(#2c5a86,#2d6496); --k-soft:light-dark(#e5eef6,#1a2b3a)}
+:root[data-theme=light]{color-scheme:light} :root[data-theme=dark]{color-scheme:dark}
+body{margin:0;background:var(--k-bg);color:var(--k-ink);font:400 16px/1.55 var(--font);word-break:keep-all;overflow-wrap:anywhere}
+.kit,.pick{max-width:1440px;margin:0 auto;padding:20px}
+.kit{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px}
+.kit h1{margin:0;font-size:22px;line-height:1.3;flex:1 1 220px}
+.tabs{display:flex;gap:4px;padding:4px;border-radius:12px;background:var(--k-line)}
+.tabs button,.size,.copy{appearance:none;font:700 16px/1.2 var(--font);color:var(--k-ink);background:none;border:0;border-radius:9px;min-height:44px;padding:0 18px;cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--k-on);color:#fff}
+.size{border:1px solid var(--k-line);background:var(--k-card)}
+.stage{max-width:1440px;margin:0 auto;padding:0 20px;overflow:auto}
+.pick h2{margin:0 0 4px;font-size:20px}
+.pick fieldset{border:0;margin:18px 0 0;padding:0;min-width:0}
+.pick legend{font-weight:700;font-size:18px;padding:0;margin-bottom:10px}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px}
+.opt{display:block;border:2px solid var(--k-line);border-radius:14px;padding:14px 16px;background:var(--k-card);cursor:pointer}
+.opt:has(:checked){border-color:var(--k-on);background:var(--k-soft)}
+.opt:has(:focus-visible){outline:3px solid var(--k-on);outline-offset:3px}
+.opt>span{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px}
+.opt input{width:22px;height:22px;margin:0;flex:none;accent-color:var(--k-on)}
+.opt em{font:700 14px/1.6 var(--font);background:var(--k-on);color:#fff;border-radius:99px;padding:0 10px}
+.opt dl{margin:8px 0 0;display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;font-size:15px}
+.opt dt{color:var(--k-mute)} .opt dd{margin:0}
+.copy{margin-top:18px;background:var(--k-on);color:#fff;min-height:48px}
+.pick output{display:inline-block;margin:18px 0 0 14px;color:var(--k-mute)}
+.pick textarea{display:block;width:100%;min-height:96px;margin-top:12px;font:400 16px/1.5 var(--font);color:inherit;background:var(--k-card);border:1px solid var(--k-line);border-radius:10px;padding:10px}
+
+/* ── 앱 틀 ── */
+.app{width:1400px;height:900px;position:relative;overflow:hidden;display:grid;grid-template:42px minmax(0,1fr)/auto minmax(0,1fr);background:var(--bg);color:var(--ink);font:400 14px/1.35 var(--font);color-scheme:light}
+.app button,.app input{font:inherit;color:inherit}
+.app :focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.top{grid-column:1/-1;display:flex;align-items:center;gap:26px;padding:0 32px;background:var(--chrome);font-weight:700}
+.steps{display:flex;align-items:center;gap:7px;font-weight:400;color:var(--mute)}
+.steps i{width:21px;height:21px;border:1px solid var(--line);border-radius:50%;display:grid;place-items:center;font:700 11px/1 var(--mono)}
+.steps .on{border:2px solid var(--accent);color:var(--accent)} .steps .on+b{color:var(--ink);font-weight:700}
+.steps b{font-weight:400} .steps hr{width:27px;border:0;border-top:1px solid var(--line2);margin:0 1px}
+.rail{background:var(--chrome);width:260px;padding:28px 28px 8px 32px;display:flex;flex-direction:column}
+.rail button{appearance:none;border:0;background:none;border-radius:var(--radius-sm);color:var(--ink2);height:44px;margin-bottom:4px;padding:0 16px;display:flex;align-items:center;gap:5px;font-weight:600;cursor:pointer;flex:none}
+.rail button:hover{background:var(--ghost)}
+.rail button[aria-current=page]{background:var(--panel);color:var(--accent)}
+.rail svg,.ico{width:20px;height:20px;fill:none;stroke:var(--ink);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.rail small{display:none}
+.brand{display:flex;align-items:center;gap:10px;font-size:15px;height:42px;flex:none}
+.brand svg{width:34px;height:34px} .brand button{margin:0 0 0 auto;padding:0;width:40px;height:40px;justify-content:center}
+.brand button svg{width:20px;height:20px;stroke-width:1.5}
+.rail h6{margin:11px 0 7px;padding-left:16px;font:400 12px/17px var(--font);color:var(--ink2);display:flex;align-items:center;gap:9px;flex:none}
+.rail h6::after{content:"";flex:1;border-top:1px solid var(--line2)}
+.rail .end{margin-top:auto} .rail p{margin:0;color:var(--mute)}
+.app[data-rail=folded] .rail{width:76px;padding:28px 12px 8px}
+.app[data-rail=folded] .brand>svg,.app[data-rail=folded] .brand>span,.app[data-rail=folded] .rail b{display:none} .app[data-rail=folded] .rail p{visibility:hidden;white-space:nowrap}
+.app[data-rail=folded] .brand button{margin:auto}
+.app[data-rail=folded] .rail>button{padding:12px 0 0;flex-direction:column;gap:2px;height:47px;margin-bottom:1px}
+.app[data-rail=folded] .rail small{display:block;font:700 11px/1.2 var(--font);white-space:nowrap}
+.app[data-rail=folded] .rail h6{font-size:0;padding:0;gap:0} .app[data-rail=folded] .brand+h6{visibility:hidden}
+.screen{min-width:0;min-height:0;display:flex;flex-direction:column}
+
+/* ── 부품 ── */
+.btn{appearance:none;min-height:44px;padding:0 14px;border:1px solid transparent;border-radius:var(--radius-sm);background:var(--ghost);color:var(--ink2)!important;font-weight:600!important;white-space:nowrap;cursor:pointer}
+.btn:hover{background:var(--ghost-h);color:var(--ink)!important} .btn:active{background:var(--ghost-p)}
+.btn.main{background:var(--elev);color:var(--accent)!important;border:2px solid var(--accent);font-weight:700!important} .btn.main:hover{background:linear-gradient(var(--accent-tint),var(--accent-tint)) var(--elev);border-color:var(--accent-hover)}
+.btn.danger{color:var(--danger)!important;background:var(--danger-soft);border-color:var(--danger)}
+.btn.plain{background:none} .btn.plain:hover{background:var(--ghost)}
+.btn.s{min-height:32px} .btn.row{min-height:34px;padding:0 8px;font-size:12px} .btn.hero{min-height:56px;padding:0 32px;font-size:16px}
+.btn:disabled{background:var(--off);color:var(--disabled-ink)!important;border-color:transparent;cursor:default} .btn.main:disabled{background:var(--seg)}
+.seg{display:inline-flex;gap:5px} .seg button{appearance:none;min-height:34px;min-width:76px;padding:0 14px;border:0;border-radius:var(--radius-sm);background:var(--seg);color:var(--ink2);font-size:12px;font-weight:600;cursor:pointer}
+.seg button:hover{background:var(--ghost-h)} .seg button[aria-pressed=true]{background:var(--selected-fill);color:var(--selected-ink);font-weight:700}
+.seg.text button{background:none;min-width:0;padding:0 9px;color:var(--mute);font-weight:400} .seg.text button[aria-pressed=true]{color:var(--accent);font-weight:700}
+.under{display:flex;gap:22px} .under button{appearance:none;border:0;border-bottom:2px solid transparent;background:none;padding:8px 2px;color:var(--mute);cursor:pointer} .under button[aria-pressed=true]{color:var(--ink);border-color:var(--accent);font-weight:700}
+.field{height:54px;padding:0 14px;border:1px solid var(--line-strong);border-radius:var(--radius-sm);background:var(--elev);min-width:0} .field.s{height:34px} .field::placeholder{color:var(--mute);opacity:1}
+.app .num,.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.check{display:flex;align-items:center;gap:8px;cursor:pointer} .check input{appearance:none;margin:0;width:21px;height:21px;flex:none;border:2px solid var(--line-strong);border-radius:3px;background:var(--elev);cursor:pointer}
+.check input:checked{border-color:var(--accent);background:var(--elev) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5 6.6 11.5 12.5 4.8' fill='none' stroke='%232C5A86' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/16px}
+.chip{display:inline-grid;place-items:center;min-width:88px;height:22px;border-radius:8px;font-size:12px;font-weight:700} .chip.ok{color:var(--pass);background:var(--pass-tint)} .chip.over{color:var(--danger);background:var(--danger-tint)} .chip.none{color:var(--mute);border:1px solid var(--line2)}
+.warnline{color:var(--warn);font-weight:700} .banner{color:var(--danger);background:var(--danger-soft);border:2px solid var(--danger);border-radius:var(--radius);padding:12px 16px;font-size:15px;font-weight:700}
+.meter{height:3px;border-radius:2px;background:var(--line2);overflow:hidden} .meter::before{content:"";display:block;height:100%;width:calc(var(--v)*100%);background:var(--line-strong)} .meter.big{height:6px} .meter.red::before{background:var(--danger)}
+.box{background:var(--elev);border-radius:var(--radius-sm);padding:4px 12px} .kv{display:grid;grid-template-columns:auto 1fr;gap:0 18px;margin:0} .kv dt{color:var(--mute)} .kv dd{margin:0} .kv hr{grid-column:1/-1;width:100%;border:0;border-top:1px solid var(--edge-soft);margin:6px 0}
+.bar{display:flex;align-items:center;gap:10px;min-height:56px;padding:0 16px;background:var(--tool-bg);color:var(--mute)} .bar .r{margin-left:auto;display:flex;align-items:center;gap:8px}
+.cols{flex:1;min-height:0;display:flex}
+.panel{background:var(--panel);padding:16px 24px 16px 16px;overflow:auto;flex:none} .panel h5{margin:16px 0 4px;font:400 12px/1.5 var(--font);color:var(--mute)} .panel h5:first-child{margin-top:4px}
+.pick-row{display:flex;align-items:center;gap:8px;min-height:31px;cursor:pointer} .pick-row span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .pick-row .num{color:var(--mute);font-size:13px}
+.pick-row input[type=checkbox]{width:14px;height:14px;border-width:1px;background-size:12px} .pick-row+.meter{margin:0 0 3px 22px}
+.center{flex:1;min-width:0;padding:0 14px 14px;overflow:auto} .center h5{margin:10px 0 7px;font:700 14px/1.3 var(--font);color:var(--ink2)} .center h5 .num{font-weight:400;color:var(--mute);margin-left:4px}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,118px);gap:2px}
+.photo{appearance:none;padding:0;border:0;background:none;display:block;cursor:pointer;line-height:0;position:relative} .photo canvas,canvas.shot{width:100%;aspect-ratio:1;display:block} .photo[aria-pressed=true]::after{content:"";position:absolute;inset:0;border:3px solid var(--accent)}
+.scan{filter:grayscale(1)} .dark{background:var(--viewer-bg);color:var(--viewer-ink);display:grid;place-items:center}
+.tbl{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--line2);border-radius:var(--radius-sm);overflow:hidden;background:var(--panel)}
+.tbl th,.tbl td{text-align:left;font-weight:400;padding:3px 11px;border-bottom:1px solid var(--line2);border-right:1px solid var(--line2);vertical-align:middle} .tbl tr>:last-child{border-right:0} .tbl tbody:last-child tr:last-child>*{border-bottom:0}
+.tbl thead th{background:var(--bg);color:var(--ink2);padding:7px 11px} .tbl tbody th{color:var(--mute)} .tbl .group th{color:var(--ink);font-weight:700} .tbl .band th{color:var(--ink);font-weight:700;background:linear-gradient(var(--accent-tint),var(--accent-tint)) var(--panel)} .tbl .diff{color:var(--warn);font-weight:700}
+.scrim{position:absolute;inset:0;background:rgb(27 26 23/.33);display:grid;place-items:center;z-index:5}
+.sheet{background:var(--bg);max-height:850px;display:flex;flex-direction:column} .sheet header{display:flex;align-items:center;justify-content:space-between;padding:10px 8px 10px 14px;font-weight:700;font-size:15px} .sheet .body{padding:12px 16px 16px;overflow:auto}
+.x{appearance:none;width:30px;height:33px;border:0;border-radius:var(--radius-sm);background:var(--ghost);cursor:pointer;display:grid;place-items:center} .x:hover{background:var(--ghost-h)} .x svg{width:14px;height:14px}
+.x.bare{background:none;width:24px;height:24px} .x.bare:hover{background:var(--ghost)} .x.bare svg{width:11px;height:11px}
+.askbox{width:408px;padding:20px 24px;border-radius:var(--radius);background:var(--bg)} .askbox h4{margin:0 0 34px;font-size:15px} .askbox p{margin:0;color:var(--ink2)} .askbox div{display:flex;justify-content:flex-end;gap:8px;margin-top:36px}
+.hero{flex:1;display:grid;place-content:center;justify-items:center;gap:8px;color:var(--mute)} .hero svg{width:192px;height:160px;margin-bottom:8px} .hero .btn{min-width:240px}
+
+.range{appearance:none;width:120px;height:26px;margin:0;background:linear-gradient(var(--accent),var(--accent)) 0 50%/var(--at,22%) 2px no-repeat,linear-gradient(var(--line),var(--line)) 0 50%/100% 2px no-repeat;cursor:pointer}
+.range::-webkit-slider-thumb{appearance:none;width:14px;height:22px;border:2px solid var(--accent);border-radius:2px;background:var(--elev)} .range::-moz-range-thumb{width:10px;height:18px;border:2px solid var(--accent);border-radius:2px;background:var(--elev)}
+
+/* 설정 화면 */
+.setup{flex:1;padding:44px 32px 0 28px;display:flex;flex-direction:column} .setup h3{margin:0 0 12px 4px;font-size:14px} .line{display:grid;grid-template-columns:72px 1fr 120px 93px;gap:6px;align-items:center;margin-bottom:17px;max-width:1025px} .line .btn{margin-left:4px;min-height:54px}
+.two{display:grid;grid-template-columns:449px 1fr} .two>div{display:grid;grid-template-columns:102px 1fr;gap:9px 0;align-items:center;justify-items:start;align-content:start} .two .seg button{min-width:109px}
+.foot{margin:auto -32px 0 -28px;padding:10px 33px 11px 42px;display:flex;align-items:center;gap:10px;color:var(--mute)} .foot b{font-size:15px;color:var(--ink)} .foot .btn{min-width:218px;margin-left:-2px} .foot span:nth-of-type(2){margin-left:auto}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-logo" viewBox="0 0 34 34"><g stroke="#3D3B35" stroke-width="1"><rect x=".5" y=".5" width="28" height="28" rx="1.5"/><rect x="5.5" y="5.5" width="28" height="28" rx="1.5"/><path d="M5.5 10.5v-10M23.5 5.5v-5M.5 10.5h5M.5 23.5h5M28.5 5.5h-23v23h23M10.5 28.5v5M23.5 28.5v5M28.5 10.5h5M28.5 23.5h5" stroke-width=".6"/></g><rect x="11.5" y="11.5" width="11" height="11" fill="#1B1A17" stroke="none"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 20 20"><rect x="4.5" y="2.5" width="11" height="15" rx="1.5"/><path d="M7 7.5h6M7 10.5h6M7 13.5h6"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 20 20"><rect x="2.5" y="6" width="15" height="10.5" rx="2"/><circle cx="10" cy="11.2" r="3.2"/><path d="M7 6l1.2-2.2h3.6L13 6"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5"/><ellipse cx="10" cy="10" rx="3.2" ry="7.5"/><path d="M2.5 10h15"/></symbol>
+  <symbol id="i-search" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.2"/><path d="M12.3 12.3 17 17"/></symbol>
+  <symbol id="i-glass" viewBox="0 0 20 20"><path d="M4.5 2.8h11M4.5 17.2h11M6 2.8C6 7.5 9.2 8.6 9.2 10S6 12.5 6 17.2M14 2.8c0 4.7-3.2 5.8-3.2 7.2s3.2 2.5 3.2 7.2M10 11.4V14"/><path d="M7.3 16.2q2.7-3 5.4 0z" fill="#1B1A17"/></symbol>
+  <symbol id="i-bars" viewBox="0 0 20 20"><path d="M3 17h14M3.8 11h2.4v6H3.8zM7.8 5h2.4v12H7.8zM11.8 8.5h2.4V17h-2.4z"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="12.5" cy="5" r="1.8"/><circle cx="7" cy="10" r="1.8"/><circle cx="11" cy="15" r="1.8"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 20 20"><path d="M14.98 5.82A6.5 6.5 0 1 0 14.18 14.98M15.8 3.2l.8 4-4 .2"/></symbol>
+  <symbol id="i-fold" viewBox="0 0 20 20"><path d="M8.5 5.5 4 10l4.5 4.5M13.5 5.5 9 10l4.5 4.5"/></symbol>
+  <symbol id="i-unfold" viewBox="0 0 20 20"><path d="M6.5 5.5 11 10l-4.5 4.5M11.5 5.5 16 10l-4.5 4.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 14 14"><path d="M2 2l10 10M12 2 2 12"/></symbol>
+</svg>
+
+<!-- ── 1. 제목과 안 ── -->
+<header class="kit">
+  <h1>시안 제목</h1>
+  <div class="tabs" role="group" aria-label="안 고르기"><button data-plan="지금">지금</button><button data-plan="A">A안</button><button data-plan="B">B안</button></div>
+  <button class="size" type="button">크게 보기</button><button class="size" type="button" data-go="부품">부품</button>
+</header>
+
+<!-- ── 2. 앱 화면 ── -->
+<div class="stage"><div class="app" data-rail="folded">
+  <div class="top"><span>AOI 레시피 검증</span><span class="title"></span>
+    <div class="steps"><i class="on">1</i><b>설정</b><hr><i>2</i><b>후보 선별</b><hr><i>3</i><b>매칭</b><hr><i>4</i><b>매치 검토</b><hr><i>5</i><b>결과</b></div></div>
+  <nav class="rail">
+    <div class="brand"><svg class="ico"><use href="#i-logo"/></svg><span>AOI 레시피 검증</span><button class="fold" aria-label="메뉴 접기"><svg><use href="#i-fold"/></svg></button></div>
+    <h6>작업</h6>
+    <button data-go="매칭"><svg><use href="#i-logo"/></svg><b>매칭</b><small>매칭</small></button>
+    <button data-go="Defect 추출"><svg><use href="#i-doc"/></svg><b>Defect 추출</b><small>추출</small></button>
+    <h6>Defect 보기</h6>
+    <button data-go="Defect 정보"><svg><use href="#i-camera"/></svg><b>Defect 정보</b><small>Defect 정보</small></button>
+    <button data-go="Defect Map"><svg><use href="#i-globe"/></svg><b>Defect Map</b><small>Map</small></button>
+    <button data-go="어느 Zone에서 왔니?"><svg><use href="#i-search"/></svg><b>어느 Zone에서 왔니?</b><small>Zone</small></button>
+    <button data-go="Defect 타임머신"><svg><use href="#i-glass"/></svg><b>Defect 타임머신</b><small>타임머신</small></button>
+    <button data-go="GL 히스토그램"><svg><use href="#i-bars"/></svg><b>GL 히스토그램</b><small>GL</small></button>
+    <h6>레시피 튜닝</h6>
+    <button data-go="Overkill 튜닝"><svg><use href="#i-sliders"/></svg><b>Overkill 튜닝</b><small>Overkill</small></button>
+    <button class="end"><svg><use href="#i-refresh"/></svg><b>업데이트 확인</b><small>업데이트</small></button>
+    <p>Developed by 임현택</p>
+  </nav>
+
+  <!-- 도구 화면: 왼쪽 판 + 사진 격자 + 오른쪽 판 -->
+  <section class="screen" data-screen="어느 Zone에서 왔니?">
+    <div class="bar"><button class="btn" data-go="빈 화면">폴더 선택</button>불러온 폴더 1 · 웨이퍼 1 · 351
+      <div class="r"><span><b class="num" style="font-size:19px;color:var(--ink)">351</b> / 351</span><button class="btn main">엑셀로 저장</button></div></div>
+    <div class="cols">
+      <div class="panel" style="width:260px">
+        <h5>LOT · 웨이퍼</h5>
+        <label class="check pick-row"><input type="checkbox"><span>FLU-1122N</span><i class="num" style="font-style:normal">351</i><button class="x bare" aria-label="빼기"><svg class="ico"><use href="#i-x"/></svg></button></label>
+        <h5>Bin</h5>
+        <label class="check pick-row"><input type="checkbox"><span>54 · B R Surface Bright</span><span class="num" style="flex:none">234</span></label><div class="meter" style="--v:1"></div>
+        <label class="check pick-row"><input type="checkbox"><span>29 · B R Surface Dark</span><span class="num" style="flex:none">106</span></label><div class="meter" style="--v:.45"></div>
+        <label class="check pick-row"><input type="checkbox"><span>51 · B R Height LSL</span><span class="num" style="flex:none">11</span></label><div class="meter" style="--v:.05"></div>
+        <h5>Recipe</h5>
+        <label class="check pick-row"><input type="checkbox"><span>BS_3</span><span class="num" style="flex:none">236</span></label>
+        <label class="check pick-row"><input type="checkbox"><span>BS_2</span><span class="num" style="flex:none">100</span></label>
+        <label class="check pick-row"><input type="checkbox"><span>BS_3D</span><span class="num" style="flex:none">11</span></label>
+        <h5>Zone</h5>
+        <label class="check pick-row"><input type="checkbox"><span>amk_mask_6_170</span><span class="num" style="flex:none">319</span></label>
+        <label class="check pick-row"><input type="checkbox"><span>Scan Area</span><span class="num" style="flex:none">32</span></label>
+        <h5>좌표</h5>
+        <label class="pick-row"><span>col</span><input class="field s num" style="width:76px;height:26px"></label>
+        <label class="pick-row"><span>row</span><input class="field s num" style="width:76px;height:26px"></label>
+      </div>
+      <div class="center">
+        <div style="display:flex;align-items:center;gap:6px;height:38px;color:var(--mute)"><b class="num" style="font-size:16px;color:var(--ink)">351</b>개 · 60개 표시<span style="margin-left:12px">정렬</span>
+          <div class="seg text"><button>Area</button><button>Width</button><button>Length</button><button>Contrast</button><button>Height</button></div>
+          <div class="seg text" style="margin-left:auto"><button aria-pressed="true">사진</button><button>표</button></div></div>
+        <div data-only="지금 A"><h5>54 · B R Surface Bright <span class="num">234</span></h5><div class="photos" data-photos="60"></div></div>
+        <table class="tbl" data-only="B"><thead><tr><th>파일명</th><th>Bin</th><th>Zone</th><th>col / row</th><th>Width</th><th>Length</th></tr></thead>
+          <tbody class="num">
+            <tr><td>173646.239472.c._85_.2.jpeg</td><td>54</td><td>amk_mask_6_170</td><td>10 / 3</td><td>6.61</td><td>8.57</td></tr>
+            <tr><td>130448.290825.c._48_.2.jpeg</td><td>54</td><td>amk_mask_6_170</td><td>7 / 1</td><td>5.65</td><td>8.57</td></tr>
+          </tbody></table>
+      </div>
+      <div class="panel" style="width:300px;padding:21px 12px" data-only="지금 B">
+        <div style="display:grid;grid-template-columns:1fr 1fr"><canvas class="shot" data-photo="4"></canvas><canvas class="shot scan" data-photo="9"></canvas><span style="color:var(--mute);padding-top:4px">컬러 사진</span><span style="color:var(--mute);padding-top:4px">Scan image</span></div>
+        <dl class="kv" style="margin:16px 0;row-gap:1px"><dt>LOT</dt><dd>FLU-1122N</dd><dt>Wafer</dt><dd>GX57527979</dd><dt>슬롯#</dt><dd>1</dd><dt>col / row</dt><dd class="num">10 / 3</dd><hr><dt>Recipe</dt><dd>BS_2</dd><dt>Zone</dt><dd>amk_mask_6_170</dd><hr><dt>Width</dt><dd class="num">6.61 µm</dd><dt>Length</dt><dd class="num">8.57 µm</dd></dl>
+        <button class="btn">크게 보기</button> <button class="btn" data-open="표-시트">Defect 정보</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 설정 화면: 입력칸 · 고르는 버튼 · 체크박스 · 시작 줄 -->
+  <section class="screen" data-screen="매칭">
+    <div class="setup">
+      <h3 style="margin-top:12px">1&ensp;폴더</h3>
+      <div class="line"><b>기준 장비</b><input class="field" placeholder="폴더를 끌어다 놓거나 선택 · 이전 결과 엑셀은 끌어다 놓기"><input class="field" placeholder="호기"><button class="btn">폴더 선택…</button></div>
+      <div class="line"><b>검증 장비</b><input class="field" placeholder="폴더를 끌어다 놓거나 선택"><input class="field" placeholder="호기"><button class="btn">폴더 선택…</button></div>
+      <button class="btn" style="align-self:start">+ 검증 장비 추가 (1/5)</button>
+      <h3 style="margin-top:34px">2&ensp;방식</h3>
+      <div class="two">
+        <div>자동화 수준<div class="seg"><button aria-pressed="true">사진 직접 선택</button><button>모든 사진 자동</button></div>진행 범위<div class="seg"><button aria-pressed="true">모든 슬롯</button><button>일부 슬롯만</button></div></div>
+        <div>허용 오차<input class="field s num" style="width:120px;text-align:right" value="200 μm"><label class="check" style="grid-column:1/-1;min-height:25px"><input type="checkbox">교차검증 (양방향)</label><label class="check" style="grid-column:1/-1;min-height:25px"><input type="checkbox">유사도 매치</label></div>
+      </div>
+      <div class="foot"><span style="font-size:12px">판정 기준</span><b>좌표 매칭 · 허용 오차 <span class="num">200 μm</span></b><span>기준·검증 폴더를 먼저 지정하세요.</span><button class="btn main" disabled>준비 중</button></div>
+    </div>
+  </section>
+
+  <!-- 웨이퍼 맵 -->
+  <section class="screen" data-screen="Defect Map">
+    <div class="bar" style="margin:16px 16px 0"><button class="btn s">폴더 선택</button><span class="num">D:\샘플\GX57527979</span><div class="r" style="color:var(--ink)"><label class="check"><input type="checkbox">die 색칠</label><label style="display:flex;align-items:center;gap:8px">점 크기<input class="range" type="range" value="22"></label><button class="btn">노치: 아래</button><button class="btn">전체화면</button></div></div>
+    <div style="padding:14px 16px 16px;flex:1;min-height:0;display:flex;flex-direction:column;gap:8px"><b style="color:var(--mute);font-size:12px">GX57527979</b>
+      <svg class="map" viewBox="-320 -320 640 640" style="flex:1;min-height:0;background:var(--panel)"></svg>
+      <div style="display:flex;justify-content:space-between"><span class="num"><span style="color:var(--accent)">●</span> Defect 351장&ensp;·&ensp;die 격자: 계산값(장비 die 맵 없음)</span><span class="num">Defect 351개</span></div>
+      <div style="display:flex;justify-content:space-between;color:var(--mute)"><span style="color:var(--warn)">※ Defect Map 은 파일명·장비 파일로 다시 그린 참고용 그림입니다. die 위치와 판정은 반드시 장비 화면이나 원본 데이터로 확인하세요.</span>사진을 끌어다 놓으면 맵에 표시 · 점 더블클릭 = Defect 정보</div></div>
+  </section>
+
+  <!-- 빈 화면 -->
+  <section class="screen" data-screen="빈 화면">
+    <div class="hero"><svg viewBox="0 0 120 100" fill="none" stroke="#45423B" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M12 62h96v28H12z" stroke="#2D5A88" stroke-dasharray="6 6"/><g transform="rotate(-14 58 38)"><rect x="34" y="14" width="48" height="44" rx="4" fill="#FBFAF6"/><path d="M38 50l13-16 10 11 7-7 10 12"/><circle cx="68" cy="26" r="4" fill="#2D5A88" stroke="none"/></g><path d="M78 48l22 20-11 1 6 13-7 3-6-13-7 8z" fill="#FBFAF6"/><path d="M24 18v16M16 28v12M92 14v14" stroke="#2D5A88" stroke-width="1.1"/></svg>
+      <button class="btn main hero-btn hero" style="flex:none;display:block" data-go="어느 Zone에서 왔니?">폴더 선택</button>끌어다 놓기 가능</div>
+  </section>
+
+  <!-- 부품 모음: 시안에는 남기지 않는다(위 [부품] 버튼도) -->
+  <section class="screen" data-screen="부품">
+    <div style="padding:28px 32px;display:grid;grid-template-columns:110px 1fr;gap:18px 20px;align-items:center;overflow:auto">
+      버튼<div style="display:flex;gap:8px;align-items:center"><button class="btn main">주요</button><button class="btn">일반</button><button class="btn plain">글자만</button><button class="btn danger">중지</button><button class="btn" disabled>꺼짐</button><button class="btn main" disabled>준비 중</button><button class="btn s">작게</button><button class="btn row">크게 보기</button></div>
+      고르기<div style="display:flex;gap:26px;align-items:center"><div class="seg"><button aria-pressed="true">직접 조정</button><button>자동 추천</button></div><div class="seg text"><button aria-pressed="true">기본</button><button>Area</button><button>Width</button></div><div class="under"><button aria-pressed="true">새로 빠짐 213</button><button>남음 0</button></div><label class="check"><input type="checkbox" checked>고름</label><input class="range" type="range" value="22" aria-label="막대"></div>
+      판정<div style="display:flex;gap:8px"><span class="chip ok">매치</span><span class="chip over">초과</span><span class="chip none">매치 없음</span></div>
+      막대<div style="display:grid;gap:10px;width:420px"><div class="meter big" style="--v:.6"></div><div class="meter big red" style="--v:.3"></div></div>
+      경고<div style="display:grid;gap:10px;justify-items:start"><span class="warnline">제외: 레시피 다름</span><div class="banner">⚠ 번호가 틀릴 수 있습니다</div></div>
+      상자<dl class="box kv" style="width:420px;row-gap:8px;padding:12px"><dt>파일명</dt><dd class="num">130448.290825.c._48_.2.jpeg</dd><dt>LOT</dt><dd class="num">FLU-1122N</dd><hr><dt>col / row</dt><dd class="num">7 / 1</dd></dl>
+      창<div style="display:flex;gap:8px"><button class="btn" data-open="표-시트">표 시트</button><button class="btn" data-open="질문">질문 창</button></div>
+    </div>
+  </section>
+
+  <!-- 시트와 질문 창 -->
+  <div class="scrim" id="표-시트" hidden><div class="sheet" style="width:680px"><header>FLU-1122N · 기준과 다른 값<button class="x" data-close aria-label="닫기"><svg class="ico"><use href="#i-x"/></svg></button></header>
+    <div class="body"><table class="tbl"><colgroup><col width="33%"><col width="33%"><col></colgroup><thead><tr><th>항목</th><th>기준</th><th>이 폴더</th></tr></thead><tbody>
+      <tr class="group"><th colspan="3">폴더</th></tr><tr><th>장비</th><td>AOI-3</td><td class="diff">AOI-16</td></tr><tr><th>LOT</th><td>FLU-1121N</td><td class="diff">FLU-1122N</td></tr>
+      <tr class="band"><th colspan="3">GX57527979 · 슬롯 #1</th></tr><tr class="group"><th colspan="3">조명 · Recipe 1 · BS</th></tr><tr><th>Gain</th><td>1</td><td class="diff">2.5</td></tr></tbody></table></div></div></div>
+  <div class="scrim" id="질문" hidden><div class="askbox"><h4>새 검증 시작</h4><p>지금 결과를 지우고 처음부터 시작할까요?</p><div><button class="btn main" data-close>아니오</button><button class="btn" data-close>예</button></div></div></div>
+</div></div>
+
+<!-- ── 3. 고르는 칸 ── -->
+<form class="pick">
+  <h2>고르실 것 2개</h2>
+  <fieldset><legend>1. 화면</legend><div class="opts">
+    <label class="opt"><span><input type="radio" name="화면" value="A안. 사진을 넓게">A안. 사진을 넓게 <em>추천</em></span><dl><dt>바뀌는 것</dt><dd>한 줄에 사진 8장</dd><dt>위험</dt><dd>낮음</dd><dt>부족한 정보</dt><dd>없음</dd></dl></label>
+    <label class="opt"><span><input type="radio" name="화면" value="B안. 표로 보기">B안. 표로 보기</span><dl><dt>바뀌는 것</dt><dd>사진 대신 표</dd><dt>위험</dt><dd>낮음</dd><dt>부족한 정보</dt><dd>없음</dd></dl></label>
+    <label class="opt"><span><input type="radio" name="화면" value="지금 그대로">지금 그대로</span></label></div></fieldset>
+  <fieldset><legend>2. 어디까지 올릴까요?</legend><div class="opts">
+    <label class="opt"><span><input type="radio" name="어디까지" value="시안만">시안만</span><dl><dt>바뀌는 것</dt><dd>앱은 그대로</dd></dl></label>
+    <label class="opt"><span><input type="radio" name="어디까지" value="dev">dev <em>추천</em></span><dl><dt>바뀌는 것</dt><dd>개발자 모드에서 dev 로 받으면 보입니다</dd></dl></label>
+    <label class="opt"><span><input type="radio" name="어디까지" value="기본 브랜치">기본 브랜치</span><dl><dt>바뀌는 것</dt><dd>쓰시는 분 모두 업데이트로 받습니다</dd></dl></label></div></fieldset>
+  <button class="copy" type="button">결과 복사</button><output></output>
+  <textarea aria-label="복사할 글" readonly hidden></textarea>
+</form>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const app = $('.app'), stage = $('.stage'), size = $('.size');
+const START = '어느 Zone에서 왔니?', PLAN = 'A';          // 처음 보여 줄 화면과 안
+
+/* 합성 사진 — 직물 짜임 위의 얼룩 (scripts/internal/demo_images.py 와 같은 색) */
+const YARN = [['#d6cab4', '#b4a68e'], ['#8ea6c2', '#6c84a2'], ['#c48a70', '#a26a54'], ['#a6b89e', '#82967a'], ['#b0b2b8', '#8c8f96']];
+function photo(c, no) {
+  const n = c.width = c.height = 150, g = c.getContext('2d'), [warp, weft] = YARN[no % 5], p = n * (.075 + .012 * (no % 4)), t = p * .74;
+  let s = no * 7919 + 13; const r = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+  const bar = (x, y, w, h, f) => { g.fillStyle = f; g.beginPath(); g.roundRect(x, y, w, h, Math.min(w, h) / 2.4); g.fill(); };
+  g.fillStyle = '#ddd6c8'; g.fillRect(0, 0, n, n);
+  for (let x = -p; x < n + p; x += p) bar(x, -p, t, n + 2 * p, warp);
+  for (let y = -p; y < n + p; y += p) bar(-p, y, n + 2 * p, t, weft);
+  for (let i = 0, y = -p; y < n + p; y += p, i++) for (let j = 0, x = -p; x < n + p; x += p, j++) if ((i + j) % 2 === 0) bar(x, y - t * .28, t, t * 1.56, warp);
+  const big = n * (.13 + .06 * r());
+  for (const [k, f] of [[1, 'rgba(92,86,76,.62)'], [.6, 'rgba(38,33,26,.66)']]) {
+    g.fillStyle = f; g.beginPath();
+    for (let i = 0; i < 5; i++) { const a = i * 1.26 + r(), d = big * k * .55 * r() + big * k * .2, q = big * k * (.55 + .3 * r()), x = n / 2 + Math.cos(a) * d, y = n / 2 + Math.sin(a) * d; g.moveTo(x + q, y); g.arc(x, y, q, 0, 7); }
+    g.fill();
+  }
+}
+$$('[data-photos]').forEach(b => { b.innerHTML = Array.from({ length: +b.dataset.photos }, (_, i) => `<button class="photo" aria-label="사진 ${i + 1}"><canvas data-photo="${i}"></canvas></button>`).join(''); });
+$$('[data-photo]').forEach(c => photo(c, +c.dataset.photo));
+
+/* 웨이퍼 맵 — die 가로 · 세로 칸 크기와 점 [x, y] (반지름 300 기준) */
+function wafer(svg, w, h, dots) {
+  let d = ''; const R = 300, inside = (x, y) => Math.hypot(x, y) < R - 4;
+  for (let x = -Math.ceil(R / w) * w - w / 2; x < R; x += w) for (let y = -Math.ceil(R / h) * h - h / 2; y < R; y += h)
+    if ([[x, y], [x + w, y], [x, y + h], [x + w, y + h]].every(q => inside(...q))) d += `M${x} ${y}h${w}v${h}h${-w}z`;
+  svg.innerHTML = `<path d="M8.5 ${R}a8.5 8.5 0 0 0-17 0A${R} ${R} 0 1 1 8.5 ${R}z" fill="#fff" stroke="#89836F" stroke-width="1.4"/><path d="${d}" fill="none" stroke="#B7B2A6"/>` + dots.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.2" fill="#2C5A86"/>`).join('');
+}
+const spot = Array.from({ length: 130 }, (_, i) => { const k = i % 9, a = k * 2.4 + 1, d = 70 + 22 * k, q = i * 12.9898; return i % 3 ? [Math.cos(a) * d + 9 * Math.sin(q), Math.sin(a) * d + 26 * Math.cos(q * 1.7)] : [Math.cos(q) * 270 * Math.sqrt(i / 130), Math.sin(q) * 270 * Math.sqrt(i / 130)]; });
+$$('.map').forEach(m => wafer(m, 28.8, 62, spot));
+
+/* 화면 · 안 · 크기 */
+function go(name) {
+  const s = $(`[data-screen="${name}"]`) ? name : '빈 화면', match = s === '매칭';
+  $$('.screen').forEach(e => { e.hidden = e.dataset.screen !== s; });
+  $$('.rail [data-go]').forEach(b => b.dataset.go === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  $('.steps').hidden = !match; $('.title').hidden = match;
+  if (name !== '빈 화면') $('.title').textContent = name;
+  fold(!match);
+}
+function fold(on) { app.dataset.rail = on ? 'folded' : 'open'; $('.fold use').setAttribute('href', on ? '#i-unfold' : '#i-fold'); }
+function plan(p) {
+  $$('[data-plan]').forEach(b => b.setAttribute('aria-pressed', b.dataset.plan === p));
+  $$('[data-only]').forEach(e => { e.hidden = !e.dataset.only.split(' ').includes(p); });
+}
+let big = false;
+function fit() { const z = big ? 1 : Math.min(1, (stage.clientWidth - 40) / 1400); app.style.zoom = z; size.hidden = !big && z > .95; size.textContent = big ? '한눈에 보기' : '크게 보기'; }
+size.onclick = () => { big = !big; fit(); };
+addEventListener('resize', fit);
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.plan) plan(b.dataset.plan);
+  if (b.dataset.go) go(b.dataset.go);
+  if (b.dataset.open) document.getElementById(b.dataset.open).hidden = false;
+  if ('close' in b.dataset) b.closest('.scrim').hidden = true;
+  if (b.matches('.fold')) fold(app.dataset.rail === 'open');
+  const group = b.closest('.seg, .under, .photos'); if (group) $$('button', group).forEach(x => x.setAttribute('aria-pressed', x === b));
+});
+addEventListener('input', e => { if (e.target.matches('.range')) e.target.style.setProperty('--at', e.target.value + '%'); });
+addEventListener('keydown', e => { if (e.key === 'Escape') $$('.scrim').forEach(s => { s.hidden = true; }); });
+
+/* 고르는 칸 */
+const form = $('.pick'), out = $('.pick output'), memo = $('.pick textarea');
+form.onsubmit = e => e.preventDefault();
+$('.copy').onclick = async () => {
+  const names = [...new Set($$('input[type=radio]', form).map(r => r.name))];
+  const text = [`[${$('.kit h1').textContent} 선택]`, ...names.map((n, i) => `${i + 1}. ${n}: ${form.elements[n].value || '안 고름'}`)].join('\n');
+  try { await navigator.clipboard.writeText(text); memo.hidden = true; out.textContent = '복사했습니다. 쓰레드에 붙여 넣어 주세요.'; }
+  catch { memo.hidden = false; memo.value = text; memo.select(); out.textContent = '아래 글을 복사해 쓰레드에 붙여 넣어 주세요.'; }
+};
+go(START); plan(PLAN); fit();
+</script>
+</body>
+</html>
