@@ -949,6 +949,17 @@ def save_failed(parent, err) -> bool:
                   default="retry") == "retry"
 
 
+def ask_open_saved(parent, path):
+    """'저장 완료' 창 — [파일 열기](기본) / [폴더 열기] / [닫기].  돌려주는 것은 열 경로(닫았으면 None)."""
+    choice = choose(parent, i18n.KO.SAVE_SUCCESS_TITLE, i18n.KO.SAVE_SUCCESS_FMT.format(path=path),
+                    [("open_file", i18n.KO.BTN_OPEN_SAVED_FILE, "primary"),
+                     ("open_dir", i18n.KO.BTN_OPEN_SAVED_FOLDER, "ghost"),
+                     ("close", i18n.KO.MSG_BTN_CLOSE, "ghost")], default="open_file")
+    if choice == "open_dir":
+        return path.parent
+    return path if choice == "open_file" else None
+
+
 def info(parent, title: str, text: str, buttons=_SB.Ok, default=_SB.NoButton):
     """``QMessageBox.information`` 대체."""
     return _message(parent, title, text, buttons=buttons, default=default,

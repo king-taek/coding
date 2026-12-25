@@ -3035,14 +3035,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         from PyQt6.QtGui import QDesktopServices
 
         path = self._extract_saved
-        choice = sheets.choose(
-            self, i18n.KO.SAVE_SUCCESS_TITLE, i18n.KO.SAVE_SUCCESS_FMT.format(path=path),
-            [("open_file", i18n.KO.BTN_OPEN_SAVED_FILE, "primary"),
-             ("open_dir", i18n.KO.BTN_OPEN_SAVED_FOLDER, "ghost"),
-             ("close", i18n.KO.MSG_BTN_CLOSE, "ghost")],
-            default="open_file")
-        if choice in ("open_file", "open_dir"):
-            target = path if choice == "open_file" else path.parent
+        target = sheets.ask_open_saved(self, path)
+        if target is not None:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
         self._new_session()
 
@@ -3050,15 +3044,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         """실패 — 결과 화면과 같은 안내(열려 있는 파일이 가장 흔한 원인) + 다시 시도."""
         self._loading.hide_overlay()
         self._sync_rail(self._stack.currentWidget())      # '저장' → 지금 화면
-        locked = "permission" in msg.lower() or "errno 13" in msg.lower()
-        body = (i18n.KO.SAVE_FAIL_LOCKED_FMT.format(error=msg) if locked
-                else i18n.KO.SAVE_FAIL_FMT.format(error=msg))
-        choice = sheets.choose(
-            self, i18n.KO.SAVE_FAIL_TITLE, body,
-            [("retry", i18n.KO.BTN_RETRY_SAVE, "primary"),
-             ("close", i18n.KO.MSG_BTN_CLOSE, "ghost")],
-            default="retry")
-        if choice == "retry":
+        if sheets.save_failed(self, msg):
             self._start_extract_export(self._extract_result, self._extract_dst,
                                        self._extract_layout)
         elif self._stack.currentWidget() is not self._select_page:

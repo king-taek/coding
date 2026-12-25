@@ -122,8 +122,7 @@ def _cmp_exts() -> set:
 
 def _save_fail_text(exc: Exception) -> str:
     """저장 실패 토스트 — 엑셀에 열려 있어 막힌 경우는 원문 대신 할 일을 말한다(결과 화면 `_on_export_failed` 와 같은 판정)."""
-    msg = str(exc)
-    if isinstance(exc, PermissionError) or "permission" in msg.lower() or "errno 13" in msg.lower():
+    if sheets.is_locked_error(exc):
         return _KO.GL_SAVE_LOCKED
     return _KO.GL_SAVE_FAILED_FMT.format(why=exc)
 

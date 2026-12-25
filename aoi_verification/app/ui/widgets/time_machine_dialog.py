@@ -2392,12 +2392,9 @@ class TimeMachineDialog(QDialog):
         path = self._saved
         if path is None:
             return
-        choice = sheets.choose(self, _KO.SAVE_SUCCESS_TITLE, _KO.SAVE_SUCCESS_FMT.format(path=path),
-                               [("open_file", _KO.BTN_OPEN_SAVED_FILE, "primary"),
-                                ("open_dir", _KO.BTN_OPEN_SAVED_FOLDER, "ghost"),
-                                ("close", _KO.MSG_BTN_CLOSE, "ghost")], default="open_file")
-        if choice in ("open_file", "open_dir"):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path if choice == "open_file" else path.parent)))
+        target = sheets.ask_open_saved(self, path)
+        if target is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
     def _on_excel_failed(self, msg: str) -> None:
         self._loading.hide_overlay()

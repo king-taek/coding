@@ -702,18 +702,9 @@ class ResultPage(QWidget):
         path = getattr(self, "_pending_saved_path", None)
         if path is None:
             return
-        choice = sheets.choose(
-            self, i18n.KO.SAVE_SUCCESS_TITLE,
-            i18n.KO.SAVE_SUCCESS_FMT.format(path=path),
-            [("open_file", i18n.KO.BTN_OPEN_SAVED_FILE, "primary"),
-             ("open_dir", i18n.KO.BTN_OPEN_SAVED_FOLDER, "ghost"),
-             ("close", i18n.KO.MSG_BTN_CLOSE, "ghost")],
-            default="open_file",
-        )
-        if choice == "open_file":
-            self._open_in_os(path)
-        elif choice == "open_dir":
-            self._open_in_os(path.parent)
+        target = sheets.ask_open_saved(self, path)
+        if target is not None:
+            self._open_in_os(target)
 
     @staticmethod
     def _open_in_os(target: Path) -> None:
