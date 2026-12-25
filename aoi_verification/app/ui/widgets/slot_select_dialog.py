@@ -343,8 +343,9 @@ class SlotSelectDialog(QDialog):
         # 음수는 '검증 폴더에 그 슬롯이 없다' — 0 장과 구분해서 보여 준다.
         val_txt = (i18n.KO.SLOT_SELECT_TILE_COUNT_NONE if val_n < 0
                    else f"{val_n:,}")
-        tile.set_count_text(i18n.KO.SLOT_SELECT_TILE_COUNT_FMT.format(
-            ref=f"{ref_n:,}", val=val_txt))
+        fmt = (i18n.KO.SLOT_SELECT_TILE_COUNT_NO_VAL_FMT if val_n < 0
+               else i18n.KO.SLOT_SELECT_TILE_COUNT_FMT)
+        tile.set_count_text(fmt.format(ref=f"{ref_n:,}", val=val_txt))
 
     def closeEvent(self, event):  # noqa: N802
         """창이 닫히면 세는 일도 멈춘다 — 답이 갈 곳이 없다.

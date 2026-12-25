@@ -415,6 +415,7 @@ def test_a_slot_missing_on_the_val_side_says_so(qapp, tmp_path):
     """검증 폴더에 없는 슬롯은 '—' — **0 장과 구분된다**(둘은 다른 상황이다)."""
     dlg = _counted(qapp, tmp_path, {"S1": 3, "S9": 4}, {"S1": 0})
     assert i18n.KO.SLOT_SELECT_TILE_COUNT_NONE in dlg._tiles["S9"].count_text()
+    assert "—장" not in dlg._tiles["S9"].count_text()
     assert dlg._tiles["S1"].count_text() == \
         i18n.KO.SLOT_SELECT_TILE_COUNT_FMT.format(ref="3", val="0")
     dlg.deleteLater()

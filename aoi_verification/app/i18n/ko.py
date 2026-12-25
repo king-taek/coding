@@ -749,6 +749,7 @@ SLOT_SELECT_NONE = BULK_DESELECT_ALL   # 여러 장 고르기와 같은 낱말(S
 # ★ 폴더를 열거해야 알 수 있어 워커가 채운다.  채워지기 전에는 빈칸이 아니라
 #   '확인 중' 을 보여 준다(로딩바 계약과 같은 취지 — 모를 때도 멈춰 보이지 않게).
 SLOT_SELECT_TILE_COUNT_FMT = "기준 {ref}장 · 검증 {val}장"
+SLOT_SELECT_TILE_COUNT_NO_VAL_FMT = "기준 {ref}장 · 검증 {val}"    # 검증 칸이 '—' 면 '장' 을 붙이지 않는다
 SLOT_SELECT_TILE_COUNT_PENDING = "확인 중"
 SLOT_SELECT_TILE_COUNT_ONE_FMT = "사진 {n}장"
 SLOT_SELECT_TILE_COUNT_NONE = "—"      # 검증 폴더에 그 슬롯이 없다
