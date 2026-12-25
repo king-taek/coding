@@ -315,6 +315,19 @@ def pytest_ignore_collect(collection_path, config):
 
 
 
+def pytest_sessionstart(session):
+    """테스트를 돌리면 git push 자리에 앱 점검을 건다 — 새로 받은 저장소에는 훅이 따라오지 않는다."""
+    if hasattr(session.config, "workerinput"):        # 병렬 일꾼은 건너뛴다
+        return
+    import contextlib
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("check_before_merge", _REPO / "scripts/internal/check_before_merge.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with contextlib.suppress(OSError):                # git 이 없거나 못 쓰는 폴더면 걸지 않는다(테스트는 돈다)
+        module.install_hook()
+
+
 def pytest_report_header(config):
     if _qt_missing():
         return "PyQt6 없음 — Qt 를 쓰는 테스트 파일은 모으지 않고, Qt 를 부르는 테스트는 ui 로 가른다"
