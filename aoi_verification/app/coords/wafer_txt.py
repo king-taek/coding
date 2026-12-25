@@ -51,7 +51,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from .ini_text import decode_ini_bytes
+from .ini_text import decode_ini_bytes, note_read_failure
 
 __all__ = ["WaferTxt", "parse", "load"]
 
@@ -148,7 +148,8 @@ def load(slot_folder: Path) -> Optional[WaferTxt]:
     읽기 실패(NAS 순단)는 이번만 None 이고 기억하지 않는다(다음 호출이 다시 읽는다)."""
     try:
         return load_strict(slot_folder)
-    except OSError:
+    except OSError as e:
+        note_read_failure(e)
         _LOG.warning("웨이퍼 맵을 읽지 못했다 — 이번엔 없이 가고 다음에 다시 읽는다: %s", slot_folder)
         return None
 
@@ -171,7 +172,8 @@ def load_strict(slot_folder: Path) -> Optional[WaferTxt]:
     text = decode_ini_bytes(p.read_bytes())
     try:
         return parse(text, p, wafer) if text else None
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.warning("웨이퍼 맵을 해석하지 못했다: %s", p, exc_info=True)
         return None
 

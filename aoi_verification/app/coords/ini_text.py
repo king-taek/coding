@@ -14,10 +14,59 @@ BOM 으로 UTF-16 을 판별하고, 아니면 UTF-8(BOM 허용) → 그래도 �
 
 from __future__ import annotations
 
+import functools
+import threading
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-__all__ = ["read_ini_text", "decode_ini_bytes"]
+__all__ = ["read_ini_text", "decode_ini_bytes", "note_read_failure", "cache_reads"]
+
+# ── 읽기 실패는 기억하지 않는다 ─────────────────────────────────────────────
+# 좌표 파서는 읽기 실패를 삼키고 '없음' 으로 계속 간다.  그 결과를 ``lru_cache`` 가 기억하면 NAS 순단 한 번이
+# 앱을 끌 때까지 굳는다.  삼키는 자리는 :func:`note_read_failure` 를 부르고, 캐시는 :func:`cache_reads` 를 쓴다
+# — 계산 중에 실패가 한 번이라도 있었으면 (안쪽 캐시의 실패 포함) 결과를 돌려주기만 하고 저장하지 않는다.
+_failures = threading.local()
+_MISSING_WINERRORS = (None, 2, 3)      # 파일 · 폴더가 원래 없음.  53(네트워크 경로 없음) 등은 순단이다
+
+
+def note_read_failure(exc: BaseException) -> None:
+    """삼킨 예외가 읽기 실패면 센다 — '파일이 원래 없음' 은 세지 않는다(그 결과는 기억해도 된다)."""
+    if not isinstance(exc, OSError):
+        return
+    if isinstance(exc, (FileNotFoundError, NotADirectoryError)) \
+            and getattr(exc, "winerror", None) in _MISSING_WINERRORS:
+        return
+    _failures.n = getattr(_failures, "n", 0) + 1
+
+
+class _Unsaved(Exception):
+    def __init__(self, value) -> None:
+        super().__init__()
+        self.value = value
+
+
+def cache_reads(maxsize: int):
+    """``lru_cache`` 와 같되, 계산 중에 읽기 실패가 있었으면 결과를 기억하지 않는다."""
+    def deco(fn):
+        @lru_cache(maxsize=maxsize)
+        def cached(*args):
+            before = getattr(_failures, "n", 0)
+            value = fn(*args)
+            if getattr(_failures, "n", 0) != before:
+                raise _Unsaved(value)
+            return value
+
+        @functools.wraps(fn)
+        def wrapper(*args):
+            try:
+                return cached(*args)
+            except _Unsaved as u:
+                return u.value
+        wrapper.cache_clear = cached.cache_clear
+        wrapper.cache_info = cached.cache_info
+        return wrapper
+    return deco
 
 
 def decode_ini_bytes(data: bytes) -> str:
@@ -37,5 +86,6 @@ def read_ini_text(path: Path) -> Optional[str]:
     """INI 파일 → 텍스트.  못 읽으면 ``None``."""
     try:
         return decode_ini_bytes(path.read_bytes())
-    except OSError:
+    except OSError as e:
+        note_read_failure(e)
         return None

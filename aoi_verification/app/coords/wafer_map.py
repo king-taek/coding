@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import kla_info, wafer_geometry as wg, wafer_txt
+from .ini_text import cache_reads, note_read_failure
 from .models import (NUMBER_WARN_PITCH_UNCHECKED, NUMBER_WARN_SHIFT_DOUBT, NUMBER_WARN_SHIFT_UNKNOWN,
                      DefectCoord)
 from ..models.result import EXTRACT_MODE
@@ -170,11 +171,12 @@ def _live_extent(folder: Path) -> Optional[tuple[float, float]]:
 def _folder_lot_key(folder: Path):
     try:
         return _folder_lot_key_cached(folder)
-    except OSError:                   # NAS 일시 오류는 기억하지 않는다
+    except OSError as e:                   # NAS 일시 오류는 기억하지 않는다
+        note_read_failure(e)
         return None
 
 
-@lru_cache(maxsize=1024)
+@cache_reads(1024)
 def _folder_lot_key_cached(folder: Path):
     """폴더 목록은 슬롯마다 형제 전부를 비교할 때 다시 읽혀(슬롯²) 폴더 단위로 기억한다."""
     from .camtek_live import lot_key
@@ -185,7 +187,7 @@ def _folder_lot_key_cached(folder: Path):
     return None
 
 
-@lru_cache(maxsize=64)
+@cache_reads(64)
 def _lot_extent(parent: Path, key) -> Optional[tuple[float, float]]:
     from .camtek_live import lot_key, parse_live_name
     if key is None:
@@ -194,12 +196,14 @@ def _lot_extent(parent: Path, key) -> Optional[tuple[float, float]]:
     ys: list[float] = []
     try:
         dirs = sorted(d for d in parent.iterdir() if d.is_dir())[:_MAX_SIBLINGS]
-    except OSError:
+    except OSError as e:
+        note_read_failure(e)
         return None
     for d in dirs:
         try:
             names = [f.stem for f in d.iterdir()]
-        except OSError:
+        except OSError as e:
+            note_read_failure(e)
             continue
         for stem in names:
             got = parse_live_name(stem)
@@ -296,7 +300,7 @@ def _fit_to_wafer(cells, px: float, py: float, diameter: float,
     return max(px * s, lo_x), max(py * s, lo_y)
 
 
-@lru_cache(maxsize=64)
+@cache_reads(64)
 def _lot_txt_cells(folder: Path, wt: "wafer_txt.WaferTxt") -> frozenset:
     """같은 LOT 슬롯들의 웨이퍼 맵 칸 합집합 — 맵에 중심이 없을 때 중심·크기 가정용.
 
@@ -310,7 +314,8 @@ def _lot_txt_cells(folder: Path, wt: "wafer_txt.WaferTxt") -> frozenset:
         return frozenset(cells)
     try:
         dirs = sorted(d for d in folder.parent.iterdir() if d.is_dir())[:_MAX_SIBLINGS]
-    except OSError:
+    except OSError as e:
+        note_read_failure(e)
         return frozenset(cells)
     for d in dirs:
         if d == folder:
@@ -329,7 +334,7 @@ def _assumed_edge(first_full_index: int, pitch: float) -> float:
     return first_full_index * pitch - pitch / 2.0
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def _camtek(folder: Path) -> _Camtek:
     geom = wg.camtek_geometry(folder)
     pitch_assumed = False
@@ -395,7 +400,7 @@ def _camtek(folder: Path) -> _Camtek:
                    pitch_assumed=pitch_assumed)
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def _kla(folder: Path) -> Optional[_Kla]:
     geom = wg.kla_geometry(folder)
     dia = wg.DEFAULT_WAFER_DIAMETER
@@ -413,7 +418,8 @@ def _kla(folder: Path) -> Optional[_Kla]:
             cm = wg._SAMPLE_CENTER_PAT.search(head)
             if cm:
                 cx, cy = float(cm.group(1)), float(cm.group(2))
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         pass
     # 칸은 검사한 die 목록 — 평면 칸 (kx, ky) 가 곧 (XINDEX, YINDEX) 다(:func:`to_plane` 의
     # x = XINDEX·px + XREL − cx 와 격자 위상 −cx 가 같은 틀).  없으면 None → 계산 격자.
@@ -493,7 +499,8 @@ def to_plane(coord: DefectCoord, folder: Path) -> Optional[tuple[float, float]]:
         sx = (coord.col + g.col_origin) * g.pitch_x + x
         sy = (g.row_total - coord.row) * g.pitch_y + y
         return (sx - c.cx, c.cy - sy)
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         return None
 
 

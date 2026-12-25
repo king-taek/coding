@@ -24,11 +24,10 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import replace
-from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Dict, Iterable, Optional, Tuple
 
-from .ini_text import read_ini_text
+from .ini_text import read_ini_text, cache_reads, note_read_failure
 from .wafer_geometry import _CONST_SOURCE, camtek_geometry
 
 # 출발점을 믿지 않는 pitch 출처 — 코드 상수와 옛 TB500 폴백.
@@ -75,7 +74,7 @@ def _map_delta(folder: Path) -> Optional[Tuple[int, int]]:
     return d1 if d1 == d2 else None
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def scan_start(folder: Path) -> Optional[Tuple[int, int]]:
     """이 웨이퍼 폴더 스캔의 번호 출발점 ``S = (Δc − col_origin, row_total − Δr)`` — 믿을 수 없으면 ``None``.
 
@@ -91,7 +90,8 @@ def scan_start(folder: Path) -> Optional[Tuple[int, int]]:
         if delta is None:
             return None
         return (delta[0] - geom.col_origin, geom.row_total - delta[1])
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.warning("번호 출발점을 읽지 못했습니다 — 이 폴더는 보정하지 않습니다: %s", folder, exc_info=True)
         return None
 

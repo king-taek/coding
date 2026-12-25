@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from .ini_text import cache_reads, note_read_failure
 from .models import NUMBER_WARN_NO_GRID, DefectCoord
 
 __all__ = ["SIDECAR_NAME", "resolve", "photo_key"]
@@ -23,12 +24,13 @@ def photo_key(slot: str, stem: str) -> str:
     return f"{slot}/{stem}".lower()
 
 
-@lru_cache(maxsize=8)
+@cache_reads(8)
 def _load_all(root: str) -> dict:
     try:
         data = json.loads((Path(root) / SIDECAR_NAME).read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+    except (OSError, ValueError) as e:
+        note_read_failure(e)
         return {}
 
 
