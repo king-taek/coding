@@ -111,15 +111,6 @@ def is_defect_photo(name: str) -> bool:
             and not is_alignment_photo(Path(name).stem) and not is_alignment_photo(name))
 
 
-def has_photos(d: Path) -> bool:
-    """폴더에 사진(Scan · 정렬 사진 포함)이 직접 들어 있나 — 웨이퍼 폴더 판정용, 이름만 본다."""
-    try:
-        with os.scandir(d) as it:
-            return any(e.is_file() and _config.CONFIG.is_image(e.name) for e in it)
-    except OSError:
-        return False
-
-
 def _image_names(d: Path) -> List[str]:
     try:
         return sorted(e.name for e in os.scandir(d) if e.is_file() and _config.CONFIG.is_image(e.name))
@@ -234,27 +225,6 @@ def _looks_like_lot(folder: Path) -> bool:
         if any(is_step_name(x.name) and steps_under(x) for x in _subdirs(s)):
             return False          # Step 처럼 보인 것이 사실 LOT — 이 폴더는 디바이스다
     return any(wafers_under(s) for s in steps)
-
-
-def folder_kind(folder: Path) -> str:
-    """``wafer`` (사진이 직접 있음) · ``lot`` · ``above`` (LOT 보다 위) · ``step`` · ``scanresult`` · ``""``."""
-    folder = Path(folder)
-    if has_photos(folder) and wafers_under(folder) == [folder]:     # 캡처만 낀 Step 폴더는 웨이퍼가 아니다
-        return "wafer"
-    if scanresult_root(folder) is not None:
-        return "scanresult" if wafers_under(folder, _SCAN_DEPTH) else ""
-    lot = lot_of(folder)
-    if lot == folder:
-        return "lot"
-    if lot is not None:
-        return "step" if wafers_under(folder) else ""
-    if lots_below(folder):
-        return "above"
-    if _looks_like_lot(folder):
-        return "lot"
-    if wafers_under(folder):
-        return "step"
-    return ""
 
 
 # ---------------------------------------------------------------------------

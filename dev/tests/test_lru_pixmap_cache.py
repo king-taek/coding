@@ -71,26 +71,6 @@ def test_discard_and_clear(qapp):
     assert "b" in c
     c.clear()
     assert len(c) == 0
-    assert c.total_bytes() == 0
-
-
-def test_set_max_bytes_evicts(qapp):
-    c = LRUPixmapCache(max_bytes=10 * 1024 * 1024)
-    for k in range(5):
-        c.put(k, _make_pix(qapp, 100))
-    assert len(c) == 5
-    # 한도를 줄이면 LRU 부터 evict.
-    c.set_max_bytes(80 * 1024)
-    assert len(c) < 5
-
-
-def test_evict_until_target(qapp):
-    c = LRUPixmapCache(max_bytes=10 * 1024 * 1024)
-    for k in range(5):
-        c.put(k, _make_pix(qapp, 100))
-    evicted = c.evict_until(0)
-    assert evicted == 5
-    assert len(c) == 0
 
 
 def test_zero_max_bytes_rejected():

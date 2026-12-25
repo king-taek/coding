@@ -285,12 +285,12 @@ def test_pixel_size_priority(tmp_path):
     """우선순위: Params_WaferInfo.ini(RefPixelSizeX) > ProductInfo.ini(Scan2DPixelSize)."""
     pixel_size.scan_pixel_size_xy.cache_clear()
     (tmp_path / "ProductInfo.ini").write_text("Scan2DPixelSize=0.7708\n", encoding="utf-8")
-    assert abs(pixel_size.scan_pixel_size(tmp_path) - 0.7708) < 1e-9
+    assert abs(pixel_size.scan_pixel_size_xy(tmp_path)[0] - 0.7708) < 1e-9
     pixel_size.scan_pixel_size_xy.cache_clear()
     (tmp_path / "Params_WaferInfo.ini").write_text("RefPixelSizeX=0.7707764\n", encoding="utf-8")
-    assert abs(pixel_size.scan_pixel_size(tmp_path) - 0.7707764) < 1e-9  # 우선
+    assert abs(pixel_size.scan_pixel_size_xy(tmp_path)[0] - 0.7707764) < 1e-9  # 우선
     pixel_size.scan_pixel_size_xy.cache_clear()
-    assert pixel_size.scan_pixel_size(tmp_path / "none") is None  # 없으면 None
+    assert pixel_size.scan_pixel_size_xy(tmp_path / "none") is None  # 없으면 None
 
 
 def test_geometry_no_flt_marker(monkeypatch, tmp_path):

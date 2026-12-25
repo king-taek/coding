@@ -114,9 +114,3 @@ def recipe_pixel_pair(folder: Path, n: int):
     except Exception:
         return None
     return None
-
-
-def scan_pixel_size(folder: Path) -> Optional[float]:
-    """선형 환산용 px_x(µm/px).  못 찾으면 None."""
-    xy = scan_pixel_size_xy(folder)
-    return xy[0] if xy else None

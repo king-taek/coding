@@ -53,9 +53,6 @@ class LRUPixmapCache:
     def __len__(self) -> int:
         return len(self._store)
 
-    def total_bytes(self) -> int:
-        return self._total
-
     def max_bytes(self) -> int:
         return self._max_bytes
 
@@ -86,18 +83,3 @@ class LRUPixmapCache:
         while self._total > self._max_bytes and self._store:
             _k, (_pix, size) = self._store.popitem(last=False)        # LRU
             self._total -= size
-
-    def evict_until(self, target_bytes: int) -> int:
-        """``target_bytes`` 까지 낮춘다. evict 된 항목 수 반환."""
-        n = 0
-        while self._total > max(0, int(target_bytes)) and self._store:
-            _k, (_pix, size) = self._store.popitem(last=False)
-            self._total -= size
-            n += 1
-        return n
-
-    def set_max_bytes(self, max_bytes: int) -> None:
-        if max_bytes <= 0:
-            raise ValueError("max_bytes must be > 0")
-        self._max_bytes = int(max_bytes)
-        self._evict_if_needed()

@@ -19,13 +19,13 @@ def test_score_cache_put_get(isolated_cache):
     c = SlotScoreCache()
     p1, p2 = Path("/r1"), Path("/v1")
     c.put("S1", p1, p2, 0.85)
-    assert c.has_pair("S1", p1, p2) is True
+    assert c.get_pair("S1", p1, p2) is not None
     assert c.get_pair("S1", p1, p2) == 0.85
 
 
 def test_score_cache_missing(isolated_cache):
     c = SlotScoreCache()
-    assert c.has_pair("S1", Path("/r"), Path("/v")) is False
+    assert c.get_pair("S1", Path("/r"), Path("/v")) is None
     assert c.get_pair("S1", Path("/r"), Path("/v")) is None
 
 
@@ -39,15 +39,6 @@ def test_score_cache_has_all_pairs(isolated_cache):
     assert c.has_all_pairs("S1", r, vals) is False
     c.put("S1", r, vals[2], 0.7)
     assert c.has_all_pairs("S1", r, vals) is True
-
-
-def test_score_cache_clear_slot(isolated_cache):
-    c = SlotScoreCache()
-    c.put("S1", Path("/r"), Path("/v"), 0.5)
-    c.put("S2", Path("/r"), Path("/v"), 0.7)
-    c.clear_slot("S1")
-    assert c.has_slot("S1") is False
-    assert c.has_slot("S2") is True
 
 
 # ---- SlotPrecomputeWorker -----------------------------------------------

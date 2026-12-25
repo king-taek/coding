@@ -187,7 +187,7 @@ def test_precompute_failed_with_empty_queue_emits_finished(qapp, monkeypatch):
 def test_cancel_clears_caches_so_rerun_recomputes(qapp, monkeypatch):
     mp, refs, vals, _launched = _page(monkeypatch)
     mp._score_cache.put("S1", refs[0].path, vals[0].path, 0.9)
-    assert mp._score_cache.has_pair("S1", refs[0].path, vals[0].path)
+    assert mp._score_cache.get_pair("S1", refs[0].path, vals[0].path) is not None
 
     mp._on_cancel_requested()
 
@@ -244,7 +244,7 @@ def test_new_run_gets_fresh_score_caches(qapp, monkeypatch):
     assert mp._score_cache is not old
     assert mp._score_cache.size() == 0 and mp._review_scores.size() == 0 and mp._slot_cache.size() == 0
     old.put("S1", refs[0].path, vals[1].path, 0.1)          # 옛 워커의 늦은 쓰기
-    assert not mp._score_cache.has_pair("S1", refs[0].path, vals[1].path)
+    assert mp._score_cache.get_pair("S1", refs[0].path, vals[1].path) is None
     mp.deleteLater()
 
 

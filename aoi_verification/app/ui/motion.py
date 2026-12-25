@@ -112,7 +112,6 @@ DUR_FINISH_TICK = 200    # 23안 — 수 분짜리 작업이 100% 에 닿는 순
 DUR_RISE_IN = 220        # 25안 — 검토 행 페이드-라이즈
 STAGGER_RISE_MS = 30     # 25안 — 행 사이 지연(07안에서 60→30: 다 보일 때까지가 절반)
 RISE_PX = 10             # 25안 — 행이 올라오는 거리(07안에서 18→10)
-DUR_SWIPE_OUT = 180      # 26안 — 결정한 사진이 방향으로 밀려나는 시간
 DUR_SWIPE_IN = 120       # 26안 — 다음 사진 페이드인
 DUR_SWIPE_OVER = 120     # 선별 — 다음 사진 **위에서** 떠나는 사진 잔상이 옅어지는 시간(2026-10-25)
 DUR_KNOB = 180           # 24안 — 토글 스위치 노브 슬라이드(누른 즉시의 답)
@@ -824,18 +823,6 @@ def fade_in(widget, *, delay_ms: int = 0, duration: int = DUR_SWIPE_IN,
                             duration=duration, delay_ms=delay_ms,
                             on_done=on_done,
                             easing=QEasingCurve(QEasingCurve.Type.Linear))
-
-
-def swipe_out(widget, *, dx: int = 64, duration: int = DUR_SWIPE_OUT,
-              on_done=None):
-    """결정한 방향으로 밀려나며 사라진다 — 부호가 곧 방향이다(+오른쪽/−왼쪽, 26안).
-
-    ★ 살아 있는 위젯에 걸지 마라.  다음 사진이 곧바로 그 자리에 들어오므로
-      **떠나는 그림의 사본(고스트)** 에 걸어야 한다."""
-    return _run_offset_fade(widget, offset_from=(0, 0), offset_to=(dx, 0),
-                            opacity_from=1.0, opacity_to=0.0,
-                            duration=duration, delay_ms=0, on_done=on_done,
-                            easing=EASE_EXIT)
 
 
 def grow_in(widget, *, origin, scale_from: float, opacity_from: float = 0.0,

@@ -3223,7 +3223,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         양식을 직접 열어 채운 뒤 목적지에 쓰므로 미리 복사할 이유가 없었다 — 파일은
         [엑셀로 저장] 을 눌러 이름을 확정한 순간에만 생긴다.
 
-        결과 파일 이름은 :meth:`_suggest_result_name` 규칙을 따르고, 결과 폴더에 같은
+        결과 파일 이름은 :meth:`_title_fields` + ``compose_title`` 규칙을 따르고, 결과 폴더에 같은
         이름이 이미 있으면 타임스탬프를 붙여 충돌을 피한다(지난 세션의 결과를 덮지 않게).
         """
         template = paths.template_path()
@@ -3319,12 +3319,6 @@ class MainWindow(MultiValFlow, QMainWindow):
         if getattr(inp, "mode", "") == cross_check.CROSS_MODE:
             out["cross"] = "1"          # 양방향 — 제목이 '기준↔검증 … 교차검증'
         return out
-
-    @staticmethod
-    def _suggest_result_name(inp: SetupInput) -> str:
-        """결과 엑셀의 추천 제목 — `{검증장비} {자재}_{Layer}_{LOT} 검증({기준장비} 기준).xlsx`."""
-        from .widgets.save_name_dialog import compose_title
-        return compose_title(MainWindow._title_fields(inp))
 
     def _merge_matches(self) -> list[MatchResult]:
         return list(self._matches_a)

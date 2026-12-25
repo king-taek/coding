@@ -35,6 +35,11 @@ _SAMPLES = _REPO / "dev" / "좌표 확인"
 # ---------------------------------------------------------------------------
 # 장비 문자열 → 자재·Layer (순수 함수)
 # ---------------------------------------------------------------------------
+def _name(win, inp):
+    from aoi_verification.app.ui.widgets.save_name_dialog import compose_title
+    return compose_title(win._title_fields(inp))
+
+
 @pytest.mark.parametrize("job, want", [
     # 저장소 샘플의 실제 Camtek Job 이름(Params_WaferInfo.ini SetupPath, 관측).
     ("TB500_RDL4 - Multi", ("TB500", "RDL4")),
@@ -238,7 +243,7 @@ def test_the_suggested_title_reads_the_val_side_first(tmp_path):
     ref, val = tmp_path / "ref", tmp_path / "val"
     _camtek_slot(ref / "S1", "TB500_RDL2 - Multi")
     _camtek_slot(val / "S1", "R_TB500_LIVE")                     # Layer 없음
-    assert MainWindow._suggest_result_name(_inp(ref, val)) == \
+    assert _name(MainWindow, _inp(ref, val)) == \
         "4F-AOI-03 TB500_RDL2 검증(AOI-24 기준).xlsx"
     assert MainWindow._title_fields(_inp(ref, val)) == {
         "val": "4F-AOI-03", "layer": "RDL2", "material": "TB500", "sm": "",
@@ -253,7 +258,7 @@ def test_other_products_are_not_mixed(tmp_path):
     ref, val = tmp_path / "ref", tmp_path / "val"
     _camtek_slot(ref / "S1", "TB500_RDL2 - Multi")
     _camtek_slot(val / "S1", "R_T254 LIVE_0858711PD_FS UBM")
-    assert MainWindow._suggest_result_name(_inp(ref, val)) == \
+    assert _name(MainWindow, _inp(ref, val)) == \
         "4F-AOI-03 T254 검증(AOI-24 기준).xlsx"
 
 
@@ -264,7 +269,7 @@ def test_ref_side_is_used_when_val_side_has_nothing(tmp_path):
     ref, val = tmp_path / "ref", tmp_path / "val"
     _camtek_slot(ref / "S1", "TB500_RDL4 - Multi")
     (val / "S1").mkdir(parents=True)
-    assert MainWindow._suggest_result_name(_inp(ref, val)) == \
+    assert _name(MainWindow, _inp(ref, val)) == \
         "4F-AOI-03 TB500_RDL4 검증(AOI-24 기준).xlsx"
 
 
@@ -277,7 +282,7 @@ def test_strip_mark_comes_from_the_ref_side_only_for_the_same_product(tmp_path):
     _camtek_slot(ref / "S1", "TB500_RDL4 - Multi")
     _input_lot(ref / "S1", "GFW-RDL4")
     _camtek_slot(val / "S1", "TB500_RDL4 - Multi")
-    assert MainWindow._suggest_result_name(_inp(ref, val)) == \
+    assert _name(MainWindow, _inp(ref, val)) == \
         "4F-AOI-03 TB500_RDL4_GFW 검증(AOI-24 기준).xlsx"
     _camtek_slot(val / "S1", "R_T254 LIVE_0858711PD_FS UBM")      # 다른 제품
     assert MainWindow._title_fields(_inp(ref, val))["sm"] == ""
@@ -300,7 +305,7 @@ def test_the_title_falls_back_when_nothing_is_read(tmp_path):
     inp = SetupInput(mode="single", ref_root=tmp_path, val_root=tmp_path,
                      ref_machine="AOI-24", val_machine="4F-AOI-03",
                      threshold=0.55)
-    assert MainWindow._suggest_result_name(inp) == \
+    assert _name(MainWindow, inp) == \
         i18n.KO.RESULT_FILE_TITLE_FALLBACK_FMT.format(
             val="4F-AOI-03", ref="AOI-24")
 

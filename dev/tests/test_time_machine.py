@@ -133,7 +133,6 @@ def test_scanresult_units_are_job_setup_and_labelled(tmp_path):
     assert op.kind == "scanresult" and [u.label for u in op.units] == ["Scanresult · AOI-15 · TB500_PIDS3"]
     more, _ = TM.extra_units(root / "TB500_RDL4", op.units)
     assert [u.label for u in more] == ["Scanresult · AOI-15 · TB500_RDL4"]
-    assert TM.folder_kind(root) == "scanresult"
 
 
 def test_scan_and_alignment_photos_are_not_defects(tmp_path):
@@ -143,16 +142,6 @@ def test_scan_and_alignment_photos_are_not_defects(tmp_path):
     _photo(w, "148988.179602.wlup.-12.jpeg")                    # 정렬 사진
     assert [p.name for p in TM.list_photos(w)] == ["a.jpg"]
     assert TM.skipped_photos(w) == 2
-
-
-def test_folder_kind(tmp_path):
-    lot = _lot(tmp_path)
-    _photo(lot / "1. RDL4" / WID, "a.jpg")
-    assert TM.folder_kind(lot) == "lot"
-    assert TM.folder_kind(lot / "1. RDL4") == "step"
-    assert TM.folder_kind(lot / "1. RDL4" / WID) == "wafer"
-    assert TM.folder_kind(lot.parent) == "above"
-    assert TM.folder_kind(tmp_path / "nothing") == ""
 
 
 # ---------------------------------------------------------------- 웨이퍼 ID
@@ -450,7 +439,6 @@ def test_a_stray_capture_does_not_hide_the_wafers_below(tmp_path):
         _photo(step / WID, f"a{k}.jpg")
     _photo(step / "OTHER0000001", "b.jpg")
     assert TM.wafers_under(step) == [step / "OTHER0000001", step / WID]
-    assert TM.folder_kind(step) == "step"
 
 
 def test_a_wafer_folder_with_a_small_subfolder_stays_a_wafer(tmp_path):
@@ -458,7 +446,7 @@ def test_a_wafer_folder_with_a_small_subfolder_stays_a_wafer(tmp_path):
     for k in range(3):
         _photo(w, f"a{k}.jpg")
     _photo(w / "extra", "b.jpg")
-    assert TM.wafers_under(w) == [w] and TM.folder_kind(w) == "wafer"
+    assert TM.wafers_under(w) == [w]
     _photo(w / "extra", "c.jpg")
     _photo(w / "extra", "d.jpg")
     assert TM.wafers_under(w) == [w]                    # 같으면(3 = 3) 지금처럼 이 폴더
@@ -547,7 +535,6 @@ def test_a_tagged_step_folder_is_not_taken_as_the_lot(tmp_path):
     tgt = _photo(step / WID, "a.jpg")
     _photo(lot / "1. RDL4" / WID, "b.jpg")
     assert TM.lot_of(tgt) == lot and TM.lot_of(step) == lot
-    assert TM.folder_kind(step) == "step"
     op = TM.open_path(tgt)
     assert op.lot == lot and op.base.step_dir == step and len(op.units) == 2
 
@@ -563,4 +550,4 @@ def test_an_unnumbered_wafer_folder_keeps_its_photos_over_a_bigger_subfolder(tmp
     _photo(w, "a.jpg")
     for k in range(3):
         _photo(w / "extra", f"b{k}.jpg")
-    assert TM.wafers_under(tmp_path / "1. RDL4") == [w] and TM.folder_kind(w) == "wafer"
+    assert TM.wafers_under(tmp_path / "1. RDL4") == [w]

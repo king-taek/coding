@@ -58,7 +58,7 @@ def test_designed_durations_are_not_scaled():
     자리이고, 21·23·25·26안의 값도 같은 성격이다."""
     assert (motion.DUR_RAIL_LEAD, motion.DUR_FINISH_TICK) == (140, 200)
     assert (motion.DUR_RISE_IN, motion.STAGGER_RISE_MS) == (220, 30)
-    assert (motion.DUR_SWIPE_OUT, motion.DUR_SWIPE_IN) == (180, 120)
+    assert motion.DUR_SWIPE_IN == 120
     assert motion.DUR_KNOB == 180
     for fn in (motion._run_offset_fade,):
         # 주석·독스트링은 빼고 **코드 줄**만 본다(설명에 dur() 가 등장한다).
@@ -114,14 +114,6 @@ def test_a_finished_animation_never_clears_a_newer_effect(styled_qapp,
     newest = lab.graphicsEffect()
     first.setCurrentTime(first.totalDuration())    # 옛 애니가 뒤늦게 끝난다
     assert lab.graphicsEffect() is newest, "새 이펙트가 지워졌다"
-
-
-def test_headless_still_calls_back(styled_qapp):
-    """모션이 꺼져 있어도 `on_done` 은 온다 — 안 오면 고스트가 영원히 남는다."""
-    seen = []
-    host = QWidget()
-    motion.swipe_out(QLabel("x", host), on_done=lambda: seen.append(1))
-    assert seen == [1]
 
 
 # ═══ 21안-A — 레일 선행 릴레이 ═══════════════════════════════════════════════

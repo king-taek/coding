@@ -230,7 +230,7 @@ def test_lot_folder_merges_wafers_and_skips_other_recipe(tmp_path):
     ini.write_text(ini.read_text(encoding="utf-8", errors="replace").replace("LowValue=", "LowValue=1"),
                    encoding="utf-8")
     (lot / "메모").mkdir()                                                # Surface.flt 없는 폴더는 무시
-    folders = T.wafer_folders([lot, w2])
+    folders = [d for d, _ in T.expand_root(lot)]
     assert folders == [w1, w2, w3]
     m = T.merge_wafers([T.load_wafer(f) for f in folders])
     assert m.folders == (w1, w2) and m.skipped == (w3,)

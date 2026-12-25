@@ -39,6 +39,11 @@ def _touch_jpeg(p: Path) -> Path:
 
 
 # ── 폴더 판별 ────────────────────────────────────────────────────────────────
+def _name(win, inp):
+    from aoi_verification.app.ui.widgets.save_name_dialog import compose_title
+    return compose_title(win._title_fields(inp))
+
+
 def test_lot_folder_gives_one_slot_per_subfolder(tmp_path):
     for slot, names in {"S1": ["b.jpg", "a.jpg"], "S2": ["c.jpg"]}.items():
         for n in names:
@@ -336,9 +341,9 @@ def test_file_name_follows_result_rule_with_extract(qapp, tmp_path):
         "SetupPath=c:\\job\\TB500_RDL4 - Multi\\Setup1\\\n", encoding="utf-8")
     inp = SetupInput(mode="single", ref_root=lot, val_root=lot, ref_machine="17",
                      val_machine="", threshold=0.7, extract=True)
-    assert mw.MainWindow._suggest_result_name(inp) == "17 TB500_RDL4 Defect 추출.xlsx"
+    assert _name(mw.MainWindow, inp) == "17 TB500_RDL4 Defect 추출.xlsx"
     inp.ref_root = inp.val_root = tmp_path / "없음"
-    assert mw.MainWindow._suggest_result_name(inp) == "AOI 17 Defect 추출.xlsx"
+    assert _name(mw.MainWindow, inp) == "AOI 17 Defect 추출.xlsx"
 
 
 def _pump_until(cond, timeout_s=30.0):

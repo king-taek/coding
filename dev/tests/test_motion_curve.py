@@ -130,14 +130,10 @@ def test_exit_curve_matches_the_documented_table():
         assert 1 - c.valueForProgress(ms / 180) == pytest.approx(expect, abs=0.002)
 
 
-def test_swipe_exit_stays_visible_until_the_end():
-    """스와이프 퇴장은 가속 곡선이다 — 감속이면 90ms 에 불투명도 0.05 로 절반이 빈 화면.
-
-    (선별 화면은 2026-10-25 사용자 요청으로 사진 자리 모션을 없앴다 —
-    `test_select_fast_advance`.  `motion.swipe_out` 자체의 곡선만 지킨다.)"""
+def test_exit_curve_stays_visible_until_the_end():
+    """퇴장은 가속 곡선이다 — 감속이면 90ms 에 불투명도 0.05 로 절반이 빈 화면."""
     half = 1 - motion.EASE_EXIT.valueForProgress(0.5)
     assert half > 0.5, "퇴장 곡선이 절반 시점에 이미 거의 사라진다"
-    assert "easing=EASE_EXIT" in inspect.getsource(motion.swipe_out)
 
 
 def test_next_photo_fade_in_is_linear_as_specified():

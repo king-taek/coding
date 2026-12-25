@@ -49,7 +49,7 @@ def qapp():
 def _shown(qapp, names=_NAMES, w=620, h=560):
     """★ `resize()` 는 show() **뒤에** 걸어야 실제로 먹는다.
 
-    이 다이얼로그는 `enable_window_controls(maximized=False)` 로 스스로 크기를 정한
+    이 다이얼로그는 스스로 크기를 정한
     뒤(`_size_to_content`) 열린다.  이전 구현은 `maximized=True`(기본값) 였고, 다음
     이벤트 tick 의 showMaximized() 가 크기 요청을 덮어써 `resize(560, 600)` 이 **죽은
     코드**였다 — 그걸 모르고 짠 테스트는 '요청한 폭' 을 검사하며 통과했을 것이다.

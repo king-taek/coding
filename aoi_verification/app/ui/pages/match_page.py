@@ -164,7 +164,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._worker: Optional[MatcherWorker] = None
         self._candidates: list[Candidate] = []
         # 슬롯 단위 검증측 특징 캐시 — 같은 슬롯의 reference 들이 공유.
-        self._slot_cache = SlotFeatureCache(keep_lookahead=False)
+        self._slot_cache = SlotFeatureCache()
         # (ref, val) 쌍 점수 사전 계산 캐시 — load_state 시 한 번에 채워서
         # 매 reference 마다 점수 재계산을 회피한다.
         self._score_cache = SlotScoreCache()
@@ -1057,7 +1057,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         ``_on_start`` 를 거치지 않으므로 한 실행 안에서는 지금처럼 함께 쓴다(그래서 ``load_state`` 에서
         비우지 않는다)."""
         self._stop_precompute_worker()
-        self._slot_cache = SlotFeatureCache(keep_lookahead=False)
+        self._slot_cache = SlotFeatureCache()
         self._score_cache = SlotScoreCache()
         self._review_scores = SlotScoreCache()
 

@@ -333,18 +333,6 @@ def no_flt_dirs(p) -> list:
     return out
 
 
-def wafer_folders(paths) -> list:
-    """고른 폴더들 → 웨이퍼 폴더 목록.  같은 폴더는 한 번만."""
-    out: list = []
-    seen: set = set()
-    for p in paths:
-        for d, real in expand_root(p):
-            if real not in seen:
-                seen.add(real)
-                out.append(d)
-    return out
-
-
 def key_of(d: P.Defect) -> tuple:
     """Defect 의 키 — 여러 웨이퍼를 합치면 index 가 겹치므로 (웨이퍼, index)."""
     return d.wafer, d.index
