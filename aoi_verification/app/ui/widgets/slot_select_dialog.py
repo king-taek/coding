@@ -424,10 +424,7 @@ class SlotSelectDialog(QDialog):
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         # 맨 QScrollArea/뷰포트는 전역 배경을 물려받아 면이 어긋난다 — 투명으로 못 박고
         # 자식에 새지 않게 objectName 으로 스코프한다(셋업 화면과 같은 함정).
-        self._scroll.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
-            "QScrollArea > QWidget#qt_scrollarea_viewport { background: transparent; }"
-        )
+        self._scroll.setStyleSheet(theme.CLEAR_SCROLL_QSS)
         host = QWidget(self._scroll)
         host.setProperty("role", "rowHost")
         self._grid = QGridLayout(host)

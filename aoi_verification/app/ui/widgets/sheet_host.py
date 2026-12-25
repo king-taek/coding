@@ -796,6 +796,29 @@ _BUTTON_ORDER = (_SB.Ok, _SB.Yes, _SB.No, _SB.Close, _SB.Cancel)
 _NEGATIVE = (_SB.No, _SB.Cancel, _SB.Close)
 
 
+def _scroll_body(sheet, v, text: str) -> QLabel:
+    """시트 본문 글 — 길면 본문만 스크롤해 [확인] 이 늘 아래에 보인다(긴 오타 목록이 잘리던 문제)."""
+    body = QLabel(text, sheet)
+    body.setProperty("role", "sheetBody")
+    body.setWordWrap(True)
+    body.setMinimumWidth(_MSG_MIN_W)
+    body.setMaximumWidth(_MSG_MAX_W)
+    scroll = QScrollArea(sheet)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setWidgetResizable(True)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    scroll.setWidget(body)
+    scroll.viewport().setAutoFillBackground(False)
+    body.setAutoFillBackground(False)
+    scroll.setStyleSheet(
+        "QScrollArea { background: transparent; border: none; }"
+        "QScrollArea > QWidget#qt_scrollarea_viewport,"
+        " QScrollArea > QWidget > QWidget { background: transparent; }")
+    sheet._scroll, sheet._body = scroll, body
+    v.addWidget(scroll, 1)
+    return body
+
+
 class _MessageSheet(QDialog):
     """앱 안 메시지 시트 — 제목 · 본문 · 표준 버튼.  선택 결과를 그대로 돌려준다."""
 
@@ -816,27 +839,9 @@ class _MessageSheet(QDialog):
         head.setWordWrap(True)
         v.addWidget(head)
 
-        body = QLabel(text, self)
-        body.setProperty("role", "sheetBody")
-        body.setWordWrap(True)
+        body = _scroll_body(self, v, text)
         body.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse)
-        body.setMinimumWidth(_MSG_MIN_W)
-        body.setMaximumWidth(_MSG_MAX_W)
-        # 본문이 길면 본문만 스크롤 — [확인] 은 늘 아래에 보인다(긴 오타 목록이 잘리던 문제).
-        scroll = QScrollArea(self)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(body)
-        scroll.viewport().setAutoFillBackground(False)
-        body.setAutoFillBackground(False)
-        scroll.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
-            "QScrollArea > QWidget#qt_scrollarea_viewport,"
-            " QScrollArea > QWidget > QWidget { background: transparent; }")
-        self._scroll, self._body = scroll, body
-        v.addWidget(scroll, 1)
 
         self._buttons: dict = {}
         for sb in _BUTTON_ORDER:
@@ -1021,25 +1026,7 @@ class _ChoiceSheet(QDialog):
             lead.setWordWrap(True)
             v.addWidget(lead)
 
-        body = QLabel(text, self)
-        body.setProperty("role", "sheetBody")
-        body.setWordWrap(True)
-        body.setMinimumWidth(_MSG_MIN_W)
-        body.setMaximumWidth(_MSG_MAX_W)
-        # 본문이 길면 본문만 스크롤 — [확인] 은 늘 아래에 보인다(긴 오타 목록이 잘리던 문제).
-        scroll = QScrollArea(self)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(body)
-        scroll.viewport().setAutoFillBackground(False)
-        body.setAutoFillBackground(False)
-        scroll.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
-            "QScrollArea > QWidget#qt_scrollarea_viewport,"
-            " QScrollArea > QWidget > QWidget { background: transparent; }")
-        self._scroll, self._body = scroll, body
-        v.addWidget(scroll, 1)
+        _scroll_body(self, v, text)
 
         self._buttons: dict = {}
         if self._tiles:

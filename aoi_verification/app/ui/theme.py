@@ -196,6 +196,10 @@ def load_app_fonts() -> list[str]:
 
 PROFILE = Profile()
 
+#: 바탕을 안 칠하는 스크롤 영역.  뷰포트를 objectName 으로 스코프해 자식에 새지 않게 한다.
+CLEAR_SCROLL_QSS = ("QScrollArea { background: transparent; border: none; }"
+                    "QScrollArea > QWidget#qt_scrollarea_viewport { background: transparent; }")
+
 # 인라인 f-string 스타일이 쓰는 색 상수 — 모듈 로드 시 `_init_colors()` 가 채운다.
 BG = PANEL = ELEV = LINE = LINE2 = LINE_STRONG = VIEWER_BG = ""
 INK = INK2 = MUTE = ""

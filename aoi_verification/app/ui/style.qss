@@ -316,13 +316,8 @@ QLabel[role="sectionDanger"] {
 }
 
 /* 사진 뷰포트 — 가운데 큰 이미지 영역 */
-QScrollArea[role="imageViewport"] {
-    background: $bg;
-    border: none;
-    border-radius: $radius;
-}
-
-/* 사진이 놓이는 판 — 뷰포트 안의 이미지 자리(widgets/scalable_image.py) */
+/* imagePlate = 사진이 놓이는 판 — 뷰포트 안의 이미지 자리(widgets/scalable_image.py) */
+QScrollArea[role="imageViewport"],
 QLabel[role="imagePlate"] {
     background: $bg;
     border: none;
@@ -1639,7 +1634,9 @@ QLabel[role="ovRowNote"] {
 QLabel[role="ovRowNote"][warn="true"] {
     color: $warn;
 }
-QPushButton[role="ovRowX"] {
+/* ovRowDisc = LOT 줄의 ▾/▸ (웨이퍼 목록 펴기 · 접기). */
+QPushButton[role="ovRowX"],
+QPushButton[role="ovRowDisc"] {
     background: transparent;
     color: $mute;
     border: none;
@@ -1649,14 +1646,6 @@ QPushButton[role="ovRowX"] {
 QPushButton[role="ovRowX"]:hover {
     background-color: $danger_tint;
     color: $danger;
-}
-/* LOT 줄의 ▾/▸ — 웨이퍼 목록 펴기 · 접기. */
-QPushButton[role="ovRowDisc"] {
-    background: transparent;
-    color: $mute;
-    border: none;
-    border-radius: $radius_sm;
-    padding: 0px;
 }
 QPushButton[role="ovRowDisc"]:hover {
     color: $ink;

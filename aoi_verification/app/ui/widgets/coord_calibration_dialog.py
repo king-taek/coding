@@ -48,9 +48,7 @@ def _scroll_area(parent) -> QScrollArea:
     sc.setWidgetResizable(True)
     sc.setFrameShape(QScrollArea.Shape.NoFrame)
     sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    sc.setStyleSheet(
-        "QScrollArea { background: transparent; border: none; }"
-        "QScrollArea > QWidget#qt_scrollarea_viewport { background: transparent; }")
+    sc.setStyleSheet(theme.CLEAR_SCROLL_QSS)
     return sc
 
 

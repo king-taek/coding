@@ -271,10 +271,7 @@ class SetupPage(QWidget):
         # ★ 뷰포트 배경은 '맨 선언(bare)' 스타일시트로 주면 안 된다 — 자식으로 캐스케이드돼
         #   선택된 세그먼트/타일의 :checked 배경(채움)을 덮어써 '빈 박스'로 렌더된다.
         #   뷰포트를 objectName 으로 스코프해 자식에 새지 않게 한다.
-        scroll.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
-            "QScrollArea > QWidget#qt_scrollarea_viewport { background: transparent; }"
-        )
+        scroll.setStyleSheet(theme.CLEAR_SCROLL_QSS)
         mh.addWidget(self._build_resume_bar())
         mh.addWidget(scroll)
         self._scroll = scroll
@@ -2192,9 +2189,7 @@ class SetupPage(QWidget):
         holder = QScrollArea(self._pages)
         holder.setWidgetResizable(True)
         holder.setFrameShape(QScrollArea.Shape.NoFrame)
-        holder.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
-            "QScrollArea > QWidget#qt_scrollarea_viewport { background: transparent; }")
+        holder.setStyleSheet(theme.CLEAR_SCROLL_QSS)
         holder.setWidget(page)
         holder.setProperty("_dialog", dlg)
         return holder
