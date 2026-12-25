@@ -507,7 +507,8 @@ class _MatchRow(QFrame):
         # ref 이미지 — 우클릭 ‘크게보기’ 는 단일 확대 대신 좌우 비교로 (#5).
         self._ref_img = self._make_thumb(match.ref_path, size=self._thumb_px,
                                          on_view=lambda: self._open_compare(0))
-        top.addWidget(self._ref_img)
+        # 검증 쪽은 사진 밑에 점수가 있어, 가운데로 맞추면 기준 사진만 9px 내려앉았다.
+        top.addWidget(self._ref_img, 0, Qt.AlignmentFlag.AlignTop)
         if not show_ref:
             # 같은 기준 사진의 두 번째 장비 줄부터는 기준 사진·슬롯명을 다시 그리지 않는다
             # — 자리는 남겨 열이 어긋나지 않게 한다(사용자 제안 '기준 1장에 장비별 후보').
@@ -520,11 +521,11 @@ class _MatchRow(QFrame):
         # 화살표 — ★ 폭을 **상수로 못 박는다**.  sizeHint 에 맡기면 서체·DPI 에 따라
         #   흔들리고, 상단 헤더는 그 값을 알 방법이 없어 '기준/검증' 라벨 정렬이 어긋난다.
         #   행과 헤더가 같은 `_ARROW_W` 를 쓰게 해 정렬이 우연이 아니게 한다.
-        arrow = QLabel("→", self)
+        self._arrow = arrow = QLabel("→", self)
         arrow.setProperty("role", "mutedArrow")
         arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        arrow.setFixedWidth(_ARROW_W)
-        top.addWidget(arrow)
+        arrow.setFixedSize(_ARROW_W, self._thumb_px)
+        top.addWidget(arrow, 0, Qt.AlignmentFlag.AlignTop)
 
         # 1위 매치 이미지 + **사진 바로 밑 점수**.  차순위 타일(_RunnerUpTile)은
         # 처음부터 사진 밑에 점수를 달았는데 1위만 우측 metric 컬럼에 있어, 같은
@@ -831,6 +832,7 @@ class _MatchRow(QFrame):
         self._thumb_px = applied
         self._runnerup_px = max(40, int(applied * 0.8))
         self._ref_img.set_size(applied)
+        self._arrow.setFixedHeight(applied)
         self._val_img.set_size(applied)
         self._slash.setGeometry(self._val_img.rect())
         # 사진 밑 점수를 담은 컨테이너도 같은 폭이어야 헤더 정렬이 유지된다.
@@ -1825,13 +1827,13 @@ class MatchReviewPage(QWidget):
         self._update_summary()
 
     def _update_summary(self) -> None:
-        """상단 통계 칩 갱신 — 유지·일치는 항상, 예외(초과/매치 없음/실패)는
+        """상단 통계 칩 갱신 — 일치는 항상, 유지는 일치와 다를 때만, 예외(초과/매치 없음/실패)는
         0 이 아닐 때만 노출해 시선을 예외로 모은다."""
         ok, over, none = tally(self._matches, self._unmatched_keys,
                                self._coord_mode)
         kept = len(self._matches) - len(self._unmatched_keys)
         self._set_chips([
-            ("kept", i18n.KO.TALLY_KEPT_FMT, kept, theme.INK, True),
+            ("kept", i18n.KO.TALLY_KEPT_FMT, kept, theme.INK, kept != ok),   # 매치와 같으면 같은 숫자 두 번
             ("ok", i18n.KO.TALLY_OK_FMT, ok, theme.PASS, True),
             ("over", i18n.KO.TALLY_OVER_FMT, over, theme.DANGER, over > 0),
             ("none", i18n.KO.TALLY_NO_MATCH_FMT, none, theme.INK2, none > 0),
