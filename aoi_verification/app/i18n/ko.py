@@ -278,9 +278,7 @@ SLOT_JUMP_ITEM_FMT = "{slot} · {n}장"
 # 구형(유사도) 모드 — 명시적 스위치.  '펼치기 = 켜기' 였던 옛 동작을 없앴다.
 LEGACY_SWITCH_TITLE = "유사도 매치"
 LEGACY_MODE_HINT = "좌표가 없을 때"
-# 지금 어떤 파라미터가 유효한지 문장으로 알려준다(비활성 컨트롤의 이유).
-ENGINE_ACTIVE_LEGACY_FMT = "구형 {sub} 모드 사용 중 — 유사도 임계치가 판정 기준입니다."
-# 문장 안에 넣을 짧은 이름(타일 라벨의 괄호까지 넣으면 괄호가 겹친다).
+# 판정 기준 이름 안에 넣을 짧은 이름(타일 라벨의 괄호까지 넣으면 괄호가 겹친다).
 ENGINE_MODE_BASIC_SHORT = "기본"
 ENGINE_MODE_EFFICIENCY_SHORT = "고효율"
 # ── 상단 모드 배지 — "지금 무슨 모드야?"를 스크롤 없이 2초 안에 ───────────────────
@@ -293,7 +291,7 @@ MODE_BADGE_CAPTION = "판정 기준"
 #   배지·C안 요약이 **같은 함수**(`SetupPage.judgement_text`)에서 문장을 받는다.
 JUDGE_NAME_COORD = "좌표 매칭 · 허용 오차"
 JUDGE_VALUE_COORD_FMT = "{tol:.0f} µm"
-JUDGE_NAME_LEGACY_FMT = "구형 {sub} · 유사도 임계치"
+JUDGE_NAME_LEGACY_FMT = "유사도 매치 {sub} · 임계치"
 JUDGE_VALUE_LEGACY_FMT = "{th:.0f}%"
 COORD_NO_DATA_MSG = (
     "좌표 정보가 없습니다.\n\n"
@@ -728,7 +726,7 @@ WARN_SCAN_FAILED_FMT = (
     "{detail}"
 )
 WARN_NO_IMAGES = "선택된 슬롯에 이미지가 없습니다."
-SLOT_MAP_TITLE = "슬롯 수동 매핑"
+SLOT_MAP_TITLE = "슬롯 매핑"
 SLOT_MAP_REF_LABEL = "기준 (남은 슬롯)"
 SLOT_MAP_VAL_LABEL = "검증 (남은 슬롯)"
 SLOT_MAP_ADD = "연결 ↔"
@@ -760,7 +758,7 @@ SLOT_SELECT_NONE = BULK_DESELECT_ALL   # 여러 장 고르기와 같은 낱말(S
 #   빠지므로 검증이 실제로 도는 장수와 같다.  좌표 항목 수가 아니다.
 # ★ 폴더를 열거해야 알 수 있어 워커가 채운다.  채워지기 전에는 빈칸이 아니라
 #   '확인 중' 을 보여 준다(로딩바 계약과 같은 취지 — 모를 때도 멈춰 보이지 않게).
-SLOT_SELECT_TILE_COUNT_FMT = "기준 {ref} · 검증 {val}"
+SLOT_SELECT_TILE_COUNT_FMT = "기준 {ref}장 · 검증 {val}장"
 SLOT_SELECT_TILE_COUNT_PENDING = "확인 중"
 SLOT_SELECT_TILE_COUNT_ONE_FMT = "사진 {n}장"
 SLOT_SELECT_TILE_COUNT_NONE = "—"      # 검증 폴더에 그 슬롯이 없다

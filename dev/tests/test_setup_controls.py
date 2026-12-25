@@ -257,10 +257,10 @@ def test_motion_module_has_no_reduce_knobs():
 def test_active_mode_is_stated_in_words(qapp):
     page = sp.SetupPage()
     try:
-        # 좌표 매칭(기본)은 문장을 두지 않는다(사용자 요청).
-        assert page._engine_inert_hint.text() == ""
+        # 설명 문장은 두지 않고 '판정 기준' 배지가 말한다.
+        assert "좌표 매칭" in page.judgement_text()[0]
         page.legacy_switch.setChecked(True)
-        assert "구형" in page._engine_inert_hint.text()
+        assert page.judgement_text()[0].startswith("유사도 매치")
     finally:
         page.deleteLater()
 

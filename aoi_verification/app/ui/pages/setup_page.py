@@ -1606,14 +1606,6 @@ class SetupPage(QWidget):
         self._legacy_panel._revealParts = (self.legacy_group, self._threshold_row)
         engine_card.body().addWidget(self._legacy_panel)
 
-        # 지금 어느 파라미터가 유효한지 문장으로 — 비활성 컨트롤의 이유를 말해준다.
-        self._engine_inert_hint = QLabel("", engine_card)
-        self._engine_inert_hint.setProperty("role", "muted")
-        self._engine_inert_hint.setWordWrap(True)
-        # 구형 모드일 때만 글이 있다 — 묶음 맨 아래에 두어 같이 펼쳐지고 접히게 한다(밖에 두면 스위치
-        # 바로 밑에 먼저 나타났다가 묶음이 열리며 밀려 내려갔다).
-        legacy_lay.addWidget(self._engine_inert_hint)
-
         self._sync_engine_controls()
         return engine_card
 
@@ -1658,7 +1650,7 @@ class SetupPage(QWidget):
         `QLabel:disabled`) — 새 스타일 불필요.
         `setEnabled(False)` 는 자식에 전파되므로 행 전체가 한 번에 회색이 된다.
 
-        지금 어느 엔진이 도는지는 `_engine_inert_hint` 한 줄과 상단 모드 배지가 말한다."""
+        지금 어느 엔진이 도는지는 상단 모드 배지(판정 기준)가 말한다."""
         legacy_on = self.legacy_switch.isChecked()
         # P12A — 원인(스위치 노브)이 먼저, 결과(종속 줄)가 40ms 뒤에 바뀐다.  허용 오차 줄은 옛
         # 모습을 찍어 두었다가 그 위에 얹어 흐리고(회색↔활성), 하위 선택 · 임계치 묶음은 높이로
@@ -1671,17 +1663,6 @@ class SetupPage(QWidget):
         self._tol_row.setEnabled(not legacy_on)
         if tol_pm is not None:
             motion.crossfade_over(self._tol_row, tol_pm, delay_ms=motion.DEP_DELAY_MS)
-        if legacy_on:
-            short = (i18n.KO.ENGINE_MODE_EFFICIENCY_SHORT
-                     if self.legacy_group.current_key() == EngineMode.EFFICIENCY
-                     else i18n.KO.ENGINE_MODE_BASIC_SHORT)
-            text = i18n.KO.ENGINE_ACTIVE_LEGACY_FMT.format(sub=short)
-        else:
-            # 좌표 매칭(기본)일 때는 문장을 두지 않는다(사용자 요청 — 배지가 이미 말한다).
-            text = ""
-        self._engine_inert_hint.setText(text)
-        self._engine_inert_hint.setVisible(bool(text))
-        # 문장을 넣은 **뒤에** 펼친다 — 먼저 펼치면 문장 빠진 높이로 열다가 끝에서 툭 늘어난다.
         self._reveal_panel(self._legacy_panel, legacy_on, animate=True)
         self._refresh_mode_badge()
 
