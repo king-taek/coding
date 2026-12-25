@@ -93,9 +93,8 @@ def test_tool_opens_as_page_and_folds_menu(qapp, no_sheets, key, btn):
 
 
 def test_gl_is_coming_soon_until_ready(qapp, no_sheets, monkeypatch):
-    """GL 히스토그램은 아직 배포하지 않는다 — 메뉴에 아이콘은 그대로 두고 'Coming soon' 으로
-    막는다(사용자 요청 2026-10-30).  사진 정보의 [GL 보기] 도 숨긴다.
-    (dev 는 이 값을 켜 두고 기본 브랜치만 끈다 — 그래서 값 자체는 단언하지 않는다.)"""
+    """GL 히스토그램을 꺼 두면 메뉴에 아이콘은 그대로 두고 'Coming soon' 으로
+    막는다(사용자 요청 2026-10-30).  사진 정보의 [GL 보기] 도 숨긴다."""
     from aoi_verification.app import config
     from aoi_verification.app.ui.widgets.image_info_dialog import ImageInfoDialog
     monkeypatch.setattr(config, "GL_HISTOGRAM_READY", False)
