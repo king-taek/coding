@@ -172,7 +172,7 @@ class ResultPage(QWidget):
         # 갈려 카드가 가운데로 밀린다).
         card_row.addLayout(left, 100)
         card_row.addWidget(self._miss_card, 100)
-        card_row.addStretch(1)
+        card_row.addStretch(0)          # 남는 폭만 — 카드가 최대 폭(820)일 때 왼쪽에 붙는다
         root.addLayout(card_row, 1)
 
         # 엑셀 저장 — 옵션 · 파일 이름 · 저장 버튼을 요약 바로 아래 한 묶음으로.
