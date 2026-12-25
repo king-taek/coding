@@ -331,12 +331,15 @@ def _expand(paths: list[Path], whole_folder: bool = False):
     flt: dict = {}
     owner: dict = {}
     spots_by_folder: dict = {}
+    no_spots: set = set()               # 목록을 **읽었는데** 비어 있는 폴더(못 읽은 폴더는 아니다)
     if whole_folder:
         # 폴더의 Defect 는 Surface.flt · 정보파일에서 한 번에 읽는다(파일 몇 개).  Scan 사진마다 열어 Defect 를 찾지 않는다 —
         # NAS 에서 3,680장에 98초 걸렸다(사용자 실측 2026-12-13).  어느 Scan 에 든 점인지는 더블클릭할 때 찾는다(:func:`find_owner`).
         for folder in dict.fromkeys(p.parent for p in paths):
             try:
                 spots_by_folder[folder] = scan_image.folder_spots(folder)
+                if not spots_by_folder[folder]:
+                    no_spots.add(folder)
             except Exception:           # noqa: BLE001 — 못 읽으면 Scan 안 Defect 만(아래)
                 _LOG.exception("폴더 Defect 목록을 읽지 못함: %s", folder)
                 spots_by_folder[folder] = ()
@@ -344,6 +347,11 @@ def _expand(paths: list[Path], whole_folder: bool = False):
         if scan_image.is_scan_name(p.name):
             if whole_folder and spots_by_folder.get(p.parent):
                 continue                # 폴더 Defect 가 이미 있다 — 이 Scan 은 점이 아니다
+            if whole_folder and p.parent in no_spots:
+                # 폴더에 Defect 가 하나도 없으면 Scan 을 열어도 찾을 것이 없다(``defects_in`` 은 같은 목록을 쓴다).
+                # 결과는 같고(그 Scan 은 '좌표 없음'), Scan 수천 장을 지도 전에 열지 않는다.
+                keys.append(p)
+                continue
             found = scan_image.defects_in(p)
             if found.ok and found.hits:
                 for h in found.hits:
