@@ -136,9 +136,12 @@ class _SheetFrame(QWidget):
 
     close_requested = pyqtSignal()
 
-    def __init__(self, parent: QWidget, title: str) -> None:
+    def __init__(self, parent: QWidget, title: str, *, compact: bool = False) -> None:
         super().__init__(parent)
         self.setProperty("role", "sheet")
+        # 창 전체를 쓰는 보기(크게 보기 등)는 예전 그대로 — 사진 자리를 아낀다.
+        self.setProperty("compact", compact)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)   # 둥근 면은 이 껍데기가 그린다
         v = QVBoxLayout(self)
         v.setContentsMargins(1, 1, 1, 1)     # 테두리 1px 만 남기고 내용은 꽉
         v.setSpacing(0)
@@ -146,7 +149,8 @@ class _SheetFrame(QWidget):
         bar = QWidget(self)
         bar.setProperty("role", "sheetBar")
         h = QHBoxLayout(bar)
-        h.setContentsMargins(14, 8, 8, 8)
+        # 작은 창은 메시지 창(`_MessageSheet`)과 같은 안쪽 여백 — 왼쪽 24 · 위 20.
+        h.setContentsMargins(*((14, 8, 8, 8) if compact else (24, 16, 16, 4)))
         h.setSpacing(8)
         lbl = QLabel(title, bar)
         lbl.setProperty("role", "sheetTitle")
@@ -160,7 +164,8 @@ class _SheetFrame(QWidget):
         self._close_btn = btn
 
         self._body = QVBoxLayout()
-        self._body.setContentsMargins(0, 0, 0, 0)
+        # 내용 창들의 안쪽 여백이 16 이라 8 을 더하면 제목과 같은 24 에서 시작한다.
+        self._body.setContentsMargins(*((0, 0, 0, 0) if compact else (8, 0, 8, 4)))
         v.addLayout(self._body, 1)
 
     def set_close_visible(self, visible: bool) -> None:
@@ -200,7 +205,7 @@ class _SheetFrame(QWidget):
         if not ch.isValid():
             return base
         bar_h = self.layout().itemAt(0).widget().sizeHint().height()
-        margins = self.layout().contentsMargins()
+        margins = self.layout().contentsMargins() + self._body.contentsMargins()
         return QSize(
             max(base.width(), ch.width() + margins.left() + margins.right()),
             max(base.height(),
@@ -405,7 +410,7 @@ class SheetHost(QWidget):
         prev_flags = widget.windowFlags()
         frame: Optional[_SheetFrame] = None
         if chrome:
-            frame = _SheetFrame(self, widget.windowTitle())
+            frame = _SheetFrame(self, widget.windowTitle(), compact=full_bleed)
             frame.set_content(widget)
             # 작은 팝업은 제목줄 ✕ 를 뺀다 — 아래 [취소] 와 닫는 길이 둘이 되지 않게
             # (현택님 2026-11-24, P3–P6 A안).  Esc 는 그대로 `reject` 다.

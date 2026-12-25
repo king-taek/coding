@@ -101,10 +101,14 @@ QDialog[role="sheet"], QWidget[role="sheet"] {
     border: none;
     border-radius: $radius;
 }
-/* 시트 제목줄 — OS 타이틀바가 없어진 자리를 대신한다(제목 + 닫기).
-   내용 영역과 같은 면 — 구분은 제목 글자와 여백이 한다. */
-QWidget[role="sheetBar"] {
-    background-color: $bg;
+/* 창 전체를 쓰는 보기는 네모 그대로 — 안쪽 사진 · 패널이 모서리까지 간다. */
+QWidget[role="sheet"][compact="true"] {
+    border-radius: 0;
+}
+/* 시트 제목줄(제목 + 닫기)과 내용 창 — 면은 껍데기(role=sheet)가 한 장으로 그린다.
+   여기서 또 칠하면 네모난 면이 둥근 모서리를 덮는다. */
+QWidget[role="sheetBar"], _SheetFrame > QDialog {
+    background-color: transparent;
 }
 QLabel[role="sheetTitle"] {
     font-size: $font_sub_sz;

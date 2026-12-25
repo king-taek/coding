@@ -510,6 +510,8 @@ class SlotSelectDialog(QDialog):
             want_h = min(want_h, int(g.height() * self._WANT_H_RATIO))
             want_w = min(want_w, int(g.width() * 0.95))
             want_h = min(want_h, int(g.height() * 0.95))
+        # 슬롯이 적으면 그만큼만 — 4개일 때 타일 한 줄 아래로 470 px 이 비었다.
+        want_h = min(want_h, self._needed_h())
         self._want_w = int(want_w)
         self._want_h = int(want_h)
         # ★ 최소값은 목표까지 올리지 **않는다**.  시트 호스트는
@@ -518,6 +520,14 @@ class SlotSelectDialog(QDialog):
         #   열 수가 폭을 못 따라간다(가로 스크롤).  '2열 + 바닥 버튼' 선까지만.
         self.setMinimumSize(min(380, self._want_w), min(340, self._want_h))
         self.resize(self._want_w, self._want_h)
+
+    def _needed_h(self) -> int:
+        """타일을 다 펼쳐 놓는 데 드는 높이(``_WANT_COLS`` 열 기준)."""
+        rows = -(-len(self._tiles) // self._WANT_COLS) or 1
+        tile_h = max((t.sizeHint().height() for t in self._tiles.values()), default=0)
+        tiles = rows * tile_h + (rows - 1) * _GRID_SPACING
+        return (self.layout().sizeHint().height()
+                - self._scroll.sizeHint().height() + tiles + 4)
 
     def sizeHint(self) -> QSize:  # noqa: N802
         """시트 호스트가 **실제로 읽는** 크기.  `_size_to_content` 결과를 돌려준다."""
