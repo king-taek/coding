@@ -64,7 +64,7 @@ from ...models import lot_info
 from ...models.slot import wafer_title
 from ...utils import image_io as _io
 from .. import motion, theme
-from ..drop_overlay import drag_paths, drop_clear, dropped_paths
+from ..drop_overlay import DropTarget, dropped_paths
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker
 from ..deferred import call_later
@@ -593,7 +593,7 @@ class _ElidingValue(QLabel):
         self._apply()
 
 
-class ImageInfoDialog(QDialog):
+class ImageInfoDialog(DropTarget, QDialog):
     """사진 1장 → 결함 계측 시트.  파일 선택 버튼과 드래그&드롭 둘 다 받는다."""
 
     def __init__(self, parent=None, *, image_path: str = "", focus=None) -> None:
@@ -853,25 +853,10 @@ class ImageInfoDialog(QDialog):
                           i18n.KO.IMAGE_INFO_FILE_FILTER_FMT.format(patterns=patterns),
                           multi=True)       # 여러 장 고를 수 있다(넘겨 보기)
 
-    def hideEvent(self, event):         # noqa: N802
-        drop_clear(self)                # 끌던 중에 숨겨져도 표시가 남지 않게
-        super().hideEvent(event)
-
-    def dragEnterEvent(self, event):        # noqa: N802
-        # 이름만 본다(끄는 동안 디스크를 읽지 않는다) — 사진 파일이나 폴더면 받는다.
-        drag_paths(self, event, self._drop_judge)
-
     @staticmethod
     def _drop_judge(paths):
         ok = bool(guess_kinds(paths) & {"image", "folder"})
         return (i18n.KO.DROP_PILL_OPEN_IMAGE if ok else i18n.KO.DROP_PILL_ONLY_FOLDER_PHOTO), ok
-
-    def dragMoveEvent(self, event):         # noqa: N802
-        self.dragEnterEvent(event)
-
-    def dragLeaveEvent(self, event):        # noqa: N802
-        drop_clear(self)
-        event.accept()
 
     def dropEvent(self, event):             # noqa: N802
         paths = dropped_paths(self, event)

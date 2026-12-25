@@ -60,7 +60,7 @@ from PyQt6.QtWidgets import (QAbstractButton, QAbstractSlider, QButtonGroup, QDi
                              QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from ... import i18n
-from ...config import CONFIG, Sizing
+from ...config import Sizing
 from ...coords import abs_coord
 from ...coords.geometry import GEOMETRY_MATCH_TOL
 from ...coords import scan_crop_cache as SCC
@@ -82,8 +82,8 @@ from ...utils import image_io
 from .. import theme
 from .. import motion
 from ..deferred import call_later
-from ..drop_overlay import add_folder_judge, drag_paths, drop_clear, dropped_paths
-from ..drop_paths import folders_of, install_paste
+from ..drop_overlay import FolderDropTarget
+from ..drop_paths import install_paste
 from ..folder_picker import SCAN_FOLDER, FolderPicker, SavePicker, start_for_scan_folder
 from . import photo_menu
 from . import sheet_host as sheets
@@ -1845,7 +1845,7 @@ class _DetailBand(QWidget):
         p.end()
 
 
-class ThresholdPreviewDialog(QDialog):
+class ThresholdPreviewDialog(FolderDropTarget, QDialog):
     """왼쪽 메뉴 'Overkill 튜닝' 화면."""
 
     def __init__(self, parent=None, folder: Optional[Path] = None) -> None:
@@ -2772,36 +2772,8 @@ class ThresholdPreviewDialog(QDialog):
         self._undo_snap = None
 
     def hideEvent(self, event):         # noqa: N802
-        drop_clear(self)                # 끌던 중에 숨겨져도 표시가 남지 않게
         self._flush_slide()
         super().hideEvent(event)
-
-    def dragEnterEvent(self, e):    # noqa: N802
-        drag_paths(self, e, add_folder_judge)
-
-    def dragMoveEvent(self, e):     # noqa: N802
-        self.dragEnterEvent(e)
-
-    def dragLeaveEvent(self, e):    # noqa: N802
-        drop_clear(self)
-        e.accept()
-
-    def dropEvent(self, e):         # noqa: N802
-        paths = dropped_paths(self, e)
-        if paths:
-            self._add_dropped(paths)
-
-    def _add_dropped(self, paths) -> None:
-        """끌어놓기·붙여넣기 경로 — 폴더는 그대로, 사진은 들어 있는 폴더를 더한다(`drop_paths.folders_of`)."""
-        dirs = [Path(f) for f in folders_of(paths, is_dir=lambda p: Path(p).is_dir(),
-                                             is_image=lambda p: CONFIG.is_image(Path(p).name))]
-        if dirs:
-            self.add_folders(dirs)
-        else:
-            self._show_notice(i18n.KO.DROP_WRONG_KIND_FOLDER, "warn")
-
-    def _on_paste_no_path(self, has_image: bool) -> None:
-        self._show_notice(i18n.KO.DROP_NO_PATH_IMAGE if has_image else i18n.KO.DROP_NOTHING_TO_PASTE, "warn")
 
     def set_wafer(self, w: Optional[WaferData]) -> None:
         """읽은 웨이퍼(여러 장이면 합친 것)를 화면에 올린다(테스트는 스레드 없이 이것만 부른다).

@@ -33,7 +33,7 @@ from ...gl.export import build_workbook, save_workbook
 from .. import motion, theme
 from ..deferred import call_later
 from ..detached import BgCall, start_detached
-from ..drop_overlay import drag_paths, drop_clear, dropped_paths
+from ..drop_overlay import DropTarget
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker, SavePicker
 from . import sheet_host as sheets
@@ -191,7 +191,7 @@ class _RawDialog(QDialog):
                 "header": self.header.value()}
 
 
-class GlViewerDialog(QDialog):
+class GlViewerDialog(DropTarget, QDialog):
     """GL 뷰어 창.  ``image_path`` 를 주면 바로 연다."""
 
     def __init__(self, parent=None, *, image_path: str = "") -> None:
@@ -853,31 +853,14 @@ class GlViewerDialog(QDialog):
         if self._view and self._view.target_box:
             self._zoom_to_target()
 
-    # -- 끌어놓기 --------------------------------------------------------
-    def hideEvent(self, event):         # noqa: N802
-        drop_clear(self)                # 끌던 중에 숨겨져도 표시가 남지 않게
-        super().hideEvent(event)
-
-    def dragEnterEvent(self, e):  # noqa: N802
-        drag_paths(self, e, self._drop_judge)
-
     @staticmethod
     def _drop_judge(paths):
         # 파일 열기 창이 여는 형식(TIFF · RAW 포함)은 끌어놓기도 받는다 — 예전엔 앱 기본 사진만 보고 거절했다.
         ok = "image" in guess_kinds(paths, is_image=_is_view_image)
         return (_KO.DROP_PILL_OPEN_IMAGE if ok else _KO.DROP_PILL_ONLY_IMAGE), ok
 
-    def dragMoveEvent(self, e):  # noqa: N802
-        self.dragEnterEvent(e)
-
-    def dragLeaveEvent(self, e):  # noqa: N802
-        drop_clear(self)
-        e.accept()
-
-    def dropEvent(self, e):  # noqa: N802
-        paths = dropped_paths(self, e)
-        if paths:
-            self._open_first_file(paths)
+    def _dropped(self, paths) -> None:
+        self._open_first_file(paths)
 
     def _open_first_file(self, paths) -> None:
         """경로 중 첫 사진 파일을 연다.  (A 가 백그라운드로 읽히는 중이라 B 는 같이 열지 않는다.)"""

@@ -43,7 +43,7 @@ from ...workers import time_machine_excel as TX
 from .. import theme
 from ..deferred import call_later
 from ..detached import BgCall, start_detached
-from ..drop_overlay import drag_paths, drop_clear, dropped_paths
+from ..drop_overlay import DropTarget
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FolderPicker, SavePicker, start_for_scan_folder
 from ..teardown import tolerate_teardown
@@ -639,7 +639,7 @@ class _FilmDelegate(QStyledItemDelegate):
         return QSize(FILM_PX + 8 + extra, int(FILM_PX * 0.8) + 8)
 
 
-class TimeMachineDialog(QDialog):
+class TimeMachineDialog(DropTarget, QDialog):
     """왼쪽 메뉴 'Defect 타임머신' 화면."""
 
     def __init__(self, parent=None) -> None:
@@ -2402,6 +2402,9 @@ class TimeMachineDialog(QDialog):
             self._start_excel(*self._last_excel)
 
     # ------------------------------------------------------------------ 끌어다 놓기 · 닫기
+    def _dropped(self, paths_) -> None:
+        self._on_paths(paths_)
+
     def _on_paths(self, paths_: list) -> None:
         self.route([Path(p) for p in paths_])
 
@@ -2428,25 +2431,6 @@ class TimeMachineDialog(QDialog):
             e.accept()
             return
         super().keyPressEvent(e)
-
-    def hideEvent(self, event):         # noqa: N802
-        drop_clear(self)
-        super().hideEvent(event)
-
-    def dragEnterEvent(self, e):        # noqa: N802
-        drag_paths(self, e, self._drop_judge)
-
-    def dragMoveEvent(self, e):         # noqa: N802
-        self.dragEnterEvent(e)
-
-    def dragLeaveEvent(self, e):        # noqa: N802
-        drop_clear(self)
-        e.accept()
-
-    def dropEvent(self, e):             # noqa: N802
-        p = dropped_paths(self, e)
-        if p:
-            self._on_paths(p)
 
     def done(self, r: int) -> None:     # type: ignore[override]
         """창을 닫으면 도는 찾기 · 사진 읽기 · 엑셀 저장도 멈춘다."""

@@ -69,7 +69,7 @@ from ...models.slot import _enum_slot_dirs, _list_images, _looks_like_lot, list_
 from ...utils import image_io
 from ..input_mode import QuietFocusButton
 from .. import theme
-from ..drop_overlay import drag_paths, drop_clear, dropped_paths
+from ..drop_overlay import DropTarget
 from ..deferred import call_later
 from ..drop_paths import guess_kinds, install_paste, split_paths
 from . import sheet_host as sheets
@@ -463,7 +463,7 @@ def classify_folder(folder: Path) -> tuple[str, dict[str, Path]]:
     return ("lot", slots) if slots else ("empty", {})
 
 
-class WaferMapDialog(QDialog):
+class WaferMapDialog(DropTarget, QDialog):
     #: '맵만 보기' 를 켜고 끌 때 — 화면으로 끼워 쓰는 쪽(설정 화면)이 메뉴를 감춘다.
     fullscreen_changed = pyqtSignal(bool)
 
@@ -951,17 +951,6 @@ class WaferMapDialog(QDialog):
         else:
             self._show_maps((self._folder_title(), data), None)
 
-    # ------------------------------------------------------------------
-    # 사진 끌어놓기
-    # ------------------------------------------------------------------
-    def hideEvent(self, event):         # noqa: N802
-        drop_clear(self)                # 끌던 중에 숨겨져도 표시가 남지 않게
-        super().hideEvent(event)
-
-    def dragEnterEvent(self, event):    # noqa: N802
-        # 디스크를 만지지 않는다(NAS) — 로컬 경로가 있으면 받고, 분류는 놓을 때.
-        drag_paths(self, event, self._drop_judge)
-
     @staticmethod
     def _drop_judge(paths):
         kinds = guess_kinds(paths)
@@ -974,18 +963,8 @@ class WaferMapDialog(QDialog):
             text, ok = K.DROP_PILL_ONLY_FOLDER_PHOTO, False
         return text, ok
 
-    def dragMoveEvent(self, event):     # noqa: N802
-        self.dragEnterEvent(event)
-
-    def dragLeaveEvent(self, event):    # noqa: N802
-        drop_clear(self)
-        event.accept()
-
-    def dropEvent(self, event):         # noqa: N802
-        """사진(여러 장 가능) → 그 결함들만.  폴더 1개 → 폴더 맵."""
-        paths = dropped_paths(self, event)
-        if paths:
-            self._on_paths(paths)
+    def _dropped(self, paths_) -> None:
+        self._on_paths(paths_)
 
     def _on_paths(self, paths: list[str]) -> None:
         folders, images, _others = split_paths(

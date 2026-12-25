@@ -34,14 +34,13 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFrame, Q
                              QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ... import i18n
-from ...config import CONFIG
 from ...coords import scan_image as SI
 from ...models.slot import wafer_title
 from ...threshold import browse as B
 from ...utils import image_io, paths
 from .. import motion, theme
-from ..drop_overlay import add_folder_judge, drag_paths, drop_clear, dropped_paths
-from ..drop_paths import folders_of, install_paste
+from ..drop_overlay import FolderDropTarget
+from ..drop_paths import install_paste
 from ..folder_picker import SCAN_FOLDER, FolderPicker, SavePicker, start_for_scan_folder
 from ..thread_pools import thread_pool
 from . import photo_menu
@@ -334,7 +333,7 @@ class _Pic(QLabel):
             self.clicked.emit()
 
 
-class ZoneOriginDialog(QDialog):
+class ZoneOriginDialog(FolderDropTarget, QDialog):
     """왼쪽 메뉴 '어느 Zone에서 왔니?' 화면."""
 
     def __init__(self, parent=None) -> None:
@@ -1833,11 +1832,6 @@ class ZoneOriginDialog(QDialog):
         if sheets.save_failed(self, msg) and getattr(self, "_last_excel", None):
             self._start_excel(*self._last_excel)
 
-    # ------------------------------------------------------------------ 끌어다 놓기
-    def hideEvent(self, event):         # noqa: N802
-        drop_clear(self)
-        super().hideEvent(event)
-
     @tolerate_teardown
     def eventFilter(self, obj, ev):     # noqa: N802
         if ev.type() == QEvent.Type.Resize and obj is self.grid_scroll.viewport() and self._view == "tiles" \
@@ -1847,35 +1841,6 @@ class ZoneOriginDialog(QDialog):
 
     def _relayout_now(self) -> None:
         self._render(keep_scroll=True)
-
-    def dragEnterEvent(self, e):    # noqa: N802
-        drag_paths(self, e, add_folder_judge)
-
-    def dragMoveEvent(self, e):     # noqa: N802
-        self.dragEnterEvent(e)
-
-    def dragLeaveEvent(self, e):    # noqa: N802
-        drop_clear(self)
-        e.accept()
-
-    def dropEvent(self, e):         # noqa: N802
-        p = dropped_paths(self, e)
-        if p:
-            self._add_dropped(p)
-
-    def _add_dropped(self, paths_) -> None:
-        """끌어놓기·붙여넣기 경로 — 폴더는 그대로, 사진은 들어 있는 폴더를 더한다(`drop_paths.folders_of`)."""
-        dirs = [Path(f) for f in folders_of(paths_, is_dir=lambda p: Path(p).is_dir(),
-                                             is_image=lambda p: CONFIG.is_image(Path(p).name))]
-        if dirs:
-            self.add_folders(dirs)
-        else:
-            self._show_notice(_KO.DROP_WRONG_KIND_FOLDER, kind="warn")
-
-    def _on_paste_no_path(self, has_image: bool) -> None:
-        self._show_notice(_KO.DROP_NO_PATH_IMAGE if has_image else _KO.DROP_NOTHING_TO_PASTE, kind="warn")
-
-
 
 def _with_wafer(it: B.Item, n: int) -> B.Item:
     return it if it.wafer == n else replace(it, wafer=n)
