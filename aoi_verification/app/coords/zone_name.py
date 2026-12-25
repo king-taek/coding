@@ -64,8 +64,10 @@ def _zone_dirs(folder: Path) -> list[str]:
     extra = []
     try:
         extra = sorted((d.name for d in folder.iterdir()
-                        if d.is_dir() and ZONE_DIR_RE.match(d.name)
-                        and d.name.lower() not in {x.lower() for x in _ZONE_SUBDIRS}),
+                        # 이름부터 본다 — `is_dir()` 은 파일 하나당 stat 이라 사진 수천 장 폴더(NAS)에서 분 단위였다.
+                        if ZONE_DIR_RE.match(d.name)
+                        and d.name.lower() not in {x.lower() for x in _ZONE_SUBDIRS}
+                        and d.is_dir()),
                        key=lambda n: int(ZONE_DIR_RE.match(n).group(1)))
     except OSError:
         pass
