@@ -951,18 +951,7 @@ def crossfade_from(widget, pixmap, *, duration: int = DUR_TILE_TOGGLE) -> None:
 
     QSS 로 칠하는 상태(``:checked``)는 Qt 가 한 프레임에 바꾸므로, 이렇게 옛 그림을
     덮었다가 흐려야 색이 '바뀌는' 것으로 보인다.  헤드리스면 no-op."""
-    from PyQt6.QtCore import Qt
-    if not enabled() or pixmap is None or pixmap.isNull():
-        return
-    ghost = QLabel(widget)
-    ghost.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-    ghost.setPixmap(pixmap)
-    ghost.setGeometry(widget.rect())
-    ghost.show()
-    ghost.raise_()
-    _run_offset_fade(ghost, offset_from=(0, 0), offset_to=(0, 0),
-                     opacity_from=1.0, opacity_to=0.0, duration=duration,
-                     delay_ms=0, on_done=ghost.deleteLater)
+    _ghost_over(widget, widget.rect(), pixmap, duration=duration)
 
 
 def grab_in_place(widget):
