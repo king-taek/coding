@@ -78,7 +78,7 @@ from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
 from .tool_open_save import EmptyOpen, bind_open_key
 from .no_wheel_slider import NoWheelSlider
-from .wafer_map_view import DOT_R, DOT_R_MAX, DOT_R_MIN, WaferMapView, count_text
+from .wafer_map_view import DOT_R, DOT_R_MAX, DOT_R_MIN, WaferMapView, _colors, count_text
 from .window_controls import set_window_fullscreen
 from .check_box import CheckBox
 
@@ -287,14 +287,17 @@ class _MapPanel(QWidget):
             return i18n.KO.WAFER_MAP_NO_FRAME if data.unplaced else ""
         parts = []
         pts = data.points
-        if not chips and any(p.matched is None for p in pts):
-            parts.append(_chip(theme.ACCENT, i18n.KO.WAFER_MAP_LEGEND_DEFECT,
-                               sum(p.matched is None for p in pts)))
+        n_none = sum(p.matched is None for p in pts)
         if any(p.matched is not None for p in pts):
             parts.append(_chip(theme.PASS, i18n.KO.WAFER_MAP_LEGEND_MATCHED,
                                sum(p.matched is True for p in pts)))
             parts.append(_chip(theme.DANGER, i18n.KO.WAFER_MAP_LEGEND_UNMATCHED,
                                sum(p.matched is False for p in pts)))
+            if n_none:
+                parts.append(_chip(_colors()["other"].name(),
+                                   i18n.KO.WAFER_MAP_LEGEND_OTHER, n_none))
+        elif not chips and n_none:
+            parts.append(_chip(theme.ACCENT, i18n.KO.WAFER_MAP_LEGEND_DEFECT, n_none))
         if data.unplaced:
             parts.append(i18n.KO.WAFER_MAP_UNPLACED_FMT.format(n=len(data.unplaced)))
         if data.frame.center_source == SOURCE_ASSUMED:

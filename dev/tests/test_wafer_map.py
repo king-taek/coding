@@ -393,21 +393,23 @@ class TestKlaPlane:
 
 
 def test_slot_maps_merges_lot_and_marks_matches(tmp_path):
-    from aoi_verification.app.models.result import FinalResult, MatchResult
-    f1 = _camtek_folder(tmp_path / "s1", [("a", 150000.0, 210000.0)])
+    from aoi_verification.app.models.result import FinalResult, MatchResult, MissEntry
+    f1 = _camtek_folder(tmp_path / "s1", [("a", 150000.0, 210000.0), ("d", 60000.0, 120000.0)])
     f2 = _camtek_folder(tmp_path / "s2", [("b", 60000.0, 120000.0)])
     result = FinalResult(
         mode="single", ref_machine="1", val_machine="2",
         # S1 의 매치 상대는 목록 밖의 파일 — S2 의 b 는 어느 매치에도 없다.
         matches=[MatchResult(slot="S1", ref_path=f1 / "a.jpeg",
                              val_path=f2 / "c.jpeg", score=1.0)],
-        slot_images={"S1": ([f1 / "a.jpeg"], []), "S2": ([], [f2 / "b.jpeg"])},
+        unmatched_refs=[MissEntry(slot="S1", side="ref", path=f1 / "d.jpeg")],
+        slot_images={"S1": ([f1 / "a.jpeg", f1 / "d.jpeg"], []), "S2": ([], [f2 / "b.jpeg"])},
     )
     ref, val = wm.slot_maps(result, wm.ALL_SLOTS_KEY)
-    assert [p.matched for p in ref.points] == [True]
-    assert [p.matched for p in val.points] == [False]
+    # 빨간 점(False)은 결과 화면의 '매치 없음' 과 같은 사진뿐 — b 는 '그 밖'(None)이다.
+    assert {p.path.name: p.matched for p in ref.points} == {"a.jpeg": True, "d.jpeg": False}
+    assert [p.matched for p in val.points] == [None]
     ref1, val1 = wm.slot_maps(result, "S1")
-    assert len(ref1.points) == 1 and not val1.points
+    assert len(ref1.points) == 2 and not val1.points
 
 
 def test_resolve_batch_reports_progress(tmp_path):

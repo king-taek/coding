@@ -536,11 +536,12 @@ def _align_phase(xy: tuple[float, float], own: Optional[WaferFrame],
             xy[1] + _wrap(ref.grid_y0 - own.grid_y0, own.pitch_y))
 
 
-def build_map(coords: dict, matched=None) -> MapData:
+def build_map(coords: dict, matched=None, missing=None) -> MapData:
     """``{path: DefectCoord | None}`` → :class:`MapData`.
 
     ``matched`` 가 None 이면 모든 점의 ``matched`` 가 None(매칭 정보 없음), 아니면
-    그 집합에 든 경로만 True.  여러 폴더(LOT 합산)를 섞어도 된다 — 점은 전부 평면
+    그 집합에 든 경로만 True 다.  ``missing``(결과 화면의 '매치 없음')을 주면 거기 든 경로만
+    False 이고 나머지(선별에서 뺀 사진 등)는 None 이다.  여러 폴더(LOT 합산)를 섞어도 된다 — 점은 전부 평면
     좌표라 그대로 겹치고, 격자·원은 **첫 번째로 놓인 폴더**의 프레임을 쓴다.
     """
     points: list[MapPoint] = []
@@ -580,7 +581,8 @@ def build_map(coords: dict, matched=None) -> MapData:
             path=path, x=xy[0], y=xy[1],
             col=coord.screen_col if die_known else None,
             row=coord.screen_row if die_known else None,
-            matched=None if matched is None else (path in matched),
+            matched=(None if matched is None else True if path in matched
+                     else False if missing is None or path in missing else None),
             die_x=coord.x if die_known else None,
             die_y=coord.y if die_known else None,
             has_photo=not path.name.startswith(FLT_KEY_PREFIX),
@@ -857,6 +859,9 @@ def slot_maps(result, slot: str = ALL_SLOTS_KEY,
         val_paths += list(v)
     matched = {Path(m.ref_path) for m in result.matches if m.slot in names}
     matched |= {Path(m.val_path) for m in result.matches if m.slot in names}
+    # 빨간 점 = 결과 화면의 '매치 없음' 과 같은 사진 — 예전엔 선별에서 뺀 사진까지 빨갛게
+    # 칠해 결과 화면 1장, 맵 31장으로 달랐다.
+    missing = {Path(u.path) for u in result.unmatched_refs if u.slot in names}
     # Defect 추출은 매칭을 하지 않는다 — '미매치' 로 칠하면 거짓이므로 매칭 정보 없음
     # (셋업 단계와 같은 결함 색)으로 둔다.
     if getattr(result, "mode", "") == EXTRACT_MODE:
@@ -866,5 +871,5 @@ def slot_maps(result, slot: str = ALL_SLOTS_KEY,
     if progress is not None:
         ref_prog = lambda d, _t: progress(d, total)             # noqa: E731
         val_prog = lambda d, _t: progress(n_ref + d, total)     # noqa: E731
-    return (build_map(resolve_batch(ref_paths, ref_prog), matched),
-            build_map(resolve_batch(val_paths, val_prog), matched))
+    return (build_map(resolve_batch(ref_paths, ref_prog), matched, missing),
+            build_map(resolve_batch(val_paths, val_prog), matched, missing))

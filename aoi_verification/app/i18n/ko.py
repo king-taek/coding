@@ -1341,6 +1341,7 @@ WAFER_MAP_SIDE_REF_FMT = "기준 · {machine}"
 WAFER_MAP_SIDE_VAL_FMT = "검증 · {machine}"
 WAFER_MAP_LEGEND_MATCHED = "매치"
 WAFER_MAP_LEGEND_UNMATCHED = "매치 없음"
+WAFER_MAP_LEGEND_OTHER = "그 밖"                  # 매칭하지 않은 사진 — 선별에서 뺐거나 짝 슬롯이 없는 것
 WAFER_MAP_LEGEND_DEFECT = "Defect"
 WAFER_MAP_LEGEND_GRAB = "Grab Defect"            # Color 사진(정보파일)이 있는 Defect 만
 WAFER_MAP_LEGEND_ALL = "All Defect"              # Surface.flt 의 Defect 전부(사진 없이 위치만 있는 것 포함)

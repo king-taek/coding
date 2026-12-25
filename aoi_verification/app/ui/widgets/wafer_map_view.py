@@ -90,6 +90,7 @@ def _colors(palette: Optional[dict] = None) -> dict[str, QColor]:
         "unmatched": QColor(c["danger"]),
         "neutral": QColor(c["accent"]),
         "all": QColor(c.get("mute", c["ink2"])).lighter(150),     # 'All defect' 보기 — 점 전부 한 색
+        "other": QColor(c.get("mute", c["ink2"])).lighter(150),   # 결과 단계의 '그 밖'(선별에서 뺀 사진 등)
         "text": QColor(c["ink"]),
     }
 
@@ -161,6 +162,8 @@ def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
     # 결함이 든 die 칸 칠하기(화면 토글).  격자·윤곽보다 **먼저** 칠해 선이 면 위에
     # 남는다.  pitch 를 모르면 cells 가 비고, 그때는 점 그리기로 돌아간다.
     painter.setClipPath(wafer, Qt.ClipOperation.IntersectClip)
+    # 매칭 결과가 있는 맵에서 상태 없는 점은 '그 밖' — 셋업 단계의 파란 Defect 색과 가른다.
+    none_key = "other" if any(p.matched is not None for p in data.points) else "neutral"
     cells = defect_cells(data, unmatched_first) if fill_dies else {}
     if cells:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
@@ -168,7 +171,7 @@ def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
         by_state: dict[str, list[QRectF]] = {}
         for cell, state in cells.items():
             x0, y0, x1, y1 = cell_bounds(frame, cell)
-            by_state.setdefault(_STATE_KEY[state], []).append(
+            by_state.setdefault(none_key if state is None else _STATE_KEY[state], []).append(
                 QRectF(m.to_px(x0, y0), m.to_px(x1, y1)).normalized())
         for key, rects in by_state.items():
             painter.setBrush(col[key])          # 그 칸 결함 점과 같은 색(사용자 결정)
@@ -194,8 +197,8 @@ def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
     # '결함 위치 대신 die 를 칠한다').
     if not cells:
         painter.setPen(Qt.PenStyle.NoPen)
-        for key, want in (("neutral", None), ("unmatched", False), ("matched", True)):
-            painter.setBrush(col["all" if all_mode and key == "neutral" else key])
+        for key, want in ((none_key, None), ("unmatched", False), ("matched", True)):
+            painter.setBrush(col["all" if all_mode and want is None else key])
             for p in data.points:
                 if p.matched is want:
                     painter.drawEllipse(m.to_px(p.x, p.y), dot_r, dot_r)

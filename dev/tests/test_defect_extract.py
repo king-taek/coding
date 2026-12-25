@@ -179,7 +179,7 @@ def test_wafer_map_has_no_match_state_for_extraction(monkeypatch, tmp_path):
     from aoi_verification.app.coords import wafer_map as wm
     photo = _touch_jpeg(tmp_path / "S1" / "a.jpg")
     seen = []
-    monkeypatch.setattr(wm, "build_map", lambda coords, matched=None:
+    monkeypatch.setattr(wm, "build_map", lambda coords, matched=None, missing=None:
                         seen.append(matched) or wm.MapData(None, (), ()))
     wm.slot_maps(extract_result("3", {"S1": [photo]}), "S1")
     assert seen == [None, None]
