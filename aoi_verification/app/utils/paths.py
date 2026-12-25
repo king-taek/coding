@@ -2,9 +2,38 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
+import threading
 from pathlib import Path
+
+
+# ---------------------------------------------------------------------------
+# 임시 파일에 다 쓴 뒤 이름 바꾸기
+# ---------------------------------------------------------------------------
+def write_json(p: Path, data) -> None:
+    """JSON 을 ``.tmp`` 에 쓴 뒤 바꾼다(실패는 ``OSError`` 로 올린다)."""
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(p)
+
+
+def save_via_temp(out: Path, write) -> None:
+    """캐시 파일 쓰기 — ``write(tmp)`` 가 끝나야 ``out`` 이 되고, 실패하면 임시 파일을 치운다.
+
+    임시 이름에 pid·스레드를 넣어 UI 와 풀이 동시에 만들어도 서로를 밟지 않는다.
+    """
+    tmp = out.with_name(f"{out.stem}.{os.getpid()}-{threading.get_ident()}.part{out.suffix}")
+    try:
+        write(tmp)
+        os.replace(tmp, out)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 # ---------------------------------------------------------------------------

@@ -317,12 +317,7 @@ def save(prefs: UiPrefs) -> None:
         _LOG.warning("설정 파일을 읽지 못한 상태라 저장을 건너뛴다: %s", p)
         return
     try:
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(
-            json.dumps(prefs.to_dict(), ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        tmp.replace(p)
+        paths.write_json(p, prefs.to_dict())
     except OSError:
         pass
     finally:

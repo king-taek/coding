@@ -80,12 +80,7 @@ def _load_all() -> Dict[str, dict]:
 def _save_all(data: Dict[str, dict]) -> None:
     p = _file()
     try:
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        tmp.replace(p)
+        paths.write_json(p, data)
     except OSError:
         pass
 

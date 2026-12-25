@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import os
-import threading
 from pathlib import Path
 from typing import Optional
 
@@ -16,7 +15,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .. import config
-from . import cache
+from . import cache, paths
 
 _LOG = logging.getLogger("aoi.image_io")
 
@@ -170,18 +169,8 @@ def _ensure_resized(src: Path, *, size_option: str,
     out.parent.mkdir(parents=True, exist_ok=True)
     # ★ 캐시 파일에 곧장 쓰지 않는다 — 쓰는 도중 끊기면(앱 종료·디스크 가득) 크기만 있는 잘린
     #   JPEG 가 '적중' 으로 믿겨 영원히 깨진 썸네일을 낸다.  같은 폴더 임시 파일에 완성한 뒤
-    #   `os.replace`(원자적)로 바꾼다.  임시 이름에 pid·스레드를 넣어 UI 와 풀이 같은 사진을
-    #   동시에 만들어도 서로의 파일을 밟지 않는다.  `.jpg` 로 끝나 prune_old_cache 가 치운다.
-    tmp = out.with_name(f"{out.stem}.{os.getpid()}-{threading.get_ident()}.part.jpg")
-    try:
-        img.save(str(tmp), format="JPEG", quality=jpeg_q, optimize=True)
-        os.replace(tmp, out)
-    except BaseException:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
+    #   `os.replace`(원자적)로 바꾼다.  `.jpg` 로 끝나 prune_old_cache 가 치운다.
+    paths.save_via_temp(out, lambda tmp: img.save(str(tmp), format="JPEG", quality=jpeg_q, optimize=True))
     return out
 
 
