@@ -804,6 +804,9 @@ class TimeMachineDialog(DropTarget, QDialog):
         self.prep_bar.setProperty("role", "pageProgress")
         self.prep_bar.setTextVisible(False)
         self.prep_bar.setFixedHeight(2)
+        keep = self.prep_bar.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)           # 2 px 자리를 늘 둔다 — 뜨고 질 때 아래 화면이 들썩이지 않게
+        self.prep_bar.setSizePolicy(keep)
         self.prep_bar.setVisible(False)
         root.addWidget(self.prep_bar)
 
@@ -1785,7 +1788,7 @@ class TimeMachineDialog(DropTarget, QDialog):
             elif TM.W_TARGET_NO_COORD in t.warnings:
                 text = _KO.TM_WARN_TARGET_NO_COORD
         self.alert_label.setText(text)
-        self.alert.setVisible(bool(text))
+        motion.reveal(self.alert, bool(text))
 
     # ------------------------------------------------------------------ 좌표 수동 보정
     def _cal_failed(self) -> List[TM.Unit]:
@@ -1804,7 +1807,7 @@ class TimeMachineDialog(DropTarget, QDialog):
     def _render_cal_bar(self) -> None:
         failed = self._cal_failed()
         self.cal_bar.setToolTip("\n".join(u.label for u in failed))
-        self.cal_bar.setVisible(bool(failed))
+        motion.reveal(self.cal_bar, bool(failed))
 
     def _on_calibrate(self) -> None:
         failed = self._cal_failed()

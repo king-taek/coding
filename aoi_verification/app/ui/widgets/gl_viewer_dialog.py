@@ -771,8 +771,8 @@ class GlViewerDialog(DropTarget, QDialog):
         self.pane_b.setVisible(True)
         self.cap_a.setText(self._cap_html("A", _CMP_A, Path(self._view.source_path or self._gl.path).name))
         self.cap_b.setText(self._cap_html("B", _CMP_B, Path(v.source_path or b.path).name))
-        self.cap_a.setVisible(True)
-        self.cap_b.setVisible(True)
+        motion.reveal(self.cap_a, True)
+        motion.reveal(self.cap_b, True)
         self.tag_a.setVisible(True)
         self.tag_b.setVisible(True)
         self.compare_btn.setText(_KO.GL_COMPARE_CLOSE)
@@ -785,8 +785,8 @@ class GlViewerDialog(DropTarget, QDialog):
         self._gl_b = self._view_b = self._full_hist_b = None
         if not self._slide_compare(False):
             self.pane_b.setVisible(False)
-        self.cap_a.setVisible(False)
-        self.cap_b.setVisible(False)
+        motion.reveal(self.cap_a, False)
+        motion.reveal(self.cap_b, False)
         self.tag_a.setVisible(False)
         self.tag_b.setVisible(False)
         self.compare_btn.setText(_KO.GL_COMPARE)

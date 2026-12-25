@@ -4016,7 +4016,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         for k, b in self.sort_btns.items():
             b.setChecked(k == on)
             b.setText(f"{names[k]} {'▼' if cur[1] else '▲'}" if k == on and cur else names[k])
-        self.sort_bar.setVisible(visible)
+        motion.reveal(self.sort_bar, visible)
 
     def _caption(self, d: P.Defect) -> str:
         cur = self._sort.get(self._tab)

@@ -918,7 +918,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
                  if d in self._data and self._data[d].note]
         lines += notes[:3]
         self.alert_label.setText("\n".join(lines))
-        self.alert.setVisible(bool(lines))
+        motion.reveal(self.alert, bool(lines))
 
     def _edits(self) -> dict:
         """지금 왼쪽 바의 입력칸 ``{키: QLineEdit}`` (좌표 · 파라미터)."""
@@ -1120,7 +1120,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
             c = _nf(NeonButton(_KO.ZO_CLEAR, role="textAction"))
             c.clicked.connect(self.clear_all)
             self._sel_lay.addWidget(c)
-        self.chips_host.setVisible(bool(chips))
+        motion.reveal(self.chips_host, bool(chips))
 
     def _render_bar(self) -> None:
         n = len(self._passed)
