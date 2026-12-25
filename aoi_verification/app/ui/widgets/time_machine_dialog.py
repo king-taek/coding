@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import time
 from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
@@ -40,7 +41,7 @@ from ...coords import clear_caches
 from ...models import time_machine as TM
 from ...utils import image_io, paths
 from ...workers import time_machine_excel as TX
-from .. import theme
+from .. import motion, theme
 from ..deferred import call_later
 from ..detached import BgCall, start_detached, stop_export
 from ..drop_overlay import DropTarget
@@ -664,6 +665,7 @@ class TimeMachineDialog(DropTarget, QDialog):
         self._strip_bg: Optional[BgCall] = None
         self._strip_done = False                     # 기준 단위 웨이퍼들의 사진 목록이 다 왔나
         self._film_reset = False                     # 기준을 바꿨다 — 아래 줄을 지금 Defect 가 맨 앞에 오게
+        self._film_moved = 0.0                       # 아래 줄을 마지막으로 옮긴 때(누르고 있는지 가른다)
         # 아래 줄 그림 — 칸 사진과 따로 읽는다(세대 · 일꾼 · 줄).  다시 그려도 그림은 이 사전에서 되쓴다.
         self._film_icons: Dict[Path, QIcon] = {}
         self._film_busy: set = set()                 # 일꾼이 맡은 사진(다시 걸지 않는다)
@@ -2032,10 +2034,26 @@ class TimeMachineDialog(DropTarget, QDialog):
             if self._strip_done:
                 self._film_reset = False
         elif self.film.currentRow() != row:
+            before = self.film.horizontalScrollBar().value()
             self.film.blockSignals(True)
             self.film.setCurrentRow(row)
             self.film.blockSignals(False)
             self.film.scrollToItem(self.film.item(row))
+            self._slide_film(before)
+
+    def _slide_film(self, before: int) -> None:
+        """방금 옮긴 아래 줄을 ``before`` 에서부터 미끄러뜨린다(Overkill 고르기의 사진 줄처럼).
+        방향키를 누르고 있을 때(앞 이동이 방금)는 그대로 바로 바뀐다."""
+        bar = self.film.horizontalScrollBar()
+        now = time.monotonic()
+        held, self._film_moved = now - self._film_moved < motion.DUR_BASE / 1000, now
+        target = bar.value()
+        anim = getattr(bar, "_motionScrollAnim", None)
+        if anim is not None:
+            anim.stop()                              # 앞 미끄럼이 지금 자리를 덮어쓰지 않게
+        if not held and target != before:
+            bar.setValue(before)
+            motion.animate_scroll(bar, target)
 
     def film_badge(self, row: int) -> Tuple[Optional[int], bool]:
         """아래 줄 ``row`` 의 ``(짝 있는 Step 수 — 그 웨이퍼 표가 하나도 없으면 None, 담았나)``."""
