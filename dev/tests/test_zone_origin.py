@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from aoi_verification.app import i18n
 from aoi_verification.app.threshold import browse as B
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -968,3 +969,23 @@ def test_photo_less_defect_opens_info_and_large_from_its_scan(dlg, monkeypatch):
     assert opened == [(SAMPLE / "1.2.t.1.jpeg", it.index)]
     dlg.enlarge_btn.click()
     assert big == [1]
+
+
+def test_dialog_wafer_already_inside_lot_is_not_added_again(dlg, tmp_path, monkeypatch):
+    """LOT 을 담은 뒤 그 안의 웨이퍼를 또 담으면 머리줄이 부풀었다 — '이미 있습니다' 로 알리고 더하지 않는다."""
+    lot, wafer = tmp_path / "LOT", tmp_path / "LOT" / "W1"
+    w = next(iter(dlg._data.values()))
+    dlg._roots, dlg._expand, dlg._data = [lot], {lot: [wafer]}, {wafer: w}
+    loads = []
+    monkeypatch.setattr(dlg, "_start_load", lambda: loads.append(1))
+    dlg._render_head()
+    before = dlg.loaded_label.text()
+    dlg.add_folders([wafer])
+    assert dlg._roots == [lot] and not loads
+    assert dlg.notice_label.text() == i18n.KO.OVERKILL_NOTICE_DUP.format(name="W1")
+    # 거꾸로(웨이퍼를 먼저 담고 LOT) 겹쳐도 웨이퍼 · 사진 수는 한 번만 센다.
+    dlg._roots, dlg._expand = [wafer, lot], {wafer: [wafer], lot: [wafer]}
+    dlg._render_head()
+    n = sum(1 for it in w.items if not it.good)
+    assert dlg.loaded_label.text() == i18n.KO.ZO_LOADED_FMT.format(f=2, w=1, n=f"{n:,}")
+    assert before == i18n.KO.ZO_LOADED_FMT.format(f=1, w=1, n=f"{n:,}")

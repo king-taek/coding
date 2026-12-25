@@ -624,8 +624,9 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
                           str(self._roots[-1]) if self._roots else start_for_scan_folder())
 
     def add_folders(self, folders) -> None:
-        new = [f for f in dict.fromkeys(map(Path, folders)) if f not in self._roots]
-        dup = [f for f in map(Path, folders) if f in self._roots]
+        have = {*self._roots, *self._wafer_folders()}          # 담은 LOT 안의 웨이퍼도 '이미 있다'
+        new = [f for f in dict.fromkeys(map(Path, folders)) if f not in have]
+        dup = [f for f in map(Path, folders) if f in have]
         if dup:
             self._show_notice(_KO.OVERKILL_NOTICE_DUP.format(name=dup[0].name))
         if new:
@@ -894,7 +895,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         # 빈 화면 뒤의 두 칸이 창 최소 폭을 정해 1024px 에서 가로 스크롤이 생겼다 — 비어 있으면 뺀다.
         for panel in (self._side, self.detail):
             panel.setVisible(bool(self._roots))
-        wafers = [self._data[d] for r in self._roots for d in self._expand.get(r, ()) if d in self._data]
+        wafers = [self._data[d] for d in self._wafer_folders() if d in self._data]   # 겹친 폴더는 한 번만
         n = sum(1 for w in wafers for it in w.items if not it.good)
         self.loaded_label.setText(_KO.ZO_LOADED_FMT.format(f=len(self._roots), w=len(wafers), n=f"{n:,}"))
         self.loaded_label.setVisible(bool(self._roots))
