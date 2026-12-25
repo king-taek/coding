@@ -103,3 +103,30 @@ def test_match_stop_one_way_without_work_does_not_ask(styled_qapp, monkeypatch):
         assert asked == []
     finally:
         page.deleteLater()
+
+
+def test_new_run_forgets_previous_selection(styled_qapp, monkeypatch, tmp_path):
+    """[중지] 뒤 새 검증(선별을 건너뛰는 '모두 자동' 등)에서 단계 줄 '후보 선별' 이 지난 검증의 선별로 가지 않는다."""
+    from aoi_verification.app.ui import main_window as mw
+    from aoi_verification.app.ui.pages.setup_page import SetupInput
+
+    monkeypatch.setattr(mw.MainWindow, "_start_backend_import_async", lambda self: None)
+    win = mw.MainWindow()
+    try:
+        win._build_remaining_pages()
+        win._stage1_a_snapshot = {"targets": {"S1": [object()]}, "excluded": {}, "history": []}
+        win._on_match_cancelled()
+
+        class _Stop(Exception):
+            pass
+
+        def _stop():
+            raise _Stop
+
+        monkeypatch.setattr(win, "_show_scan_overlay", _stop)
+        with pytest.raises(_Stop):
+            win._on_start(SetupInput(mode="single", ref_root=tmp_path, val_root=tmp_path,
+                                     ref_machine="1", val_machine="2", threshold=0.7))
+        assert win._stage1_a_snapshot is None and not win._can_back_to_select()
+    finally:
+        win.close()

@@ -1384,6 +1384,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._refresh_rail_criteria()
         # #14 세션 동안 OS 절전/화면보호기 억제.
         wakelock.acquire()
+        self._stage1_a_snapshot = None      # 지난 실행의 선별로 돌아가지 않게(선별을 건너뛰는 실행도 있다)
         self._matches_a.clear()
         self._skipped_a.clear()
         self._reviewed_matches.clear()
