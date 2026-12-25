@@ -551,6 +551,7 @@ class Candidate:
     source: str = ""
     col_shift: int = 0          # 장비 화면 번호 시프트 — 짝 찾기 · 칸은 col/row, 표시만 screen_*
     row_shift: int = 0
+    number_warn: str = ""       # 번호가 틀렸을 수 있는 이유(``DefectCoord.number_warn``)
 
     @property
     def screen_col(self) -> int:
@@ -578,7 +579,8 @@ def select_candidates(target: DefectCoord,
             d = math.hypot(target.x - c.x, target.y - c.y)
             if d <= tol3:
                 seen.add(p)
-                found.append(Candidate(p, d, c.col, c.row, c.x, c.y, c.source, c.col_shift, c.row_shift))
+                found.append(Candidate(p, d, c.col, c.row, c.x, c.y, c.source, c.col_shift, c.row_shift,
+                                       c.number_warn))
     found.sort(key=lambda c: (c.dist, c.path.name))
     cd = _confident_dist(tol)
     exact = bool(found) and found[0].dist <= cd and (len(found) == 1 or found[1].dist > cd)
@@ -913,7 +915,8 @@ def locate(sess: Session, photo: Path) -> SearchResult:
             steps.append(StepResult(
                 step_dir=u.step_dir, name=u.label, number=u.number, is_target=True, tool=sess.tool,
                 wafer_dirs=[sess.base_wafer],
-                candidates=[Candidate(photo, 0.0, tc.col, tc.row, tc.x, tc.y, tc.source, tc.col_shift, tc.row_shift)]
+                candidates=[Candidate(photo, 0.0, tc.col, tc.row, tc.x, tc.y, tc.source, tc.col_shift, tc.row_shift,
+                                      tc.number_warn)]
                 if tc is not None else [],
                 near_exact=tc is not None, n_photos=len(sess.photos), warnings=warn, unit=u,
                 info_file=sess.info_file))

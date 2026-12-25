@@ -586,3 +586,10 @@ def test_two_scans_with_different_start_numbers_still_find_each_other(tmp_path):
             own = coords[1 - base_i][c.path.stem]
             assert (c.col, c.row) == (own.col, own.row)          # 보이는 번호는 그 스캔의 장비 번호 그대로
             assert (t.col - c.col, t.row - c.row) == ((3, 7) if base_i == 0 else (-3, -7))
+
+
+def test_candidates_carry_the_number_warning():
+    t = DefectCoord(col=3, row=5, x=10.0, y=10.0, source="camtek_ini")
+    c = DefectCoord(col=3, row=5, x=11.0, y=10.0, source="camtek_ini", number_warn="no_table")
+    found, _ = TM.select_candidates(t, {(3, 5): [(Path("b.jpg"), c)]}, 100.0)
+    assert [x.number_warn for x in found] == ["no_table"]

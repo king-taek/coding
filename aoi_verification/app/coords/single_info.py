@@ -32,7 +32,7 @@ from .. import i18n
 from . import abs_coord, camtek_ini, geometry, surface_flt
 from ..models import lot_info
 from . import resolve as _resolve_coord
-from .models import (KIND_HEIGHT, NUMBER_WARN_KLA_GUESS, NUMBER_WARN_NO_TABLE, NUMBER_WARN_PITCH_UNCHECKED,
+from .models import (KIND_HEIGHT, NUMBER_WARN_KLA_GUESS, NUMBER_WARN_NO_GRID, NUMBER_WARN_NO_TABLE, NUMBER_WARN_PITCH_UNCHECKED,
                      NUMBER_WARN_SHIFT_DOUBT, NUMBER_WARN_SHIFT_UNKNOWN, NUMBER_WARN_TABLE_EDGE)
 
 __all__ = ["Measure", "InfoRow", "InfoGroup", "measures", "geometry_lines",
@@ -163,6 +163,14 @@ _NUMBER_WARN_TEXT = {
     NUMBER_WARN_SHIFT_DOUBT: "DEFECT_NUMBER_WARN_SHIFT_DOUBT",
     NUMBER_WARN_PITCH_UNCHECKED: "DEFECT_NUMBER_WARN_PITCH_UNCHECKED",
 }
+
+
+def number_warn_line(code: str) -> str:
+    """``DefectCoord.number_warn`` → 다른 화면과 같은 ⚠ 한 줄(경고 없으면 빈 문자열) — 타임머신이 쓴다."""
+    if code == NUMBER_WARN_NO_GRID:
+        return i18n.KO.DEFECT_COL_UNKNOWN_FMT
+    name = _NUMBER_WARN_TEXT.get(code)
+    return i18n.KO.DEFECT_NUMBER_WARN_FMT.format(text=getattr(i18n.KO, name)) if name else ""
 
 
 def coord_measures(image_path: Path) -> list[Measure]:

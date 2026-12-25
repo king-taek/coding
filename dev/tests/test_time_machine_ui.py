@@ -1244,3 +1244,26 @@ def test_cancelling_the_add_scan_restarts_the_background_read(styled_qapp, tmp_p
         assert started == [1]
     finally:
         dlg.close()
+
+
+@pytest.mark.parametrize("warn", ["no_table", "no_grid"])
+def test_uncertain_number_is_marked_on_the_tile_and_in_excel(styled_qapp, tmp_path, monkeypatch, warn):
+    from aoi_verification.app.coords.models import DefectCoord
+    from aoi_verification.app.coords.single_info import number_warn_line
+    from aoi_verification.app.models import time_machine as TM
+    from aoi_verification.app.ui.widgets import time_machine_dialog as tm_dialog
+    monkeypatch.setattr(TM, "_resolve_batch", lambda paths, progress=None: {
+        p: DefectCoord(3, 5, 10.0, 10.0, "camtek_ini", number_warn=warn) for p in paths})
+    dlg = _open(styled_qapp, _lot(tmp_path))
+    try:
+        base = dlg._result.steps[0]
+        text = dlg.tile_status(base, base.candidates[0], "base")
+        assert text.startswith("기준 ⚠")
+        assert ("(3, 5)" in text) == (warn != "no_grid")       # 격자를 못 읽은 번호는 다른 화면처럼 보이지 않는다
+        why = number_warn_line(warn)
+        assert why and any(why in p.toolTip() for p in dlg.findChildren(tm_dialog._Pic))
+        dlg.toggle_take()
+        row = dlg.build_sheet().rows[0]
+        assert row.warn == why and (row.col is None) == (warn == "no_grid")
+    finally:
+        dlg.close()

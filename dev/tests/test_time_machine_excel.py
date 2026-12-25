@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-pytest.importorskip("openpyxl")
+openpyxl = pytest.importorskip("openpyxl")
 pytest.importorskip("PIL")
 pytest.importorskip("PyQt6.QtCore")
 
@@ -62,3 +62,14 @@ def test_stop_writes_nothing(tmp_path):
     with pytest.raises(InterruptedError):
         TX.write_sheet(sheet, dst, stop=lambda: True)
     assert not dst.exists()
+
+
+def test_uncertain_number_gets_a_warning_line(tmp_path):
+    """번호가 확실하지 않은 웨이퍼는 A 열에 다른 결과 엑셀과 같은 ⚠ 줄이 함께 적힌다."""
+    from aoi_verification.app.coords.single_info import number_warn_line
+
+    warn = number_warn_line("no_table")
+    assert warn.startswith("⚠ ")
+    sheet = TX.Sheet("t", [("1. A", True)], [TX.Row("W01", 3, 5, 1.0, 2.0, (TX.Cell(None, "x"),), warn)])
+    ws = openpyxl.load_workbook(TX.write_sheet(sheet, tmp_path / "w.xlsx")).active
+    assert ws["A4"].value.split("\n") == ["W01", "die (3, 5)", warn, "x 1 · y 2"]

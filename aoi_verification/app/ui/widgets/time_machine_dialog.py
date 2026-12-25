@@ -38,6 +38,8 @@ from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayou
 
 from ... import i18n
 from ...coords import clear_caches
+from ...coords.models import NUMBER_WARN_NO_GRID
+from ...coords.single_info import number_warn_line
 from ...models import time_machine as TM
 from ...utils import image_io, paths
 from ...workers import time_machine_excel as TX
@@ -140,6 +142,14 @@ def _warn_notes(res: TM.StepResult) -> List[str]:
     if res.n_no_coord:
         notes.append(_KO.TM_NO_COORD_FMT.format(n=res.n_no_coord))
     return notes
+
+
+def _num_text(c: TM.Candidate) -> str:
+    """칸의 col / row — 번호가 확실하지 않으면 앞에 ⚠, 격자를 못 읽었으면 번호 대신 '확인 불가'."""
+    if c.number_warn == NUMBER_WARN_NO_GRID:
+        return _KO.DEFECT_COL_UNKNOWN_VALUE
+    num = _KO.TM_NUM_FMT.format(c=c.screen_col, r=c.screen_row)
+    return f"{_KO.TM_WARN_MARK} {num}" if c.number_warn else num
 
 
 class _ThumbJob(QThread):
@@ -400,7 +410,8 @@ class _Tile(QFrame):
         chosen = dlg.choice_of(res)
         cand, state = pick_of(res, chosen, dlg.tol())
         notes = _warn_notes(res)
-        tip = "\n".join([_KO.TM_TILE_TIP, *dlg.tile_details(res), *notes])
+        why = number_warn_line(cand.number_warn) if cand else ""
+        tip = "\n".join([_KO.TM_TILE_TIP, *dlg.tile_details(res), *notes, *([why] if why else [])])
         self.big = _Pic(cand.path if cand else None, w, h, self, tip)
         if cand is None:
             self.big.setText(_KO.TM_WARN_TARGET_NO_COORD if res.is_target else _KO.TM_NO_PAIR)
@@ -436,8 +447,10 @@ class _Tile(QFrame):
             if folded:
                 shown = min(n, per * 2 - 1 + MORE_STEP * dlg.more_of(res))
             for i, c in enumerate(res.candidates[:shown]):
+                why = number_warn_line(c.number_warn)
                 p = _Pic(c.path, SMALL_PX, SMALL_PX, self,
-                         f"{_KO.TM_CAND_DIST_FMT.format(d=c.dist)} ({c.screen_col}, {c.screen_row})\n{_KO.TM_CAND_TIP}",
+                         "\n".join([f"{_KO.TM_CAND_DIST_FMT.format(d=c.dist)} {_num_text(c)}",
+                                    *([why] if why else []), _KO.TM_CAND_TIP]),
                          role="tmSmall")
                 p.set_picked(cand is not None and c.path == cand.path)
                 p.clicked.connect(self._choose)
@@ -1623,7 +1636,8 @@ class TimeMachineDialog(DropTarget, QDialog):
     def tile_status(self, res: TM.StepResult, cand: Optional[TM.Candidate], state: str) -> str:
         """칸 아래 짧은 상태 — 장비는 섞일 때만, 웨이퍼 이름은 기준과 다를 때만 붙인다."""
         if state == "base":
-            text = _KO.TM_TILE_BASE_FMT.format(c=cand.screen_col, r=cand.screen_row) if cand else ""
+            text = ("" if not cand else _KO.TM_TILE_BASE_NUM_FMT.format(num=_num_text(cand)) if cand.number_warn
+                    else _KO.TM_TILE_BASE_FMT.format(c=cand.screen_col, r=cand.screen_row))
         elif state == "picked":
             text = _KO.TM_TILE_PICKED_FMT.format(d=cand.dist)
         elif state == "match":
@@ -2277,8 +2291,10 @@ class TimeMachineDialog(DropTarget, QDialog):
             label = TM.wafer_label(ws.base_wafer)
             if label not in wafers:
                 wafers.append(label)
-            rows.append(TX.Row(label, tc.screen_col if tc else None, tc.screen_row if tc else None,
-                               tc.x if tc else None, tc.y if tc else None, tuple(cells)))
+            known = tc is not None and tc.number_warn != NUMBER_WARN_NO_GRID
+            rows.append(TX.Row(label, tc.screen_col if known else None, tc.screen_row if known else None,
+                               tc.x if tc else None, tc.y if tc else None, tuple(cells),
+                               number_warn_line(tc.number_warn) if tc else ""))
         lots = list(dict.fromkeys(self._lot_name(ws.base_unit) or ws.base_unit.label for _p, ws in picked))
         lot = " · ".join(lots)                           # 다른 LOT 을 기준으로 담은 줄이 섞이면 둘 다
         wafer = wafers[0] if len(wafers) == 1 else _KO.TM_EXCEL_WAFERS_FMT.format(n=len(wafers))
