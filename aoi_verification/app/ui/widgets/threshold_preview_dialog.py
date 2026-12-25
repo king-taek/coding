@@ -88,6 +88,7 @@ from ..folder_picker import SCAN_FOLDER, FolderPicker, SavePicker, start_for_sca
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
+from .popup_layout import clear_layout
 from .neon_button import NeonButton, chip_button
 from .notice_bar import NoticeBar, notice_tint  # noqa: F401  (notice_tint: 예전 자리 — 테스트가 여기서 가져간다)
 from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
@@ -2614,7 +2615,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
 
     def _render_chips(self) -> None:
         """왼쪽 열의 폴더 목록을 다시 그린다 — 폴더가 많으면 열이 스크롤되고 접지 않는다."""
-        self._clear(self._folder_lay)
+        clear_layout(self._folder_lay)
         inc = self._included()
         for r in self._roots:
             info = self._chip_info(r, inc)
@@ -3053,21 +3054,10 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self._render_summary()
         self._render_tiles()
 
-    @staticmethod
-    def _clear(lay) -> None:
-        while lay.count():
-            it = lay.takeAt(0)
-            wid = it.widget()
-            if wid is not None:
-                wid.hide()              # deleteLater 는 다음 이벤트 때라 그 사이 새 칸과 겹쳐 보인다
-                wid.deleteLater()
-            elif it.layout() is not None:
-                ThresholdPreviewDialog._clear(it.layout())
-
     def _render_zones(self) -> None:
         for b in self._zone_group.buttons():
             self._zone_group.removeButton(b)
-        self._clear(self._zone_col)
+        clear_layout(self._zone_col)
         self.zone_btns = {}
         self.recipe_heads = {}
         if self._w is None or self._w.note:
@@ -3095,7 +3085,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
                                      len(self.dropped(key)), self.appeared(key), picks)
 
     def _render_rules(self) -> None:
-        self._clear(self._rules_lay)
+        clear_layout(self._rules_lay)
         self.sliders = {}
         w = self._w
         if w is None or w.note or self._zone is None:
@@ -3624,7 +3614,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self._wanted = set(self._pick_wanted)   # 화면이 바뀌었다 — 줄 서 있던 것 중 이번 화면에 없는 건 건너뛴다
         self._detail_pic = None
         self._tiles_stale = False
-        self._clear(self.grid)
+        clear_layout(self.grid)
         self.tiles = {}
         self._tile_defects = {}
         self._row_of, self._col_of, self._tile_why = {}, {}, {}

@@ -42,7 +42,7 @@ from ...utils import image_io, paths
 from ...workers import time_machine_excel as TX
 from .. import theme
 from ..deferred import call_later
-from ..detached import BgCall, start_detached
+from ..detached import BgCall, start_detached, stop_export
 from ..drop_overlay import DropTarget
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FolderPicker, SavePicker, start_for_scan_folder
@@ -1296,7 +1296,7 @@ class TimeMachineDialog(DropTarget, QDialog):
     def _cancel(self) -> None:
         """[취소] · ✕ · Esc — 살피기 · 찾기를 멈추고, 무엇이 멈췄는지 화면에 남긴다."""
         if self._exporter is not None and self._exporter.isRunning():
-            self._stop_excel()
+            stop_export(self._exporter)
             self._loading.hide_overlay()
             return
         if self._fill is not None:                       # 출력 전 읽기 — 멈추면 저장도 하지 않는다
@@ -2367,17 +2367,6 @@ class TimeMachineDialog(DropTarget, QDialog):
         ex.signals.failed.connect(self._on_excel_failed)
         start_detached(ex, _LIVE)
 
-    def _stop_excel(self) -> None:
-        ex = self._exporter
-        if ex is None or not ex.isRunning():
-            return
-        for sig in (ex.signals.progress, ex.signals.done, ex.signals.failed):
-            try:
-                sig.disconnect()
-            except TypeError:
-                pass
-        ex.stop()
-
     def _on_excel_progress(self, done: int, total: int, msg: str) -> None:
         self._loading.set_progress(done, total, msg or _KO.LOAD_EXPORT)
 
@@ -2434,7 +2423,7 @@ class TimeMachineDialog(DropTarget, QDialog):
 
     def done(self, r: int) -> None:     # type: ignore[override]
         """창을 닫으면 도는 찾기 · 사진 읽기 · 엑셀 저장도 멈춘다."""
-        self._stop_excel()
+        stop_export(self._exporter)
         self._stop_fill()
         self._stop_cal()
         self._stop_bgprep()

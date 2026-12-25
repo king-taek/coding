@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import (QCoreApplication, QEvent, QObject, QSize, Qt, QThread, QTimer,
+from PyQt6.QtCore import (QEvent, QObject, QSize, Qt, QThread, QTimer,
                           QVariantAnimation, pyqtSignal)
 from PyQt6.QtGui import QDoubleValidator, QIcon, QIntValidator
 from PyQt6.QtWidgets import (QApplication, QBoxLayout, QDoubleSpinBox, QFrame,
@@ -755,18 +755,12 @@ class SetupPage(QWidget):
         btn.setFixedWidth(self._ROW_REMOVE_W)
         return btn
 
-    @staticmethod
-    def _settle_rows(_h: int = 0) -> None:
-        """높이를 바꾼 틱에서 밀린 재배치를 바로 끝낸다 — 한 프레임 늦으면 다른 줄이 출렁인다."""
-        for _ in range(10):   # 줄 → 카드 → … → 스크롤 안 위젯까지 겹겹이(3번이면 윗카드가 8px 흔들렸다, 실측)
-            QCoreApplication.sendPostedEvents(None, int(QEvent.Type.LayoutRequest))
-
     def _open_row(self, host: QWidget) -> None:
         # P15A — 줄 높이가 0 에서 열리고(아래 폼이 툭 밀리지 않게) 내용이 뒤따라 나타난다.
         if not (motion.enabled() and self.isVisible()):
             return
         motion.animate_height(host, 0, host.sizeHint().height(),
-                              duration=motion.DUR_ROW_RESIZE, on_tick=self._settle_rows)
+                              duration=motion.DUR_ROW_RESIZE, on_tick=motion.settle_layout)
         motion.fade_in(host, delay_ms=motion.DEP_DELAY_MS,
                        duration=motion.DUR_TILE_IN)
 
@@ -781,7 +775,7 @@ class SetupPage(QWidget):
         for b in host.findChildren(NeonButton):
             b.drop_press_effect()       # 방금 누른 ✕ 의 딥 이펙트와 겹치지 않게
         motion.animate_height(host, host.height(), 0, duration=motion.DUR_ROW_SHRINK,
-                              easing=motion.EASE_EXIT, on_tick=self._settle_rows)
+                              easing=motion.EASE_EXIT, on_tick=motion.settle_layout)
         # 페이드는 높이와 **같이** 끝난다 — 먼저 끝나면 이펙트가 떨어져 마지막 40ms 옛 줄이 비친다.
         motion.fade_out(host, duration=motion.DUR_ROW_SHRINK)
         host._motionHeightAnim.finished.connect(host.hide)
@@ -1179,7 +1173,6 @@ class SetupPage(QWidget):
 
     @tolerate_teardown
     def eventFilter(self, obj, event):  # noqa: N802
-        from PyQt6.QtCore import QEvent
         if (event.type() == QEvent.Type.Resize
                 and obj is getattr(self, "_device_host", None)):
             self._reflow_device_row()
@@ -2497,7 +2490,7 @@ class SetupPage(QWidget):
         if self.isVisible():
             # 카드 · 줄 십여 개가 한 번에 바뀐다 — 밀린 재배치를 같은 틱에서 끝내지 않으면 몇 프레임 동안
             # 줄이 벌어지고 밀렸다가 제자리를 찾는다(칠해진 프레임으로 확인, 2026-12-22).
-            self._settle_rows()
+            motion.settle_layout()
         self.extract_mode_changed.emit(on)
 
     def _probe_state(self, text: str) -> Optional[str]:

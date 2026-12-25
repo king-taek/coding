@@ -49,3 +49,17 @@ def dialog_row(bar: QHBoxLayout, *, left=(), cancels=(), others=(),
     for b in (*cancels, *others, *primaries):
         _add(bar, b)
     return bar
+
+
+def clear_layout(lay) -> None:
+    """레이아웃 안의 위젯을 모두 치운다(안쪽 레이아웃까지)."""
+    while lay.count():
+        item = lay.takeAt(0)
+        w = item.widget()
+        if w is not None:
+            # 먼저 숨긴다 — deleteLater 는 다음 이벤트 때라 그 사이 새 칸과 겹쳐 보인다.  부모에서 떼지 않는다:
+            # 떼면 잠깐 맨 위 창이 돼 입력칸의 포커스(Enter 전 적용)를 가져갔다.
+            w.hide()
+            w.deleteLater()
+        elif item.layout() is not None:
+            clear_layout(item.layout())

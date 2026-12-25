@@ -491,7 +491,7 @@ def settle_layout(_v: int = 0) -> None:
     """밀린 재배치를 **지금** 끝낸다 — 높이 · 폭을 바꾼 그 틱에서 부른다.
 
     레이아웃은 다음 이벤트 처리로 미뤄지는데(줄 → 카드 → … → 스크롤 안 위젯까지 겹겹이), 그 사이
-    한 프레임이 칠해지면 다른 줄이 벌어지거나 출렁인다(`setup_page._settle_rows` 의 실측)."""
+    한 프레임이 칠해지면 다른 줄이 벌어지거나 출렁인다(3번이면 윗카드가 8px 흔들렸다, 실측)."""
     for _ in range(10):
         QCoreApplication.sendPostedEvents(None, int(QEvent.Type.LayoutRequest))
 

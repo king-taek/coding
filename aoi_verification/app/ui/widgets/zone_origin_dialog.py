@@ -46,11 +46,12 @@ from ..thread_pools import thread_pool
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
+from .popup_layout import clear_layout
 from .neon_button import NeonButton
 from .notice_bar import NoticeBar
 from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
 from ..deferred import call_later
-from ..detached import start_detached
+from ..detached import start_detached, stop_export
 from ..teardown import tolerate_teardown
 from .threshold_preview_dialog import (_CountBar, _OnMark, _ThumbBus, _Tile, _clear_folder_caches, _mid_key,
                                        _tile_key, expand_root, next_sort, no_flt_dirs, scan_crops)
@@ -734,7 +735,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         """[중지] — 아직 다 읽지 못한 폴더는 빼고, 다 읽은 폴더로 화면을 그린다."""
         if not self._overlay_on:
             # L6: 읽기 덮개가 아니면 엑셀 저장 덮개의 [중지] — 저장만 멈추고 덮개를 걷는다.
-            self._stop_excel()
+            stop_export(self._exporter)
             self._loading.hide_overlay()
             return
         self._token += 1
@@ -1094,7 +1095,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         il.addWidget(box)
 
     def _render_sel(self) -> None:
-        _clear(self._sel_lay)
+        clear_layout(self._sel_lay)
         chips = []
         for k, _t in B.FACETS:
             for v in self._order.get(k, []):
@@ -1145,7 +1146,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         self.table_note.setVisible(False)
         self.grid_scroll.setVisible(True)
         pos = self.grid_scroll.verticalScrollBar().value()
-        _clear(self.grid)
+        clear_layout(self.grid)
         self._tiles = {}
         self._tile_rows: list = []
         self._wanted = set()
@@ -1295,7 +1296,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         self.detail_empty.setVisible(not show)
         if it is None:
             return
-        _clear(self.kv)
+        clear_layout(self.kv)
         w = self.wafer_of(it.wafer)
         rows = [(_KO.ZO_ROW_LOT, it.lot or "—"), (_KO.ZO_ROW_WAFER, (w.wafer_id if w else "") or "—"),
                 (_KO.ZO_ROW_SLOT, (w.slot if w else "") or "—"), (_KO.ZO_ROW_COLROW, _colrow(it))]
@@ -1796,19 +1797,8 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
 
     def done(self, r: int) -> None:     # type: ignore[override]
         """창을 닫으면 도는 엑셀 저장도 멈춘다 — 반쯤 쓴 파일이 남거나 닫힌 창이 저장 끝 안내를 띄우지 않게."""
-        self._stop_excel()
+        stop_export(self._exporter)
         super().done(r)
-
-    def _stop_excel(self) -> None:
-        ex = self._exporter
-        if ex is None or not ex.isRunning():
-            return
-        for sig in (ex.signals.progress, ex.signals.done, ex.signals.failed):
-            try:
-                sig.disconnect()
-            except TypeError:
-                pass
-        ex.stop()
 
     def _on_excel_progress(self, done: int, total: int, msg: str) -> None:
         self._loading.set_progress(done, total, msg or _KO.LOAD_EXPORT)
@@ -1879,13 +1869,3 @@ def _float(text: str) -> float:
     except ValueError:
         return 0.0
 
-
-def _clear(lay) -> None:
-    while lay.count():
-        item = lay.takeAt(0)
-        w = item.widget()
-        if w is not None:
-            w.hide()                # 부모에서 떼지 않는다 — 떼면 잠깐 맨 위 창이 돼 입력칸의 포커스(Enter 전 적용)를 가져갔다
-            w.deleteLater()
-        elif item.layout() is not None:
-            _clear(item.layout())

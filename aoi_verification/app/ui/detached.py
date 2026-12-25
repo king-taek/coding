@@ -41,3 +41,16 @@ class BgCall(QThread):
             _LOG.warning("일꾼 작업 실패 — 기본값으로 이어 갑니다", exc_info=True)
             result, err = self._failed, (str(exc) or exc.__class__.__name__)
         self.done.emit(self._gen, result, err)
+
+
+def stop_export(worker) -> None:
+    """도는 엑셀 저장(``signals.progress · done · failed`` + ``stop``)의 알림을 끊고 멈춘다."""
+    if worker is None or not worker.isRunning():
+        return
+    for sig in (worker.signals.progress, worker.signals.done, worker.signals.failed):
+        try:
+            sig.disconnect()
+        except TypeError:
+            pass
+    worker.stop()
+
