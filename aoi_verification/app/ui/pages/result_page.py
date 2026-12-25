@@ -8,18 +8,20 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QLabel,
-                              QVBoxLayout, QWidget)
+                              QScrollArea, QVBoxLayout, QWidget)
 
 from ... import i18n
 from .. import motion
 from .. import theme
 from ...models.result import FinalResult
+from ...models.slot import ImageItem
 from ...workers.exporter import ExcelExporter
 from ..folder_picker import SavePicker
 from ..widgets.app_logo import build_logo_label
 from ..widgets.loading_overlay import LoadingOverlay
 from ..widgets.neon_button import NeonButton
 from ..widgets.neon_card import NeonCard
+from ..widgets.thumb_grid import ThumbEntry, ThumbGrid
 from ..widgets.wafer_map_view import render_map_png
 from ..widgets import sheet_host as sheets
 from ... import config as _config
@@ -32,6 +34,10 @@ _LOG = logging.getLogger("aoi.ui")
 # 허용 오차 폴백 — 값이 안 들어왔을 때만 쓴다.  **단일 출처는 config** 다
 # (예전엔 리터럴 500 이 곳곳에 박혀 있어 기본값을 바꿔도 옛 값이 되살아났다).
 _DFLT_TOL = _config.DEFAULT_COORD_TOLERANCE
+
+# '매치 없음' 사진 카드 — 타일 한 변과, 카드를 보일 최소 화면 폭(왼쪽 카드 820 + 두 칸).
+_MISS_TILE_PX = 160
+_MISS_MIN_W = 1240
 
 
 def _clear_layout(layout) -> None:
@@ -129,6 +135,27 @@ class ResultPage(QWidget):
         self._summary_card = NeonCard(role="card", parent=self)
         self._summary_card.setMaximumWidth(820)
         self._summary_layout = self._summary_card.body()
+        # 오른쪽 — '매치 없음' 사진.  카드 폭(820)이 묶여 있어 넓은 창에서는 화면 절반이 비었다.
+        self._miss_card = NeonCard(role="card", parent=self)
+        self._miss_title = QLabel("", self._miss_card)
+        self._miss_title.setProperty("role", "cardTitle")
+        self._miss_card.body().addWidget(self._miss_title)
+        self._miss_grid = ThumbGrid(columns=99, truncate=False, tile_px=_MISS_TILE_PX)
+        self._miss_grid.layout().setAlignment(Qt.AlignmentFlag.AlignLeft
+                                              | Qt.AlignmentFlag.AlignTop)
+        scroll = QScrollArea(self._miss_card)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet(theme.CLEAR_SCROLL_QSS)
+        host = QWidget(scroll)
+        host.setProperty("role", "rowHost")
+        host_lay = QVBoxLayout(host)
+        host_lay.setContentsMargins(0, 0, 0, 0)
+        host_lay.addWidget(self._miss_grid)
+        host_lay.addStretch(1)
+        scroll.setWidget(host)
+        self._miss_card.body().addWidget(scroll, 1)
         # ★ `addWidget(..., alignment=AlignLeft)` 로 왼쪽에 붙이지 **않는다.**  정렬 플래그를
         #   주면 Qt 는 위젯을 늘리지 않고 **sizeHint 크기 그대로** 놓는데(실측 폭 306px),
         #   그러면 안쪽 줄바꿈 라벨이 좁아져 줄 수가 늘고 — 높이는 이미 정해진 뒤라 —
@@ -136,22 +163,23 @@ class ResultPage(QWidget):
         #   대신 스트레치로 밀어 왼쪽에 두면 폭은 maximumWidth 까지 정상적으로 늘어난다.
         card_row = QHBoxLayout()
         card_row.setContentsMargins(0, 0, 0, 0)
+        card_row.setSpacing(20)
+        left = QVBoxLayout()
+        left.setSpacing(20)
+        left.addWidget(self._summary_card)
         # 카드가 먼저 늘어나 maximumWidth 에서 멈추고, **남는 폭은 오른쪽 스페이서**가
         # 가져간다 — 그래야 카드가 왼쪽에 붙는다(스페이서가 없으면 남는 폭이 양쪽으로
         # 갈려 카드가 가운데로 밀린다).
-        card_row.addWidget(self._summary_card, 100)
+        card_row.addLayout(left, 100)
+        card_row.addWidget(self._miss_card, 100)
         card_row.addStretch(1)
-        root.addLayout(card_row)
+        root.addLayout(card_row, 1)
 
         # 엑셀 저장 — 옵션 · 파일 이름 · 저장 버튼을 요약 바로 아래 한 묶음으로.
         self._save_card = NeonCard(role="card", parent=self)
         self._save_card.setMaximumWidth(820)
-        save_row = QHBoxLayout()
-        save_row.setContentsMargins(0, 0, 0, 0)
-        save_row.addWidget(self._save_card, 100)
-        save_row.addStretch(1)
-        root.addLayout(save_row)
-        root.addStretch(1)
+        left.addWidget(self._save_card)
+        left.addStretch(1)
 
         # ★ 엑셀 저장 옵션을 **모두 한 줄에** 모은다(사용자 선택 1안).
         #   전에는 '원본 화질' 은 버튼 줄 위, '전체 양식' 은 버튼 줄 아래로 갈라져
@@ -348,6 +376,7 @@ class ResultPage(QWidget):
         self._saved_label.setText("")
         self._saved_label.setVisible(False)
 
+        self._show_miss_photos()
         # 검토 가능한 매치 실패 사진이 있을 때만 검토 버튼 활성.
         n_unmatched = len(result.unmatched_refs)
         self.review_unmatched_btn.setEnabled(
@@ -363,6 +392,20 @@ class ResultPage(QWidget):
         self._refresh_save_target()      # 31안 — 누르기 전에 목적지를
 
     # ------------------------------------------------------------------
+    def _show_miss_photos(self) -> None:
+        """오른쪽 카드 — 이번 결과의 '매치 없음' 사진.  없거나 창이 좁으면 카드째 숨는다."""
+        misses = self._result.unmatched_refs if self._result is not None else []
+        self._miss_title.setText(i18n.KO.RESULT_MISS_TITLE_FMT.format(n=len(misses)))
+        self._miss_grid.set_entries(
+            [ThumbEntry(ImageItem(m.slot, Path(m.path), m.side)) for m in misses])
+        self._miss_card.setVisible(bool(misses) and self.width() >= _MISS_MIN_W)
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        self._miss_card.setVisible(
+            self._result is not None and bool(self._result.unmatched_refs)
+            and self.width() >= _MISS_MIN_W)
+
     def _on_wafer_map(self) -> None:
         """Wafer map 시트 — 이번 결과의 슬롯별/LOT 합산 결함 위치."""
         if self._result is None:
