@@ -404,7 +404,7 @@ def test_open_failure_shows_message_not_crash(styled_qapp, tmp_path):
         _pump(1)
         if d.toast.text():
             break
-    assert "열지 못했어요" in d.toast.text() and d._gl is None
+    assert "열지 못했습니다" in d.toast.text() and d._gl is None
     d.close()
 
 
@@ -538,7 +538,7 @@ def test_compare_toggle_closes_and_new_a_with_other_size_closes_compare(dlg):
     dlg.show_compare(_b_view(dlg._gl.data.copy()))
     dlg.show_view(loader.ViewLoad(loader.GlImage(np.zeros((10, 10), np.uint16), 16, False, "n", [])))
     assert dlg._gl_b is None and not dlg.pane_b.isVisible()
-    assert "닫았어요" in dlg.toast.text()
+    assert "닫았습니다" in dlg.toast.text()
 
 
 def test_new_a_with_other_bits_closes_compare(dlg):
@@ -548,7 +548,7 @@ def test_new_a_with_other_bits_closes_compare(dlg):
     assert dlg._gl_b is not None
     dlg.show_view(loader.ViewLoad(loader.GlImage(np.zeros((H, W), np.uint8), 8, False, "a8", [])))
     assert dlg._gl_b is None and not dlg.pane_b.isVisible()
-    assert "닫았어요" in dlg.toast.text() and "8 bit" in dlg.toast.text()
+    assert "닫았습니다" in dlg.toast.text() and "8 bit" in dlg.toast.text()
 
 
 def test_compare_saves_both_in_xlsx_and_png(dlg, tmp_path):

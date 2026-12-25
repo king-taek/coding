@@ -293,7 +293,7 @@ COORD_NO_DATA_MSG = (
     "좌표 정보가 없습니다.\n\n"
     "이미지 파일명 또는 폴더에 좌표 데이터(Camtek LIVE / INI / KLA .001)가\n"
     "없어 좌표 매칭을 진행할 수 없습니다.\n\n"
-    "매칭 설정에서 ‘유사도 매치’ 을 켠 뒤 다시 시작하세요."
+    "매칭 설정에서 ‘유사도 매치’를 켠 뒤 다시 시작하세요."
 )
 SCORE_DIST_FMT = "{dist:.0f} µm"
 # ★ 낱말은 '허용 초과' 다 — 통계 타일(STAT_OVER_TOLERANCE)·판정 칩(CHIP_OVER)·
@@ -1532,7 +1532,7 @@ CENTER_CROP_FULL = "전체"
 COORD_CAL_TITLE = "좌표 보정 (KLA ↔ Camtek)"
 COORD_CAL_HINT_FMT = "왼쪽 {src} 사진 → 오른쪽 같은 Defect 의 {dst} 사진 (3쌍쯤)"
 COORD_CAL_SRC_HEAD_FMT = "{side} 사진 {n}장"
-COORD_CAL_SRC_MORE_FMT = "가까운 짝 후보가 있는 사진만 보여요 · 후보가 많은 {n}장은 생략"
+COORD_CAL_SRC_MORE_FMT = "가까운 짝 후보가 있는 사진만 보입니다 · 후보가 많은 {n}장은 생략"
 COORD_CAL_SIDE_REF_FMT = "기준({dev})"
 COORD_CAL_PICK_FIRST = "왼쪽에서 사진을 고르세요."
 COORD_CAL_CANDS_HEAD_FMT = "같은 Defect 의 {dst} 사진 · 숫자는 보정 전 거리"
@@ -1545,38 +1545,38 @@ COORD_CAL_PAIRS_NONE = (
 COORD_CAL_PAIR_ROW_FMT = "{i}.  {a}  ↔  {b}      가로 {dx:+.0f} · 세로 {dy:+.0f} µm"
 COORD_CAL_RESULT_FMT = "보정값  가로 {dx:+.0f} µm · 세로 {dy:+.0f} µm   ({n}쌍 · 쌍별 남은 오차 최대 {r:.0f} µm)"
 COORD_CAL_RESIDUAL_WARN_FMT = (
-    "남은 오차가 큰 쌍이 있어요(최대 {r:.0f} µm). 잘못 고른 쌍이면 지워 주세요.")
+    "남은 오차가 큰 쌍이 있습니다(최대 {r:.0f} µm). 잘못 고른 쌍은 지우세요.")
 KLA_INFO_BROKEN_FMT = (
-    "KLA 정보파일(.001)이 비어 있는 슬롯이 {n}개 있어요:\n{names}\n\n"
-    "파일 이름의 WaferID 와 슬롯 번호가 상대 장비와 맞는 {k}개는 짝을 지었어요.\n"
-    "이 슬롯들은 KLA Defect 좌표가 없어 좌표 매칭이 되지 않아요. KLA 결과 파일을 확인해 주세요.")
+    "KLA 정보파일(.001)이 비어 있는 슬롯이 {n}개 있습니다:\n{names}\n\n"
+    "파일 이름의 WaferID 와 슬롯 번호가 상대 장비와 맞는 {k}개는 짝을 지었습니다.\n"
+    "이 슬롯들은 KLA Defect 좌표가 없어 좌표 매칭이 안 됩니다. KLA 결과 파일을 확인하세요.")
 WAFER_ID_TYPO_FMT = (
-    "WaferID 가 조금 달라 오타로 보고 같은 웨이퍼로 짝지은 슬롯이 {n}개 있어요:\n{rows}\n\n"
-    "오타 쪽은 WaferID 끝 두 글자(체크 문자)가 맞지 않았어요. 다른 웨이퍼라면 결과를 확인해 주세요.")
+    "WaferID 가 조금 달라 오타로 보고 같은 웨이퍼로 짝지은 슬롯이 {n}개 있습니다:\n{rows}\n\n"
+    "오타 쪽은 WaferID 끝 두 글자(체크 문자)가 맞지 않았습니다. 다른 웨이퍼면 결과를 확인하세요.")
 WAFER_ID_TYPO_ROW_FMT = "  기준 {ref}  ↔  검증 {val}   ({d}글자 다름{slot})"
 WAFER_ID_TYPO_SLOT_FMT = ", 슬롯 #{no} 같음"
 COORD_CAL_AUTO_FMT = "자동 계산값  가로 {dx:+.0f} µm · 세로 {dy:+.0f} µm   (근거 {n}쌍)"
 COORD_CAL_AUTO_WEAK_FMT = (
-    "자동 계산은 근거가 부족해요(맞는 짝 {n} / {need}쌍). "
-    "같은 Defect 쌍을 직접 골라 주세요.")
+    "자동 계산은 근거가 부족합니다(맞는 짝 {n} / {need}쌍). "
+    "같은 Defect 쌍을 직접 고르세요.")
 COORD_CAL_AUTO_AMBIGUOUS_FMT = (
-    "자동 계산이 한 값으로 모이지 않아요(맞는 짝 {n}쌍 · 다른 후보 무리 {m}쌍). "
-    "같은 Defect 쌍을 직접 골라 주세요.")
+    "자동 계산이 한 값으로 모이지 않습니다(맞는 짝 {n}쌍 · 다른 후보 무리 {m}쌍). "
+    "같은 Defect 쌍을 직접 고르세요.")
 COORD_CAL_AUTO_DIFF_FMT = (
-    "고른 쌍의 보정값이 자동 계산값(가로 {ax:+.0f} · 세로 {ay:+.0f} µm)과 {d:.0f} µm 달라요. "
-    "같은 Defect 가 맞는지 확인해 주세요.")
+    "고른 쌍의 보정값이 자동 계산값(가로 {ax:+.0f} · 세로 {ay:+.0f} µm)과 {d:.0f} µm 다릅니다. "
+    "같은 Defect 가 맞는지 확인하세요.")
 COORD_CAL_AUTO_DIFF_WEAK_FMT = (
-    "고른 쌍의 보정값이 자동 추정값(근거 부족 · 가로 {ax:+.0f} · 세로 {ay:+.0f} µm)과 {d:.0f} µm 달라요. "
-    "같은 Defect 가 맞는지 확인해 주세요.")
+    "고른 쌍의 보정값이 자동 추정값(근거 부족 · 가로 {ax:+.0f} · 세로 {ay:+.0f} µm)과 {d:.0f} µm 다릅니다. "
+    "같은 Defect 가 맞는지 확인하세요.")
 COORD_CAL_FEW_PAIRS_FMT = (
-    "쌍이 {n}개뿐이라 잘못 고른 쌍을 가려낼 수 없어요 — {need}쌍 이상 골라 주세요(적용은 할 수 있어요).")
-COORD_CAL_UNDECIDED_TITLE = "좌표 보정을 정하지 못했어요"
+    "쌍이 {n}개뿐이라 잘못 고른 쌍을 가려낼 수 없습니다 — {need}쌍 이상 고르세요(적용은 할 수 있습니다).")
+COORD_CAL_UNDECIDED_TITLE = "좌표 보정을 정하지 못했습니다"
 COORD_CAL_UNDECIDED_FMT = (
     "KLA 와 Camtek 의 기준점 차이(보정값)를 정하지 못한 채 매칭합니다.\n"
     "{why}\n\n"
-    "두 장비의 차이가 허용 오차({tol:.0f} µm)보다 크면 대부분의 짝이 매치 실패로 나올 수 있어요. "
-    "결과가 이상하면 이 경고를 떠올려 주세요.")
-COORD_CAL_UNDECIDED_NO_CAND = "가까운 짝 후보가 있는 사진이 없었어요(차이가 아주 크거나, 같은 웨이퍼가 아닐 수 있어요)."
+    "두 장비의 차이가 허용 오차({tol:.0f} µm)보다 크면 대부분의 짝이 매치 실패로 나올 수 있습니다. "
+    "결과가 이상하면 이 경고를 떠올리세요.")
+COORD_CAL_UNDECIDED_NO_CAND = "가까운 짝 후보가 있는 사진이 없었습니다(차이가 아주 크거나, 같은 웨이퍼가 아닐 수 있습니다)."
 COORD_CAL_REMOVE = "지우기"
 COORD_CAL_SKIP = "보정 건너뛰기"
 COORD_CAL_APPLY = "보정 적용"
@@ -1623,13 +1623,13 @@ GL_SAVE_FAILED_FMT = "저장 실패 · {why}"
 # 저장할 파일이 엑셀에 열려 있을 때 — OS 원문 대신 할 일을 먼저 말한다(결과 화면과 같은 안내).
 GL_SAVE_LOCKED = "저장 실패 · 그 파일이 엑셀에서 열려 있으면 닫은 뒤 다시 저장해 주세요."
 GL_NO_IMAGE = "먼저 사진을 열어 주세요."
-GL_OPEN_FAILED_FMT = "사진을 열지 못했어요: {why}"
+GL_OPEN_FAILED_FMT = "사진을 열지 못했습니다: {why}"
 GL_COMPARE = "두 사진 비교"
 GL_COMPARE_CLOSE = "사진 하나로 돌아가기"
 GL_CMP_PICK = "비교할 B 사진 고르기"
-GL_CMP_MISMATCH_FMT = ("두 사진은 크기와 비트가 같아야 ROI 를 겹칠 수 있어요. "
+GL_CMP_MISMATCH_FMT = ("두 사진은 크기와 비트가 같아야 ROI 를 겹칠 수 있습니다. "
                        "A {a} · B {b}")
-GL_CMP_CLOSED_FMT = "새 A 사진({a})이 B 와 크기나 비트가 달라 비교를 닫았어요."
+GL_CMP_CLOSED_FMT = "새 A 사진({a})이 B 와 크기나 비트가 달라 비교를 닫았습니다."
 
 GL_TOOL_MOVE = "이동"
 GL_TOOL_RECT = "사각형"
@@ -1643,7 +1643,7 @@ GL_DEFECT_GO_OFF_TIP = "컬러 Defect 사진을 열면 쓸 수 있습니다"
 
 GL_THR_LOW = "하한 이하 = 파랑"
 GL_THR_HIGH = "상한 이상 = 빨강"
-GL_THR_ORDER_NOTE = "하한은 상한보다 작아야 해서 상한 바로 아래에서 멈췄어요."
+GL_THR_ORDER_NOTE = "하한은 상한보다 작아야 해서 상한 바로 아래에서 멈췄습니다."
 GL_SCOPE_ALL = "사진 전체"
 GL_SCOPE_ROI = "ROI 안쪽만"
 GL_SCOPE_OFF = "끄기"
@@ -1652,8 +1652,8 @@ GL_THR_EDIT_TIP = "끌어 옮기기 · 값 칩 눌러 입력 · ←→ 1, Shift 
 GL_HIST = "GL 히스토그램"
 GL_HIST_ALL = "사진 전체"
 GL_HIST_BY_ROI = "ROI 별로 보기"
-GL_HIST_BY_ROI_NEED = "ROI 를 먼저 그리면 켤 수 있어요"
-GL_HIST_BY_ROI_CMP = "두 사진 비교 중에는 쓸 수 없어요"
+GL_HIST_BY_ROI_NEED = "ROI 를 먼저 그리면 켤 수 있습니다"
+GL_HIST_BY_ROI_CMP = "두 사진 비교 중에는 쓸 수 없습니다"
 GL_ZONE_LOW = "하한 이하"
 GL_ZONE_MID = "사이"
 GL_ZONE_HIGH = "상한 이상"
@@ -1729,12 +1729,12 @@ GL_COL_ABOVE_PCT = "상한 이상 %"
 
 # 끌어다 놓기 · 붙여넣기 (ui/drop_paths.py 를 쓰는 화면들의 짧은 안내)
 DROP_ONE_AT_A_TIME = "한 번에 하나씩 놓아 주세요"
-DROP_NO_PATH_IMAGE = "파일 위치가 없는 그림이에요 — 탐색기에서 파일을 복사해 붙여 넣어 주세요"
-DROP_NOT_FOUND = "찾을 수 없는 경로예요"
+DROP_NO_PATH_IMAGE = "파일 위치가 없는 그림입니다 — 탐색기에서 파일을 복사해 붙여 넣으세요"
+DROP_NOT_FOUND = "찾을 수 없는 경로입니다"
 DROP_WRONG_KIND_FOLDER = "폴더나 사진을 놓아 주세요"
 DROP_WRONG_KIND_IMAGE = "사진 파일을 놓아 주세요"
-DROP_SETUP_FULL = "기준·검증 칸이 모두 차 있어요 — 바꿀 칸 위에 놓아 주세요"
-DROP_NOTHING_TO_PASTE = "붙여 넣을 파일이 없어요 — 탐색기에서 파일을 복사해 주세요"
+DROP_SETUP_FULL = "기준·검증 칸이 모두 차 있습니다 — 바꿀 칸 위에 놓으세요"
+DROP_NOTHING_TO_PASTE = "붙여 넣을 파일이 없습니다 — 탐색기에서 파일을 복사하세요"
 # 끌어놓기 표시(알약) — 놓으면 무슨 일이 일어나는지 / 왜 못 받는지
 DROP_PILL_REF = "기준 폴더로"
 DROP_PILL_VAL = "검증 폴더로"
@@ -1744,8 +1744,8 @@ DROP_PILL_ADD_FOLDER = "폴더 추가"
 DROP_PILL_OPEN_IMAGE = "사진 열기"
 DROP_PILL_SHOW_ON_MAP = "맵에 표시"
 DROP_PILL_FOLDER_MAP = "폴더 맵 보기"
-DROP_PILL_ONLY_IMAGE = "사진만 받아요"
-DROP_PILL_ONLY_FOLDER_PHOTO = "폴더·사진만 받아요"
+DROP_PILL_ONLY_IMAGE = "사진만 받습니다"
+DROP_PILL_ONLY_FOLDER_PHOTO = "폴더·사진만 받습니다"
 
 # ── Overkill 튜닝 · Defect 고르기 팝업 — 왼쪽 Overkill · 오른쪽 Defect(후보 선별과 같은 짜임) ──
 OVERKILL_PICK_TITLE = "Defect 고르기"
@@ -1770,8 +1770,8 @@ OVERKILL_PICK_LOADING = "불러오는 중"
 OVERKILL_PICK_EMPTY = "사진 없음"
 OVERKILL_PICK_RESULT_FMT = "적용하면 새로 빠짐 {drop} · Overkill로 고른 {n}개 중 {gone}개 빠짐"
 OVERKILL_PICK_MISSED_FMT = "놓침 {k}"
-OVERKILL_NOT_BY_FILTER = "검출 단계({name})가 잡은 Defect 예요 — ‘검출 단계 (Dark/Bright)’ 하한으로만 빠져요"
-OVERKILL_NOT_BY_FILTER_FIXED = "검출 단계({name})가 잡은 Defect 예요 — 이 종류의 하한은 앱에서 바꿀 수 없어서 기준을 바꿔도 빠지지 않아요"
+OVERKILL_NOT_BY_FILTER = "검출 단계({name})가 잡은 Defect 입니다 — ‘검출 단계 (Dark/Bright)’ 하한으로만 빠집니다"
+OVERKILL_NOT_BY_FILTER_FIXED = "검출 단계({name})가 잡은 Defect 입니다 — 이 종류의 하한은 앱에서 바꿀 수 없어 기준을 바꿔도 빠지지 않습니다"
 
 # ── 어느 Zone에서 왔니?(Defect 분류별 조회, 현택님 이름 2026-11-23) ──────────────────
 ZO_BUTTON = "어느 Zone에서 왔니?"
