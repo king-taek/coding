@@ -2728,11 +2728,36 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
 
     def select_folder(self, root: Path) -> None:
         """칩 이름을 누르면 그 폴더 Defect 만 사진 칸에 보인다 — 다시 누르면 전체.  숫자 · 값 계산은 늘 전체 기준."""
-        self._sel = None if self._sel == root else root
+        prev, self._sel = self._sel, None if self._sel == root else root
         self._open = None
         self._shown = PAGE_TILES
         self._render_chips()
         self._render_tiles()
+        self._move_seg(prev)
+
+    def _move_seg(self, prev: Optional[Path]) -> None:
+        """고른 폴더의 [컬러 | 스캔] 줄은 높이로 열고 닫는다 — 새로 그린 줄은 이미 끝 모습이라 되돌려 놓고 몬다."""
+        if not (motion.enabled() and self.isVisible()):
+            return
+        rows = {w.info.root: w for i in range(self._folder_lay.count())
+                if isinstance(w := self._folder_lay.itemAt(i).widget(), _FolderRow)}
+        old, new = (getattr(rows.get(r), "seg_host", None) for r in (prev, self._sel))
+        for r in (prev, self._sel):
+            if r in rows:
+                rows[r].show()
+        if old is not None:
+            old.show()
+        if new is not None:
+            new.hide()
+        motion.settle_layout()
+        if old is not None and new is not None:
+            # 바꿔 고를 때는 닫기도 열기와 같은 시간 · 곡선 — 둘을 합친 높이가 그대로라 아래 줄이 출렁이지 않는다.
+            motion.animate_height(old, old.height(), 0, duration=motion.DUR_ROW_RESIZE, on_tick=motion.settle_layout)
+            old._motionHeightAnim.finished.connect(old.hide)
+        elif old is not None:
+            motion.reveal(old, False)
+        if new is not None:
+            motion.reveal(new, True)
 
     def set_view(self, root: Path, mode: str) -> None:
         """칩의 [컬러 | 스캔] — 그 폴더 Defect 가 컬러 사진으로 보일지 Scan Crop 으로 보일지."""
