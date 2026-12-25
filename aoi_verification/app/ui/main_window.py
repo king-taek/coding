@@ -2143,6 +2143,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                     QMessageBox.StandardButton.Yes,
                     labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_KEEP_SELECTING,
                             QMessageBox.StandardButton.No: i18n.KO.BTN_BACK_TO_SETUP},
+                    escape=QMessageBox.StandardButton.Yes,      # Esc 도 결정을 버리지 않는다
                 )
                 if r == QMessageBox.StandardButton.No:
                     self._on_select_cancelled()     # 선별 상태를 버리고 설정으로
@@ -2926,10 +2927,11 @@ class MainWindow(MultiValFlow, QMainWindow):
                 i18n.KO.EXTRACT_NONE_CHOSEN_BODY,
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.Yes,
-                labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_BACK_TO_SETUP,
-                        QMessageBox.StandardButton.No: i18n.KO.BTN_STAY_HERE},
+                labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_KEEP_SELECTING,
+                        QMessageBox.StandardButton.No: i18n.KO.BTN_BACK_TO_SETUP},
+                escape=QMessageBox.StandardButton.Yes,
             )
-            if r == QMessageBox.StandardButton.Yes:
+            if r == QMessageBox.StandardButton.No:
                 self._on_select_cancelled()
             else:
                 # 남기기만 하면 가운데가 빈 채로 남는다 — 매칭 쪽과 같게 한 장 되돌린다.
