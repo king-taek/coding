@@ -61,7 +61,7 @@ BTN_INLINE_VERIFY_FMT = "선택 {n}장 검증"
 BTN_INLINE_EXCLUDE_FMT = "선택 {n}장 제외"
 
 # ── 다중 선택 다이얼로그 (Stage 1 선택 모드) ─────────────────────────────
-BULK_SELECT_TITLE_FMT = "{panel} — 다중 선택"
+BULK_SELECT_TITLE_FMT = "{panel} — 여러 장 고르기"
 BULK_SELECT_SUMMARY_FMT = "선택됨: {n}장"
 # ★ 페이지네이션 중에는 선택이 페이지를 넘어 유지되므로, 이 페이지에 보이는 것보다
 #   훨씬 많은 사진이 함께 처리될 수 있다.  실행 직전에 그 간극을 화면이 말한다.
@@ -220,7 +220,7 @@ UNMATCHED_REVIEW_PROGRESS_FMT = "남은 {left}장 중 {k}번째 — {slot}"
 UNMATCHED_SHEET_TITLE = BTN_REVIEW_UNMATCHED
 UNMATCHED_REVIEW_NO_CANDIDATES = "이 슬롯에는 검증 장비 후보가 없습니다."
 UNMATCHED_REVIEW_DONE_FMT = "Defect {n}개의 신규 매치를 확정했습니다."
-UNMATCHED_REVIEW_EMPTY = "검토할 매치 실패 사진이 없습니다."
+UNMATCHED_REVIEW_EMPTY = "검토할 매치 없음 사진이 없습니다."
 UNMATCHED_CONFIRM_ON_CLOSE = "선택한 대로 매치를 확정할까요?"
 # [이전]·[다음] 이름은 크게 보기(BTN_EXPAND_*)와 같게 둔다 — 같은 동작이다.
 # 고른 짝을 모두 확정한다(다른 사진에서 고른 것까지) — 그래서 고른 수를 단다.
@@ -643,11 +643,11 @@ VIEWER_HINT = "휠 확대 · F 맞춤 · 드래그 이동 · Ctrl+C 복사 · Es
 # Scan 범위 박스가 있는 뷰어 — 박스 밑 결함을 보려고 끄는 버튼.
 VIEWER_CROP = "크롭하기"
 VIEWER_CROP_CANCEL = "크롭 취소"
-VIEWER_CROP_TIP = "드래그한 구역을 원본 화질 그대로 복사합니다"
-VIEWER_CROP_HINT = "복사할 구역을 드래그하세요"
+VIEWER_CROP_TIP = "드래그한 곳을 원본 화질 그대로 복사"
+VIEWER_CROP_HINT = "복사할 곳을 드래그하세요"
 VIEWER_COPIED_FULL = "원본 복사됨"
 VIEWER_ORIG_WAIT = "원본을 불러오는 중"
-VIEWER_COPIED_CROP = "구역 복사됨 ({w}×{h}px)"
+VIEWER_COPIED_CROP = "복사됨 ({w}×{h}px)"
 VIEWER_BOX_OFF = "박스 끄기"
 VIEWER_BOX_ON = "박스 켜기"
 VIEWER_BOX_TIP = "Scan 범위 박스를 숨기거나 다시 보여줍니다 (B)"
@@ -1102,7 +1102,7 @@ VIEWER_BTN_CLOSE = MSG_BTN_CLOSE
 VIEWER_NO_CANDIDATES = "후보 없음"
 
 # 매치 실패 검토
-UNMATCHED_FAIL_LIST_TITLE = "실패 목록"
+UNMATCHED_FAIL_LIST_TITLE = "매치 없음"
 UNMATCHED_CAND_COUNT_FMT = "후보 {n}장 (유사도 순)"
 # 후보가 300장 이상인 좌표 세션 — 유사도를 다시 계산하지 않고 좌표 매칭이 만든
 # 순서를 그대로 쓴다.  그때는 위 문구('유사도 순')와 백분율이 모두 거짓이 되므로
@@ -1344,7 +1344,7 @@ WAFER_MAP_LEGEND_DEFECT = "Defect"
 WAFER_MAP_LEGEND_GRAB = "Grab Defect"            # Color 사진(정보파일)이 있는 Defect 만
 WAFER_MAP_LEGEND_ALL = "All Defect"              # Surface.flt 의 Defect 전부(사진 없이 위치만 있는 것 포함)
 WAFER_MAP_CHIP_FMT = "{label} {n:,}개"
-WAFER_MAP_COUNT_FMT = "{n}장"
+WAFER_MAP_COUNT_FMT = "{n}개"
 WAFER_MAP_DEFECT_TOTAL_FMT = "Defect {n:,}개"
 WAFER_MAP_UNPLACED_FMT = "좌표 없음 {n}장"
 WAFER_MAP_CENTER_ASSUMED = "중심 가정(±½ die)"
@@ -1861,7 +1861,7 @@ ZO_COL_LENGTH = "Length µm"
 ZO_COL_CONTRAST = "Contrast"
 ZO_COL_HEIGHT = "Height µm"
 ZO_COL_PHOTO = "사진"
-ZO_LOADED_FMT = "불러온 폴더 {f} · 웨이퍼 {w} · {n}"
+ZO_LOADED_FMT = "불러온 폴더 {f} · 웨이퍼 {w}장 · Defect {n}개"
 ZO_SHOWN_FMT = "{shown}개 표시"
 ZO_NOTICE_REMOVED = "{name} 뺌"
 ZO_FACET_CAP = "잘림"
@@ -1968,8 +1968,8 @@ TM_ASK_BASE_YES = "기준으로 보기"
 TM_BASKET_ASK_TITLE = "담은 Defect 가 있습니다"
 TM_BASKET_ASK_FMT = "담은 Defect {n}개는 다른 자재를 열면 사라집니다."
 TM_BASKET_DROP = "버리고 계속"
-TM_BASKET_SAVE = "먼저 출력"
-TM_CLOSE_BASKET_FMT = "담은 Defect {n}개를 아직 출력하지 않았습니다. 지금 닫으면 사라집니다."
+TM_BASKET_SAVE = "먼저 엑셀로 저장"
+TM_CLOSE_BASKET_FMT = "담은 Defect {n}개를 아직 엑셀로 저장하지 않았습니다. 지금 닫으면 사라집니다."
 TM_CLOSE_BASKET_QUIT = "그냥 닫기"
 TM_CLOSE_LOST_BASKET_FMT = "담은 Defect {n}개"
 TM_CAL_BANNER = "좌표 보정 실패. 수동 보정 진행해주세요."
@@ -2004,7 +2004,7 @@ TM_ABOVE_PICK = "폴더 다시 고르기"
 TM_NOTHING = "이 폴더에서 Defect 사진이 든 웨이퍼 폴더를 찾지 못했습니다"
 TM_NO_DEFECT = "이 웨이퍼에 Defect 사진이 없습니다"
 TM_FAILED_FMT = "찾기에 실패했습니다: {detail}"
-TM_BTN_EXCEL = "출력"
+TM_BTN_EXCEL = ZO_BTN_EXCEL   # 같은 낱말은 대표 키 하나로(S20)
 TM_BTN_EXCEL_TIP = "담은 Defect 를 Step 순서대로 한 시트에 사진으로 저장합니다"
 TM_SAVE_XLSX_TITLE = "Defect 타임머신 엑셀 저장"
 TM_EXCEL_NAME_FMT = "타임머신_{lot}_{ts}.xlsx"
@@ -2022,7 +2022,7 @@ TM_EXCEL_ST_NONE = "짝 없음"
 TM_EXCEL_ST_CAND = "후보(허용오차 밖)"
 TM_EXCEL_ST_UNPICKED = "후보(고르지 않음)"
 TM_EXCEL_ST_UNREAD = "읽지 않음"
-TM_FILL_FMT = "출력 전에 빠진 Step 읽는 중 — {name}"
+TM_FILL_FMT = "저장 전에 빠진 Step 읽는 중 — {name}"
 TM_EXCEL_WAIT_TITLE = "아직 읽는 Step 이 있습니다"
 TM_EXCEL_WAIT_FMT = "Step {n}개를 아직 읽고 있습니다. 지금 저장하면 그 칸은 '읽지 않음' 으로 적힙니다."
 TM_EXCEL_WAIT_AFTER = "다 읽은 뒤 저장"

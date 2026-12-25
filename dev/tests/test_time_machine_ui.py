@@ -754,11 +754,11 @@ def test_step_row_right_click_does_nothing(styled_qapp, tmp_path, monkeypatch):
         dlg.close()
 
 
-def test_top_button_reads_output(styled_qapp):
+def test_top_button_reads_save_excel(styled_qapp):
     from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
     dlg = TimeMachineDialog()
     try:
-        assert dlg.excel_btn.text() == "출력"
+        assert dlg.excel_btn.text() == "엑셀로 저장"
     finally:
         dlg.close()
 
