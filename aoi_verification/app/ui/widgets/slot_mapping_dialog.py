@@ -261,11 +261,7 @@ class SlotMappingDialog(QDialog):
         root.addWidget(self._pairs_list, stretch=1)
 
         # 기능 UI 검토 A2 — 예전 [취소] 는 닫기만 하고 검증이 그대로 이어졌다(바로 앞 KLA 창의
-        # [취소] 는 멈춘다).  하는 일을 이름에 적고, 짝 없는 슬롯이 어떻게 남는지 한 줄 알린다.
-        left_note = QLabel(i18n.KO.SLOT_MAP_LEFT_NOTE, self)
-        left_note.setProperty("role", "muted")
-        left_note.setWordWrap(True)
-        root.addWidget(left_note)
+        # [취소] 는 멈춘다).  하는 일을 이름에 적는다.
         cancel = NeonButton(i18n.KO.SLOT_MAP_STOP, role="ghost")
         cancel.clicked.connect(self._on_stop)
         ok = NeonButton(i18n.KO.SLOT_MAP_PROCEED, role="primary")

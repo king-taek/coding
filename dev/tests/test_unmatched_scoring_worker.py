@@ -196,15 +196,3 @@ def test_coord_session_explains_the_similarity_ordering(styled_qapp):
     # 점수 표기는 여전히 유사도 형식이어야 한다(좌표 거리 형식으로 바뀌면 안 됨).
     assert dlg._coord_mode is False
     dlg.deleteLater()
-
-
-def test_similarity_session_does_not_show_the_coord_note(styled_qapp):
-    """좌표를 안 쓴 세션에 그 안내를 띄우면 없는 개념을 설명하는 잡음이 된다."""
-    from PyQt6.QtWidgets import QLabel
-    from aoi_verification.app import i18n
-
-    dlg, _ = _dialog(coord_mode=False)
-    notes = [w for w in dlg.findChildren(QLabel)
-             if w.text() == i18n.KO.UNMATCHED_REVIEW_COORD_NOTE]
-    assert notes == []
-    dlg.deleteLater()

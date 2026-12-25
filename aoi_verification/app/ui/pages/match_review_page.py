@@ -595,17 +595,6 @@ class _MatchRow(QFrame):
         top.addWidget(self.btn_toggle)
 
         outer.addLayout(top)
-        # '매치 없음' 으로 표시한 줄에만 보이는 안내 한 줄 — 화면 낱말과 엑셀 낱말('미매칭')을
-        # 잇고, 후보가 그대로 살아 있다는 것을 말한다(안 A).
-        self._no_match_note = QLabel(i18n.KO.REVIEW_NO_MATCH_NOTE, self)
-        self._no_match_note.setProperty("role", "noMatchNote")
-        self._no_match_note.hide()
-        # 기준 사진 열 아래부터 — 슬롯 열(+간격)만큼 띄운다.
-        note_line = QHBoxLayout()
-        note_line.setContentsMargins(0, 0, 0, 0)
-        note_line.addSpacing(_SLOT_W + 12)
-        note_line.addWidget(self._no_match_note, 1)
-        outer.addLayout(note_line)
         self._apply_state()
 
         # ── 차순위 후보 영역 — 첫 줄은 위 인라인, 추가 줄은 아래 그리드 (#3/#5). ──
@@ -1012,16 +1001,13 @@ class _MatchRow(QFrame):
         r = theme.PROFILE.row_radius
         p.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), r, r)
 
-    def set_unmatched(self, unmatched: bool, *, animate: bool = False) -> None:
+    def set_unmatched(self, unmatched: bool) -> None:
         """'매치 없음' 표시를 켜고 끈다(안 A, 사용자 결정 2026-11-11).
 
-        켜면 검증 사진에 사선, 거리에 취소선, 줄 아래 안내 한 줄.  **후보는 그대로 둔다** —
+        켜면 검증 사진에 사선, 거리에 취소선.  **후보는 그대로 둔다** —
         후보를 누르면 그 사진으로 바뀌고 표시가 풀린다(`MatchReviewPage._on_swap`).
-        ``animate`` — 사용자가 방금 누른 경우에만 줄 높이 변화를 보여 준다(08안).
         """
-        from .. import motion
         self._is_unmatched = unmatched
-        h0 = self.height()
         if unmatched:
             # 되돌리기(↩) 상태 — reject 의도 해제(호버에서 위험색 안 뜨게).
             self.btn_toggle.setText(i18n.KO.BTN_RESTORE_COMPACT)
@@ -1033,25 +1019,10 @@ class _MatchRow(QFrame):
             self.btn_toggle.setProperty("intent", "reject")
         self._slash.setGeometry(self._val_img.rect())
         self._slash.setVisible(unmatched)
-        # 되돌릴 때 글이 툭 사라지지 않게 옛 모습의 사본을 짧게 흐린다(120ms 가속, 모션 후보 12).
-        note_was = (motion.grab_in_place(self._no_match_note)
-                    if animate and not unmatched and motion.enabled() and self.isVisible()
-                    and self._no_match_note.isVisible() else None)
-        self._no_match_note.setVisible(unmatched)
-        if note_was is not None:
-            motion.crossfade_over(self._no_match_note, note_was, duration=motion.DUR_FADE_OUT,
-                                  easing=motion.EASE_EXIT)
         self.btn_toggle.style().unpolish(self.btn_toggle)
         self.btn_toggle.style().polish(self.btn_toggle)
         # 줄 면·칩·거리 취소선은 상태 프로퍼티로 일괄 적용 (#1).
         self._apply_state()
-        if animate and motion.enabled() and self.isVisible():
-            self.layout().activate()
-            motion.animate_height(self, h0, self.sizeHint().height(),
-                                  duration=motion.DUR_ROW_RESIZE)
-            if unmatched:
-                motion.fade_in(self._no_match_note, delay_ms=60,
-                               duration=motion.DUR_TILE_IN)
 
 
 class _TallyChip(QLabel):
@@ -1850,7 +1821,7 @@ class MatchReviewPage(QWidget):
         row = self._rows_by_key.get(key)
         if row is not None:
             # 행은 제자리에 두고 빨간 테두리 강조만 토글한다 (#1).
-            row.set_unmatched(now_unmatched, animate=True)
+            row.set_unmatched(now_unmatched)
         self._update_summary()
 
     def _update_summary(self) -> None:

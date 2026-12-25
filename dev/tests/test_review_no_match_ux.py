@@ -2,7 +2,7 @@
 
 현택님 지적: "검토 단계에서 매치없음 처리 UX가 직관적이지 않음".  고친 것:
 - 버튼이 '×' 한 글자 → 낱말이 붙은 '✕ 매치 없음' / '↩ 되돌리기'.
-- 누르면 후보만 사라지고 짝은 그대로 보였다 → 검증 사진에 사선, 거리에 취소선, 안내 한 줄.
+- 누르면 후보만 사라지고 짝은 그대로 보였다 → 검증 사진에 사선, 거리에 취소선.
   후보는 **숨기지 않는다** — 그 줄에서 바로 다른 사진을 고를 수 있어야 한다.
 - 완료 버튼이 '유지 n' 만 말했다 → 매치 없음 수도 함께.
 - **버그**: 결과 화면에서 되돌아오면 표시 집합은 되살아나는데 행은 평범하게 그려졌다
@@ -93,11 +93,9 @@ def test_marked_row_keeps_candidates_and_crosses_out_the_pair(styled_qapp, tmp_p
     assert row._runner_host.isVisibleTo(row), "후보를 숨겼다 — 다른 사진을 고르려면 두 번 눌러야 한다"
     assert row._first_line_host.isVisibleTo(row)
     assert row._slash.isVisibleTo(row), "검증 사진에 '지움' 표시가 없다"
-    assert row._no_match_note.isVisibleTo(row)
     assert "line-through" in row._metric_label.styleSheet()
     row.set_unmatched(False)
     assert not row._slash.isVisibleTo(row)
-    assert not row._no_match_note.isVisibleTo(row)
     assert "line-through" not in row._metric_label.styleSheet()
     row.hide()
     row.deleteLater()

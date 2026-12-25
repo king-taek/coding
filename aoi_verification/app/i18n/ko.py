@@ -50,7 +50,6 @@ BTN_START_PREPARING = "준비 중"
 BTN_BROWSE = "폴더 선택…"
 BTN_VERIFY = "검증"
 BTN_EXCLUDE = "제외"
-MATCH_AUTO_NOTE = "매칭이 끝나면 매치 검토로 넘어갑니다"
 # 되돌리기 키는 앱 어디서나 Z(Ctrl+Z 도 받음, `ui/undo_keys.py`) — 라벨에도 같은 꼴로 적는다
 #   (현택님 결정 2026-11-24).  선별·매칭·Overkill·Zone 이 이 라벨을 함께 쓴다.
 BTN_UNDO = "되돌리기 (Z)"
@@ -219,9 +218,6 @@ UNMATCHED_REVIEW_TITLE = "매치 없음 사진 검토 — {n}장"
 UNMATCHED_REVIEW_PROGRESS_FMT = "남은 {left}장 중 {k}번째 — {slot}"
 # 이 창에서 뜨는 안내·질문 시트의 제목(앱 이름 대신, 현택님 2026-11-24).
 UNMATCHED_SHEET_TITLE = BTN_REVIEW_UNMATCHED
-# 좌표로 매칭한 세션에서 이 화면만 유사도로 줄을 세운다는 사실을 알린다 (U-18).
-#   좌표 모드로 검증했는데 후보 순서가 좌표와 무관해 보여 혼란을 준 지점이다.
-UNMATCHED_REVIEW_COORD_NOTE = "후보 순서는 좌표 거리가 아니라 사진 유사도입니다"
 UNMATCHED_REVIEW_NO_CANDIDATES = "이 슬롯에는 검증 장비 후보가 없습니다."
 UNMATCHED_REVIEW_DONE_FMT = "Defect {n}개의 신규 매치를 확정했습니다."
 UNMATCHED_REVIEW_EMPTY = "검토할 매치 실패 사진이 없습니다."
@@ -619,8 +615,6 @@ CHIP_NO_MATCH = "매치 없음"
 # ★ 기호 한 글자('×'·'↩')였다 — 줄 삭제인지 닫기인지 읽히지 않았다(사용자 지적 2026-11-11, 안 A).
 BTN_NO_MATCH_COMPACT = "✕ 매치 없음"
 BTN_RESTORE_COMPACT = "↩ 되돌리기"
-# 매치 없음으로 표시한 줄 아래 한 줄 — 후보가 그대로 살아 있다는 것만 짧게.
-REVIEW_NO_MATCH_NOTE = "후보를 누르면 그 사진으로 바뀝니다"
 REVIEW_EMPTY_HINT = "자동 매치된 항목이 없습니다"
 # 검토 리스트 컬럼 헤더 — ★ 이미지 세 종류를 **각자 자기 사진 위**에 놓기 위해
 # 하나였던 'COL_IMAGES = 기준 · 검증 · 후보' 를 셋으로 쪼갰다(한 라벨이면 어느 것도
@@ -695,10 +689,7 @@ JOURNEY_BACK_TO_SETUP_CROSS_BODY = (
     CROSS_FIRST_LOSS_LINE + "\n" + JOURNEY_BACK_TO_SETUP_BODY)
 # F2 — 매칭·검토에서 후보 선별로 돌아간다(스캔은 그대로).
 JOURNEY_BACK_TO_SELECT_TITLE = "후보 선별로 돌아갈까요?"
-JOURNEY_BACK_TO_SELECT_BODY = (
-    "매칭·검토 결과는 버리고, 고른 검증 대상·제외는 그대로 둔 채 선별 화면으로 갑니다.\n"
-    "마지막으로 고른 사진 한 장이 가운데에 다시 뜹니다 — [되돌리기] 로 더 고칠 수 있습니다.\n"
-    "다 고친 뒤 선별을 끝내면 매칭을 다시 합니다.")
+JOURNEY_BACK_TO_SELECT_BODY = "매칭 · 검토 결과는 버리고 고른 사진은 그대로 둡니다."
 BTN_BACK_TO_SELECT = "선별로 돌아가기"
 
 # ※ '모션 줄이기' 토글은 제거했다 — 모션은 항상 켜진다(사용자 결정).
@@ -736,7 +727,6 @@ SLOT_MAP_PAIRS_LABEL = "연결된 Slot"
 #   그대로 진행했다.  버튼이 하는 일을 이름에 적는다.
 SLOT_MAP_STOP = "검증 중지"
 SLOT_MAP_PROCEED = "이대로 진행"
-SLOT_MAP_LEFT_NOTE = "짝짓지 않은 슬롯은 결과에 '슬롯 불일치' 로 남습니다."
 
 # ── 일부 슬롯만 진행 (Setup) ───────────────────────────────────────────────
 SLOT_SELECT_TITLE = "슬롯 선택"
@@ -1230,7 +1220,7 @@ OVERKILL_PICK_OPEN = "Defect 고르기"
 OVERKILL_DETAIL_CLOSE = MSG_BTN_CLOSE   # 같은 낱말은 대표 키 하나로(S20)
 OVERKILL_MARK_DEFECT = "Defect"         # 값 띠에서 바로 가르기(현택님 2026-11-24 안 D) — Z 로 되돌린다
 OVERKILL_MARK_OVERKILL = "Overkill"
-OVERKILL_PENDING_IN_AUTO_FMT = "고르는 중인 {n}개는 자동 추천에서 [적용] 할 수 있습니다"
+OVERKILL_PENDING_IN_AUTO_FMT = "고르는 중 {n}개"
 OVERKILL_NOTICE_UNDO_CLEARED = "폴더가 바뀌어 되돌리기(Z) 기록을 비웠습니다"
 # 리뷰 결과(사람이 바꾼 분류) → 꼭 잡기 · Overkill 은 버튼 하나로 연다(현택님 2026-12-14) — 고르기만, [적용] 은 따로.
 OVERKILL_CLASSIFY_NONE_BTN = "리뷰 결과 없음"      # 사람이 바꾼 분류가 없을 때 그 버튼의 글자(꺼짐)
@@ -1877,7 +1867,7 @@ ZO_NOTICE_REMOVED = "{name} 뺌"
 ZO_FACET_CAP = "잘림"
 ZO_TABLE_CAP_FMT = "표는 앞 {n}줄까지 보입니다 — 더 좁혀 고르거나 엑셀로 저장하세요"
 ZO_EXCEL_NONE = "저장할 사진이 없습니다 — 사진 있는 Defect 를 고르세요"
-ZO_EXCEL_BODY_FMT = "사진 있는 Defect {n}개 · 웨이퍼 {w}장을 Defect 추출과 같은 엑셀로 저장합니다."
+ZO_EXCEL_BODY_FMT = "사진 있는 Defect {n}개 · 웨이퍼 {w}장"
 ZO_EXCEL_NAME_FMT = "어느Zone_{lot}_{ts}.xlsx"
 ZO_SAVE_XLSX_TITLE = "어느 Zone 엑셀 저장"                 # OS 저장 창 제목(P5)
 ZO_UNIT = "개"

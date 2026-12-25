@@ -340,12 +340,6 @@ class MatchPage(ProgressRowMixin, QWidget):
         self.undo_btn.clicked.connect(self._undo_match)
         self.undo_btn.setEnabled(False)
         bar.addWidget(self.undo_btn)
-        # F4 — 자동일 때 누를 것이 없다는 것을 한 줄로 알린다.
-        self._auto_note = QLabel(i18n.KO.MATCH_AUTO_NOTE, center)
-        self._auto_note.setProperty("role", "muted")
-        self._auto_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._auto_note.hide()
-        bar.addWidget(self._auto_note, stretch=1)
         # ★ ‘매칭 없음’ 버튼을 두지 않는다 — 이 화면에 **사용자가 누를 것이 없다.**
         #
         #   `AutomationLevel.AUTO_MODES` 는 `{USER_SELECT, AUTO_ALL}` 이라 `is_auto()`
@@ -509,7 +503,6 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._set_candidate_pane_visible(not self._auto_mode)
         for w in self._size_row_widgets + (self.undo_btn,):
             w.setVisible(not self._auto_mode)
-        self._auto_note.setVisible(self._auto_mode)
         self._aborted = False              # 새 세션 — 중지 표식 해제
         self._engine_cfg = engine_cfg or config.DEFAULT_SIM_CONFIG
         self._fast_results.clear()

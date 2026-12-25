@@ -493,13 +493,6 @@ QLabel[role="colHead"] {
     letter-spacing: 0px;
 }
 
-/* '매치 없음' 으로 표시한 줄 아래 안내 한 줄(안 A) — 결과에 '미매칭' 으로 나간다는 것. */
-QLabel[role="noMatchNote"] {
-    color: $danger;
-    font-size: $font_caption_sz;
-    font-weight: 700;
-}
-
 /* 매치 검토 행 상태 — 인라인 스타일 대신 동적 프로퍼티로 칠한다. */
 QFrame[rowState="over"] {
     background-color: $row_over_bg;
