@@ -212,9 +212,6 @@ class ExcelExporter(QThread):
         """진행 중인 저장을 취소한다 — 파일을 쓰기 **전에** 멈춘다."""
         self._stop.set()
 
-    def is_cancelled(self) -> bool:
-        return self._stop.is_set()
-
     # ------------------------------------------------------------------
     def run(self) -> None:        # type: ignore[override]
         try:
@@ -540,11 +537,6 @@ class ExcelExporter(QThread):
                 a.value = None
 
     # ------------------------------------------------------------------
-    @staticmethod
-    def _ensure_width(ws, col_letter: str, min_w: float) -> None:
-        cur = ws.column_dimensions[col_letter].width
-        if not cur or cur < min_w:
-            ws.column_dimensions[col_letter].width = min_w
 
     @staticmethod
     def _apply_sheet_view(ws) -> None:

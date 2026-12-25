@@ -1,4 +1,4 @@
-"""온라인 부트스트래퍼(launcher exe 핵심) — 순수 로직 헤드리스 테스트.
+"""의존성 설치 확인 · 설치 루트 판정 · run_aoi.bat 계약 — 헤드리스 테스트.
 
 네트워크/프로세스 실행은 주입(injection)으로 분리돼 있어 무거운 의존성 없이 검증한다.
 """
@@ -8,15 +8,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from aoi_verification.app.utils import bootstrap as bs
-
-
-def test_data_root_prefers_localappdata(tmp_path):
-    r = bs.data_root({"LOCALAPPDATA": str(tmp_path)})
-    assert r == tmp_path / bs.APP_DIRNAME
-    assert bs.APP_DIRNAME == "AOI Recipe Verification"   # 설치 폴더 이름
-    # LOCALAPPDATA 없으면 HOME 아래 숨김 폴더.
-    r2 = bs.data_root({"HOME": str(tmp_path)})
-    assert r2 == tmp_path / ("." + bs.APP_DIRNAME)
 
 
 def test_cache_root_honors_data_home(tmp_path, monkeypatch):
@@ -32,14 +23,6 @@ def test_cache_root_honors_data_home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "h"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "h"))
     assert paths.cache_root() == tmp_path / "h" / ".aoi_verification_cache"
-
-
-def test_app_is_present(tmp_path):
-    assert not bs.app_is_present(tmp_path)
-    (tmp_path / "main.py").write_text("x", encoding="utf-8")
-    assert not bs.app_is_present(tmp_path)            # 패키지 폴더 아직 없음
-    (tmp_path / "aoi_verification").mkdir()
-    assert bs.app_is_present(tmp_path)
 
 
 def test_deps_marker_tracks_requirements_change(tmp_path):
@@ -65,46 +48,11 @@ def test_target_python_prefers_bundled(tmp_path):
     assert bs.target_python(tmp_path / "e2", frozen=False, sys_executable="/x/py") == "/x/py"
 
 
-def test_pip_and_launch_cmds(tmp_path):
+def test_pip_install_cmd(tmp_path):
     req = tmp_path / "requirements.txt"
     assert bs.pip_install_cmd("py", req)[:4] == ["py", "-m", "pip", "install"]
     assert str(req) in bs.pip_install_cmd("py", req)
-    assert bs.launch_cmd("py", tmp_path / "main.py") == ["py", str(tmp_path / "main.py")]
-
-
-def test_bootstrap_full_flow_injected(tmp_path):
-    """앱 없음 → fetch → pip → launch 순서와 종료코드를 가짜 주입으로 검증."""
-    root = tmp_path / "app"
-    calls = []
-
-    def fetch_app(dest: Path) -> bool:
-        (dest / "main.py").write_text("print(1)", encoding="utf-8")
-        (dest / "aoi_verification").mkdir(parents=True, exist_ok=True)
-        (dest / "requirements.txt").write_text("numpy==1\n", encoding="utf-8")
-        calls.append("fetch")
-        return True
-
-    def run(cmd):
-        calls.append(("pip" if "pip" in cmd else "launch"))
-        return 0
-
-    rc = bs.bootstrap(root, repo="o/r", branch="b",
-                      fetch_app=fetch_app, run=run, frozen=True)
-    assert rc == 0
-    assert calls == ["fetch", "pip", "launch"]        # 받고 → 설치 → 실행
-    assert bs.deps_installed(root, "numpy==1\n")      # 표식 기록됨
-
-    # 두 번째 실행: 앱·의존성 이미 있음 → fetch/pip 생략, launch 만.
-    calls.clear()
-    rc2 = bs.bootstrap(root, repo="o/r", branch="b",
-                       fetch_app=fetch_app, run=run, frozen=True)
-    assert rc2 == 0 and calls == ["launch"]
-
-
-def test_bootstrap_fetch_failure_returns_error(tmp_path):
-    rc = bs.bootstrap(tmp_path / "x", repo="o/r", branch="b",
-                      fetch_app=lambda d: False, run=lambda c: 0, frozen=True)
-    assert rc == 3                                    # 다운로드 실패 코드
+    assert "--upgrade" not in bs.pip_install_cmd("py", req)   # 기본값도 False
 
 
 def test_req_lines_ignores_comments_and_blanks():
@@ -356,98 +304,8 @@ def _member_for_this_os() -> str:
     return "python/python.exe" if os.name == "nt" else "python/bin/python3"
 
 
-def test_ensure_python_downloads_and_extracts(tmp_path):
-    """온라인 배포의 첫 실행 — 사용자 PC 에 파이썬이 없어도 되게 만드는 단계."""
-    blob = _tar_of(tmp_path, _member_for_this_os())
-    root = tmp_path / "install"
-    seen = []
-
-    def fetch(url, dst):
-        seen.append(url)
-        dst.write_bytes(blob)
-
-    assert bs.ensure_python(root, "http://x/py.tar.gz", fetch=fetch) is True
-    assert bs.python_is_present(root)
-    assert seen == ["http://x/py.tar.gz"]
-    assert not (root / "python.tar.gz").exists(), "받은 압축 파일을 안 지웠다"
-
-
-def test_ensure_python_is_a_no_op_when_already_there(tmp_path):
-    """두 번째 실행부터는 다시 받지 않는다(수십 MB)."""
-    root = tmp_path / "install"
-    (root / "python" / "bin").mkdir(parents=True)
-    (root / "python" / "bin" / "python3").write_text("", encoding="utf-8")
-    (root / "python" / "python.exe").write_text("", encoding="utf-8")
-    called = []
-    assert bs.ensure_python(root, "http://x", fetch=lambda u, d: called.append(u))
-    assert called == []
-
-
-def test_ensure_python_rejects_a_proxy_block_page(tmp_path):
-    """★ 회사 프록시가 차단 페이지(HTML)를 200 으로 돌려주면 '성공' 처럼 보인다.
-
-    크기로 걸러내지 않으면 다음 단계에서 정체불명의 압축 해제 오류만 남는다."""
-    root = tmp_path / "install"
-    logs = []
-    ok = bs.ensure_python(root, "http://x", log=logs.append,
-                          fetch=lambda u, d: d.write_bytes(b"<html>blocked</html>"))
-    assert ok is False
-    assert any("차단" in m or "너무 작" in m for m in logs)
-    assert not (root / "python.tar.gz").exists()       # 잔재를 남기지 않는다
-
-
-def test_ensure_python_reports_download_failure(tmp_path):
-    logs = []
-
-    def boom(url, dst):
-        raise OSError("네트워크 없음")
-
-    assert bs.ensure_python(tmp_path, "http://x", log=logs.append, fetch=boom) is False
-    assert any("다운로드 실패" in m for m in logs)
-
-
-def test_online_boot_order_python_then_app_then_deps(tmp_path):
-    """완전 온라인의 첫 실행 순서 — 파이썬 → 앱 → 라이브러리 → 실행."""
-    root = tmp_path / "install"
-    steps = []
-
-    def fake_ensure_python(r, url, log=None):
-        steps.append("python")
-        (Path(r) / "python" / "bin").mkdir(parents=True, exist_ok=True)
-        (Path(r) / "python" / "bin" / "python3").write_text("", encoding="utf-8")
-        return True
-
-    def fetch_app(dest: Path) -> bool:
-        steps.append("app")
-        (dest / "main.py").write_text("print(1)", encoding="utf-8")
-        (dest / "aoi_verification").mkdir(parents=True, exist_ok=True)
-        (dest / "requirements.txt").write_text("numpy==1\n", encoding="utf-8")
-        return True
-
-    def run(cmd):
-        steps.append("pip" if "pip" in cmd else "launch")
-        return 0
-
-    rc = bs.bootstrap(root, repo="o/r", branch="b", fetch_app=fetch_app, run=run,
-                      frozen=True, python_url="http://x/py.tar.gz",
-                      ensure_python_fn=fake_ensure_python)
-    assert rc == 0
-    assert steps == ["python", "app", "pip", "launch"]
-
-
-def test_online_boot_stops_when_python_cannot_be_prepared(tmp_path):
-    """파이썬을 못 받으면 앱을 받으러 가지 않는다 — 어차피 실행할 수 없다."""
-    steps = []
-    rc = bs.bootstrap(tmp_path, repo="o/r", branch="b",
-                      fetch_app=lambda d: steps.append("app") or True,
-                      run=lambda c: steps.append("run") or 0,
-                      frozen=True, python_url="http://x",
-                      ensure_python_fn=lambda *a, **k: False)
-    assert rc == 2 and steps == []
-
-
 def test_the_cpython_url_has_one_source_of_truth():
-    """빌드와 온라인 launcher 가 같은 주소를 써야 한다 — 두 곳에 적으면 어긋난다."""
+    """빌드는 bootstrap 의 주소를 가져다 쓴다 — 두 곳에 적으면 어긋난다."""
     import importlib.util as u
     from pathlib import Path as _P
     root = _P(__file__).resolve().parents[2]
@@ -456,37 +314,6 @@ def test_the_cpython_url_has_one_source_of_truth():
     spec.loader.exec_module(build)
     assert build.PY_STANDALONE_URL == bs.PY_STANDALONE_URL
     assert bs.PY_STANDALONE_URL.startswith("https://")
-
-
-def test_bootstrap_reinstall_on_changed_requirements_never_upgrades(tmp_path):
-    """M9: requirements 가 바뀌어 재설치할 때도 ``--upgrade`` 를 주지 않는다(CLAUDE.md).
-
-    ``>=`` 목록에 ``--upgrade`` 를 주면 잘 돌던 무거운 패키지까지 최신으로 끌어올린다."""
-    root = tmp_path / "app"
-    root.mkdir()
-    (root / "main.py").write_text("print(1)", encoding="utf-8")
-    (root / "aoi_verification").mkdir()
-    req = root / "requirements.txt"
-    req.write_text("numpy>=1\n", encoding="utf-8")
-    bs.write_deps_marker(root, "numpy>=1\n")          # 옛 목록으로 설치된 상태
-
-    req.write_text("numpy>=1\nscipy>=1\n", encoding="utf-8")   # 목록 변경
-    cmds = []
-
-    def run(cmd):
-        cmds.append(list(cmd))
-        return 0
-
-    def fetch_app(dest):
-        raise AssertionError("앱은 이미 있다")
-
-    rc = bs.bootstrap(root, repo="o/r", branch="b",
-                      fetch_app=fetch_app, run=run, frozen=True)
-    assert rc == 0
-    pip_cmds = [c for c in cmds if "pip" in c]
-    assert len(pip_cmds) == 1                          # 바뀌었으니 한 번 설치
-    assert "--upgrade" not in pip_cmds[0]
-    assert "--upgrade" not in bs.pip_install_cmd("py", req)   # 기본값도 False
 
 
 # ── run_aoi.bat 의 새 계약(`AOI-LAUNCHER 2`): 기다림 · 재시도 · 되돌리기 ──────────────

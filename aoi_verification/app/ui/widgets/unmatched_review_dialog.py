@@ -443,8 +443,6 @@ class UnmatchedReviewDialog(QDialog):
         self._cand_px = _CAND_PX
         # 기준 사진 원본(최대크기) 픽스맵 — 슬라이더 변경 시 재디코드 없이 재스케일.
         self._ref_source: QPixmap | None = None
-        # 현재 검토 중인 ref 원본 경로 — 우클릭 ‘크게보기’ 가 참조 (#13).
-        self._cur_ref_path: Path | None = None
         # 결과: 호출자가 다이얼로그가 끝난 뒤 가져갈 데이터.
         self.new_matches: list[MatchResult] = []
         self.resolved_refs: list[MissEntry] = []     # 매칭 찾음
@@ -810,7 +808,6 @@ class UnmatchedReviewDialog(QDialog):
         self._cand_title.setText(i18n.KO.PANEL_MATCH_CANDIDATES_REVERSE if on_val
                                  else i18n.KO.PANEL_MATCH_CANDIDATES)
         self.ref_filename.setText(Path(cur.path).name)
-        self._cur_ref_path = Path(cur.path)
 
         # 현재 슬라이더 크기를 ref 패널에 반영 (#1).
         self.ref_img.setFixedSize(self._ref_px, self._ref_px)
@@ -1395,7 +1392,6 @@ class UnmatchedReviewDialog(QDialog):
         )
         self.ref_filename.setText("")
         self.ref_img.clear()
-        self._cur_ref_path = None
         self.candidates_summary.setText("")
         self.btn_prev.setEnabled(bool(self._entry_rows()))
         self.btn_skip.setEnabled(False)

@@ -399,14 +399,8 @@ class _ScanSheet:
         self._crop_pix: dict[int, QPixmap] = {}
         self.full_failed = False        # 원본 디코드가 끝났는데 못 읽음
         self.color_ok: dict[int, bool] = {}   # Defect 번호 → Color 사진 사용 가능 여부(없으면 아직 모름)
-        self._full_pix: QPixmap | None = None     # 메인 스레드에서 한 번만 만든다(넘길 때마다 바꾸지 않게)
         self.file_group = None
         self.gl_ok = False
-
-    def full_pix(self) -> QPixmap:
-        if self._full_pix is None:
-            self._full_pix = QPixmap.fromImage(self.full)
-        return self._full_pix
 
     def crop_pix(self, i: int) -> Optional[QPixmap]:
         """Defect ``i`` 의 Crop 픽스맵(없으면 None).  메인 스레드에서 한 번만 만든다.

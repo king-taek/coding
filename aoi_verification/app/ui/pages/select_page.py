@@ -24,10 +24,10 @@ from typing import Optional
 
 from PyQt6.QtCore import (QByteArray, QEvent, QPoint, QPropertyAnimation, QRect,
                           Qt, pyqtSignal)
-from PyQt6.QtGui import QFontMetrics, QKeySequence, QShortcut
+from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QComboBox, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
                              QLabel, QProgressBar, QScrollArea, QSizePolicy,
-                             QSlider, QSplitter, QVBoxLayout, QWidget)
+                             QSplitter, QVBoxLayout, QWidget)
 
 from ... import config, i18n
 from .. import theme
@@ -403,7 +403,7 @@ class SelectPage(ProgressRowMixin, QWidget):
         # 상단 바 -------------------------------------------------------
         # 로고는 표제 줄 왼쪽 끝 — 설정 화면과 같은 머리말(밴드 한 줄을 본문에 돌려준다).
         top = QHBoxLayout()
-        top.addWidget(build_logo_label(self, inline=True))
+        top.addWidget(build_logo_label(self))
         top.addSpacing(16)
         self.title = QLabel(i18n.KO.STAGE1_TITLE, self)
         self.title.setProperty("role", "title")

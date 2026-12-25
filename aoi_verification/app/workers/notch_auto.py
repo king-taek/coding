@@ -25,7 +25,6 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
-from .. import config as _config
 from ..coords import calibration as _calib
 from ..coords import notch
 from ..coords.models import gate_cells

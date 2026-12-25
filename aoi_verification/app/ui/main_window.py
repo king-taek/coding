@@ -373,7 +373,6 @@ class MainWindow(MultiValFlow, QMainWindow):
 
         # OpenVINO 자동 설치 안내 — 사용자 요청으로 rollback (시작 시 팝업
         # 띄우지 않음).  설치 도우미 모듈은 남겨두어 향후 수동 호출 가능.
-        self._openvino_worker: Optional[QThread] = None
 
         # ★ F11 전체화면 — 뷰어·검토 팝업이 **창 안 시트**가 된 뒤로 '사진을 화면 가득
         #   보는' 유일한 경로다(옛 뷰어별 F11 의 대체).  되돌리면 들어올 때의 상태
@@ -1848,16 +1847,14 @@ class MainWindow(MultiValFlow, QMainWindow):
         if self.__dict__.get("_kla_info_worker") is not None:
             self._cancel_scan()             # 정보파일 읽기는 스캔(1/3)의 뒷부분 — 같은 [중지]
             return
-        # 멈춤 장치가 있는 워커만 — OCR 은 남은 폴더를 건너뛰고(못 읽은 폴더는 수동 매핑으로),
-        # OpenVINO 설치는 pip 을 끝낸다.
-        for attr in ("_ocr_worker", "_openvino_worker"):
-            w = getattr(self, attr, None)
-            try:
-                if w is not None and w.isRunning():
-                    w.stop()
-                    return
-            except RuntimeError:
-                pass
+        # 멈춤 장치가 있는 워커만 — OCR 은 남은 폴더를 건너뛰고(못 읽은 폴더는 수동 매핑으로).
+        w = getattr(self, "_ocr_worker", None)
+        try:
+            if w is not None and w.isRunning():
+                w.stop()
+                return
+        except RuntimeError:
+            pass
         if self._b_wait_queue is not None:
             # 교차검증 2차 진입의 썸네일 마무리 — 멈추고 들어간다(남은 것은 화면이 만든다).
             if self._b_wait_pool is not None:
@@ -4100,14 +4097,6 @@ class MainWindow(MultiValFlow, QMainWindow):
             stop_live_matchers()
         except Exception:
             _LOG.warning("종료 중 매칭 워커 정리 실패 — 계속 종료합니다", exc_info=True)
-        # OpenVINO 설치 워커 정리.
-        try:
-            if (self._openvino_worker is not None
-                    and self._openvino_worker.isRunning()):
-                self._openvino_worker.stop()
-                self._openvino_worker.wait(500)
-        except Exception:
-            _LOG.warning("종료 중 OpenVINO 설치 워커 정리 실패 — 계속 종료합니다", exc_info=True)
         # ★ KLA OCR 워커 — `_ocr_worker` 는 __init__ 에 선언이 없어(그 단계를 안 거친
         #   세션엔 속성 자체가 없다) getattr 로 방어한다.  정리하지 않으면 창을 닫을 때
         #   "QThread: Destroyed while thread is still running" 으로 강제 종료됐다.

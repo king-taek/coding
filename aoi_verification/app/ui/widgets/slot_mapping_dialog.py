@@ -68,8 +68,6 @@ _METHOD_LABEL = {
 class SlotMapping:
     """슬롯 매핑 결과 — pairs[i] = (ref_only_slot, val_only_slot)."""
     pairs: list[tuple[str, str]]
-    ref_skip: list[str]
-    val_skip: list[str]
 
 
 def _pil_to_qpixmap(pil) -> Optional[QPixmap]:
@@ -112,13 +110,7 @@ class SlotMappingDialog(QDialog):
 
     @property
     def mapping(self) -> SlotMapping:
-        used_ref = {a for a, _ in self._pairs}
-        used_val = {b for _, b in self._pairs}
-        return SlotMapping(
-            pairs=list(self._pairs),
-            ref_skip=[s for s in self._ref_only if s not in used_ref],
-            val_skip=[s for s in self._val_only if s not in used_val],
-        )
+        return SlotMapping(pairs=list(self._pairs))
 
     # ------------------------------------------------------------------
     # 썸네일 / 라벨

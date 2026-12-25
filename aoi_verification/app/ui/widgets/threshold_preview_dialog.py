@@ -3213,7 +3213,6 @@ class ThresholdPreviewDialog(QDialog):
         if z is None or not z.detect:
             return None
         mine = [d for d in self._in_zone() if not d.by_filter and d.stage is not None]
-        w = self._w
         out = []
         for stage in ("dark", "bright"):
             rows = [r for r in _DETECT_ROWS if r[0] == stage and _shown_limit(z, stage, r[1])]
@@ -3241,7 +3240,6 @@ class ThresholdPreviewDialog(QDialog):
         return f"{v:.4f}".rstrip("0").rstrip(".") + " " + INI_PX_META[feature][0]
 
     def _feature_cell(self, cls: int, f: R.Filter, name: str, unit: str, step: float, dec: int) -> QWidget:
-        w = self._w
         zone_vals = [v for v in (P._value(d, f.feature) for d in self._in_zone()) if v is not None]
         vals = [v for v in (P._value(d, f.feature) for d in self._in_zone() if d.bin == cls)
                 if v is not None]

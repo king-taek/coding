@@ -18,8 +18,8 @@ APP = "aoi_verification.app"
 # 화면 없이 돌아야 하는 계산 패키지.  여기에 Qt 를 들이면 빠른 레인이 다시 깨진다.
 PURE_PACKAGES = ("coords", "similarity", "models", "threshold", "i18n", "gl", "config")
 
-# utils · learning 안에서 Qt 를 쓰는 것으로 알려진 모듈(사진 캐시 · 설치 진행 신호).  늘리려면 이유를 적는다.
-KNOWN_QT = {f"{APP}.utils.lru_pixmap_cache", f"{APP}.learning.openvino_installer"}
+# utils · learning 안에서 Qt 를 쓰는 것으로 알려진 모듈(사진 캐시).  늘리려면 이유를 적는다.
+KNOWN_QT = {f"{APP}.utils.lru_pixmap_cache"}
 
 
 @pytest.mark.parametrize("pkg", PURE_PACKAGES)

@@ -29,12 +29,6 @@ def hnswlib_available() -> bool:
         return False
 
 
-def is_available() -> bool:
-    """ANN 검색 가용 여부.  NumPy 브루트포스 폴백이 있어 항상 True
-    (NumPy 는 핵심 의존성).  hnswlib 는 대용량 가속용 옵션일 뿐이다."""
-    return True
-
-
 def _normalize(mat: np.ndarray) -> np.ndarray:
     arr = np.ascontiguousarray(mat, dtype=np.float32)
     if arr.ndim == 1:

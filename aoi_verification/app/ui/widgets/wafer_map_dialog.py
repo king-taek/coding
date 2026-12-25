@@ -55,7 +55,7 @@ from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtCore import QObject, Qt, QThread, pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame,
+from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame,
                              QApplication, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from ..folder_picker import SCAN_FOLDER, FolderPicker, start_for_scan_folder

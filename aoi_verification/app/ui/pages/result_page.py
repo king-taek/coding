@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel,
+from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QLabel,
                               QVBoxLayout, QWidget)
 
 from ... import i18n
@@ -107,7 +107,7 @@ class ResultPage(QWidget):
         # 로고는 표제 줄 왼쪽 끝 — 설정 화면과 같은 머리말.
         head = QHBoxLayout()
         head.setSpacing(16)
-        head.addWidget(build_logo_label(self, inline=True))
+        head.addWidget(build_logo_label(self))
         self.title = QLabel(i18n.KO.RESULT_TITLE, self)
         self.title.setProperty("role", "title")
         head.addWidget(self.title)

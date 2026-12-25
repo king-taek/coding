@@ -546,9 +546,6 @@ def _manifest_cached(folder: str, list_mtime: int):
     return status, {n.casefold(): (x, y) for n, x, y in rows}
 
 
-_size_lock = threading.Lock()
-
-
 @lru_cache(maxsize=4096)
 def _image_size_cached(path: str) -> Optional[tuple[int, int]]:
     return _image_size(path)

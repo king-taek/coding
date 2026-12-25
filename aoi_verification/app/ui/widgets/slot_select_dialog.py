@@ -346,14 +346,6 @@ class SlotSelectDialog(QDialog):
         tile.set_count_text(i18n.KO.SLOT_SELECT_TILE_COUNT_FMT.format(
             ref=f"{ref_n:,}", val=val_txt))
 
-    def set_counts(self, counts: dict) -> None:
-        """개수를 직접 주입한다(테스트·미리 센 값이 있는 호출부용).
-
-        값은 ``{슬롯명: (기준_장수, 검증_장수)}`` — 검증 장수가 음수면 '없음'."""
-        for slot, pair in counts.items():
-            self._counts[slot] = (int(pair[0]), int(pair[1]))
-            self._apply_count(slot)
-
     def closeEvent(self, event):  # noqa: N802
         """창이 닫히면 세는 일도 멈춘다 — 답이 갈 곳이 없다.
 

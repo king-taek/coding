@@ -237,7 +237,7 @@ def _derive_tokens() -> dict:
         "pad_input": "7px 12px",
         "pad_input_focus": f"{7 - comp}px {12 - comp}px",
         "focus_w": f"{ring}px",
-        "check_sz": f"{p.check_sz}px", "radio_sz": f"{p.check_sz - 2}px",
+        "check_sz": f"{p.check_sz}px",
         # 클릭 타깃 — 밀집 컨트롤도 WCAG 2.5.8(AA, 24px)을 넘게.
         "target_min": f"{p.target_min}px",
         "input_h": f"{p.input_h}px",

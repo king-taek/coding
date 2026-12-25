@@ -192,13 +192,6 @@ def _optimal_streams(compiled) -> int:  # pragma: no cover — 환경 의존
         return 4    # 합리적 기본값 (GPU 4~8 사이).
 
 
-def invalidate_caches() -> None:
-    """모델 변경 등으로 컴파일 캐시를 무효화해야 할 때 호출."""
-    compile_model_on.cache_clear()
-    _compiled_units.clear()
-    _compile_errors.clear()
-
-
 # ---------------------------------------------------------------------------
 # 입력 텐서 만들기 (PyTorch 와 동일 전처리 — 결과 호환 보장)
 # ---------------------------------------------------------------------------

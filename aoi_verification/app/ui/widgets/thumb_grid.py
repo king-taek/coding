@@ -289,12 +289,6 @@ class ThumbGrid(QWidget):
         self.selected_changed.emit([])
         self._rebuild()
 
-    def set_select_mode(self, on: bool) -> None:
-        self._select_mode = on
-        self._selected.clear()
-        self.selected_changed.emit([])
-        self._rebuild()
-
     def selected(self) -> list[ThumbEntry]:
         return list(self._selected)
 

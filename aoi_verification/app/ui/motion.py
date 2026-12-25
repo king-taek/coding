@@ -488,14 +488,6 @@ def _release_extent(widget, axis: str) -> None:
     getattr(widget, f"setMaximum{axis}")(16777215)          # QWIDGETSIZE_MAX
 
 
-def _height_tick(widget, h: int) -> None:
-    _extent_tick(widget, "Height", h)
-
-
-def _release_height(widget) -> None:
-    _release_extent(widget, "Height")
-
-
 def settle_layout(_v: int = 0) -> None:
     """밀린 재배치를 **지금** 끝낸다 — 높이 · 폭을 바꾼 그 틱에서 부른다.
 

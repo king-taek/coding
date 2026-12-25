@@ -577,36 +577,12 @@ UPDATE_ERR_VERIFY_FMT = "업데이트 준비 검증 실패 — {reason}"
 UPDATE_ERR_LOCKED_FMT = ("보안 검사(백신 등)가 새 버전 폴더를 잡고 있어 마무리를 못 했습니다 — "
                          "잠시 후 다시 시도해 주세요. ({error})")
 
-# ── OpenVINO 설치 워커의 결과 사유 (learning/openvino_installer.py) ─────────
-# 설치 모듈이 돌려주는 사유(지금은 앱이 설치 안내를 띄우지 않는다 — P20).
-OPENVINO_ERR_PIP_START_FMT = "pip 실행 실패: {error}"
-OPENVINO_ERR_CANCELLED = "사용자가 취소함"
-OPENVINO_ERR_DURING_FMT = "설치 중 오류: {error}"
-OPENVINO_ERR_PIP_RC_FMT = "pip 종료 코드 {rc}"
-OPENVINO_INSTALL_OK = "설치 완료"
-
 # ── 첫 실행 부트스트랩 콘솔 (utils/bootstrap.py) ───────────────────────────
-# ★ 온라인/lite 배포의 **첫 실행 콘솔 창**에 그대로 찍히는 문구다 — 사용자가 읽는다.
-#   이 모듈은 의존성 설치 **전에** 도는데, ko.py 는 표준 라이브러리조차 import 하지
-#   않는 순수 상수 모듈이라 그 시점에도 안전하다(얼린 launcher 는 online.spec 의
-#   hiddenimports 로 함께 담긴다).  ※ 예외 원문을 덧붙이는 자리는 {error} 로 받는다.
+# ★ 첫 실행 **콘솔 창**에 그대로 찍히는 문구다 — 사용자가 읽는다.  이 모듈은 의존성 설치
+#   **전에** 도는데, ko.py 는 표준 라이브러리조차 import 하지 않는 순수 상수 모듈이라 안전하다.
 BOOT_DEPS_INSTALLING = "필요한 패키지를 설치합니다 — 처음 1회, 인터넷이 필요하고 몇 분 걸립니다."
 BOOT_DEPS_FAILED = "패키지 설치에 실패했습니다. 인터넷·프록시 설정을 확인한 뒤 다시 실행하세요."
 BOOT_DEPS_DONE = "설치가 끝났습니다."
-BOOT_PY_DOWNLOADING = "파이썬 런타임을 내려받는 중 (처음 1회, 수십 MB)"
-BOOT_PY_DOWNLOAD_FAILED_FMT = "파이썬 런타임 다운로드 실패: {error}"
-BOOT_PY_TOO_SMALL_FMT = (
-    "받은 파일이 너무 작습니다({n} bytes) — 회사 프록시가 차단 페이지를 돌려줬을 수 있습니다."
-)
-BOOT_PY_EXTRACTING = "파이썬 런타임을 푸는 중"
-BOOT_PY_EXTRACT_FAILED_FMT = "파이썬 런타임 압축 해제 실패: {error}"
-BOOT_PY_NOT_FOUND = "파이썬 런타임을 풀었지만 실행 파일을 찾지 못했습니다."
-BOOT_PY_UNAVAILABLE = "파이썬 런타임을 준비하지 못해 시작할 수 없습니다."
-BOOT_APP_DOWNLOADING = "앱을 내려받는 중"
-BOOT_APP_DOWNLOAD_FAILED = "앱 다운로드 실패 — 인터넷 연결을 확인하세요."
-BOOT_DEPS_INSTALLING_FIRST = "필요한 패키지를 설치하는 중 (처음 1회, 인터넷 필요)"
-BOOT_DEPS_FAILED_SHORT = "패키지 설치 실패 — 인터넷/프록시 설정을 확인하세요."
-BOOT_APP_STARTING = "앱을 시작합니다…"
 
 # ── 자동화 수준 (#3 올인원 모드) ───────────────────────────────────────────
 AUTOMATION_TITLE = "자동화 수준"

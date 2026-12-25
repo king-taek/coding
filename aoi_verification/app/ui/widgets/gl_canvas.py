@@ -16,7 +16,7 @@ from typing import Optional
 
 import numpy as np
 from PyQt6.QtCore import QPointF, QRectF, Qt, QVariantAnimation, pyqtSignal
-from PyQt6.QtGui import (QColor, QFont, QImage, QPainter, QPen, QCursor,
+from PyQt6.QtGui import (QColor, QFont, QImage, QPainter, QPen,
                          QFontMetrics)
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 

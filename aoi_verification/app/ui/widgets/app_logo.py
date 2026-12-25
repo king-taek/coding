@@ -10,7 +10,7 @@
 - 전체 스크롤이 있는 화면(설정·매치 검토)은 스크롤 host 안에 넣어 **위로 밀려
   올라간다** — 스크롤할수록 화면을 넓게 쓴다.
 - 스크롤이 없는 화면(선별·매칭·결과)은 루트 맨 위에 놓아 보이는 결과가 같다.
-- 설정 화면은 밴드가 아니라 **제목 줄의 왼쪽 끝**에 놓는다(``inline=True``).  사용자
+- 설정 화면은 밴드가 아니라 **제목 줄의 왼쪽 끝**에 놓는다.  사용자
   지적: "메인 로고가 너무 많은 부분을 차지함" — 44px 마크 하나가 한 줄(로고 + 눈금 +
   줄 간격 ≈ 89px)을 통째로 차지했다.  제목·배지와 한 줄에 앉히면 그 높이가
   본문에 돌아온다.  밴드용 여백·눈금은 QSS(``[inline="true"]``)가 지운다.
@@ -28,20 +28,16 @@ from ...utils import paths
 LOGO_H = 44
 
 
-def build_logo_label(parent: QWidget | None = None, *,
-                     inline: bool = False) -> QLabel:
+def build_logo_label(parent: QWidget | None = None) -> QLabel:
     """상단 로고 라벨.  파일을 못 읽으면 **숨긴 빈 라벨**을 돌려준다.
 
-    ``inline=True`` 면 밴드가 아니라 **줄 안의 항목**이다 — 왼쪽 정렬이고, 밴드용
-    여백·눈금을 QSS 가 지운다(모듈 주석)."""
+    밴드가 아니라 **줄 안의 항목**이다 — 왼쪽 정렬이고, 밴드용 여백·눈금을 QSS
+    (``[inline="true"]``)가 지운다(모듈 주석)."""
     label = QLabel(parent)
     label.setProperty("role", "appLogo")
-    if inline:
-        label.setProperty("inline", "true")
-        label.setAlignment(Qt.AlignmentFlag.AlignLeft
-                           | Qt.AlignmentFlag.AlignVCenter)
-    else:
-        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    label.setProperty("inline", "true")
+    label.setAlignment(Qt.AlignmentFlag.AlignLeft
+                       | Qt.AlignmentFlag.AlignVCenter)
 
     if not _paint(label):
         label.hide()

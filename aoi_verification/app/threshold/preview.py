@@ -27,7 +27,7 @@ from pathlib import Path
 
 from ..coords import surface_flt as _flt
 from .rules import (FEATURE_AREA, FEATURE_CONTRAST, FEATURE_LENGTH, FEATURE_WIDTH, detect_polarity, event_mask, read_classes,
-                    read_zones, same_value, stage_masks, zone_dir_for)
+                    same_value, stage_masks, zone_dir_for)
 
 __all__ = ["Defect", "load_all", "load_defects", "wafer_cap", "match_photos", "contrast_known", "why_dropped",
            "is_kept", "recipe_misses", "count_by_bin", "recommend"]

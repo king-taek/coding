@@ -16,7 +16,7 @@ from typing import Optional
 
 from PyQt6.QtCore import QByteArray, Qt, pyqtSignal
 from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
-                              QProgressBar, QScrollArea, QSizePolicy, QSlider,
+                              QProgressBar, QScrollArea, QSizePolicy,
                               QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
 from ... import config, i18n
@@ -231,7 +231,7 @@ class MatchPage(ProgressRowMixin, QWidget):
 
         # 로고는 표제 줄 왼쪽 끝 — 설정 화면과 같은 머리말.
         top = QHBoxLayout()
-        top.addWidget(build_logo_label(self, inline=True))
+        top.addWidget(build_logo_label(self))
         top.addSpacing(16)
         # ★ [← 설정으로] 는 없앴다 — 여정 레일이 복귀를 통일해서 맡는다
         #   (구조개편 1안-A).  폐기 확인은 `_on_cancel_requested` 에 그대로 남아

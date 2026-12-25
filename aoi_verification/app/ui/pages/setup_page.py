@@ -11,9 +11,9 @@ from typing import Optional
 from PyQt6.QtCore import (QCoreApplication, QEvent, QObject, QSize, Qt, QThread, QTimer,
                           QVariantAnimation, pyqtSignal)
 from PyQt6.QtGui import QDoubleValidator, QIcon, QIntValidator
-from PyQt6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QDoubleSpinBox, QFrame,
+from PyQt6.QtWidgets import (QApplication, QBoxLayout, QDoubleSpinBox, QFrame,
                               QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                              QMessageBox, QScrollArea, QSizePolicy, QSpacerItem, QSpacerItem,
+                              QMessageBox, QScrollArea, QSizePolicy, QSpacerItem,
                               QStackedWidget, QVBoxLayout, QWidget)
 
 from ..drop_overlay import drop_clear, drop_feedback
@@ -1746,7 +1746,7 @@ class SetupPage(QWidget):
         bl.setSizeConstraint(QHBoxLayout.SizeConstraint.SetNoConstraint)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(10)
-        self._rail_logo = build_logo_label(brand, inline=True)
+        self._rail_logo = build_logo_label(brand)
         self._rail_logo.setFixedSize(34, 34)
         self._rail_logo.setScaledContents(True)
         bl.addWidget(self._rail_logo)
@@ -2363,14 +2363,6 @@ class SetupPage(QWidget):
     def split_roots(text: str) -> list[str]:
         """LOT 줄들을 이은 문자열(줄바꿈 구분) → 폴더 목록.  경로에 올 수 없는 글자다."""
         return [t.strip() for t in (text or "").split("\n") if t.strip()]
-
-    @staticmethod
-    def _dirs_state(text: str) -> str:
-        """여러 폴더 판정 — 하나라도 없으면 ``missing``, 하나도 없으면 ``empty``."""
-        roots = SetupPage.split_roots(text)
-        if not roots:
-            return "empty"
-        return "" if all(SetupPage._dir_state(r) == "" for r in roots) else "missing"
 
     @staticmethod
     def _dirs_input_state(text: str) -> str:

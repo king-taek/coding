@@ -17,7 +17,6 @@ _APP = Path(__file__).resolve().parents[2] / "aoi_verification" / "app"
 
 # 창을 부모로 두어도 되는 것 — 닫힐 때 멈추고 기다린다.
 _ALLOWED = {
-    "OpenVinoInstallWorker",   # main_window.closeEvent 가 stop + wait
     "WaferIdOcrWorker",        # main_window.closeEvent 가 stop + wait
     "_PoolWorker",             # thumbnailer 풀이 stop + wait
     # 매칭 화면의 백그라운드 채점 — closeEvent 가 stop + wait(500).  ⚠ 0.5초 안에 못 멈추면 같은 강제 종료가

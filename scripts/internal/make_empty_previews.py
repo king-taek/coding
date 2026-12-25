@@ -199,7 +199,6 @@ def cap_zone(win, d: Path):
 def cap_time(win, d: Path):
     """Defect 타임머신 — 합성 LOT(Step 3개 · 같은 웨이퍼 · 같은 자리 결함)를 열어 카드 격자를 찍는다."""
     from demo_images import defect_image
-    from aoi_verification.app.utils import prefs
     wid = "S3RNW098XMC5"
     lot = d.parent.parent / "tm" / "414. SAMPLE (S)"
     for m, step in enumerate(("1. RDL4", "2. PIDS3", "3. RDL5")):

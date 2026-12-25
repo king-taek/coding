@@ -1130,7 +1130,7 @@ class MatchReviewPage(QWidget):
         #   '지금 어느 단계인지' 를 화면이 말해 주지 않았다(다른 페이지는 전부 표제가 있다).
         head = QHBoxLayout()
         head.setSpacing(16)
-        head.addWidget(build_logo_label(self, inline=True))
+        head.addWidget(build_logo_label(self))
         self.title = QLabel(i18n.KO.MATCH_REVIEW_TITLE, self)
         self.title.setProperty("role", "title")
         head.addWidget(self.title)
@@ -1371,7 +1371,6 @@ class MatchReviewPage(QWidget):
         # (슬롯, 기준) — 다중 검증 장비의 합친 검토는 (장비 번호, 슬롯, 기준)(`multi_val_flow`).
         given = frozenset((t[0], t[1], Path(t[2])) if len(t) == 3 else (t[0], Path(t[1]))
                           for t in coord_classical_refs)
-        listed = {(m.slot, Path(m.ref_path)) for m in self._matches}
         n_no_coord = len({(m.slot, Path(m.ref_path)) for m in self._matches
                           if _classical_hit(given, m)})
         side = i18n.KO.COL_VAL if self._reverse else i18n.KO.COL_REF     # 왼쪽 열(교차 2차는 검증)
