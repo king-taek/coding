@@ -1666,7 +1666,6 @@ class SetupPage(QWidget):
         tol_pm = (motion.grab_in_place(self._tol_row)
                   if dep and self._tol_row.isVisible()
                   and self._tol_row.isEnabled() == legacy_on else None)
-        self._reveal_panel(self._legacy_panel, legacy_on, animate=True)
         self._tol_row.setVisible(True)
         self._tol_row.setEnabled(not legacy_on)
         if tol_pm is not None:
@@ -1681,6 +1680,8 @@ class SetupPage(QWidget):
             text = ""
         self._engine_inert_hint.setText(text)
         self._engine_inert_hint.setVisible(bool(text))
+        # 문장을 넣은 **뒤에** 펼친다 — 먼저 펼치면 문장 빠진 높이로 열다가 끝에서 툭 늘어난다.
+        self._reveal_panel(self._legacy_panel, legacy_on, animate=True)
         self._refresh_mode_badge()
 
     def _on_legacy_toggled(self, on: bool) -> None:
