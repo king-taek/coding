@@ -27,7 +27,7 @@ from typing import Callable, Optional
 
 from .. import i18n
 from ..config import CONFIG, TIFF_EXTENSIONS
-from ..coords.excel_ref import SIDECAR_NAME, photo_key
+from ..coords.excel_ref import NUMBER_WARN_NO_GRID, SIDECAR_NAME, photo_key
 
 __all__ = ["ExcelRef", "load_excel_ref", "parse_coord_lines", "ExcelRefError",
            "ExcelRefNeedsSheets"]
@@ -91,17 +91,28 @@ class ExcelRef:
 
 
 def parse_coord_lines(lines) -> Optional[dict]:
-    """셀 글자의 줄들 → ``{col,row,x,y,source[,native_x,native_y]}`` 또는 None.
+    """셀 글자의 줄들 → ``{col,row,x,y,source[,native_x,native_y,col_shift,row_shift,number_warn]}`` 또는 None.
 
     · ``col / row`` + ``x / y``  → Camtek 의 die 내부 좌표(``camtek_live``: 절대좌표로
       되돌릴 수 없는 소스라 절대좌표 폴더와 섞이면 매칭하지 않고 경고한다)
     · + ``KLA원본`` 줄 → ``kla``
     · ``wafer x / y`` 만 → 절대 wafer 좌표(``camtek_abs``, col/row 는 0)
+    · ``맵 번호`` 줄이 있으면 col/row 는 그 번호이고, 화면 번호와의 차이를 ``col_shift``·``row_shift`` 로 남긴다
+    · ``⚠`` 번호 경고 줄은 문구가 같은 ``number_warn`` 으로 되살린다 — 엑셀에 없는 것은 만들지 않는다
     """
+    from ..coords.single_info import _NUMBER_WARN_TEXT
+    warns = {i18n.KO.DEFECT_NUMBER_WARN_FMT.format(text=getattr(i18n.KO, name)): code
+             for code, name in _NUMBER_WARN_TEXT.items()}
+    warn = ""
     col = row = x = y = ax = ay = nx = ny = mc = mr = None
+    no_grid = False
     for raw in lines:
         s = raw.strip()
-        if (m := _RE_COLROW.match(s)):
+        if s in warns:
+            warn = warns[s]
+        elif s == i18n.KO.DEFECT_COL_UNKNOWN_FMT:
+            no_grid = True
+        elif (m := _RE_COLROW.match(s)):
             col, row = int(m.group(1)), int(m.group(2))
         elif (m := _RE_MAP_COLROW.match(s)):           # 실제 die 번호 — 있으면 화면 번호 대신(L1)
             mc, mr = int(m.group(1)), int(m.group(2))
@@ -111,16 +122,26 @@ def parse_coord_lines(lines) -> Optional[dict]:
             ax, ay = float(m.group(1)), float(m.group(2))
         elif (m := _RE_XY.match(s)):
             x, y = float(m.group(1)), float(m.group(2))
+    dc = dr = 0
     if mc is not None:
+        if col is not None:
+            dc, dr = col - mc, row - mr
         col, row = mc, mr
     if col is not None and x is not None:
         rec = {"col": col, "row": row, "x": x, "y": y,
                "source": "kla" if nx is not None else "camtek_live"}
         if nx is not None:
             rec["native_x"], rec["native_y"] = nx, ny
+        if (dc, dr) != (0, 0):
+            rec["col_shift"], rec["row_shift"] = dc, dr
+        if warn:
+            rec["number_warn"] = warn
         return rec
     if ax is not None:
-        return {"col": 0, "row": 0, "x": ax, "y": ay, "source": "camtek_abs"}
+        rec = {"col": 0, "row": 0, "x": ax, "y": ay, "source": "camtek_abs"}
+        if no_grid:
+            rec["number_warn"] = NUMBER_WARN_NO_GRID
+        return rec
     return None
 
 
@@ -172,7 +193,7 @@ def _cache_dir(xlsx: Path, sheets: Optional[list] = None) -> Path:
     st = xlsx.stat()
     pick = "\x1f".join(sorted(sheets)) if sheets else "*"
     key = hashlib.sha1(
-        f"v4|{xlsx.resolve()}|{st.st_mtime_ns}|{st.st_size}|{pick}".encode()).hexdigest()[:16]
+        f"v5|{xlsx.resolve()}|{st.st_mtime_ns}|{st.st_size}|{pick}".encode()).hexdigest()[:16]
     return cache_root() / "excel_ref" / key
 
 

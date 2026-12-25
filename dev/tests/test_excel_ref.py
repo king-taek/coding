@@ -339,3 +339,28 @@ def test_qorvo_shift_photo_round_trips_to_map_number(tmp_path):
     got = excel_ref.parse_coord_lines(lines)
     assert (got["col"], got["row"]) == (19, 138)
     coords.clear_caches()
+
+
+# ── 복원한 기준 사진의 번호 줄 = 엑셀에 적혀 있던 줄(화면 번호 · 맵 번호 · ⚠ 번호) ──────────────────────
+@pytest.mark.parametrize("warn", ["", "no_table", "kla_guess", "table_edge", "shift_unknown", "shift_doubt",
+                                  "pitch_unchecked", "no_grid"])
+def test_restored_reference_writes_the_same_number_lines(tmp_path, warn):
+    import json
+
+    from aoi_verification.app.coords import excel_ref as sidecar, single_info
+    from aoi_verification.app.coords.models import DefectCoord
+
+    src = "camtek_abs" if warn == "no_grid" else "camtek_ini"
+    c = DefectCoord(col=9, row=12, x=748, y=448, source=src, number_warn=warn,
+                    **({} if warn == "no_grid" else {"col_shift": -1, "row_shift": 2}))
+    lines = [m.line for m in single_info._coord_measures_of(c)]
+    root = tmp_path / "ref"
+    (root / "S1").mkdir(parents=True)
+    rec = excel_ref.parse_coord_lines(lines)
+    (root / sidecar.SIDECAR_NAME).write_text(
+        json.dumps({"photos": {sidecar.photo_key("S1", "a"): rec}}), encoding="utf-8")
+    coords.clear_caches()
+    got = sidecar.resolve(root / "S1" / "a.jpg")
+    assert [m.line for m in single_info._coord_measures_of(got)] == lines
+    assert got.number_warn == warn
+    coords.clear_caches()

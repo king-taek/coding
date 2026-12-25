@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from .models import DefectCoord
+from .models import NUMBER_WARN_NO_GRID, DefectCoord
 
 __all__ = ["SIDECAR_NAME", "resolve", "photo_key"]
 
@@ -72,6 +72,8 @@ def resolve(image_path: Path) -> Optional[DefectCoord]:
         return DefectCoord(
             col=int(rec["col"]), row=int(rec["row"]),
             x=float(rec["x"]), y=float(rec["y"]), source=str(rec["source"]),
-            native_x=rec.get("native_x"), native_y=rec.get("native_y"))
+            native_x=rec.get("native_x"), native_y=rec.get("native_y"),
+            col_shift=int(rec.get("col_shift", 0)), row_shift=int(rec.get("row_shift", 0)),
+            number_warn=str(rec.get("number_warn", "")))
     except (KeyError, TypeError, ValueError):
         return None
