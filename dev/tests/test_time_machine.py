@@ -551,3 +551,38 @@ def test_an_unnumbered_wafer_folder_keeps_its_photos_over_a_bigger_subfolder(tmp
     for k in range(3):
         _photo(w / "extra", f"b{k}.jpg")
     assert TM.wafers_under(tmp_path / "1. RDL4") == [w]
+
+
+# ---------------------------------------------------------------- 두 스캔의 번호 출발점(실물 INI)
+def test_two_scans_with_different_start_numbers_still_find_each_other(tmp_path):
+    """SQ67P01-D1 을 두 장비가 찍은 실물 — 번호가 (3, 7) 어긋나지만 같은 Defect 5개를 찾고, 보이는 번호는 그대로다."""
+    import shutil
+
+    from aoi_verification.app.coords import camtek_ini, clear_caches
+
+    root = Path(__file__).resolve().parents[1] / "좌표 확인" / "장비격자(ExportData)"
+    lot = tmp_path / "LOT-A"
+    dirs, coords = [], []
+    for src, step in (("Camtek_CTX_6321", "1. A"), ("Camtek_CTX", "2. B")):
+        d = lot / step / "W01-D1"
+        shutil.copytree(root / src / "SQ67P01-D1", d)
+        got = camtek_ini.load_folder(d)
+        for stem in got:
+            (d / f"{stem}.jpeg").write_bytes(b"")
+        dirs.append(d)
+        coords.append(got)
+    clear_caches()
+    for base_i in (0, 1):
+        units = TM.units_of_lot(lot)
+        base = next(u for u in units if dirs[base_i] in u.wafer_dirs)
+        sess = TM.prepare(base, dirs[base_i], units)
+        found = []
+        for p in sess.photos:
+            res = TM.locate(sess, p)
+            other = next(s for s in res.steps if not s.is_target)
+            found += [(res.target_coord, c) for c in other.candidates]
+        assert len(found) == 5
+        for t, c in found:
+            own = coords[1 - base_i][c.path.stem]
+            assert (c.col, c.row) == (own.col, own.row)          # 보이는 번호는 그 스캔의 장비 번호 그대로
+            assert (t.col - c.col, t.row - c.row) == ((3, 7) if base_i == 0 else (-3, -7))

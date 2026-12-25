@@ -43,6 +43,7 @@ from ..coords import calibration as _calib
 from ..coords import kla_info as _kla_info
 from ..coords import notch as _notch
 from ..coords import resolve_batch as _resolve_batch
+from ..coords import scan_start as _scan_start
 from ..coords.models import DefectCoord, gate_cells
 from ..coords.scan_image import is_scan_name
 from ..coords.wafer_geometry import is_alignment_photo
@@ -812,9 +813,15 @@ def _prepare_unit(u: Unit, base_photos: Sequence[Path], own_wafers: Sequence[Pat
     else:
         tab.target_coords = {p: c for p, c in bcoords.items() if c is not None}
         use = _calib.apply_offset(step_coords, offset)
+    # 두 Scanresult 스캔의 번호 출발점 차이 — 매칭과 같은 함수로 **칸 열쇠에만** 맞춘다.  후보가 들고 가는 좌표는
+    # 원래 것이라 화면 · 엑셀의 col/row 는 바뀌지 않는다(사용자 결정 2026-11-15 '번호는 그대로, 매칭만 맞춤').
+    keyed, _ = _scan_start.apply_start_shift(
+        {**bcoords, **use},
+        [(ids[0], [_CalPhoto(p) for p in bcoords], [_CalPhoto(p) for p in use])])
     for p, c in use.items():
         if c is not None:
-            tab.cells.setdefault((c.col, c.row), []).append((p, c))
+            k = keyed[p]
+            tab.cells.setdefault((k.col, k.row), []).append((p, c))
     tol = tol if tol > 0 else _config.DEFAULT_COORD_TOLERANCE
     tab.hits = {p for p, t in tab.target_coords.items() if select_candidates(t, tab.cells, tol)[0]}
     return tab
