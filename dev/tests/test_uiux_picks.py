@@ -155,3 +155,15 @@ def test_close_does_not_ask_when_nothing_would_be_lost_F3(monkeypatch):
     stub = _close_stub(mw, decided=3)
     stub._close_without_asking = True           # 업데이트 재시작 등 앱이 스스로 닫을 때
     assert mw.MainWindow._confirm_close(stub) is True
+
+
+@pytest.mark.parametrize("decided,lost", [(0, "1차 검토 결과"), (3, "1차 검토 결과 · 선별 결정 3장")])
+def test_close_asks_during_cross_second_select(monkeypatch, decided, lost):
+    """교차검증 2차 선별 — 한 장도 안 골라도 1차 결과가 사라지므로 묻는다."""
+    mw = pytest.importorskip("aoi_verification.app.ui.main_window")
+    asked = []
+    monkeypatch.setattr(mw.sheets, "choose", lambda *a, **k: asked.append(a[2]) or "keep")
+    stub = _close_stub(mw, decided=decided)
+    stub._cross_stage = "B"
+    assert mw.MainWindow._confirm_close(stub) is False
+    assert asked == [mw.i18n.KO.CLOSE_CONFIRM_FMT.format(lost=lost)]

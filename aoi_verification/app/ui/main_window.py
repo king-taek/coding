@@ -4008,10 +4008,15 @@ class MainWindow(MultiValFlow, QMainWindow):
             return True
         cur = self._stack.currentWidget()
         lost = None
+        cross_b = getattr(self, "_cross_stage", "") == "B"
         if cur is self._select_page and self._select_page is not None \
-                and self._select_page._already_decided_count() > 0:
-            lost = i18n.KO.CLOSE_LOST_SELECT_FMT.format(
-                n=self._select_page._already_decided_count())
+                and (cross_b or self._select_page._already_decided_count() > 0):
+            n = self._select_page._already_decided_count()
+            # 교차검증 2차 선별 — 한 장도 안 골랐어도 1차 매칭·검토 결과가 사라진다.
+            parts = [i18n.KO.CLOSE_LOST_CROSS_FIRST] if cross_b else []
+            if n:
+                parts.append(i18n.KO.CLOSE_LOST_SELECT_FMT.format(n=n))
+            lost = " · ".join(parts)
         elif cur is self._match_page and self._match_page is not None:
             lost = i18n.KO.CLOSE_LOST_MATCH
         elif cur is self._match_review_page and self._match_review_page is not None:
