@@ -894,6 +894,17 @@ class WaferMapDialog(DropTarget, QDialog):
         if token == self._token:
             self._loading.set_progress(done, total, msg)
 
+    def dispose(self) -> None:
+        """닫은 시트를 지운다 — 안 지우면 열 때마다 맵(점 · 위젯)이 부모 화면에 쌓인다.
+
+        늦게 오는 계산 결과는 세대 번호로 버리고, Scan 을 찾는 중이면 대기 커서를 되돌린다."""
+        self._token += 1
+        if self._owner_thread is not None:
+            self._owner_thread.found.disconnect(self._on_owner_found)
+            self._owner_thread = None
+            QApplication.restoreOverrideCursor()
+        self.deleteLater()
+
     def is_building(self) -> bool:
         return self._build_thread is not None and self._build_thread.isRunning()
 

@@ -370,6 +370,7 @@ class ResultPage(QWidget):
         from ..widgets.wafer_map_dialog import WaferMapDialog
         dlg = WaferMapDialog(self, result=self._result)
         sheets.run(dlg, full_bleed=True)
+        dlg.dispose()
 
     # ------------------------------------------------------------------
     def _on_review_unmatched(self) -> None:
