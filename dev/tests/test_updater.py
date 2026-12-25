@@ -135,9 +135,9 @@ def test_ensure_version_file_seeds_from_git_head_when_available(tmp_path,
     """git 은 있는데 VERSION 만 없는 경우(클론 배포) — HEAD 를 그대로 심는다."""
     _write_version(tmp_path, monkeypatch, None)
     monkeypatch.setattr(updater, "_git_head",
-                        lambda: {"sha": "G", "branch": "dev", "repo": "o/r"})
+                        lambda: {"sha": "G", "branch": "feat", "repo": "o/r"})
     cur = updater.ensure_version_file()
-    assert cur == {"sha": "G", "branch": "dev", "repo": "o/r"}
+    assert cur == {"sha": "G", "branch": "feat", "repo": "o/r"}
 
 
 def test_check_none_when_already_latest_with_seeded_version(tmp_path,
@@ -180,10 +180,10 @@ def test_manual_check_update(tmp_path, monkeypatch):
 def test_manual_check_git_fallback_when_no_version(tmp_path, monkeypatch):
     _write_version(tmp_path, monkeypatch, None)            # VERSION 없음
     monkeypatch.setattr(updater, "_git_head",
-                        lambda: {"sha": "G", "branch": "dev", "repo": "o/r"})
+                        lambda: {"sha": "G", "branch": "feat", "repo": "o/r"})
     monkeypatch.setattr(updater, "latest_commit", lambda r, b, **kw: {"sha": "H"})
     status, info = updater.manual_check()
-    assert status == "update" and info["branch"] == "dev"
+    assert status == "update" and info["branch"] == "feat"
 
 
 def test_manual_check_offers_latest_when_current_unknown(tmp_path, monkeypatch):
@@ -220,7 +220,7 @@ def test_resolve_branch_normalizes_legacy_to_default():
     assert updater._resolve_branch("master") == _STUB_DEFAULT
     # 그 외 명시적 브랜치는 그대로 존중.
     assert updater._resolve_branch("release") == "release"
-    assert updater._resolve_branch("dev") == "dev"
+    assert updater._resolve_branch("feat") == "feat"
     # 폴백 상수는 더 이상 main 이 아니다(main 삭제됨).
     assert updater.DEFAULT_BRANCH != "main"
 
@@ -1089,7 +1089,7 @@ def test_auto_restart_ok_names_the_first_failing_condition(tmp_path, monkeypatch
     assert "pythonw" in _why()
     monkeypatch.setattr(updater.sys, "executable", "C:/AOI/python/pythonw.exe")
 
-    monkeypatch.setattr(updater, "dev_target", lambda: ("o/r", "dev"))
+    monkeypatch.setattr(updater, "dev_target", lambda: ("o/r", "feat"))
     assert "developer" in _why()
     monkeypatch.setattr(updater, "dev_target", lambda: None)
 
