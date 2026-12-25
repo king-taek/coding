@@ -125,6 +125,7 @@ class _SelectTile(QFrame):
 
     def _elide_caption(self) -> None:
         from PyQt6.QtGui import QFontMetrics
+        self._cap.ensurePolished()                  # 앱 글꼴이 입혀지기 전에 재면 실제보다 좁게 재서 양끝이 잘린다
         fm = QFontMetrics(self._cap.font())
         self._cap.setText(fm.elidedText(
             self.item.filename, Qt.TextElideMode.ElideMiddle, self._tile_px - 4,

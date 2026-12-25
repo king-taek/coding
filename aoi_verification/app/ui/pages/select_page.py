@@ -528,6 +528,7 @@ class SelectPage(ProgressRowMixin, QWidget):
 
         # 이미지 (스크롤 영역) -----------------------------------------
         self.center_img = ScalableImage(center_card)
+        self.center_img.set_target_size(self.size_slider.value())      # 막대에 적힌 크기로 연다
         self.center_img.installEventFilter(self)   # 사진이 그려졌는지 = 입력 잠금 해제 · 누르면 크게
         self.center_img.setCursor(Qt.CursorShape.PointingHandCursor)
         self.center_img.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)

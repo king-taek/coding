@@ -318,6 +318,7 @@ class MatchPage(ProgressRowMixin, QWidget):
 
         # 이미지 (스크롤 영역) -----------------------------------------
         self.center_img = ScalableImage(center)
+        self.center_img.set_target_size(self.size_slider.value())      # 막대에 적힌 크기로 연다
         self.center_img.enable_photo_mouse()             # 더블클릭 = 크게 · 우클릭 = 사진 메뉴(현택님 2026-11-24)
         self._img_scroll = QScrollArea(center)
         self._img_scroll.setWidgetResizable(False)
