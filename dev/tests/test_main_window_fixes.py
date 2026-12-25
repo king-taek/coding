@@ -110,9 +110,11 @@ def test_ocr_done_slot_survives_merge_error(styled_qapp, monkeypatch, caplog):
     class _FakeWorker:
         def __init__(self, jobs, parent=None):
             self.signals = SimpleNamespace(progress=_Sig(), done=_Sig(), failed=_Sig())
+            self.finished = _Sig()            # `start_detached` 가 잇는다
 
         def start(self):                      # 스레드 없이 곧바로 '끝났다' 를 알린다
             self.signals.done.emit({"K1": "WID1"}, {})
+            self.finished.emit()
 
     n = {"merge": 0}
 

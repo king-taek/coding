@@ -17,7 +17,6 @@ _APP = Path(__file__).resolve().parents[2] / "aoi_verification" / "app"
 
 # 창을 부모로 두어도 되는 것 — 닫힐 때 멈추고 기다린다.
 _ALLOWED = {
-    "WaferIdOcrWorker",        # main_window.closeEvent 가 stop + wait
     "_PoolWorker",             # thumbnailer 풀이 stop + wait
     # 매칭 화면의 백그라운드 채점 — closeEvent 가 stop + wait(500).  ⚠ 0.5초 안에 못 멈추면 같은 강제 종료가
     # 남는다(낮은 위험, 아직 손대지 않음 — 옮기려면 match_page `stop_live_matchers` 와 함께 본다).
@@ -40,10 +39,11 @@ def _is_self(node) -> bool:
 
 
 def test_known_crash_paths_are_detached():
-    """두 워커는 부모 없이 만든다 — 아래 가드가 실제로 이 두 곳을 잡는지도 함께 본다."""
+    """세 워커는 부모 없이 만든다 — 아래 가드가 실제로 이 두 곳을 잡는지도 함께 본다."""
     src = (_APP / "ui" / "main_window.py").read_text(encoding="utf-8")
     assert "KlaInfoReadWorker(jobs, parent=None)" in src
     assert "_CalibPrepWorker(groups, side, None," in src
+    assert src.count("WaferIdOcrWorker(jobs, parent=None)") == 2
 
 
 def test_no_running_thread_is_parented_to_a_window():
@@ -107,3 +107,35 @@ def test_start_detached_holds_thread_until_finished(qapp):
     job.wait(1000)
     assert not live
 
+
+
+def test_close_while_ocr_runs_detaches_and_mutes_the_worker(styled_qapp, monkeypatch, tmp_path):
+    """KLA WaferID 읽는 중에 창을 닫으면 종료 코드 134 로 죽었다 — 일꾼은 창의 자식이 아니고, 늦게 온 결과는 다음 단계를 잇지 않는다."""
+    pytest.importorskip("PyQt6.QtWidgets")
+    from aoi_verification.app.models.slot import ImageItem, ScanResult, Slot
+    from aoi_verification.app.ui import main_window as mw
+    from aoi_verification.app.utils import wafer_id
+
+    gate = threading.Event()
+    monkeypatch.setattr(wafer_id, "ocr_available", lambda: True)
+    monkeypatch.setattr(wafer_id, "read_folder_wafer_id", lambda paths: gate.wait(10) and "ABC123")
+    monkeypatch.setattr(mw.MainWindow, "_start_backend_import_async", lambda self: None)
+    (tmp_path / "KLA1").mkdir()
+    item = ImageItem(slot="KLA1", path=tmp_path / "KLA1" / "a.jpg", side="ref")
+    sr = ScanResult({"KLA1": Slot("KLA1", [item], [], tmp_path / "KLA1", None)}, ["KLA1"], [])
+    win = mw.MainWindow()
+    done = []
+    win._kla_resolve_impl(sr, "ref", lambda: done.append(1))
+    end = time.monotonic() + 10
+    while getattr(win, "_ocr_worker", None) is None and time.monotonic() < end:
+        styled_qapp.processEvents()
+        time.sleep(0.01)
+    worker = win._ocr_worker
+    try:
+        assert worker.parent() is None and worker in mw._LIVE_SCANS and worker.isRunning()
+        win.close()
+    finally:
+        gate.set()
+    assert worker.wait(5000)
+    styled_qapp.processEvents()
+    assert not done

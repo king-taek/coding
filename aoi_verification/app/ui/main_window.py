@@ -50,7 +50,7 @@ from .widgets import sheet_host as sheets
 from .widgets.sheet_host import SheetHost
 from .widgets.window_controls import add_fullscreen_shortcut
 from .multi_val_flow import MultiValFlow
-from .detached import BgCall, start_detached
+from .detached import BgCall, start_detached, stop_export
 
 # ★ 무거운 것은 **여기서 import 하지 않는다**(시작 속도).  나머지 네 페이지와
 #   썸네일러는 cv2·OpenVINO·numpy·PIL 을 줄줄이 끌고 오는데, 첫 화면(SetupPage)은
@@ -1226,7 +1226,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                     i18n.KO.LOAD_KLA_OCR, step=(1, 3),
                     steps=self._journey_steps(), cancelable=True,
                     cancel_label=i18n.KO.BTN_SKIP)
-                worker = WaferIdOcrWorker(jobs, parent=self)
+                worker = WaferIdOcrWorker(jobs, parent=None)    # 수명은 `_LIVE_SCANS`
                 self._ocr_worker = worker          # GC 방지 참조 보관
 
                 def _on_progress(d: int, t: int) -> None:
@@ -1248,7 +1248,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                 worker.signals.progress.connect(_on_progress)
                 worker.signals.done.connect(_on_ocr_done)
                 worker.signals.failed.connect(lambda _msg: finalize_in_slot())
-                worker.start()
+                start_detached(worker, _LIVE_SCANS)
                 return
 
             finalize()
@@ -2904,13 +2904,13 @@ class MainWindow(MultiValFlow, QMainWindow):
                 self._loading.show_overlay(i18n.KO.LOAD_KLA_OCR, step=self._load_step(1),
                                            steps=self._journey_steps(), cancelable=True,
                                            cancel_label=i18n.KO.BTN_SKIP)
-                worker = WaferIdOcrWorker(jobs, parent=self)
+                worker = WaferIdOcrWorker(jobs, parent=None)    # 수명은 `_LIVE_SCANS`
                 self._ocr_worker = worker          # GC 방지 참조 보관
                 worker.signals.progress.connect(
                     lambda d, t: self._loading.set_progress(d, t, i18n.KO.LOAD_KLA_OCR))
                 worker.signals.done.connect(lambda ocr_ref, _val: finalize(ocr_ref))
                 worker.signals.failed.connect(lambda _msg: finalize())
-                worker.start()
+                start_detached(worker, _LIVE_SCANS)
                 return
             finalize()
 
@@ -4078,12 +4078,13 @@ class MainWindow(MultiValFlow, QMainWindow):
         except Exception:
             _LOG.warning("종료 중 매칭 워커 정리 실패 — 계속 종료합니다", exc_info=True)
         # ★ KLA OCR 워커 — `_ocr_worker` 는 __init__ 에 선언이 없어(그 단계를 안 거친
-        #   세션엔 속성 자체가 없다) getattr 로 방어한다.  정리하지 않으면 창을 닫을 때
-        #   "QThread: Destroyed while thread is still running" 으로 강제 종료됐다.
+        #   세션엔 속성 자체가 없다) getattr 로 방어한다.  폴더 하나를 읽는 중이면 0.5초 안에 못
+        #   멈춘다 — 창의 자식이면 같이 파괴돼 강제 종료됐으므로 부모 없이 만든다(`_LIVE_SCANS`).
+        #   늦게 온 결과가 닫힌 창에서 다음 단계를 잇지 않게 알림부터 끊는다.
         try:
             ocr = getattr(self, "_ocr_worker", None)
             if ocr is not None and ocr.isRunning():
-                ocr.stop()
+                stop_export(ocr)
                 ocr.wait(500)
         except Exception:
             _LOG.warning("종료 중 KLA OCR 워커 정리 실패 — 계속 종료합니다", exc_info=True)
