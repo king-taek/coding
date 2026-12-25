@@ -617,6 +617,7 @@ class SetupPage(QWidget):
                "slot_btn": slot_btn, "sel": None, "total": 0, "label": label,
                "tab": (edit, machine_edit, browse, slot_btn, remove)}
         self._lot_rows.append(rec)
+        edit.textEdited.connect(lambda t: self._normalize_pasted(edit, t))     # 첫 줄과 같게 따옴표를 벗긴다
         browse.clicked.connect(lambda: self._browse(edit) if rec in self._lot_rows else None)
         slot_btn.clicked.connect(lambda: self._pick_lot_slots(self._lot_rows.index(rec))
                                  if rec in self._lot_rows else None)

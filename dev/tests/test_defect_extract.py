@@ -1154,3 +1154,21 @@ def test_extract_cancel_after_skipped_select_asks_before_dropping_scan(qapp, tmp
         assert len(runs) == 2 and started == ["single"] and news == []
     finally:
         win.close()
+
+
+def test_second_lot_row_strips_quotes_on_paste(qapp, tmp_path):
+    """탐색기 '경로로 복사' 의 따옴표를 LOT 둘째 줄에서도 벗긴다(첫 줄과 같게)."""
+    pytest.importorskip("PyQt6.QtWidgets")
+    from PyQt6.QtWidgets import QApplication
+    from aoi_verification.app.ui.pages import setup_page as sp
+
+    page = sp.SetupPage()
+    try:
+        page.set_extract_mode(True)
+        page._add_lot_row()
+        edit = page._lot_rows[1]["edit"]
+        QApplication.clipboard().setText(f'"{tmp_path}"')
+        edit.paste()
+        assert edit.text() == str(tmp_path)
+    finally:
+        page.deleteLater()
