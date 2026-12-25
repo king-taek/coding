@@ -1777,6 +1777,9 @@ class MatchReviewPage(QWidget):
             new_row.swap_requested.connect(self._on_swap)
             new_row.more_clicked.connect(self._on_row_more)
             new_row.less_clicked.connect(self._on_row_less)
+            if old_row._visible_lines > 1:      # 펼쳐 고른 줄은 펼친 채 — 접히면 아래 줄이 튄다
+                new_row._visible_lines = old_row._visible_lines
+                new_row._layout_runner_tiles()
             if layout_idx >= 0:
                 self._list_layout.insertWidget(layout_idx, new_row)
             else:
@@ -1787,13 +1790,12 @@ class MatchReviewPage(QWidget):
             if self._current_row is old_row:
                 self._current_row = None
                 self._set_current(new_row)
-            # ★ 22안-B — 교체 직후 **행 전체가 한 번 펄스**한다.  교체는 행을 통째로
-            #   다시 만들기 때문에 새 행의 `_prev_state` 가 None 이고, 그래서
-            #   `_apply_state` 의 상태 전환 펄스가 **터지지 않는다** — 눌렀는데
-            #   스냅으로 바뀌어 무엇이 달라졌는지 눈이 다시 찾아야 했다.
-            #   시안이 고른 안은 '기존 헬퍼 그대로' 라 신규 코드가 0 이다.
+            # 교체는 행을 새로 만들어 상태 전환 펄스가 안 터진다 — 무엇이 바뀌었는지 파란 테두리로 한 번 알린다
+            # ('매치 없음' 과 같은 붉은색은 쓰지 않는다).  테두리는 지금 크기로 그려지니 자리를 먼저 잡는다.
             from .. import motion
-            motion.pulse(new_row)
+            new_row.setVisible(True)
+            motion.settle_layout()
+            motion.flash_outline(new_row, theme.ACCENT)
         self._update_summary()
 
     def _lookup_runners_up(self, match: MatchResult, score_cache, val_pool) -> list:
