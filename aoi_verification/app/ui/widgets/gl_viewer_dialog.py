@@ -1078,12 +1078,16 @@ class GlViewerDialog(DropTarget, QDialog):
                                "Excel (*.xlsx)", "xlsx")
 
     def _on_xlsx_picked(self, path: str) -> None:
+        self._save_picked(path, self._xlsx_job, "GL 엑셀 저장 실패")
+
+    def _save_picked(self, path: str, make_job: Callable[[Path], Callable[[], None]], what: str) -> None:
+        """고른 경로로 저장 — 준비(``make_job``)는 여기서, 쓰기는 뒤에서."""
         if not path or self._gl is None:
             return
         try:
-            job = self._xlsx_job(Path(path))
+            job = make_job(Path(path))
         except Exception as exc:
-            _LOG.exception("GL 엑셀 저장 실패")
+            _LOG.exception(what)
             self._toast(_save_fail_text(exc), error=True)
             return
         self._save_in_background(job, path)
@@ -1161,15 +1165,8 @@ class GlViewerDialog(DropTarget, QDialog):
                               "PNG (*.png)", "png")
 
     def _on_png_picked(self, path: str) -> None:
-        if not path or self._gl is None:
-            return
-        try:
-            job = self._png_job(Path(path), with_rois=self.png_rois.isChecked())
-        except Exception as exc:
-            _LOG.exception("GL PNG 저장 실패")
-            self._toast(_save_fail_text(exc), error=True)
-            return
-        self._save_in_background(job, path)
+        self._save_picked(path, lambda p: self._png_job(p, with_rois=self.png_rois.isChecked()),
+                          "GL PNG 저장 실패")
 
     def render_overlay(self, with_rois: bool, gl: Optional[loader.GlImage] = None) -> QImage:
         """색 칠한 사진을 **원본 해상도**로 그린다(선·이름은 선택)."""

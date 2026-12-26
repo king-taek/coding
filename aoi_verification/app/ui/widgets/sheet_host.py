@@ -1003,7 +1003,20 @@ def ask(parent, title: str, text: str, buttons=_SB.Yes | _SB.No,
 # ---------------------------------------------------------------------------
 # 선택지가 3~4개인 질문 — 표준 버튼으로 표현되지 않는 팝업
 # ---------------------------------------------------------------------------
-class _ChoiceSheet(QDialog):
+class NoEnterDialog(QDialog):
+    """고르기 창 — Enter 는 아무것도 누르지 않고, Esc 는 고르지 않은 채 닫는다."""
+
+    def keyPressEvent(self, event):  # noqa: N802
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Escape:
+            self.reject()
+            return
+        super().keyPressEvent(event)
+
+
+class _ChoiceSheet(NoEnterDialog):
     """자유 선택지 시트 — ``QMessageBox.addButton`` 을 쓰던 두 곳을 위한 것.
 
     ``options`` 는 ``(key, label, role)`` 목록이고, 고른 ``key`` 를 돌려준다.
@@ -1125,15 +1138,6 @@ class _ChoiceSheet(QDialog):
 
     def picked(self):
         return self._picked
-
-    def keyPressEvent(self, event):  # noqa: N802
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            event.accept()                   # Enter 는 아무것도 누르지 않는다
-            return
-        if event.key() == Qt.Key.Key_Escape:
-            self.reject()                    # picked 는 None 으로 남는다
-            return
-        super().keyPressEvent(event)
 
 
 def choose(parent, title: str, text: str, options, *, default=None,

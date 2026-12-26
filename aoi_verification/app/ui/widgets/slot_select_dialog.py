@@ -48,7 +48,7 @@ from .. import theme
 from ..detached import start_detached
 from .neon_button import NeonButton
 from . import popup_layout
-from .option_group import reflow_into_grid
+from .option_group import reflow_into_grid, _grid_cols
 
 # 타일 최소 폭 — 실제 폭은 열 수 계산이 늘려 준다.  슬롯명은 'PI_Opening_A1' 처럼
 # 길 수 있어 가운데 생략(…)으로 줄이고 전체 이름은 툴팁에 둔다.
@@ -597,11 +597,7 @@ class SlotSelectDialog(QDialog):
 
     def _grid_cols(self) -> int:
         """현재 열 수 — 레이아웃 검증(가로 스크롤 없음)용."""
-        cols = 0
-        for i in range(self._grid.count()):
-            _r, c, _rs, _cs = self._grid.getItemPosition(i)
-            cols = max(cols, c + 1)
-        return cols
+        return _grid_cols(self._grid)
 
     # ── 선택 상태 ─────────────────────────────────────────────────────
     def _on_tile_clicked(self) -> None:

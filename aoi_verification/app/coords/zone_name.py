@@ -14,32 +14,16 @@ zone 이름은 **자재/제품(recipe)별로 다르다** — 실측: 같은 zone
 from __future__ import annotations
 
 import re
+from functools import partial
 from pathlib import Path
 from typing import Optional
-from .ini_text import cache_reads, read_ini_text
+from .ini_text import cache_reads, scan_id_names
 
-_SECTION = re.compile(r"\[[^\]]*\]")
-_NAME = re.compile(r"(?im)^\s*ZoneName[ \t]*=[ \t]*(\S.*?)\s*$")
-_ID = re.compile(r"(?im)^\s*ZoneID[ \t]*=[ \t]*(\d+)")
 # 우선 탐색 파일(빠른 경로). 못 찾으면 폴더 안 모든 *.ini 로 확대.
 _PREFERRED = ("ProductInfo.ini", "RecipesInfo.ini", "Recipe2-ProductInfo.ini")
 
 
-def _scan(paths) -> dict:
-    """주어진 ini 파일들에서 (ZoneName, ZoneID) 쌍 → {id: name}."""
-    out: dict = {}
-    for p in paths:
-        try:
-            txt = read_ini_text(p) or ""
-        except OSError:
-            continue
-        # 각 zone 섹션에 ZoneName + ZoneID 가 함께 있다.
-        for body in _SECTION.split(txt):
-            nm = _NAME.search(body)
-            zid = _ID.search(body)
-            if nm and zid:
-                out.setdefault(int(zid.group(1)), nm.group(1).strip())
-    return out
+_scan = partial(scan_id_names, name_key="ZoneName", id_key="ZoneID")
 
 
 _ZONE_SUBDIRS = ("Zones", "Recipe2-Zones")
