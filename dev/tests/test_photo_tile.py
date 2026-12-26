@@ -7,6 +7,7 @@ import pytest
 pytest.importorskip("PyQt6.QtWidgets")
 
 from PyQt6.QtCore import QEventLoop, QTimer       # noqa: E402
+from PyQt6.QtGui import QPixmap                   # noqa: E402
 from PyQt6.QtWidgets import QWidget               # noqa: E402
 from PIL import Image                             # noqa: E402
 
@@ -59,7 +60,28 @@ def test_uses_mid_when_the_box_is_bigger_than_the_thumb(styled_qapp, small_tier,
     label.load()
     assert label.pixmap().width() > 0 and label._kind == "thumb"      # 있는 썸네일이 먼저
     _spin(styled_qapp, 400)
-    assert label._kind == "mid" and label._src.width() == small_tier.mid_px
+    assert label._kind == "mid" and label._ok
+
+
+def test_holds_only_the_fitted_picture(styled_qapp, small_tier, tmp_path):
+    """큰 그림을 칸마다 들고 있으면 사진이 많은 화면에서 메모리가 몇 배로 는다."""
+    label = PT.PhotoLabel(_photo(tmp_path / "a.jpg"), 180)
+    dpr = label.devicePixelRatioF()
+    assert _show(label, styled_qapp) == round(180 * dpr) < small_tier.mid_px
+    assert not [k for k, v in vars(label).items() if isinstance(v, QPixmap)]
+
+
+def test_resizes_from_the_cache_only_when_painted(styled_qapp, small_tier, tmp_path):
+    label = PT.PhotoLabel(_photo(tmp_path / "a.jpg"), 180)
+    _show(label, styled_qapp)
+    label.set_side(90)
+    assert not label._ok                                   # 안 보이면 맞추지 않는다
+    dpr = label.devicePixelRatioF()
+    assert _show(label, styled_qapp, 0) == round(90 * dpr) and label._ok
+    image_io.clear_tile_cache()                            # 캐시에서 밀려났어도 옛 크기로 잘려 보이지 않는다
+    label.set_side(150)
+    label.grab()
+    assert max(label.pixmap().width(), label.pixmap().height()) == round(150 * dpr)
 
 
 def test_reads_off_the_gui_thread_once_per_photo(styled_qapp, small_tier, tmp_path, monkeypatch):
