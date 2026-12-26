@@ -617,6 +617,8 @@ def main() -> int:
     if app is None:
         app = QApplication(sys.argv)
         created_here = True
+        from aoi_verification.app.ui.teardown import collect_on_gui_thread
+        collect_on_gui_thread(app)
 
     # 기본 폰트 — 동봉 NanumSquare 등록 후 지정(스타일시트보다 먼저).
     _apply_app_font(app)

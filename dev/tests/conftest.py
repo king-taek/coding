@@ -4,6 +4,7 @@
 - 테스트는 PyQt6/torch/cv2 같은 무거운 의존성을 거의 쓰지 않도록 설계.
 """
 
+import gc
 import sys
 from pathlib import Path
 
@@ -156,8 +157,14 @@ def _flush_deferred_deletes():
     if "PyQt6.QtCore" not in sys.modules:
         return
     from PyQt6.QtCore import QCoreApplication, QEvent
-    if QCoreApplication.instance() is not None:
+    app = QCoreApplication.instance()
+    if app is not None:
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+        # 앱(main.py)처럼 GC 는 화면 스레드에서만 — 일꾼이 앞 테스트의 창을 치우면 워커가 세그폴트로 죽었다.
+        from aoi_verification.app.ui import teardown
+        if gc.isenabled():
+            teardown.collect_on_gui_thread(app)
+        teardown.collect_if_due()
 
 
 @pytest.fixture(autouse=True)
