@@ -300,6 +300,7 @@ class _MatchRow(QFrame):
                  no_coord: bool = False,
                  slot_no: str | None = None) -> None:
         super().__init__(parent)
+        self._refit_queued = False
         self.match = match
         self._slot_no = slot_no
         # 세션의 주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진 — 좌표 세션이면 좌표가 없어
@@ -626,6 +627,14 @@ class _MatchRow(QFrame):
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
         self._elide_slot()
+        # ★ 여기서 바로 다시 놓지 마라 — 후보 칸을 보이는 순간 Qt 가 목록 전체를 그 자리에서 다시 놓아, 다음 줄의
+        #   resizeEvent 가 이 안에서 또 불린다.  줄 수만큼 겹쳐, 창 크기를 바꾸면 앱이 꺼졌다(600쌍에서 재현).
+        if not self._refit_queued:
+            self._refit_queued = True
+            QTimer.singleShot(0, self._refit_to_width)
+
+    def _refit_to_width(self) -> None:
+        self._refit_queued = False
         # 폭이 줄어 클램프 결과가 달라지면 이미지 크기를 다시 맞춘다 — 좁은 창에서도
         # 두 이미지가 행에 들어가 '매치 없음' 버튼이 잘리지 않게 (#2/#3).
         new_applied = max(_SIZE_MIN_PX,
@@ -1389,6 +1398,9 @@ class MatchReviewPage(QWidget):
             if self._scroll_host.layout() is not None:
                 self._scroll_host.layout().activate()
             self._scroll.widget().adjustSize()
+            for row in self._rows[:self._ENTRANCE_ROWS]:
+                if getattr(row, "_refit_queued", False):    # 폭 맞추기도 찍기 전에 끝낸다 — 아니면 옛 배치가 찍힌다
+                    row._refit_to_width()
         vp = self._scroll.viewport()
         vis = QRect(0, 0, vp.width(), vp.height())
         thumbs = []
