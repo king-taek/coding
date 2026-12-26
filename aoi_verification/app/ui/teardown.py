@@ -13,9 +13,14 @@ from __future__ import annotations
 
 import functools
 
+from PyQt6 import sip
+
 
 def tolerate_teardown(method):
     """``eventFilter`` 용 — 파괴 도중(GC 가 속성을 비운 뒤)에 난 ``AttributeError`` 만 흡수한다.
+
+    속성은 아직 남았는데 C++ 쪽이 먼저 지워진 필터도 같은 순간이다 — ``self.parent()`` 가 ``RuntimeError`` 를
+    내고 앱이 끝났다(실측 2026-12-26: 창을 닫고 다음 창을 만들 때 GC 가 옛 창을 치우며).
 
     필터는 평소대로 돈다.  ``AttributeError`` 가 났고 **그때 ``__dict__`` 가 비어 있으면**
     'GC 가 비운 중' 이므로 거르지 않고 통과시킨다.  ★ 빈 ``__dict__`` 만으로 미리 건너뛰면
@@ -27,6 +32,10 @@ def tolerate_teardown(method):
             return method(self, obj, event)
         except AttributeError:
             if not self.__dict__:
+                return False
+            raise
+        except RuntimeError:
+            if sip.isdeleted(self):
                 return False
             raise
     return wrapper

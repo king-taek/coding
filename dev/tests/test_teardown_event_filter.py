@@ -47,6 +47,34 @@ def test_window_teardown_with_a_half_cleared_sheet_host_does_not_abort():
         f"rc={r.returncode}\n{r.stderr[-1500:]}")
 
 
+# 속성은 남아 있는데 C++ 쪽만 먼저 지워진 로딩 덮개 — 다음 창을 만들 때 GC 가 옛 창을 치우며 난 abort(2026-12-26).
+_SCRIPT_DELETED = r"""
+import os, sys
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+sys.path.insert(0, sys.argv[1])
+from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6 import sip
+app = QApplication([])
+from aoi_verification.app.ui.widgets.loading_overlay import LoadingOverlay
+host = QWidget()
+host.resize(400, 300)
+ov = LoadingOverlay(host)
+host.show()
+app.processEvents()
+sip.setdeleted(ov)
+host.resize(500, 400)
+app.processEvents()
+print("survived")
+"""
+
+
+def test_a_filter_whose_cpp_side_is_already_gone_does_not_abort():
+    r = subprocess.run([sys.executable, "-c", _SCRIPT_DELETED, str(_ROOT)],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and "survived" in r.stdout, (
+        f"rc={r.returncode}\n{r.stderr[-1500:]}")
+
+
 def test_every_event_filter_tolerates_teardown():
     """새 `eventFilter` 도 같은 보호를 받는다 — 빠뜨리면 그 위젯이 다음 abort 지점이다."""
     bad = []
