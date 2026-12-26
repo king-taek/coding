@@ -1626,7 +1626,6 @@ GL_SAVE_FAILED_FMT = "저장 실패 · {why}"
 # 저장할 파일이 엑셀에 열려 있을 때 — OS 원문 대신 할 일을 먼저 말한다(결과 화면과 같은 안내).
 GL_SAVE_LOCKED = "저장 실패 · 그 파일이 엑셀에서 열려 있으면 닫은 뒤 다시 저장해 주세요."
 GL_NO_IMAGE = "먼저 사진을 열어 주세요."
-GL_OPEN_FAILED_FMT = "사진을 열지 못했습니다: {why}"
 GL_COMPARE = "두 사진 비교"
 GL_COMPARE_CLOSE = "사진 하나로 돌아가기"
 GL_CMP_PICK = "비교할 B 사진 고르기"
