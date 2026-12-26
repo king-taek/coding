@@ -2051,9 +2051,11 @@ class SetupPage(QWidget):
                 self._pages.addWidget(page)
             entering = self._page_key == "match"
             self._page_key = key
-            self._pages.setCurrentWidget(page)
-            if entering:
+            if entering:                             # 메뉴 서랍이 같이 움직인다 — 화면은 누른 즉시
+                self._pages.setCurrentWidget(page)
                 self._rail_tool_open = False
+            elif self._pages.currentWidget() is not page:   # 도구 → 도구는 움직이는 것이 없어 통째로 툭 바뀌었다
+                motion.swap_over(self._pages, lambda: self._pages.setCurrentWidget(page))
             self._apply_rail_collapsed(animate=True)
             page.property("_dialog").setFocus(Qt.FocusReason.OtherFocusReason)
         self._sync_nav_checked()

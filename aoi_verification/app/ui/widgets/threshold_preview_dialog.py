@@ -4096,6 +4096,12 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         area = self._outer_scroll()
         motion.swap_over(area.viewport() if area is not None else self, change)
 
+    def _render_marks(self) -> None:
+        """고른 Defect · Overkill 이 반영된 모습 — Zone 줄 · 기준 칸 · 숫자 · 사진을 함께 다시 그린다."""
+        self._render_zones()
+        self._render_rules()
+        self._changed(True)
+
     def _show_open(self, old, new) -> None:
         """펼친 타일이 ``old`` → ``new`` 로 바뀐 것을 화면에 옮긴다.  모션이 꺼진(헤드리스) 때는 모두 바로 적용된다."""
         if new is not None and new not in self.tiles:
@@ -4245,7 +4251,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self._rec_zones.discard(z)
         self._mark_undo = []
         self._open = None
-        self._render()
+        self._swap(self._render)
 
     # ------------------------------------------------------------------ 자동 추천
     def set_mode(self, mode: str) -> None:
@@ -4395,10 +4401,8 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         if staged_only:                              # 고르는 중만 되돌렸다
             self._refresh_stage()
             return
-        self._render_zones()
-        self._render_rules()
         self._keep_open = True
-        self._changed(True)
+        self._swap(self._render_marks)
 
     def open_classify_dialog(self) -> None:
         """[리뷰 결과 불러오기] — 사람이 바꾼 분류를 꼭 잡기 · Overkill 로 한 번에 고른다(현택님 2026-11-24 안 A) — [적용] 은 따로."""
@@ -4672,9 +4676,10 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
             if self._w is not None and rec is not None:
                 self._merge_recommended(rec, self._pick_changed)
             if self._w is not None:
-                self._render_zones()
-                self._render_rules()
-                self._changed(True)
+                if self._loading.is_drawn():         # 로딩이 걷히면서 드러난다 — 사본에 로딩까지 찍히지 않게
+                    self._render_marks()
+                else:
+                    self._swap(self._render_marks)
         finally:
             if self._overlay_on:
                 self._loading.hide_overlay()

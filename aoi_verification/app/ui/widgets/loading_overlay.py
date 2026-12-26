@@ -1034,6 +1034,10 @@ class LoadingOverlay(QWidget):
         self._bar_anim.setDuration(max(120, motion.dur(self.BAR_SLIDE_MS)))
         self._bar_anim.start()
 
+    def is_drawn(self) -> bool:
+        """그림이 실제로 보이는가 — 떠 있어도 표시 지연 중이면 아직 아무것도 그리지 않는다."""
+        return self.isVisible() and not self._veiled
+
     def is_retiring(self) -> bool:
         """퇴장이 **예약되었거나 진행 중**인가 — 보이더라도 곧 사라진다.
 

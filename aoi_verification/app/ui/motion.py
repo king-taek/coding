@@ -694,6 +694,9 @@ class _OffsetFade(QGraphicsEffect):
         # ★ update() 가 아니라 updateBoundingRect() — 오프셋만큼 위젯 **밖**을 칠하므로
         #   갱신 영역을 넓히지 않으면 밀려난 부분이 잔상으로 남는다.
         self.updateBoundingRect()
+        # ★ 그것만으로는 스크롤 영역 위의 사본이 다시 그려지지 않는다 — Qt 는 **부모**를 갱신하는데, 불투명한
+        #   viewport 가 부모를 다 덮고 있으면 칠할 것이 없다고 본다(실측: 그대로 있다가 끝에 툭 사라졌다).
+        self.parent().update()
 
     progress = pyqtProperty(float, _get_progress, _set_progress)
 
