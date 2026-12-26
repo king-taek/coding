@@ -453,7 +453,7 @@ def test_dialog_coord_filter_and_detail(dlg):
     assert dlg.coord_edits["col"].text() == str(it.col) and dlg.coord_warn is None
     from PyQt6.QtWidgets import QLabel
     texts = [lab.text() for lab in dlg.kv_host.findChildren(QLabel)]
-    for key, val in (("LOT", "FLU-1122N"), ("Wafer", "GX57527979"), ("슬롯#", "1"),
+    for key, val in (("LOT", "FLU-1122N"), ("웨이퍼", "GX57527979"), ("슬롯", "1"),
                      ("col / row", f"{dlg.current().col} / {dlg.current().row}")):
         assert texts[texts.index(key) + 1] == val
 

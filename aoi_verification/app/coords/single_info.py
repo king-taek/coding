@@ -153,7 +153,9 @@ def _geometry_measures_of(g) -> tuple[str, list[Measure]]:
             _m(i18n.KO.DEFECT_LENGTH_LABEL,
                i18n.KO.DEFECT_LENGTH_VALUE_FMT.format(v=fmt_value(g.length_um)), CLUSTER_SIZE,
                i18n.KO.DEFECT_LENGTH_FMT.format(v=g.length_um)),
-            _m(i18n.KO.DEFECT_CONTRAST_LABEL, contrast_val, CLUSTER_SIZE),
+            _m(i18n.KO.DEFECT_CONTRAST_LABEL, contrast_val, CLUSTER_SIZE,
+               i18n.KO.DEFECT_CONTRAST_FMT.format(v=i18n.KO.DEFECT_CONTRAST_NONE_VALUE if g.contrast == 0
+                                                  else f"{g.contrast:.2f}")),
         ]
     except Exception:
         return "no_data", []
