@@ -1090,7 +1090,7 @@ def test_detail_chip_shows_value_and_recipe_criterion_without_sentence(styled_qa
         assert crits and len(chips) == len(crits)
         for chip, cr in zip(chips, crits):
             txt = _chip_texts(chip)
-            assert cr.name in txt and f"{cr.value:.{cr.dec}f}" in txt
+            assert cr.name in txt and f"{cr.value:,.{max(cr.dec, 2)}f}" in txt     # Defect 값은 둘째 자리까지
             assert T._KO.THRESH_PREVIEW_RECIPE_VALUE.format(v=f"{cr.op} {cr.recipe:.{cr.dec}f}") in txt
             assert not any(t.startswith("조정") for t in txt)                 # 안 옮겼다 — 조정 없음
         dlg.set_value(14, R.FEATURE_AREA, 40.0)                                  # 슬라이더를 옮긴 뒤

@@ -67,6 +67,7 @@ from ...coords import scan_crop_cache as SCC
 from ...coords import scan_image as SI
 from ...coords import surface_flt as _flt
 from ...coords.pixel_size import scan_pixel_size_xy
+from ...coords.single_info import fmt_value
 from ...coords.zone_name import recipe_of
 from ..thread_pools import thread_pool
 from ...models.lot_info import read_active_slot, read_wafer_ids
@@ -135,8 +136,8 @@ INI_UM_DEC = 2
 ALG_SURFACE = "Surface"
 ALG_FEATURE_FILTER = "Surface Feature Filter"
 
-SORT_KEYS = (("area", "Area", "µm²", 1), ("width", "Width", "µm", 2),
-             ("length", _KO.OVERKILL_SORT_LENGTH, "µm", 2), ("contrast", "Contrast", "", 1))
+SORT_KEYS = (("area", "Area", "µm²", 2), ("width", "Width", "µm", 2),
+             ("length", _KO.OVERKILL_SORT_LENGTH, "µm", 2), ("contrast", "Contrast", "", 2))
 CAPTION_H = 18              # 정렬 중 사진 아래 값 띠 높이
 
 
@@ -3952,7 +3953,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
             cl = QHBoxLayout(chip)
             cl.setContentsMargins(12, 6, 12, 6)
             cl.setSpacing(10)
-            for text, role in ((cr.name, "ovChipName"), (f"{cr.value:.{cr.dec}f}", "ovChipValue"),
+            for text, role in ((cr.name, "ovChipName"), (fmt_value(cr.value, max(cr.dec, 2)), "ovChipValue"),
                                *(((cr.unit, "ovChipName"),) if cr.unit else ()),
                                *(((cr.alt, "ovChipRef"),) if cr.alt else ()),
                                (_KO.THRESH_PREVIEW_RECIPE_VALUE.format(v=f"{cr.op} {cr.recipe:.{cr.dec}f}"), "ovChipRef"),
@@ -4027,7 +4028,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
             return ""
         _k, _n, unit, dec = next(x for x in SORT_KEYS if x[0] == cur[0])
         v = sort_value(self._w, d, cur[0])
-        return "—" if v is None else f"{v:,.{dec}f} {unit}".rstrip()
+        return "—" if v is None else f"{fmt_value(v, dec)} {unit}".rstrip()
 
     def _toggle(self, index: int) -> None:
         """타일을 눌러 값 띠를 펼치고 접는다 — 타일은 다시 만들지 않고 띠만 줄 사이에 끼우고 뺀다(썸네일이 깜박이지 않게)."""
