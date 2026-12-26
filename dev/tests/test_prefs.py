@@ -123,7 +123,6 @@ def test_window_and_splitter_keys_round_trip(isolated_cache):
         window_height=900,
         window_maximized=True,
         splitter_state_select_h="QlpoOTFBWQ==",
-        splitter_state_match_h="ZHVtbXk=",
     )
     prefs.save(p)
     loaded = prefs.load()
@@ -131,7 +130,6 @@ def test_window_and_splitter_keys_round_trip(isolated_cache):
     assert loaded.window_height == 900
     assert loaded.window_maximized is True
     assert loaded.splitter_state_select_h == "QlpoOTFBWQ=="
-    assert loaded.splitter_state_match_h == "ZHVtbXk="
 
 
 def test_window_keys_default_to_unset(isolated_cache):
@@ -154,6 +152,7 @@ def test_removed_keys_from_older_versions_load_without_error(isolated_cache):
         "image_long_edge_select": 900,     # 지워진 필드들
         "image_long_edge_match": 1000,
         "splitter_state_select_v": "YWJjZA==",
+        "splitter_state_match_h": "ZHVtbXk=",
         "speed_mode": True,
         "color_mode": "dark",              # 다크 모드 제거
         "howto_expanded": True,            # 설정 화면 '사용 방법' 안내 제거

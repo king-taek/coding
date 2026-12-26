@@ -235,9 +235,7 @@ def test_scalable_image_when_enabled(styled_qapp, tmp_path, menu_calls, opened_l
 
 def test_match_page_photos_turn_it_on():
     from aoi_verification.app.ui.pages import match_page
-    from aoi_verification.app.ui.widgets import match_expand_view
     assert "self.center_img.enable_photo_mouse()" in inspect.getsource(match_page)
-    assert "self._img.enable_photo_mouse()" in inspect.getsource(match_expand_view)
 
 
 def test_coord_calibration_tile(styled_qapp, tmp_path, menu_calls, opened_large):

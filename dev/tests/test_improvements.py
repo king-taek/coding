@@ -39,7 +39,6 @@ def test_b2_stale_worker_signal_ignored(qapp):
     from aoi_verification.app.workers.slot_precompute import _PrecomputeSignals
 
     mp = MatchPage()
-    mp._streaming_precompute = True
 
     cur = _PrecomputeSignals()
     stale = _PrecomputeSignals()
@@ -53,64 +52,12 @@ def test_b2_stale_worker_signal_ignored(qapp):
     cur.slot_finished.connect(mp._on_precompute_slot_finished)
     stale.slot_finished.connect(mp._on_precompute_slot_finished)
 
-    mp._precompute_processed_slots.clear()
     # 구 워커(stale) 시그널 → 가드가 차단 (상태 불변)
     stale.slot_finished.emit("SX", 5, 9)
-    assert "SX" not in mp._precompute_processed_slots
+    assert mp.bg_status_label.text() == ""
     # 현재 워커 시그널 → 정상 처리
     cur.slot_finished.emit("SY", 2, 9)
-    assert "SY" in mp._precompute_processed_slots
-    mp.deleteLater()
-
-
-# ===========================================================================
-# C1 — Stage 2 되돌리기: 매칭/매칭없음 취소 + 기준 사진 큐 복귀 + 집계 되돌림
-# ===========================================================================
-def test_c1_undo_match_and_no_match(qapp, isolated_cache, monkeypatch):
-    from aoi_verification.app.ui.pages.match_page import MatchPage
-    from aoi_verification.app.ui.widgets.thumb_grid import ThumbEntry
-
-    mp = MatchPage()
-    # 매처/사전계산 워커를 띄우지 않도록 스텁 (undo 로직만 격리 검증)
-    monkeypatch.setattr(mp, "_advance", lambda: None)
-    monkeypatch.setattr(mp, "_start_precompute", lambda: None)
-    mp.show()
-    QApplication.processEvents()
-    assert mp.isVisible()
-
-    refs = _items("S1", 3, "ref")
-    vals = _items("S1", 2, "val")
-    mp.load_state(queue=list(refs), val_pool_by_slot={"S1": vals}, threshold=0.5)
-    assert mp.undo_btn.isEnabled() is False
-
-    undone = []
-    mp.match_undone.connect(lambda m: undone.append(m))
-
-    # 1) 첫 기준 사진을 매칭 확정
-    mp._current = refs[0]
-    mp._on_pick(ThumbEntry(item=vals[0], extra={"score": 0.9}))
-    assert len(mp._state.matches) == 1
-    assert refs[0] not in mp._state.queue
-    assert mp.undo_btn.isEnabled() is True
-
-    # 2) 되돌리기 → 매칭 제거 + 기준 사진 큐 맨 앞 복귀 + 집계 되돌림 신호
-    mp._current = refs[1]
-    mp._undo_match()
-    assert len(mp._state.matches) == 0
-    assert mp._state.queue[0] == refs[0]
-    assert len(undone) == 1 and undone[0].val_path == vals[0].path
-    assert mp.undo_btn.isEnabled() is False
-
-    # 3) '매칭 없음' 후 되돌리기 → no_match 풀에서 제거 + 복귀
-    mp._current = refs[0]
-    mp._confirm_no_match()
-    assert refs[0] in mp._state.no_match["S1"]
-    assert mp.undo_btn.isEnabled() is True
-    mp._current = refs[1]
-    mp._undo_match()
-    assert refs[0] not in mp._state.no_match["S1"]
-    assert mp._state.queue[0] == refs[0]
-    assert mp.undo_btn.isEnabled() is False
+    assert "2 / 9" in mp.bg_status_label.text()
     mp.deleteLater()
 
 
@@ -188,21 +135,3 @@ def test_c2_thumbs_oneshot_guard_pattern():
     on_ready()          # 정상 finished
     on_ready()          # 취소가 같은 함수를 또 호출
     assert state["proceeded"] == 1
-
-
-def test_c1_main_window_aggregation_undo():
-    """main_window._on_match_undone 가 _matches_a 에서 같은 key 항목을 제거."""
-    from aoi_verification.app.models.result import MatchResult
-    # main_window 전체 생성은 무거우니 핸들러 로직만 동치로 검증.
-    m1 = MatchResult(slot="S1", ref_path=Path("/r/a.png"),
-                     val_path=Path("/v/x.png"), score=0.9)
-    m2 = MatchResult(slot="S1", ref_path=Path("/r/b.png"),
-                     val_path=Path("/v/y.png"), score=0.8)
-    agg = [m1, m2]
-    target = m1
-    for i in range(len(agg) - 1, -1, -1):
-        if agg[i].key == target.key:
-            del agg[i]
-            break
-    assert agg == [m2]
-

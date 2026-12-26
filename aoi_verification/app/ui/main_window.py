@@ -1947,7 +1947,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             sheets.warn(self, i18n.KO.NO_IMAGES_TITLE, i18n.KO.WARN_NO_IMAGES)
             return
         pool = self._build_val_pool_by_slot()
-        self._calibrate_then(queue, pool, auto_mode=True)
+        self._calibrate_then(queue, pool)
 
     def _on_match_review_done(self,
                               kept: list,
@@ -2051,8 +2051,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         pool = {n: list(sr.slots[n].ref_images) for n in sr.common_slot_names}
         self._matches_b.clear()
         self._skipped_b.clear()
-        auto_mode = AutomationLevel.is_auto(self._input.automation_level)
-        self._calib_next = (queue, pool, auto_mode)
+        self._calib_next = (queue, pool)
         self._start_stage2()
 
     def _store_b_review(self, kept: list, unmatched: list) -> None:
@@ -2247,8 +2246,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 매칭 대상 풀 = 같은 Slot 의 검증(val) 쪽 모든 사진
         pool = self._build_val_pool_by_slot()
 
-        auto_mode = AutomationLevel.is_auto(self._input.automation_level)
-        self._calibrate_then(queue, pool, auto_mode=auto_mode)
+        self._calibrate_then(queue, pool)
 
     # ==================================================================
     # 좌표 보정 (KLA ↔ Camtek) — Stage 2 매칭 직전
@@ -2274,7 +2272,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                 return "ref" if rk else "val"
         return None
 
-    def _calibrate_then(self, queue: list, pool: dict, *, auto_mode: bool) -> None:
+    def _calibrate_then(self, queue: list, pool: dict) -> None:
         """좌표 매칭이고 KLA ↔ Camtek 이면 **좌표 보정 화면**을 거쳐 Stage 2 로.
 
         보정값은 `_make_sim_cfg` → `CoordScheduler` 로만 간다 — 매칭 계산에만 쓰이고
@@ -2282,7 +2280,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         전체 1회·저장 안 함.  좌표 읽기는 백그라운드에서 하고 진행을 오버레이로 보인다
         (CLAUDE.md 로딩 규칙)."""
         self._coord_offset = None
-        self._calib_next = (queue, pool, auto_mode)
+        self._calib_next = (queue, pool)
         self._notch_dirs = ()
         engine = getattr(self._input, "engine_mode", EngineMode.COORDINATE)
         if not EngineMode.is_coordinate(engine) or not self._start_notch_auto():
@@ -2316,7 +2314,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             self._start_stage2()
             return
         self._calib_side = side
-        queue, pool, _auto = self._calib_next
+        queue, pool = self._calib_next
         groups = []
         for slot_name in sorted(pool):
             refs = [it for it in queue if it.slot == slot_name]
@@ -2497,7 +2495,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         nxt, self._calib_next = self._calib_next, None
         if nxt is None or self._input is None or self._scan is None:
             return
-        queue, pool, auto_mode = nxt
+        queue, pool = nxt
         reverse = self._cross_stage == "B"
         self._match_page.set_reverse(reverse, cross=bool(self._cross_stage))
         self._match_page.load_state(
@@ -2505,7 +2503,6 @@ class MainWindow(MultiValFlow, QMainWindow):
             val_pool_by_slot=pool,
             threshold=self._input.threshold,
             session_id=self._session_id,
-            auto_mode=auto_mode,
             engine_cfg=self._make_sim_cfg(),
             slot_numbers=self._slot_numbers(),
         )
@@ -2518,20 +2515,6 @@ class MainWindow(MultiValFlow, QMainWindow):
             self._matches_a.append(match)
         elif self._phase == PHASE_B_MATCH:
             self._matches_b.append(match)
-        self._schedule_autosave()
-
-    def _on_match_undone(self, match: MatchResult) -> None:
-        """Stage 2 되돌리기(#C1) — 집계된 매칭에서도 해당 항목을 제거.
-
-        같은 ``key``(slot/ref명/val명) 의 마지막 항목을 제거한다.
-        """
-        bucket = {PHASE_A_MATCH: self._matches_a,
-                  PHASE_B_MATCH: self._matches_b}.get(self._phase)
-        if bucket is not None:
-            for i in range(len(bucket) - 1, -1, -1):
-                if bucket[i].key == match.key:
-                    del bucket[i]
-                    break
         self._schedule_autosave()
 
     def _on_match_finished(self) -> None:
@@ -2553,8 +2536,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                 self._start_cross_b_prefetch()
             st = self._match_page.get_state()
             if st is not None:
-                # 미탐으로 기록할 것은 ‘매칭 없음 확정’ 만. ‘잠시 보류’ 는 사용자
-                # 결정 미정 → 미탐 시트에 넣지 않는다.
+                # 미탐으로 기록할 것은 ‘매칭 없음 확정’ 만.
                 for slot, items in st.no_match.items():
                     seen = {it.key for it in skipped[slot]}
                     skipped[slot].extend(
@@ -3114,10 +3096,6 @@ class MainWindow(MultiValFlow, QMainWindow):
     def _show_final_result(self, result: FinalResult) -> None:
         # 결과 페이지에는 ‘결과 파일이 놓일 경로’ 와 ‘템플릿 원본’ 둘 다 전달
         # (파일은 아직 없다 — [엑셀로 저장] 때 그 경로에 만들어진다).
-        auto_mode = (
-            self._input is not None
-            and AutomationLevel.is_auto(self._input.automation_level)
-        )
         # 매치 실패 사진 검토(#8) 용 후보 풀 + 점수 캐시.  단일 모드는
         # unmatched.side 가 항상 "ref" 라 val_images 가 후보가 된다.
         review_pool: dict[tuple[str, str], list] = {}
@@ -3139,7 +3117,6 @@ class MainWindow(MultiValFlow, QMainWindow):
             result,
             template_path=self._template_used,
             target_path=self._working_xlsx,
-            auto_mode=auto_mode,
             val_pool=review_pool,
             score_cache=ctx.score_cache,
             fast_results=fast_results,
@@ -3498,7 +3475,6 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._select_page.cancelled.connect(self._on_select_cancelled)
         self._select_page.state_changed.connect(self._schedule_autosave)
         self._match_page.match_confirmed.connect(self._on_match_confirmed)
-        self._match_page.match_undone.connect(self._on_match_undone)
         self._match_page.skipped_changed.connect(self._schedule_autosave)
         self._match_page.finished.connect(self._on_match_finished)
         self._match_page.cancelled.connect(self._on_match_cancelled)
@@ -3934,7 +3910,6 @@ class MainWindow(MultiValFlow, QMainWindow):
         # Stage 1 / Stage 2 의 현재 상태도 함께 직렬화 (#19)
         decisions: dict[str, str] = {}
         no_match_keys: list[str] = []
-        skipped_keys: list[str] = []
         matches_dump: list[dict] = []
         st1 = self._select_page.get_state()
         if st1 is not None:
@@ -3953,9 +3928,6 @@ class MainWindow(MultiValFlow, QMainWindow):
                     "val_path": str(m.val_path),
                     "score": float(m.score),
                 })
-            for slot, items in st2.skipped.items():
-                for it in items:
-                    skipped_keys.append(it.key)
             for slot, items in st2.no_match.items():
                 for it in items:
                     no_match_keys.append(it.key)
@@ -3972,7 +3944,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             phase="A",
             decisions=decisions,
             matches=matches_dump,
-            skipped=skipped_keys,
+            skipped=[],
             no_match=no_match_keys,
             phase_a_matched_val_keys=[],
             phase_a_matches=[{

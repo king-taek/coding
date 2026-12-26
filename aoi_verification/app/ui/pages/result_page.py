@@ -300,7 +300,6 @@ class ResultPage(QWidget):
     def show_result(self, result: FinalResult,
                     template_path: Path | None = None,
                     target_path: Path | None = None,
-                    auto_mode: bool = False,
                     val_pool: dict | None = None,
                     score_cache=None,
                     fast_results: dict | None = None,
@@ -335,9 +334,6 @@ class ResultPage(QWidget):
         self._coord_classical_refs = frozenset(coord_classical_refs or ())
         self._coord_mode = bool(coord_mode)
         self._tolerance = float(tolerance) if tolerance > 0 else _DFLT_TOL
-        # 검토 후 다시 그려도 ‘자동 매치 결과 검토 권장’ 라벨이 살아 있도록
-        # 마지막 auto_mode 값을 기억해 재렌더링에서 재사용한다.
-        self._auto_mode = bool(auto_mode)
         # 기존 요약 비우기 — ★ **중첩 레이아웃 안까지** 훑어야 한다.  통계 타일은
         #   `addLayout` 으로 들어간 QHBoxLayout 안에 있어서 `item.widget()` 이 None 이고,
         #   예전에는 그래서 지워지지 않았다.  타일은 카드를 부모로 두므로 레이아웃에서

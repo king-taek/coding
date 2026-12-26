@@ -1,10 +1,9 @@
 """Stage 2 — 유사도 기반 매칭 화면.
 
-중앙: 기준 사진 1장 / 우: 검증 장비 후보 (점수 정렬).
-9장 이상이면 8장 + +N. 우측 사진 클릭 → 매칭 확정.
+기준 사진 1장을 보여 주며, 사전 계산한 점수로 **자동** 매치한다(최고 점수 확정, 후보가
+없으면 '매치 없음').  이 화면에서 사용자가 누를 것은 [중지] 뿐이다.
 
-보류/매칭없음 사진들은 상단 [보류된 사진 보기 (n)] 버튼으로 팝업에서 모아 본다
-(좁은 화면에서 좌측 패널이 자리만 차지하던 문제 해결).
+'매치 없음' 사진들은 상단 [매치 없음 사진 보기 (n)] 버튼으로 팝업에서 모아 본다.
 """
 
 from __future__ import annotations
@@ -14,18 +13,15 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Optional
 
-from PyQt6.QtCore import QByteArray, Qt, pyqtSignal
-from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
-                              QProgressBar, QScrollArea, QSizePolicy,
-                              QSplitter, QStackedWidget, QVBoxLayout, QWidget)
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QProgressBar, QScrollArea,
+                              QSizePolicy, QVBoxLayout, QWidget)
 
 from ... import config, i18n
 from .. import theme
 from ..deferred import call_later
-from ..undo_keys import bind_undo
 from ...models.result import MatchResult
 from ...models.slot import ImageItem, wafer_title
-from ...utils import prefs as _prefs
 from ...similarity.slot_features import SlotFeatureCache, SlotScoreCache
 from ...workers.matcher import Candidate, MatcherWorker
 from ...workers.slot_precompute import SlotPrecomputeWorker
@@ -37,14 +33,11 @@ from ...utils.prefs import EngineMode
 from .progress_row import ProgressRowMixin
 from ..widgets.app_logo import build_logo_label
 from ..widgets.loading_overlay import LoadingOverlay
-from ..widgets.match_expand_view import MatchExpandView
 from ..widgets.neon_button import NeonButton
-from ..widgets.no_wheel_slider import SizeRow
 from ..widgets.neon_card import NeonCard
 from ..widgets.scalable_image import ScalableImage
 from ..widgets.slot_section import SlotSection
-from ..widgets.thumb_grid import ThumbEntry, ThumbGrid
-from ..widgets.zoom_window import ZoomWindow, SOURCE_CANDIDATES
+from ..widgets.thumb_grid import ThumbEntry
 from ..widgets import sheet_host as sheets
 
 
@@ -53,9 +46,7 @@ from ..widgets import sheet_host as sheets
 class Stage2State:
     queue: list[ImageItem]                        # 매칭해야 할 기준 사진 큐
     matches: list[MatchResult] = field(default_factory=list)
-    # ‘잠시 보류’ — Skip 재시도 대상
-    skipped: dict[str, list[ImageItem]] = field(default_factory=lambda: defaultdict(list))
-    # ‘매칭 없음 확정’ — 미탐으로 영구 기록 (재시도 대상 아님)
+    # ‘매칭 없음 확정’ — 미탐으로 영구 기록
     no_match: dict[str, list[ImageItem]] = field(default_factory=lambda: defaultdict(list))
     # slot → 매칭에 사용할 검증 후보 풀
     val_pool: dict[str, list[ImageItem]] = field(default_factory=dict)
@@ -137,17 +128,12 @@ class MatchPage(ProgressRowMixin, QWidget):
     """Stage 2 의 메인 페이지."""
 
     match_confirmed = pyqtSignal(object)        # MatchResult
-    match_undone = pyqtSignal(object)           # MatchResult — 되돌리기(#C1)
-    skipped_changed = pyqtSignal()              # 외부 자동 저장 트리거
+    skipped_changed = pyqtSignal()              # '매치 없음' 확정 — 외부 자동 저장 트리거
     finished = pyqtSignal()                     # 모든 큐 처리 완료
     cancelled = pyqtSignal()                    # #8 사용자가 중지 버튼 누름
     # 좌표 매칭이 슬롯 하나를 끝냈다 — (슬롯, 그 슬롯의 후보로 나온 사진들).
     # 본창이 그 사진들의 썸네일만 뒤에서 만든다(`workers/thumb_plan`).
     coord_candidates_ready = pyqtSignal(str, object)
-
-    # 좁은 창에선 중앙/우측 2-pane 을 세로 스택으로 자동 전환 (#2).
-    _RESPONSIVE_THRESH_LO = 840
-    _RESPONSIVE_THRESH_HI = 940
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -155,30 +141,16 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._current: Optional[ImageItem] = None
         self._slot_numbers: dict = {}
         self._threshold = config.CONFIG.default_threshold
-        # 되돌리기 히스토리 (#C1) — 세션 직렬화에 영향 없도록 인메모리 전용.
-        # 각 항목: (action, ref_item, match_or_None), action ∈ {match,no_match,skip}.
-        self._match_history: list[tuple[str, ImageItem, object]] = []
         self._build()
         self._loading = LoadingOverlay(self)
         self._loading.cancel_requested.connect(self._on_cancel_requested)
         self._worker: Optional[MatcherWorker] = None
-        self._candidates: list[Candidate] = []
         # 슬롯 단위 검증측 특징 캐시 — 같은 슬롯의 reference 들이 공유.
         self._slot_cache = SlotFeatureCache()
         # (ref, val) 쌍 점수 사전 계산 캐시 — load_state 시 한 번에 채워서
         # 매 reference 마다 점수 재계산을 회피한다.
         self._score_cache = SlotScoreCache()
         self._precompute_worker: Optional[SlotPrecomputeWorker] = None
-        # 수동 모드 한정: 슬롯 단위 스트리밍 사전 계산 상태.
-        self._streaming_precompute: bool = False
-        self._waiting_for_slot: Optional[str] = None
-        # 스트리밍 워커가 이미 ‘처리 완료’ 한 슬롯 목록 — extract 실패로 점수가
-        # 누락된 슬롯에서도 무한 대기에 빠지지 않도록 추적 (워커는 슬롯마다
-        # 한 번만 slot_finished 를 emit 하므로 두 번째 신호를 기대하면 안 됨).
-        self._precompute_processed_slots: set[str] = set()
-        # 자동 매치 모드 (#3): True 면 사용자 클릭 없이 임계치 이상 최고 점수 후보를
-        # 자동으로 매치 / 후보 없으면 ‘매치 없음’ 으로 자동 처리.
-        self._auto_mode: bool = False
         # 유사도 엔진 설정 (기본/고효율 + 중앙 crop 토글).  기본값 = 현행 동작.
         self._engine_cfg = config.DEFAULT_SIM_CONFIG
         # 고효율 모드 활성 여부 — 결과를 _fast_results 에 선계산해 즉시 응답.
@@ -248,8 +220,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         self.progress_count.setProperty("role", "progressCountLg")
         top.addWidget(self.progress_count)
         top.addSpacing(16)
-        # 백그라운드 사전 계산 상태 — 수동 모드에서만 표시. 매칭 화면이 이미
-        # 열려 있는 동안에도 ‘나머지 슬롯이 X / Y 완료’ 임을 알려준다.
+        # 사전 계산 상태 — 무엇으로 계산하는지와 끝났는지를 알린다.
         # ★ pass(제도 녹색)는 **판정 성공 전용**이다 — 진행 중인 계산을 초록으로
         #   띄우면 '이미 성공했다' 는 거짓 신호가 되고, '강조 하나' 원칙의 시선
         #   경쟁자가 늘어난다.  수치가 든 상태 문구이므로 모노+보조색으로 적는다.
@@ -282,11 +253,6 @@ class MatchPage(ProgressRowMixin, QWidget):
         self.risk_banner.hide()
         root.addWidget(self.risk_banner)
 
-        # 2 pane — QSplitter 로 사용자가 분할 비율 조절 -------------------
-        self._h_splitter = QSplitter(Qt.Orientation.Horizontal, self)
-        self._h_splitter.setHandleWidth(6)
-        self._h_splitter.setChildrenCollapsible(False)
-
         # CENTER: 기준 사진 1장
         center = NeonCard(role="card", parent=self)
         cl = center.body()
@@ -302,23 +268,9 @@ class MatchPage(ProgressRowMixin, QWidget):
         self.slot_label.setProperty("role", "slotLabel")
         cl.addWidget(self.slot_label)
 
-        # 사진 크기 슬라이더 -------------------------------------------
-        # ★ 이 줄은 **사진 아래**에 붙인다(아래 `cl.addLayout(size_row)`) — 선별
-        #   화면과 같은 이유다.  설정 컨트롤이 슬롯명과 사진 사이에 상주하면 시선
-        #   축(슬롯 → 사진 → 판단)을 가로지르고 사진 시작점이 내려간다.
-        size_row = QHBoxLayout()
-        size_row.setSpacing(8)
-        # 모니터 크기에 맞춰 자동 시작값 — 세션 한정 (재시작 시 다시 자동맞춤).
-        size_box = SizeRow(ScalableImage.MIN_LONG_EDGE, ScalableImage.MAX_LONG_EDGE,
-                           ScalableImage.auto_fit_long_edge(), parent=center)
-        self.size_slider, self.size_value = size_box.slider, size_box.value_label
-        self.size_slider.valueChanged.connect(self._on_size_changed)
-        size_row.addWidget(size_box, stretch=1)
-        self._size_row_widgets = (size_box,)
-
         # 이미지 (스크롤 영역) -----------------------------------------
         self.center_img = ScalableImage(center)
-        self.center_img.set_target_size(self.size_slider.value())      # 막대에 적힌 크기로 연다
+        self.center_img.set_target_size(ScalableImage.auto_fit_long_edge())     # 모니터에 맞춘 크기
         self.center_img.enable_photo_mouse()             # 더블클릭 = 크게 · 우클릭 = 사진 메뉴(현택님 2026-11-24)
         self._img_scroll = QScrollArea(center)
         self._img_scroll.setWidgetResizable(False)
@@ -330,133 +282,11 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._img_scroll.setSizePolicy(QSizePolicy.Policy.Expanding,
                                        QSizePolicy.Policy.Expanding)
         cl.addWidget(self._img_scroll, stretch=1)
-        cl.addLayout(size_row)          # 설정은 시선 축 밖(사진 아래) — 위 주석 참조
-
-        bar = QHBoxLayout()
-        bar.setContentsMargins(0, 6, 0, 0)
-        # 되돌리기 (#C1) — 직전 매칭/매칭없음 결정을 취소하고 그 기준 사진을 다시
-        # 큐 맨 앞으로 복귀.  키는 Z · Ctrl+Z(`bind_undo`, 아래 단축키 자리).
-        self.undo_btn = NeonButton(i18n.KO.BTN_UNDO, role="ghost")
-        self.undo_btn.clicked.connect(self._undo_match)
-        self.undo_btn.setEnabled(False)
-        bar.addWidget(self.undo_btn)
-        # ★ ‘매칭 없음’ 버튼을 두지 않는다 — 이 화면에 **사용자가 누를 것이 없다.**
-        #
-        #   `AutomationLevel.AUTO_MODES` 는 `{USER_SELECT, AUTO_ALL}` 이라 `is_auto()`
-        #   가 **모든 자동화 수준에서 True** 다.  즉 2단계 매칭은 언제나 자동이고,
-        #   수동 스트리밍 경로(`streaming = not self._auto_mode`)는 실제로 도달하지
-        #   않는다.  후보 칸도 자동 모드에서는 비어 있다.
-        #
-        #   그런데 이 버튼과 `N` 단축키는 그 사이에도 눌렸다.  선계산이 끝나
-        #   오버레이가 내려간 뒤에도 자동 매치 사슬은 계속 도는데(실측: ref 400장에서
-        #   오버레이는 359ms 에 사라지고 남은 356장 = **89%** 가 덮개 없이 처리됐다),
-        #   그때 이것을 누르면 처리 중이던 사진이 조용히 ‘매칭 없음’ 으로 확정돼
-        #   **엑셀에 사실이 아닌 미탐이 남는다.**  사용자는 자기가 무엇을 바꿨는지도
-        #   모른다 — 이 저장소가 가장 비싸게 치는 오류다.
-        #
-        #   누를 이유가 없는 것을 누를 수 있게 두지 않는 것이 가장 확실한 방어다.
-        #   자동 경로가 쓰는 `_confirm_no_match(user=False)` 는 그대로 남는다.
-        bar.addStretch(1)
-        cl.addLayout(bar)
-
+        # ★ 이 화면에는 누를 것을 두지 않는다('매치 없음' 버튼 · N · 되돌리기) — 2단계는 늘
+        #   자동이라, 사슬이 도는 동안 눌리면 처리 중이던 사진이 조용히 미탐으로 확정되거나
+        #   ref↔val 이 한 칸씩 밀렸다(실측).
         center.setMinimumWidth(360)
-        self._h_splitter.addWidget(center)
-
-        # RIGHT: 후보들 — 내부에 ‘그리드 ↔ 더 크게 보기’ 스택을 두어
-        # 좌측 skip 패널과 중앙 기준 사진은 그대로 두고 후보 패널 안에서만 확대.
-        right = QFrame(self)
-        right.setProperty("role", "section")
-        rl = QVBoxLayout(right)
-        rl.setContentsMargins(10, 10, 10, 10)
-        rl.setSpacing(8)
-        rt = QLabel(i18n.KO.PANEL_MATCH_CANDIDATES, right)
-        rt.setProperty("role", "paneTitle")
-        rl.addWidget(rt)
-        self._cand_pane_title = rt
-
-        # 후보 패널 내부 스택: page 0 = 썸네일 그리드, page 1 = 확대 보기
-        self._right_stack = QStackedWidget(right)
-
-        # page 0 — 기존 그리드 (scroll area 를 host widget 으로 감싼다)
-        grid_host = QWidget(self._right_stack)
-        grid_host_layout = QVBoxLayout(grid_host)
-        grid_host_layout.setContentsMargins(0, 0, 0, 0)
-        grid_host_layout.setSpacing(0)
-        self._right_scroll = QScrollArea(grid_host)
-        self._right_scroll.setWidgetResizable(True)
-        self._right_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        self._right_host = QWidget()
-        self._right_grid = QGridLayout(self._right_host)
-        self._right_grid.setContentsMargins(4, 4, 4, 4)
-        self._right_grid.setSpacing(8)
-        self._right_scroll.setWidget(self._right_host)
-        grid_host_layout.addWidget(self._right_scroll, stretch=1)
-        self._right_stack.addWidget(grid_host)
-
-        # page 1 — 확대 보기 (기준 사진과 나란히 비교 가능하도록 후보 칸 안에서만)
-        self._expand_view = MatchExpandView(self._right_stack)
-        self._expand_view.confirm_match.connect(self._on_expand_confirm)
-        self._expand_view.back_requested.connect(self._exit_expand_view)
-        self._right_stack.addWidget(self._expand_view)
-
-        rl.addWidget(self._right_stack, stretch=1)
-        # 3 col × 134(tile) + spacing 16 + 패널 padding 20 = 438 → 후보 9 장이
-        # 가로 스크롤 없이 한 화면에 깔리도록.
-        right.setMinimumWidth(360)
-        self._right_panel = right
-        self._h_splitter.addWidget(right)
-
-        # 좌측 skip 패널을 제거했으므로 splitter index 가 0/1 로 줄었다.
-        self._h_splitter.setStretchFactor(0, 4)
-        self._h_splitter.setStretchFactor(1, 3)
-        root.addWidget(self._h_splitter, stretch=1)
-
-        # 저장된 분할 비율 복원 + 변경 시 영속화 -------------------------
-        _p_match = _prefs.load()
-        if _p_match.splitter_state_match_h:
-            self._h_splitter.restoreState(
-                QByteArray.fromBase64(
-                    _p_match.splitter_state_match_h.encode("ascii")
-                )
-            )
-        self._h_splitter.splitterMoved.connect(self._save_splitter_state)
-
-        # ★ ‘N’(매칭 없음) 단축키도 두지 않는다 — 버튼과 같은 이유다(위 주석 참조).
-        #   버튼만 지우고 단축키를 남기면 **보이지 않는 손잡이**가 되어 더 나쁘다:
-        #   화면에 아무 것도 없는데 키 하나로 사실이 아닌 미탐이 확정된다.
-        #   ‘S’(잠시 보류) 는 이미 #3 에서 비활성화됐다.
-        # 되돌리기 (#C1) — 앱 어디서나 Z(Ctrl+Z 도).  선별 화면과 같은 키여도 둘은 한 번에
-        #   보이지 않으므로(쌓인 페이지) 부딪치지 않는다.  자동 사슬 중에는 덮개가 막는다.
-        bind_undo(self, self._undo_match)
-
-    # ------------------------------------------------------------------
-    def resizeEvent(self, event):                       # noqa: N802
-        super().resizeEvent(event)
-        self._update_splitter_orientation()
-
-    def _update_splitter_orientation(self) -> None:
-        """창 폭에 따라 H ↔ V splitter 전환 — 가로 스크롤 회피 (#2)."""
-        if not hasattr(self, "_h_splitter"):
-            return
-        cur = self._h_splitter.orientation()
-        w = self.width()
-        if cur == Qt.Orientation.Horizontal and w < self._RESPONSIVE_THRESH_LO:
-            self._h_splitter.setOrientation(Qt.Orientation.Vertical)
-            self._h_splitter.setSizes([400, 400])
-        elif cur == Qt.Orientation.Vertical and w > self._RESPONSIVE_THRESH_HI:
-            self._h_splitter.setOrientation(Qt.Orientation.Horizontal)
-            self._h_splitter.setSizes([500, 500])
-
-    # ------------------------------------------------------------------
-    def _save_splitter_state(self, *args) -> None:
-        try:
-            _prefs.patch(
-                splitter_state_match_h=bytes(
-                    self._h_splitter.saveState().toBase64()
-                ).decode("ascii"),
-            )
-        except Exception:
-            pass
+        root.addWidget(center, stretch=1)
 
     # ------------------------------------------------------------------
     # Public API
@@ -472,8 +302,6 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._cross = bool(cross)
         self._ref_pane_title.setText(i18n.KO.PANEL_MATCH_REF_REVERSE if on
                                      else i18n.KO.PANEL_MATCH_REF)
-        self._cand_pane_title.setText(i18n.KO.PANEL_MATCH_CANDIDATES_REVERSE if on
-                                      else i18n.KO.PANEL_MATCH_CANDIDATES)
 
     def load_state(self,
                    queue: list[ImageItem],
@@ -481,34 +309,21 @@ class MatchPage(ProgressRowMixin, QWidget):
                    threshold: float,
                    *,
                    matches: list[MatchResult] | None = None,
-                   skipped: dict[str, list[ImageItem]] | None = None,
                    session_id: str = "",
-                   auto_mode: bool = False,
                    engine_cfg=None,
                    slot_numbers: dict | None = None) -> None:
         self._slot_numbers = dict(slot_numbers or {})
         self._state = Stage2State(
             queue=list(queue),
             matches=list(matches or []),
-            skipped=defaultdict(list, {k: list(v) for k, v in (skipped or {}).items()}),
             val_pool={k: list(v) for k, v in val_pool_by_slot.items()},
         )
         self._threshold = threshold
         self._session_id = session_id or ""
-        self._auto_mode = bool(auto_mode)
-        # ★ 자동 모드에서는 우측 후보 패널을 **아예 붙이지 않는다.**  Stage 2 는 두
-        #   자동화 수준 모두에서 자동 매치라, 이 패널은 세션 내내 빈 회색 칸으로
-        #   남아 화면 절반이 '고장난 칸' 처럼 보였다.  수동 폴백(`_populate_right`)이
-        #   실제로 돌면 그때 되살린다.
-        self._set_candidate_pane_visible(not self._auto_mode)
-        for w in self._size_row_widgets + (self.undo_btn,):
-            w.setVisible(not self._auto_mode)
         self._aborted = False              # 새 세션 — 중지 표식 해제
         self._engine_cfg = engine_cfg or config.DEFAULT_SIM_CONFIG
         self._fast_results.clear()
         self._coord_classical_refs = set()
-        self._match_history.clear()        # 되돌리기 히스토리 초기화 (#C1)
-        self._update_undo_button()
         self.title.setText(_stage2_title(self._engine_cfg)
                            + i18n.direction_suffix(self._reverse, self._cross))
         self._refresh_skipped_panel()
@@ -517,15 +332,7 @@ class MatchPage(ProgressRowMixin, QWidget):
 
     # ------------------------------------------------------------------
     def _start_precompute(self) -> None:
-        """슬롯별 (ref, val) 점수를 사전 계산.
-
-        - 자동 모드: 모든 슬롯의 모든 쌍을 한 번에 (ThreadPoolExecutor 병렬)
-          사전 계산한 뒤 자동 매치 시작.  ‘한장한장 따로’ 가 아니라 ‘여러
-          장 동시’ 처리.
-        - 수동 모드: 첫 슬롯이 끝나면 곧장 매칭 시작 + 나머지 슬롯은
-          백그라운드에서 슬롯 단위로 진행 (메모리 절약을 위해 features 는
-          슬롯 처리 직후 폐기).
-        """
+        """슬롯별 (ref, val) 점수를 **전부** 사전 계산한 뒤 자동 매치를 시작한다."""
         if self._state is None:
             return
         # 매칭(사전 계산) 소요시간 측정 시작 — run_log 통계용.
@@ -582,48 +389,33 @@ class MatchPage(ProgressRowMixin, QWidget):
             import logging
             logging.getLogger("aoi.match").info(i18n.KO.ENGINE_EFFICIENCY_CPU_ONLY)
 
-        # 수동 = 스트리밍(첫 슬롯 후 곧장 검토 + 나머지 백그라운드).
-        # 자동 = 전체 선계산(한 번의 진행 바) → 끝난 뒤 자동 매칭, 백그라운드 없음
-        #        (#2/#3: 사진 한 장씩/이중 계산처럼 보이는 현상 제거).
-        streaming = not bool(self._auto_mode)
-        self._streaming_precompute = streaming
-        self._waiting_for_slot = None
-
-        if streaming:
-            # 첫 슬롯이 끝날 때까지만 차단 오버레이 — 그 다음은 백그라운드.
-            self._loading.show_overlay(i18n.KO.LOAD_PRECOMPUTE_FIRST_SLOT,
-                                       cancelable=True)
-            self.bg_status_label.setText(
-                i18n.KO.PRECOMPUTE_BG_STATUS_FMT.format(idx=0, total=len(tasks))
-            )
-        else:
-            # 자동 — 전체 진행을 하나의 차단 오버레이로 표시.
-            self._loading.show_overlay(
-                i18n.KO.LOAD_COORD if coord_mode else i18n.KO.LOAD_SCORING,
-                cancelable=True,
-            )
-            self.bg_status_label.setText("")
+        # 전체 진행을 하나의 차단 오버레이로 표시.
+        self._loading.show_overlay(
+            i18n.KO.LOAD_COORD if coord_mode else i18n.KO.LOAD_SCORING,
+            cancelable=True,
+        )
+        self.bg_status_label.setText("")
 
         if coord_mode:
             # 좌표 매칭 모드(v2) — 유사도 계산 없이 좌표로 직접 매칭.
             self.bg_status_label.setText(i18n.KO.PHASE_COORD)
             self._precompute_worker = _coord.CoordScheduler(
                 tasks, cfg=self._engine_cfg, threshold=self._threshold,
-                auto=self._auto_mode, results=self._fast_results, parent=self,
+                results=self._fast_results, parent=self,
             )
         elif eff_mode:
             # 고효율 모드 — CPU+GPU 가 협업해 ref 를 처리, 결과를 _fast_results 에 저장.
             self.bg_status_label.setText(_eff.describe_active_units(self._engine_cfg))
             self._precompute_worker = _eff.EfficiencyScheduler(
                 tasks, cfg=self._engine_cfg, threshold=self._threshold,
-                auto=self._auto_mode, results=self._fast_results, parent=self,
+                results=self._fast_results, parent=self,
             )
         else:
             self._precompute_worker = SlotPrecomputeWorker(
                 tasks, slot_cache=self._slot_cache,
                 score_cache=self._score_cache,
-                # 점수만 남기고 슬롯 특징은 바로 놓는다 — 자동/수동 모두(최적화 검토 14).  예전엔
-                # streaming(늘 False)을 따라 모든 슬롯 특징이 실행 내내 RAM 에 남았다(수백 장 × 슬롯 → GB).
+                # 점수만 남기고 슬롯 특징은 바로 놓는다(최적화 검토 14) — 안 놓으면 모든 슬롯 특징이
+                # 실행 내내 RAM 에 남는다(수백 장 × 슬롯 → GB).
                 # 점수가 빠진 쌍만 다시 채점할 때(`_launch_matcher`)는 그 몇 장만 다시 읽는다.
                 release_after_slot=True,
                 cfg=self._engine_cfg,
@@ -665,7 +457,7 @@ class MatchPage(ProgressRowMixin, QWidget):
             getattr(self, "_precompute_phase", "") or self._default_phase(),
             cancelable=True,
         )
-        if self._precompute_total > 0 and not self._streaming_precompute:
+        if self._precompute_total > 0:
             self._loading.set_progress(
                 self._precompute_done, self._precompute_total,
                 getattr(self, "_precompute_phase", "") or self._default_phase(),
@@ -723,72 +515,37 @@ class MatchPage(ProgressRowMixin, QWidget):
     def _on_precompute_progress(self, done: int, total: int) -> None:
         if not self._precompute_signal_is_current():
             return
-        # 첫 슬롯이 끝나 매칭이 시작되기 전(차단 오버레이 표시 중)에는 진행 바를
-        # 갱신해 "0% 에서 멈춘 것처럼" 보이지 않게 한다.  매칭이 시작되면
-        # (_current 설정) 백그라운드 슬롯의 progress 는 매칭 오버레이를 건드리지
-        # 않도록 무시 — bg_status_label 이 슬롯 단위 진행을 대신 보여준다.
+        # 매칭이 시작되면(_current 설정) 늦게 온 progress 는 매칭 오버레이를 건드리지 않는다.
         # (set_progress 는 hidden 오버레이를 다시 show 하지 않으므로 안전.)
         self._precompute_done = done
         self._precompute_total = total
         if self._current is None:
             phase = getattr(self, "_precompute_phase", "") or self._default_phase()
-            if self._streaming_precompute:
-                # 직접 고르기 — 이 덮개는 '첫 슬롯' 하나만 기다린다.  전체 실행 진행값은
-                # 그 슬롯의 것이 아니라 5~10% 에서 닫히는 것처럼 보이므로 busy 로 둔다.
-                self._loading.set_progress(0, 0, phase)
-            else:
-                # 라벨엔 현재 작업명, 진행도는 처리 갯수(done / total)로 표시.
-                self._loading.set_progress(done, total, phase)
+            # 라벨엔 현재 작업명, 진행도는 처리 갯수(done / total)로 표시.
+            self._loading.set_progress(done, total, phase)
 
     def _on_precompute_slot_finished(self,
                                       slot: str,
                                       idx: int,
                                       total: int) -> None:
-        """슬롯 1 개의 점수 계산이 끝났을 때 호출.
-
-        수동 모드에서는:
-        - 첫 슬롯 완료 시 매칭 화면을 즉시 활성화 (_advance).
-        - 사용자가 ‘아직 점수 안 끝난 슬롯’ 에 도착해 기다리는 중이라면
-          그 슬롯이 끝났을 때 자동으로 _advance 를 재시도.
-        - 상단 상태 라벨 갱신 (백그라운드 진행 표시).
-        """
+        """슬롯 1 개의 점수 계산이 끝났을 때 — 상태 줄 갱신 · 좌표 모드 후보 썸네일 예약."""
         if not self._precompute_signal_is_current():
             return
-        self._precompute_processed_slots.add(slot)
         self.bg_status_label.setText(
             i18n.KO.PRECOMPUTE_BG_STATUS_FMT.format(idx=idx, total=total)
         )
         if self._coord_mode and self._state is not None:
             self.coord_candidates_ready.emit(slot, thumb_plan.candidate_items(
                 self._fast_results, slot, self._state.val_pool.get(slot, [])))
-        if not self._streaming_precompute:
-            return
-        if idx == 1:
-            # 첫 슬롯 끝 → 차단 오버레이를 내리고 매칭 시작.
-            self._loading.hide_overlay()
-            self._advance()
-            return
-        if self._waiting_for_slot == slot:
-            self._waiting_for_slot = None
-            self._loading.hide_overlay()
-            self._advance()
-
     def _on_precompute_failed(self, msg: str) -> None:
         """사전 계산 워커가 실패로 종료 — 사용자가 오버레이에 갇히지 않도록
-        대기 상태를 해제하고 ``_advance`` 로 폴백 (MatcherWorker 가 lazy 계산).
-
-        Bug #6: 이전엔 오버레이 텍스트만 갱신하고 _waiting_for_slot 을 풀지
-        않아, 사용자가 점수 계산 대기 중인 슬롯에 도달했을 때 워커가 죽으면
-        영구히 ‘잠시만 기다려주세요’ 오버레이에 갇혔다.
-        """
+        덮개를 풀고 ``_advance`` 로 폴백 (MatcherWorker 가 lazy 계산)."""
         if not self._precompute_signal_is_current():
             return
         try:
             self._loading.hide_overlay()
         except Exception:
             pass
-        self._waiting_for_slot = None
-        self._streaming_precompute = False
         # 좌표 매칭 모드에서 좌표 없음 오류 — 사용자에게 안내 후 설정 화면 복귀.
         # 좌표 모드는 어떤 실패든(Notch · 예외 포함) 멈춘다 — 사진 유사도로 몰래 넘어가지 않는다.
         if self._coord_mode:
@@ -823,35 +580,14 @@ class MatchPage(ProgressRowMixin, QWidget):
         else:
             self._coord_failed_set = set()
         self._take_classical_refs()
-        was_streaming = self._streaming_precompute
         self.bg_status_label.setText(i18n.KO.PRECOMPUTE_BG_DONE)
-        self._streaming_precompute = False
-        if not was_streaming:
-            # 자동(전체 선계산) — 모든 계산이 끝났으니 이제 매칭 시작.
-            # _current 가 아직 None 이므로 진행 바가 정상 갱신됐고, 여기서 한 번만
-            # _advance → 캐시/결과 조회로 즉시 자동 매칭 (백그라운드 없음).
-            #
-            # ★ **덮개를 내리지 않는다 — 이어받는다.**  선계산이 끝난 것이지 작업이
-            #   끝난 것이 아니다.  여기서 `hide_overlay()` 를 부르면 뒤이어 도는 자동
-            #   매치 사슬 전체가 무방비가 되고(실측 88.6%), 그 사이 Ctrl+Z 한 번이면
-            #   ref↔val 이 통째로 밀린다 — `_update_auto_progress` 주석 참조.
-            #   해제는 `_advance` 의 빈-큐 분기 한 곳뿐이다.
-            self._update_auto_progress()
-            self._advance()
-            return
-        # 수동 스트리밍 — 첫 슬롯에서 이미 _advance 됨.  대기 슬롯만 해제.
-        if self._waiting_for_slot is not None:
-            self._waiting_for_slot = None
-            self._loading.hide_overlay()
-            self._advance()
-            return
-        # ★ 안전망 — 스트리밍인데 대기 슬롯도 없고 아직 아무 ref 도 잡지 못했다면
-        #   (첫 `slot_finished` 가 끝내 오지 않은 경우: 워커가 중단·예외로 슬롯
-        #   루프를 빠져나가면 `finished` 만 온다) 여기서 진행을 열어 준다.
-        #   이게 없으면 '잠시만 기다려주세요' 오버레이가 영구히 남는다.
-        if self._current is None and self._state is not None and self._state.queue:
-            self._loading.hide_overlay()
-            self._advance()
+        # 모든 계산이 끝났으니 이제 매칭 시작.
+        # ★ **덮개를 내리지 않는다 — 이어받는다.**  선계산이 끝난 것이지 작업이 끝난 것이
+        #   아니다.  여기서 `hide_overlay()` 를 부르면 뒤이어 도는 자동 매치 사슬 전체가
+        #   무방비가 된다(실측 88.6%) — `_update_auto_progress` 주석 참조.
+        #   해제는 `_advance` 의 빈-큐 분기 한 곳뿐이다.
+        self._update_auto_progress()
+        self._advance()
 
     def get_state(self) -> Stage2State | None:
         return self._state
@@ -950,7 +686,6 @@ class MatchPage(ProgressRowMixin, QWidget):
         # 실패 검토가 계산해 둔 점수도 같은 세션의 계산 결과다 — 함께 버린다.
         self._review_scores.clear()
         self._slot_cache.clear()
-        self._candidates = []
         self._coord_failed_set = set()
         self._coord_classical_refs = set()
         self._loading.hide_overlay()
@@ -1063,8 +798,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         - 매칭 완료 (queue 비움) 시점에도 호출되어 단일 모드 → 결과 페이지로
           넘어갈 때 백그라운드 워커가 헛돌지 않도록 정리.
 
-        호출 후 스트리밍 관련 상태(streaming flag / waiting slot / 처리된 슬롯
-        집합 / 상단 상태 라벨) 도 모두 초기화. 워커가 없어도 상태는 항상 비운다.
+        상단 상태 라벨은 워커가 없어도 항상 비운다.
         """
         w = self._precompute_worker
         if w is not None:
@@ -1080,12 +814,9 @@ class MatchPage(ProgressRowMixin, QWidget):
             if w.isRunning():
                 w.stop()
                 w.wait(500)
-            # 죽은 워커 핸들을 남기지 않는다 — `_advance` 의 slot_pending 판정과
-            # `_on_precompute_finished` 의 failed_set 조회가 이걸 그대로 읽는다.
+            # 죽은 워커 핸들을 남기지 않는다 — `_on_precompute_finished` 의 failed_set 조회와
+            # `showEvent` 가 이걸 그대로 읽는다.
             self._precompute_worker = None
-        self._streaming_precompute = False
-        self._waiting_for_slot = None
-        self._precompute_processed_slots.clear()
         self.bg_status_label.setText("")
 
     # ------------------------------------------------------------------
@@ -1103,7 +834,6 @@ class MatchPage(ProgressRowMixin, QWidget):
             self.center_img.clear_image()
             self.slot_label.setText("")
             self._clear_progress()
-            self._clear_right_grid()
             # ★ 23안 — 이 앱에서 '수 분짜리 작업의 끝' 은 여기 한 곳이다(자동 매칭).
             #   눈금이 완료색으로 200ms 머문 **뒤** 오버레이가 걷힌다 — 다른 창을
             #   보던 사용자의 주변시에 걸리라고 둔 단 하나의 틱이다.  스캔·썸네일·
@@ -1122,43 +852,13 @@ class MatchPage(ProgressRowMixin, QWidget):
 
         val_items = self._state.val_pool.get(self._current.slot, [])
         if not val_items:
-            # 자동 모드는 매 ref 마다 모달이 뜨는 ‘모달 폭격’ 을 피하려고
-            # 모달 없이 조용히 ‘매칭 없음’ 처리 (Bug #4).  수동 모드만 안내.
-            if not self._auto_mode:
-                sheets.info(self, i18n.KO.STAT_NO_MATCH,
-                                        i18n.KO.INFO_NO_VAL_PHOTOS)
-            self._confirm_no_match(user=False)
+            self._confirm_no_match()          # 모달 없이 조용히 (Bug #4 — 모달 폭격)
             return
-
-        # 스트리밍 모드에서 사용자가 ‘아직 점수 계산 중인 슬롯’ 에 도착하면
-        # 짧은 오버레이로 안내 후, 그 슬롯이 끝났다는 시그널이 오면 자동으로
-        # 다시 _advance 가 호출된다 (_on_precompute_slot_finished 에서).
-        # 단, 워커가 이미 그 슬롯을 처리했는데도 점수가 누락된 경우 (extract
-        # 실패 등) 무한 대기에 빠지지 않도록 처리 여부도 함께 확인.
-        slot = self._current.slot
-        slot_pending = (
-            self._streaming_precompute
-            and self._precompute_worker is not None
-            and self._precompute_worker.isRunning()
-            and slot not in self._precompute_processed_slots
-            and not self._score_cache.has_all_pairs(
-                slot, self._current.path, [v.path for v in val_items],
-            )
-        )
-        if slot_pending:
-            self._waiting_for_slot = slot
-            self._loading.show_overlay(
-                i18n.KO.LOAD_PRECOMPUTE_WAIT_FMT.format(slot=slot),
-                cancelable=True,
-            )
-            return
-
         self._launch_matcher(self._current, val_items)
 
     def _launch_matcher(self,
                         ref: ImageItem,
                         val_items: list[ImageItem]) -> None:
-        self._clear_right_grid()
         self._detach_worker()
 
         # 고속 모드 자동 — 선계산된 결과(_fast_results)가 있으면 즉시 응답
@@ -1263,7 +963,7 @@ class MatchPage(ProgressRowMixin, QWidget):
             pass
         if self.bg_status_label is not None and msg:
             self.bg_status_label.setText(msg)
-        # 후보 0개와 동일 경로 — 자동이면 '매칭 없음' 확정, 수동이면 안내.
+        # 후보 0개와 동일 경로 — '매칭 없음' 확정.
         self._on_matcher_done([])
 
     def _on_matcher_progress(self, done: int, total: int) -> None:
@@ -1271,36 +971,18 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._loading.set_progress(done, total, msg)
 
     def _on_matcher_done(self, candidates: list) -> None:
-        self._candidates = list(candidates)
-        if not self._candidates:
-            # 자동 모드면 모달 없이 ‘매칭 없음’ 으로 즉시 처리 (이벤트 루프에
-            # 한 번 양보해 진행 라벨이 보이도록 QTimer.singleShot 으로 defer).
-            if self._auto_mode:
-                self._update_auto_progress()
-                # ★ user=False — 페이지 전환 애니메이션 중에는 isVisible() 이
-                #   False 라, 사람이 부른 것처럼 다루면 사슬이 끊긴다.
-                call_later(self, 0, lambda: self._confirm_no_match(user=False))
-            else:
-                self._loading.hide_overlay()
-                sheets.info(self, i18n.KO.STAT_NO_MATCH,
-                                        i18n.KO.INFO_NO_MATCH_FOUND)
-                self._confirm_no_match(user=False)  # ‘잠시 보류’ 제거 (#3)
+        self._update_auto_progress()
+        # 이벤트 루프에 한 번 양보해 진행 라벨이 보이도록 QTimer.singleShot 으로 defer.
+        if not candidates:
+            call_later(self, 0, self._confirm_no_match)
             return
-
-        # 자동 매치 모드: 최고 점수 후보를 즉시 확정하고 다음 ref 로.
-        if self._auto_mode:
-            top = self._candidates[0]
-            self._update_auto_progress()
-            call_later(self, 0, lambda: self._on_pick(
-                ThumbEntry(item=top.item, extra={"score": float(top.score)})
-            ))
-            return
-
-        self._loading.hide_overlay()
-        self._populate_right(self._candidates)
+        top = candidates[0]                  # 최고 점수 후보를 확정하고 다음 ref 로
+        call_later(self, 0, lambda: self._on_pick(
+            ThumbEntry(item=top.item, extra={"score": float(top.score)})
+        ))
 
     def _update_auto_progress(self) -> None:
-        """자동 모드 진행 표시 — done / total ref.  **덮개도 여기서 책임진다.**
+        """자동 매치 진행 표시 — done / total ref.  **덮개도 여기서 책임진다.**
 
         ★ 예전엔 `set_progress` 만 불렀다.  그런데 `set_progress` 는 **숨은 오버레이를
         다시 띄우지 않는다** — 선계산이 끝나며 오버레이를 내린 뒤로는 자동 매치 사슬이
@@ -1315,7 +997,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         **한 곳**뿐이다(끝은 한 곳).  ``is_retiring`` 까지 보는 이유는 최소 표시 래치·
         퇴장 페이드 중에는 `isVisible()` 이 아직 True 이기 때문이다.
         """
-        if self._state is None or not self._auto_mode:
+        if self._state is None:
             return
         if (not self._loading.isVisible()) or self._loading.is_retiring():
             self._loading.show_overlay(i18n.KO.LOAD_AUTO_MATCH, cancelable=True)
@@ -1335,51 +1017,6 @@ class MatchPage(ProgressRowMixin, QWidget):
         # Stage 2 도 파일명은 미표시, Slot 만 노출 (요청 사항).
         self.slot_label.setText(wafer_title(item.slot, self._slot_numbers.get(item.slot)))
 
-    def _on_size_changed(self, value: int) -> None:
-        self.size_value.setText(f"{value} px")
-        self.center_img.set_target_size(value)
-        # 사용자 변경은 세션 동안만 유지 — 재시작 시 자동 맞춤으로 초기화.
-
-    def _clear_right_grid(self) -> None:
-        while self._right_grid.count():
-            it = self._right_grid.takeAt(0)
-            w = it.widget()
-            if w is not None:
-                w.deleteLater()
-
-    def _set_candidate_pane_visible(self, on: bool) -> None:
-        """우측 후보 패널 표시/숨김.
-
-        스플리터는 숨은 자식을 자리로 치지 않으므로 남은 pane 이 폭을 전부 쓴다
-        (저장된 분할 비율은 그대로 남아 있다가 패널이 돌아오면 다시 적용된다)."""
-        self._right_panel.setVisible(bool(on))
-
-    def _populate_right(self, candidates: list[Candidate]) -> None:
-        # 수동 폴백이 실제로 돌았다 — 자동 모드에서 떼어 뒀던 패널을 되살린다.
-        self._set_candidate_pane_visible(True)
-        self._clear_right_grid()
-        visible = candidates[: config.CONFIG.match_top_visible]
-        extra = len(candidates) - len(visible)
-
-        # 후보는 가로 2 개씩 + mid 캐시 (~800px) 를 소스로 (#5).  표시 크기
-        # 도 일반 썸네일보다 크게 (260 px) 잡아 시인성 ↑.
-        grid = ThumbGrid(columns=2, select_mode=False, truncate=False,
-                         show_expand=True, tile_px=config.Sizing.DIALOG_CAND_PX,
-                         prefer_mid=True,
-                         parent=self._right_host)
-        entries = [ThumbEntry(item=c.item, extra={"score": c.score}) for c in visible]
-        grid.set_entries(entries)
-        grid.tile_clicked.connect(self._on_pick)
-        grid.expand_requested.connect(self._on_expand_requested)
-        self._right_grid.addWidget(grid, 0, 0)
-
-        if extra > 0:
-            # +N 카드 — 클릭 시 줌 윈도우로 전체 표시
-            from ..widgets.thumb_grid import _PlusTile
-            plus = _PlusTile(extra, parent=self._right_host)
-            plus.clicked.connect(self._open_all_candidates)
-            self._right_grid.addWidget(plus, 0, 1)
-
     def _on_pick(self, entry: ThumbEntry) -> None:
         # 중지된 세션에는 아무것도 확정하지 않는다 — 이미 예약된 콜백이 남아 있다.
         if self._state is None or self._current is None or self._aborted:
@@ -1393,246 +1030,44 @@ class MatchPage(ProgressRowMixin, QWidget):
             val_path=val.path,
             score=score,
         )
-        self._match_history.append(("match", ref, match))
         self._state.matches.append(match)
         self._state.queue.pop(0)
         self.match_confirmed.emit(match)     # 상위가 이걸로 자동 저장한다 — skipped_changed 를 또 보내면 두 번 저장
-        self._update_undo_button()
         self._advance()
 
-    def _open_all_candidates(self) -> None:
-        if self._current is None:
-            return
-        items = [c.item for c in self._candidates]
-        win = ZoomWindow(self._current.slot, items, SOURCE_CANDIDATES, parent=self)
-        win.action_requested.connect(self._on_zoom_candidates_action)
-        sheets.run(win, full_bleed=True)
-
     # ------------------------------------------------------------------
-    # ‘더 크게 보기’ 모드
-    # ------------------------------------------------------------------
-    def _on_expand_requested(self, entry: ThumbEntry) -> None:
-        if self._current is None or not self._candidates:
-            return
-        items = [c.item for c in self._candidates]
-        start = 0
-        for i, c in enumerate(self._candidates):
-            if c.item.path == entry.item.path:
-                start = i
-                break
-        # 기본 표시 크기 = 중앙 기준 사진의 현재 크기 (#1).  사용자가 확대
-        # 보기 안에서 슬라이더를 만진 적이 있으면 그 값이 우선 (세션 유지).
-        self._expand_view.load_candidates(
-            self._current.slot, items, start,
-            default_long_edge=self.size_slider.value(),
-            slot_no=self._slot_numbers.get(self._current.slot),
-        )
-        origin = self._expand_origin()
-        self._right_stack.setCurrentIndex(1)
-        self._grow_expand_view(origin)
-        # 단축키가 동작하도록 포커스 이동.
-        self._expand_view.setFocus()
+    def _confirm_no_match(self) -> None:
+        """매칭 없음 확정 — 미탐 시트에 들어간다.
 
-    def _expand_origin(self):
-        """펼친 보기가 커져 나올 자리 — 마우스 아래 후보 사진의 자리(오른쪽 칸 기준).  없으면 None."""
-        from PyQt6.QtCore import QPoint, QRect
-        from PyQt6.QtGui import QCursor
-        from PyQt6.QtWidgets import QApplication
-        from .. import motion
-        if not (motion.enabled() and self.isVisible()):
-            return None
-        src = QApplication.widgetAt(QCursor.pos())
-        if src is None or src is self._right_stack or not self._right_stack.isAncestorOf(src):
-            return None
-        return QRect(src.mapTo(self._right_stack, QPoint(0, 0)), src.size())
-
-    def _grow_expand_view(self, origin) -> None:
-        """후보 칸 자리에서 커지며 열린다(300ms, '크게 보기' 와 같은 방식 — `sheet_host._grow_from`).
-        전에는 격자가 펼친 보기로 툭 바뀌었다(모션 후보 8, 2026-12-22)."""
-        from PyQt6.QtCore import QPointF
-        from .. import motion
-        w = self._expand_view
-        if origin is None or w.width() <= 0 or w.height() <= 0:
-            return
-        s0 = origin.width() / w.width()
-        if not 0.0 < s0 < 0.95:
-            return
-        c0 = QPointF(origin.center())
-        c1 = QPointF(w.width() / 2, w.height() / 2)
-        o = (c0 - c1 * s0) / (1.0 - s0)
-        motion.grow_in(w, origin=o, scale_from=s0, opacity_from=0.35,
-                       duration=motion.DUR_MORPH, easing=motion.EASE_MORPH)
-
-    def _exit_expand_view(self) -> None:
-        # 돌아갈 때는 펼친 보기의 사본을 얹어 짧게 흐린다(160ms 가속).
-        from .. import motion
-        if self._right_stack.currentIndex() == 1:
-            motion.swap_over(self._right_stack, lambda: self._right_stack.setCurrentIndex(0),
-                             duration=motion.DUR_SHEET_CLOSE, easing=motion.EASE_EXIT)
-        else:
-            self._right_stack.setCurrentIndex(0)
-
-    def _on_expand_confirm(self, item: ImageItem) -> None:
-        """확대 모드에서 [이 사진으로 매칭] 또는 Enter."""
-        score = 0.0
-        for c in self._candidates:
-            if c.item.path == item.path:
-                score = float(c.score)
-                break
-        # 그리드 복귀 후 매칭 확정 흐름 재사용.
-        self._exit_expand_view()
-        self._on_pick(ThumbEntry(item=item, extra={"score": score}))
-
-    def _on_zoom_candidates_action(self, action: str, items: list[ImageItem]) -> None:
-        """줌-뷰에서 ‘이 사진을 매칭으로 확정’ 을 누른 경우 → _on_pick 흐름 재사용.
-
-        ⚠ 지금은 화면에 뜨지 않는 수동 경로다(자동화 수준이 둘 다 자동이라 후보 칸이 늘
-        숨는다, 점검 F5 — 남기기로 정함).  되살릴 때 고칠 것: +N 창에서 여러 장을 켜 두면
-        **처음 고른 한 장**으로 매치된다 — 창이 한 장만 켜지게 바꾸고 쓴다."""
-        if action != "pick" or not items:
-            return
-        picked = items[0]
-        # 후보 리스트에서 해당 item 의 ThumbEntry 를 만들어 _on_pick 으로 위임
-        score = 0.0
-        for c in self._candidates:
-            if c.item.path == picked.path:
-                score = float(c.score)
-                break
-        self._on_pick(ThumbEntry(item=picked, extra={"score": score}))
-
-    # ------------------------------------------------------------------
-    def _skip_current(self, *, user: bool = True) -> None:
-        """잠시 보류 — Skip 재시도 풀로 들어감. 미탐 시트엔 들어가지 않음.
-
-        ``user`` 의 의미는 :meth:`_confirm_no_match` 와 같다 — 단축키/버튼처럼
-        **사람이 눌렀을 때만** 가시성을 검사한다."""
-        if user and not self.isVisible():
-            return
-        if self._state is None or self._current is None:
-            return
-        item = self._current
-        self._match_history.append(("skip", item, None))
-        self._state.queue.pop(0)
-        self._state.skipped[item.slot].append(item)
-        self._refresh_skipped_panel()
-        self.skipped_changed.emit()
-        self._update_undo_button()
-        self._advance()
-
-    def _confirm_no_match(self, *, user: bool = True) -> None:
-        """매칭 없음 확정 — 미탐 시트에 들어가고, Skip 재시도 대상이 아님.
-
-        ★ **이제 사람 경로는 없다.**  이 화면의 [매칭 없음] 버튼과 ``N`` 단축키를
-        제거했다 — 2단계는 언제나 자동이라 사용자가 누를 것이 없는데, 자동 매치가
-        도는 동안 눌리면 처리 중이던 사진이 조용히 미탐으로 확정됐기 때문이다
-        (`_build` 의 액션 바 주석에 실측과 함께 적어 두었다).
-
-        ★ 그래도 **기본값은 ``user=True`` 로 둔다.**  한 번 `False` 로 뒤집었다가
-        되돌렸다 — 프로그램 호출부가 이미 전부 `user=False` 를 명시하고 있으므로
-        기본값을 뒤집어 얻는 것은 없는데, **잃는 것이 있다**: 나중에 누가 인자를
-        빠뜨리고 부르면 가시성 가드가 조용히 풀린 채 큐를 소비한다.  '모르면
-        사람이 누른 것으로 본다' 가 안전한 쪽이다(회귀 가드:
-        `test_stage2_autostart.py::test_user_shortcut_is_still_ignored_when_page_hidden`).
-
-        ★ ``user`` 는 **누가 불렀는가**다.  가시성 검사를 사람이 누른 경로에만 건다.
-
-        예전엔 무조건 ``if not self.isVisible(): return`` 이었고, 그 한 줄이
-        '가끔 Stage 2 에 들어가도 자동 매칭이 진행되지 않는' 버그의 원인이었다:
-        ``main_window._show_page`` 는 전환 애니메이션(≈160ms) 동안 스냅샷만 띄우고
-        **실제 위젯을 비-current 로 되돌린다** — 그 사이 ``isVisible()`` 은 False 다.
-        두 진입점(`_enter_stage2_*`)이 ``load_state`` 를 먼저 부르므로 워커는 그
-        '보이지 않는 창' 안에서 돌고, 후보가 0개인 ref 를 만나는 순간 자동 사슬이
-        여기서 조용히 끊겼다(매칭되는 ref 를 처리하는 ``_on_pick`` 엔 같은 가드가
-        없어 더 눈에 안 띄었다).  좌표 모드는 계산이 즉시 끝나고 허용 오차를 넘는
-        ref 가 정상적으로 빈 후보를 남기므로 특히 잘 터졌다.
-
-        가드 자체는 필요하다 — 'N' 단축키가 ``WidgetWithChildrenShortcut`` 로
-        좁혀졌어도, 버튼/단축키 경로가 엉뚱한 화면에서 큐를 소비하는 일은 막아야
-        한다.  그래서 지우는 대신 **사람 경로와 프로그램 경로를 나눈다.**
+        ★ 가시성(`isVisible`)을 보지 않는다 — 페이지 전환 애니메이션 동안에는 False 라,
+        보면 자동 사슬이 조용히 끊겼다('가끔 매칭이 안 도는' 버그).
         """
-        if user and not self.isVisible():
-            return
         if self._state is None or self._current is None:
             return
         item = self._current
-        self._match_history.append(("no_match", item, None))
         self._state.queue.pop(0)
         self._state.no_match[item.slot].append(item)
         self._refresh_skipped_panel()
         self.skipped_changed.emit()
-        self._update_undo_button()
-        self._advance()
-
-    # ------------------------------------------------------------------
-    # 되돌리기 (#C1) — 직전 매칭/매칭없음/보류 결정을 취소
-    # ------------------------------------------------------------------
-    def _update_undo_button(self) -> None:
-        btn = getattr(self, "undo_btn", None)
-        if btn is not None:
-            btn.setEnabled(bool(self._match_history))
-
-    def _undo_match(self) -> None:
-        """직전 결정을 취소하고 해당 기준 사진을 큐 맨 앞으로 복귀.
-
-        - 'match' : state.matches 에서 제거 + ``match_undone`` 으로 상위(main_window)
-                    집계까지 되돌림 (결과에 남지 않도록).
-        - 'no_match'/'skip' : 해당 풀에서 제거.
-        매칭 화면이 보이지 않을 때(이미 다음 단계로 이동)는 무시.
-        """
-        if not self.isVisible():
-            return
-        if self._state is None or not self._match_history:
-            return
-        action, ref, match = self._match_history.pop()
-        if action == "match" and match is not None:
-            for i in range(len(self._state.matches) - 1, -1, -1):
-                if self._state.matches[i].key == match.key:
-                    del self._state.matches[i]
-                    break
-            self.match_undone.emit(match)
-        elif action == "no_match":
-            lst = self._state.no_match.get(ref.slot)
-            if lst and ref in lst:
-                lst.remove(ref)
-            self._refresh_skipped_panel()
-        elif action == "skip":
-            lst = self._state.skipped.get(ref.slot)
-            if lst and ref in lst:
-                lst.remove(ref)
-            self._refresh_skipped_panel()
-        # 기준 사진을 큐 맨 앞으로 되돌리고 현재 항목 재설정 → _advance 가 다시 표시.
-        self._state.queue.insert(0, ref)
-        self._current = None
-        if action != "match":               # 매칭 되돌리기는 match_undone 이 이미 자동 저장시켰다
-            self.skipped_changed.emit()
-        self._update_undo_button()
         self._advance()
 
     # ------------------------------------------------------------------
     def _refresh_skipped_panel(self) -> None:
-        """상단 [보류된 사진 보기 (n)] 버튼 활성/카운트 갱신.
-
-        ‘잠시 보류’ 버튼 제거 (#3) 이후로는 새로 보류가 만들어지지 않지만,
-        과거 autosave 의 보류 항목이 있을 수 있어 보기 버튼은 유지하고
-        해당 항목 수가 0 이면 ‘완전히 숨김’ 처리 — 화면이 깔끔하게 보임.
-        """
+        """상단 [매치 없음 사진 보기 (n)] 버튼 — 0 이면 완전히 숨긴다."""
         if self._state is None:
             self.btn_view_skipped.setText(
                 i18n.KO.BTN_VIEW_SKIPPED_FMT.format(n=0)
             )
             self.btn_view_skipped.setVisible(False)
             return
-        n_defer = sum(len(v) for v in self._state.skipped.values())
-        n_none = sum(len(v) for v in self._state.no_match.values())
-        total = n_defer + n_none
+        total = sum(len(v) for v in self._state.no_match.values())
         self.btn_view_skipped.setText(
             i18n.KO.BTN_VIEW_SKIPPED_FMT.format(n=total)
         )
-        # 0 이면 숨김 — ‘잠시 보류’ 자체가 사라졌으므로.
         self.btn_view_skipped.setVisible(total > 0)
 
     def _open_skipped_dialog(self) -> None:
-        """[보류된 사진 보기] 클릭 → 보류/매칭없음 사진을 큰 팝업에 모아 표시."""
+        """[매치 없음 사진 보기] 클릭 → 큰 팝업에 모아 표시."""
         if self._state is None:
             return
         from PyQt6.QtWidgets import QDialog as _QDialog
@@ -1654,9 +1089,8 @@ class MatchPage(ProgressRowMixin, QWidget):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(10)
 
-        defer_slots = sorted(s for s, v in self._state.skipped.items() if v)
         none_slots = sorted(s for s, v in self._state.no_match.items() if v)
-        if not defer_slots and not none_slots:
+        if not none_slots:
             lab = QLabel(i18n.KO.SKIPPED_DIALOG_EMPTY, dlg)
             lab.setProperty("role", "muted")
             layout.addWidget(lab)
@@ -1668,36 +1102,14 @@ class MatchPage(ProgressRowMixin, QWidget):
             hl = QVBoxLayout(host)
             hl.setContentsMargins(4, 4, 4, 4)
             hl.setSpacing(10)
-            if defer_slots:
-                n = sum(len(self._state.skipped[s]) for s in defer_slots)
-                hdr = QLabel(
-                    i18n.KO.SKIPPED_SECTION_DEFER_FMT.format(n=n), host,
-                )
-                hdr.setProperty("role", "sectionWarn")
-                hl.addWidget(hdr)
-                for slot in defer_slots:
-                    sec = SlotSection(slot, columns=4, select_mode=False,
-                                      parent=host)
-                    sec.set_entries([
-                        ThumbEntry(item=it)
-                        for it in self._state.skipped[slot]
-                    ])
-                    hl.addWidget(sec)
-            if none_slots:
-                n = sum(len(self._state.no_match[s]) for s in none_slots)
-                hdr = QLabel(
-                    i18n.KO.SKIPPED_SECTION_NO_MATCH_FMT.format(n=n), host,
-                )
-                hdr.setProperty("role", "sectionDanger")
-                hl.addWidget(hdr)
-                for slot in none_slots:
-                    sec = SlotSection(slot, columns=4, select_mode=False,
-                                      parent=host)
-                    sec.set_entries([
-                        ThumbEntry(item=it)
-                        for it in self._state.no_match[slot]
-                    ])
-                    hl.addWidget(sec)
+            n = sum(len(self._state.no_match[s]) for s in none_slots)
+            hdr = QLabel(i18n.KO.SKIPPED_SECTION_NO_MATCH_FMT.format(n=n), host)
+            hdr.setProperty("role", "sectionDanger")
+            hl.addWidget(hdr)
+            for slot in none_slots:
+                sec = SlotSection(slot, columns=4, select_mode=False, parent=host)
+                sec.set_entries([ThumbEntry(item=it) for it in self._state.no_match[slot]])
+                hl.addWidget(sec)
             hl.addStretch(1)
             scroll.setWidget(host)
             layout.addWidget(scroll, stretch=1)

@@ -34,24 +34,20 @@ def _page(monkeypatch):
     page = MatchPage()
     monkeypatch.setattr(page, "_start_precompute", lambda: None)
     monkeypatch.setattr(page, "_advance", lambda: None)
-    monkeypatch.setattr(page, "isVisible", lambda: True)     # 되돌리기는 화면이 보일 때만
     ref = ImageItem(slot="S", path=Path("/r/a.jpg"), side="ref")
     val = ImageItem(slot="S", path=Path("/v/a.jpg"), side="val")
-    page.load_state(queue=[ref], val_pool_by_slot={"S": [val]}, threshold=0.5, auto_mode=False)
+    page.load_state(queue=[ref], val_pool_by_slot={"S": [val]}, threshold=0.5)
     page._current = ref
-    counts = {"confirmed": 0, "undone": 0, "skipped": 0}
+    counts = {"confirmed": 0, "skipped": 0}
     page.match_confirmed.connect(lambda m: counts.__setitem__("confirmed", counts["confirmed"] + 1))
-    page.match_undone.connect(lambda m: counts.__setitem__("undone", counts["undone"] + 1))
     page.skipped_changed.connect(lambda: counts.__setitem__("skipped", counts["skipped"] + 1))
     return page, ThumbEntry(item=val, extra={"score": 0.9}), counts
 
 
-def test_confirm_and_undo_each_trigger_one_save(styled_qapp, monkeypatch):
+def test_confirm_triggers_one_save(styled_qapp, monkeypatch):
     page, entry, counts = _page(monkeypatch)
     try:
         page._on_pick(entry)
-        assert counts == {"confirmed": 1, "undone": 0, "skipped": 0}   # 저장 신호 하나
-        page._undo_match()
-        assert counts == {"confirmed": 1, "undone": 1, "skipped": 0}
+        assert counts == {"confirmed": 1, "skipped": 0}   # 저장 신호 하나
     finally:
         page.deleteLater()

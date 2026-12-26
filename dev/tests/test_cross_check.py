@@ -165,11 +165,10 @@ def test_b_auto_pool_keeps_every_ref_photo(styled_qapp):
     MW, win = _window(AutomationLevel.AUTO_ALL)
     MW.MainWindow._enter_cross_b(win)
     (nxt,) = win._started
-    queue, pool, auto = nxt
+    queue, pool = nxt
     assert [it.path.name for it in queue] == ["1.jpg", "3.jpg"]
     assert [it.path.name for it in pool["S1"]] == ["1.jpg", "2.jpg"], \
         "A 에서 짝지은 기준 사진(1.jpg)을 B 후보에서 빼면 거짓 '검증에만 있음' 이 생긴다"
-    assert auto is True
 
 
 def test_b_with_nothing_left_goes_straight_to_result(styled_qapp):
