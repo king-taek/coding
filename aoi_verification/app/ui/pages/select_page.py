@@ -901,7 +901,9 @@ class SelectPage(ProgressRowMixin, QWidget):
     def _refresh_end_selection_button(self) -> None:
         """큐에 미결정 사진이 남아 있으면 활성, 비면 비활성."""
         n_remaining = len(self._state.queue) if self._state else 0
-        self.btn_end_selection.setEnabled(n_remaining > 0)
+        # 추출은 저장을 취소하면 0장인 채 남는다 — 저장으로 다시 가는 길이 이 단추다.
+        self.btn_end_selection.setEnabled(
+            n_remaining > 0 or (self._extract and self._state is not None))
 
     def _refresh_excluded_button(self) -> None:
         if self._state is None:
@@ -924,6 +926,8 @@ class SelectPage(ProgressRowMixin, QWidget):
             self.center_img.clear_image()
             self.slot_label.setText("")
             self._clear_progress()
+            if self._extract:       # 저장을 취소하면 이 화면에 남는다 — 낡은 목록을 두지 않는다
+                self._refresh_all()
             self.finished.emit()
             return
         self._current = self._state.queue[0]
@@ -1406,6 +1410,8 @@ class SelectPage(ProgressRowMixin, QWidget):
             return
         n_remaining = len(self._state.queue)
         if n_remaining == 0:
+            if self._extract:
+                self.finished.emit()
             return
         from PyQt6.QtWidgets import QMessageBox
         ret = sheets.ask(
