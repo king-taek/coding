@@ -88,9 +88,8 @@ def _load_stylesheet(app) -> None:
 def _splash_logo(target_px: int):
     """스플래시 로고를 **필요한 크기로 디코드**해 돌려준다.
 
-    원본은 2397×1338(4.3MB) 이라 통째로 디코드하면 그 비용이 '사용자가 처음 보는
-    화면' 앞에 그대로 얹힌다.  ``QImageReader.setScaledSize`` 는 디코드 단계에서
-    줄이므로 전체 픽셀을 만들지 않는다."""
+    디코드 비용이 '사용자가 처음 보는 화면' 앞에 그대로 얹히므로 파일 자체를 보이는 폭의
+    2배(1120px)로 줄여 두었다 — 예전 2397×1338(4.3MB) 는 업데이트마다 받는 양의 40% 였다."""
     from PyQt6.QtCore import QSize
     from PyQt6.QtGui import QImageReader, QPixmap
     from aoi_verification.app.utils import paths

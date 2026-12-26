@@ -32,6 +32,11 @@ def test_logo_assets_live_inside_the_app_package(name):
     assert p.parent == _ROOT / "aoi_verification" / "app" / "ui" / "assets"
 
 
+def test_startup_logo_stays_light():
+    """업데이트마다 통째로 다시 받고 켤 때마다 여는 그림이다 — 보이는 폭(560px)의 2배면 충분하다."""
+    assert paths.logo_path("logo_big.png").stat().st_size < 1_200_000
+
+
 # ── 스플래시 (헤드리스) ───────────────────────────────────────────────────
 pytest.importorskip("PyQt6.QtWidgets")
 
