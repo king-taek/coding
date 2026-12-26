@@ -117,3 +117,37 @@ def test_nothing_to_snapshot_gives_an_empty_picture(styled_qapp, monkeypatch):
     assert motion.grab_in_place(fading).isNull()
     host.setUpdatesEnabled(True)
     host.close()
+
+
+def test_undo_side_lists_are_ready_before_the_first_paint(styled_qapp, monkeypatch, isolated_cache):
+    """[되돌리기] 가 돌아온 그 자리에서 양옆 목록은 다 보이고 제 높이다 — 새 칸의 show 가 다음 이벤트로
+    밀려, 사본을 얹은 첫 프레임에 목록이 납작하게 겹쳐 칠해졌다."""
+    from pathlib import Path
+
+    from PyQt6.QtCore import QCoreApplication
+    from PyQt6.QtTest import QTest
+
+    from aoi_verification.app.models.slot import ImageItem
+    from aoi_verification.app.ui import motion
+    from aoi_verification.app.ui.pages.select_page import SelectPage
+
+    monkeypatch.setattr(motion, "enabled", lambda: True)
+    page = SelectPage()
+    page.resize(1200, 700)
+    page.show()
+    page.load_state(queue=[ImageItem(s, Path(f"/tmp/{s}_{i}.jpg"), "ref")
+                           for s in ("S1", "S2") for i in range(4)])
+    for _ in range(3):
+        page._decide("verify")
+    QTest.qWait(400)
+    page._undo()
+    for panel in (page.left_panel, page.right_panel):
+        assert panel._sections
+        for sec in panel._sections.values():
+            assert sec.isVisible()
+            assert sec.height() == sec.sizeHint().height()
+        host = panel._host_layout.parentWidget()
+        live = [w for w in host.children() if hasattr(w, "grid") and w.isVisible()]
+        assert len(live) == len(panel._sections)          # 지운 옛 묶음이 밑에 남아 칠해지지 않는다
+    QCoreApplication.processEvents()
+    page.close()

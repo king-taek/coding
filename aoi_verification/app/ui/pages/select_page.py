@@ -187,6 +187,7 @@ class _SidePanel(QFrame):
             item = self._host_layout.takeAt(0)
             w = item.widget()
             if w is not None:
+                w.hide()           # 지워지기 전에 칠해지면 새 묶음과 겹친다
                 w.deleteLater()
 
         for slot in sorted(self._cached.keys()):
@@ -211,6 +212,7 @@ class _SidePanel(QFrame):
             sec.inline_changed.connect(self._refresh_inline_buttons)
             self._sections[slot] = sec
             self._host_layout.addWidget(sec)
+            sec.show()             # 다음 이벤트를 기다리면 [되돌리기] 첫 프레임에 목록이 납작하다
         self._host_layout.addStretch(1)
         self._refresh_inline_buttons()
 
