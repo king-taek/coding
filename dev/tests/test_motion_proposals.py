@@ -15,7 +15,7 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWidgets")
 
-from PyQt6.QtCore import QElapsedTimer, QPoint, QPointF, QRect   # noqa: E402
+from PyQt6.QtCore import QElapsedTimer, QEvent, QPoint, QPointF, QRect   # noqa: E402
 from PyQt6.QtGui import QColor, QPixmap                          # noqa: E402
 from PyQt6.QtWidgets import (QLabel, QStackedWidget, QVBoxLayout,  # noqa: E402
                              QWidget)
@@ -232,7 +232,8 @@ def test_flash_outline_deletes_itself(styled_qapp, motion_on):
     target.show()
     motion.flash_outline(target, "#00ff88", duration=80)
     motion.flash_outline(target, "#00ff88", duration=80)   # 연타 — 앞 것은 치운다
-    styled_qapp.processEvents()
+    # `deleteLater` 는 `processEvents` 로 처리되지 않는다(conftest `_flush_deferred_deletes` 와 같은 까닭)
+    styled_qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert len(target.findChildren(motion._FlashFrame)) == 1
     _spin(styled_qapp, 200)
     assert target.findChildren(motion._FlashFrame) == []
