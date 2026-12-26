@@ -36,8 +36,8 @@ from .photo_tile import NameLabel, PhotoClicks, PhotoLabel
 
 _TILE_PX = config.Sizing.BULK_TILE_PX   # 다중 선택 그리드 기본 타일 (= 180)
 _CAP_PX = 28            # 파일명 한 줄 — 사진을 가리지 않도록 충분히 확보
-# 창이 처음 원하는 폭을 잡는 열 수.  실제 열 수는 viewport 폭을 따른다(사용자 요청 — 가로 스크롤 없음).
-# 예전에는 이 5가 상한이기도 했다 — 넓은 창의 오른쪽 40% 가 비어 폭만큼 더 깐다.
+# 가로 최대 5 컬럼 + 6 번째부터 다음 행으로 wrap (사용자 요청 — 가로 스크롤
+# 발생하지 않도록).  좁은 창에선 viewport 폭 기반으로 더 적게 동적 계산.
 _COLS = 5
 # 타일 실폭 = 사진 정사각(tile_px) + 좌우 마진/보더, 타일 사이 간격은 grid spacing.
 # 열 수 계산(columns_for_width)과 창 폭 산정이 같은 값을 봐야 어긋나지 않는다.
@@ -425,7 +425,8 @@ class BulkSelectDialog(QDialog):
         # ★ 타일 실폭·간격은 _SelectTile 의 setFixedSize·grid.setSpacing 과 **같은
         #   상수**를 봐야 한다.  여기만 옛 값을 들고 있으면 타일은 넓어졌는데 열은
         #   그대로라 가로 스크롤이 난다.  공식 자체는 columns_for_width 한 곳에 있다.
-        cols = columns_for_width(vp_w, self._tile_px + _TILE_CHROME_W, _GRID_SPACING)
+        cols = min(_COLS, columns_for_width(vp_w, self._tile_px + _TILE_CHROME_W,
+                                            _GRID_SPACING))
         for items, grid in self._slot_grids:
             # 현재 grid 의 위젯들을 한 번 비우고 cols 로 재배치 (위젯 자체는
             # 보존 — 선택 상태 유지).

@@ -217,7 +217,8 @@ def test_candidate_tile_name_is_first_six_chars_with_tooltip(qapp):
     assert short._cap.text() == "ab.jpg"
 
 
-def test_candidates_use_three_columns_when_wide(qapp):
+@pytest.mark.parametrize("width", [1264, 1728])
+def test_candidates_use_three_columns_when_wide(qapp, width):
     """W51 — 넓은 창에서 후보는 3열, 가로 스크롤 없음."""
     dlg = ur.UnmatchedReviewDialog(
         [_entry("A", "ref1")],
@@ -225,7 +226,7 @@ def test_candidates_use_three_columns_when_wide(qapp):
         coord_mode=False, tolerance=500.0)
     try:
         dlg._lookup_or_compute_score = lambda r, v, allow_compute=True: 0.5
-        dlg.resize(1264, 844)
+        dlg.resize(width, 844)
         dlg.show()
         qapp.processEvents()
         dlg._idx = 0

@@ -132,7 +132,10 @@ def test_bulk_select_grid_never_overflows_horizontally(qapp, width):
     ★ 공식을 여기서 다시 계산하지 않는다.  재계산하면 위젯 실폭과 열 계산이
     갈라져도(예: 한쪽만 옛 상수를 들고 있어도) 테스트 쪽 계산은 양쪽 다 새 값을
     써서 조용히 통과한다 — 실제로 그런 누락이 있었다.  그래서 **운영 경로**
-    (``_relayout_grids``)를 태우고 **배치된 열 수와 타일의 실제 폭**을 읽는다."""
+    (``_relayout_grids``)를 태우고 **배치된 열 수와 타일의 실제 폭**을 읽는다.
+
+    이 화면은 ``_COLS`` 상한(5)을 함께 건다 — 공식을 공유해도 그 상한은 화면
+    고유 규칙이라 여기 남는다."""
     data = {"S1": [_II(slot="S1", path=Path(f"/tmp/b{i}.jpg"), side="ref")
                    for i in range(12)]}
     dlg = bsd.BulkSelectDialog("t", data, actions=[("x", "X", "primary")])
@@ -148,7 +151,7 @@ def test_bulk_select_grid_never_overflows_horizontally(qapp, width):
 
         _items, grid = dlg._slot_grids[0]
         cols = _grid_cols(grid)
-        assert cols >= 1
+        assert 1 <= cols <= bsd._COLS
 
         # 타일 실폭은 위젯에게 직접 묻는다(setFixedSize 라 값이 확정돼 있다).
         tile_w = max(w.width() for w in
@@ -157,8 +160,8 @@ def test_bulk_select_grid_never_overflows_horizontally(qapp, width):
         need = cols * tile_w + (cols - 1) * grid.spacing()
         assert need <= avail, \
             f"가용 {avail}px 인데 {cols}열 × {tile_w}px = {need}px 를 먹는다"
-        # 사진이 남아 있다면 한 열 더는 못 놓는 최대값이어야 한다.
-        if cols < grid.count():
+        # 상한(_COLS)에 걸린 게 아니라면 한 열 더는 못 놓는 최대값이어야 한다.
+        if cols < bsd._COLS:
             assert (cols + 1) * tile_w + cols * grid.spacing() > avail
     finally:
         dlg.hide()

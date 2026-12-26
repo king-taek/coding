@@ -165,27 +165,3 @@ def test_sheet_title_is_not_drawn_twice(qapp):
     same = [w for w in dlg.findChildren(QLabel) if w.text() == title]
     assert same == [], "본문에 시트 제목이 중복으로 그려졌다"
     dlg.deleteLater()
-
-
-def test_columns_follow_window_width(styled_qapp, tmp_path):
-    """넓은 창이면 5열보다 많이 깔고, 좁으면 줄어든다(가로 스크롤 없음)."""
-    from aoi_verification.app.models.slot import ImageItem
-    from aoi_verification.app.ui.widgets import bulk_select_dialog as B
-    items = []
-    for i in range(12):
-        p = tmp_path / f"{i}.jpg"
-        p.write_bytes(b"")
-        items.append(ImageItem(path=p, slot="S1", side="ref"))
-    dlg = B.BulkSelectDialog(title="t", data={"S1": items}, actions=[])
-    dlg.show()
-    try:
-        grid = dlg._slot_grids[0][1]
-        for width, more in ((1700, True), (600, False)):
-            dlg.resize(width, 700)
-            for _ in range(5):
-                styled_qapp.processEvents()
-            used = 1 + max(grid.getItemPosition(i)[1] for i in range(grid.count()))
-            assert (used > 5) is more
-            assert dlg._scroll.horizontalScrollBar().maximum() == 0
-    finally:
-        dlg.close()
