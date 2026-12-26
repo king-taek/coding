@@ -1055,6 +1055,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         """정보파일 읽기를 백그라운드에서 돌리고 끝나면 ``then({(side, 이름): WaferID})`` 를 부른다.
 
         UI 스레드에서 폴더마다 읽으면 덮개 애니메이션까지 멈춘다 — 진행은 시그널로 덮개에 보낸다."""
+        self._kla_all_camtek = False
         if not jobs:
             then({})
             return
@@ -1073,6 +1074,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             if token != self._scan_token:
                 return                      # [중지] 로 접힌 세션의 늦은 결과
             self._kla_info_worker = None
+            self._kla_all_camtek = worker.all_camtek
             then(read)
 
         worker.signals.done.connect(_done)
@@ -1549,6 +1551,7 @@ class MainWindow(MultiValFlow, QMainWindow):
 
     def _detect_kla_side(self, sr: ScanResult, then) -> None:
         """짝 없는 폴더의 KLA 정보파일 헤더로 KLA 쪽을 정한다 → ``then("ref"/"val"/"both"/None)``.
+        헤더가 없어도 모든 폴더가 Camtek 이면 ``then("camtek")`` — KLA 가 아니니 묻지 않는다.
 
         좌표 보정 단계(`_kla_camtek_side`)와 같은 판정(`kla_info.read_wafer_id`)이다.  헤더가 없거나
         비어 있으면(깨진 .001) None — 그때는 지금처럼 묻는다.  읽은 헤더는 `read_header_ids` 캐시에
@@ -1562,6 +1565,9 @@ class MainWindow(MultiValFlow, QMainWindow):
 
         def _done(read: dict) -> None:
             sides = {side for side, _n in read}
+            if not sides and getattr(self, "_kla_all_camtek", False):
+                then("camtek")
+                return
             then("both" if len(sides) == 2 else next(iter(sides), None))
 
         self._read_kla_info(jobs, _done, message=i18n.KO.LOAD_KLA_DETECT)
@@ -1572,6 +1578,9 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._stage = ""
         if found is None:
             self._kla_side_decided(sr, None, ask=True)
+            return
+        if found == "camtek":
+            self._kla_side_decided(sr, None)        # 'KLA 아님' 과 같은 길
             return
         _LOG.info("KLA 장비 자동 확인(정보파일): %s", found)
         self._kla_side_decided(
