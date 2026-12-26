@@ -82,3 +82,14 @@ def test_main_window_returns_to_setup_on_stop(qapp, monkeypatch):
         assert went == ["cancel"], went
     finally:
         win.close()
+
+
+@pytest.mark.parametrize("ref,val", [(["R1"], []), ([], ["V1"])])
+def test_no_dialog_when_nothing_to_pair(monkeypatch, ref, val):
+    """한쪽이 비면 짝지을 상대가 없다 — 창 없이 지나간다(목록은 그대로)."""
+    from types import SimpleNamespace
+    from aoi_verification.app.ui import main_window as mw
+    monkeypatch.setattr(mw.sheets, "run", lambda *a, **k: pytest.fail("창이 떴다"))
+    sr = SimpleNamespace(ref_only=list(ref), val_only=list(val))
+    assert mw.MainWindow._resolve_slot_mismatch(SimpleNamespace(), sr) is True
+    assert (sr.ref_only, sr.val_only) == (ref, val)

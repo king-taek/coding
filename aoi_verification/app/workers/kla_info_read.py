@@ -14,6 +14,9 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
 from ..coords import kla_info
 
+#: 이 가운데 하나가 있으면 Camtek 웨이퍼 폴더다(KLA 폴더에는 없다).
+_CAMTEK_INFO = ("ColorImageGrabingInfo.ini", "WaferInfo.ini")
+
 
 class _Signals(QObject):
     progress = pyqtSignal(int, int)        # done, total
@@ -27,6 +30,7 @@ class KlaInfoReadWorker(QThread):
                  parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
         self._jobs = list(jobs)
+        self.all_camtek = False         # 읽힌 WaferID 가 없고 폴더가 전부 Camtek
         self.signals = _Signals()
 
     def run(self) -> None:        # type: ignore[override]
@@ -40,5 +44,9 @@ class KlaInfoReadWorker(QThread):
                 wid = None
             if wid:
                 out[(side, name)] = wid
+        if not out:
+            self.all_camtek = bool(self._jobs) and all(
+                any((Path(d) / n).is_file() for n in _CAMTEK_INFO)
+                for _side, _name, d in self._jobs)
         self.signals.progress.emit(total, total)
         self.signals.done.emit(out)

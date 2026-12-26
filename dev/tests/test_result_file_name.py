@@ -634,3 +634,16 @@ def test_cross_check_title_is_bidirectional():
     assert compose_title(f) == "4F-AOI-03 TB500_RDL4_GFW 검증(AOI-24 기준).xlsx"
     assert compose_title({**f, "cross": "1"}) == "AOI-24 vs 4F-AOI-03 TB500_RDL4_GFW 교차검증.xlsx"
     assert compose_title({"val": "B", "ref": "A", "cross": "1"}) == "AOI A vs B 교차검증.xlsx"
+
+
+def test_extract_without_machine_leaves_it_out_of_the_name(tmp_path):
+    """호기를 비운 추출 — 파일 이름이 '기준호기 …' 로 시작하지 않는다."""
+    from types import SimpleNamespace
+    pytest.importorskip("PyQt6.QtWidgets")
+    from aoi_verification.app import i18n
+    from aoi_verification.app.ui.main_window import MainWindow
+    from aoi_verification.app.ui.widgets.save_name_dialog import compose_title
+    inp = SimpleNamespace(extract=True, ref_root=tmp_path, ref_machine=i18n.KO.DEFAULT_REF_MACHINE)
+    fields = MainWindow._title_fields(inp)
+    assert fields["machine"] == ""
+    assert i18n.KO.DEFAULT_REF_MACHINE not in compose_title(fields)

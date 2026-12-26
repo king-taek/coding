@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 import weakref
+from collections import deque
 from concurrent.futures import wait
 from pathlib import Path
 
@@ -25,6 +26,8 @@ from . import photo_menu
 _LOG = logging.getLogger("aoi.ui")
 _FAILED = QColor(20, 28, 40)        # 못 읽은 칸
 _WORKERS = 4
+# 맞추기 전 그림은 최근 것만 둔다(보이는 칸 몫 — 크기 막대용).  다 두면 사진이 많은 화면에서 메모리가 2~5배로 는다.
+_RECENT = {"mid": deque(maxlen=32), "thumb": deque(maxlen=200)}
 
 
 def fit(pm: QPixmap, w: int, h: int, dpr: float) -> QPixmap:
@@ -48,7 +51,11 @@ def _keep(path, kind: str, img: QImage):
     if img.isNull():
         return None
     pm = QPixmap.fromImage(img)
-    image_io._get_tile_cache().put(("photo", str(path), kind), pm)
+    cache, recent, key = image_io._get_tile_cache(), _RECENT[kind], ("photo", str(path), kind)
+    if len(recent) == recent.maxlen:
+        cache.discard(recent[0])
+    recent.append(key)
+    cache.put(key, pm)
     return pm
 
 
@@ -73,7 +80,8 @@ class PhotoLoads(QObject):
             with self._lock:
                 self._queue[key] = True
             self.pool.submit(self._next)
-        refs.append(weakref.ref(label))
+        if all(r() is not label for r in refs):
+            refs.append(weakref.ref(label))
 
     def drop(self, label) -> None:
         """화면에서 사라진 칸 — 아무도 안 기다리는 요청은 읽지 않는다."""
@@ -127,8 +135,9 @@ def loads() -> PhotoLoads:
 
 
 class PhotoLabel(QLabel):
-    """사진 그림 칸 — 화면에 그려질 때 읽고, 칸 크기 · 배율이 바뀌면 들고 있는 그림에서 다시 맞춘다.
+    """사진 그림 칸 — 화면에 그려질 때 읽고, 칸 크기 · 배율이 바뀌면 다음 paint 가 다시 맞춘다.
 
+    칸은 **맞춘 그림만** 들고 있는다(큰 그림을 칸마다 들고 있으면 사진 수만큼 메모리가 는다).
     ``side`` 는 칸보다 크게(정사각 ``side``) 맞춰야 하는 화면, ``mid`` 는 늘 중간 이미지를 쓰는 화면,
     ``dim`` 은 흐리게(이미 쓴 사진), ``fill`` 은 읽기 전 바탕색."""
 
@@ -139,8 +148,8 @@ class PhotoLabel(QLabel):
         self._side, self._mid, self._dim = side, mid, dim
         self.setFixedSize(w, h or w)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._src: QPixmap | None = None
-        self._kind = ""                 # 들고 있는 그림의 종류
+        self._kind = ""                 # 보이는 그림을 만든 원본의 종류
+        self._ok = False                # 보이는 그림이 이번 크기에 또렷한가
         self._asked = False             # 이번 크기로 읽기를 걸었나
         self._failed = False
         self._dpr = 0.0
@@ -150,66 +159,65 @@ class PhotoLabel(QLabel):
             self.setPixmap(ph)
 
     def set_side(self, w: int, h: int | None = None) -> None:
-        """크기 슬라이더 — 다시 읽지 않고 맞춘다.  커져서 그림이 모자라면 다음 paint 가 더 큰 것을 읽는다."""
+        """크기 슬라이더 — 보이는 칸만 다음 paint 에 다시 맞춘다."""
         self.setFixedSize(w, h or w)
-        self._asked = False
-        self._show()
+        self._ok = self._asked = False
+        self.update()
 
     def _box(self) -> tuple[int, int]:
         return (self._side, self._side) if self._side else (self.width(), self.height())
 
-    def _enough(self) -> bool:
-        if self._src is None:
-            return False
-        if self._kind == "mid":
-            return True
-        src = max(self._src.width(), self._src.height())
-        return not self._mid and src >= max(self._box()) * self.devicePixelRatioF()
-
-    def load(self) -> None:
-        """첫 paint 가 부른다.  있는 것은 바로 보이고, 모자라면 일꾼에게 맡긴다."""
-        self._asked = True
-        if self._src is None:
-            pm = _cached(self.path, "mid") if self._mid else None
-            kind = "mid" if pm is not None else "thumb"
-            pm = pm or _cached(self.path, "thumb")
-            if pm is None:
-                ready = image_io.peek_thumb(self.path)
-                pm = _keep(self.path, "thumb", QImage(str(ready))) if ready else None
-            if pm is not None:
-                self.receive(kind, pm)
-        if self._enough():
-            return
-        kind = "mid" if self._mid or self._src is not None else self.first_kind()
-        pm = _cached(self.path, kind)
-        if pm is not None:
-            self.receive(kind, pm)
-        else:
-            loads().request(self, str(self.path), kind)
+    def _need(self) -> float:
+        return max(self._box()) * self.devicePixelRatioF()
 
     def first_kind(self) -> str:
-        """썸네일이 아직 없을 때 만들 것 — 썸네일로 모자란 칸이면 바로 중간 이미지."""
-        need = max(self._box()) * self.devicePixelRatioF()
-        return "mid" if self._mid or need > image_io.thumb_px() else "thumb"
+        """이 크기에 읽을 것 — 썸네일로 모자란 칸이면 바로 중간 이미지."""
+        return "mid" if self._mid or self._need() > image_io.thumb_px() else "thumb"
+
+    def _key(self) -> tuple:
+        return ("tile", str(self.path), self._box(), self.devicePixelRatioF(), self._mid, self._dim)
+
+    def load(self) -> None:
+        """paint 가 부른다.  있는 것은 바로 보이고, 모자라면 일꾼에게 맡긴다."""
+        self._asked = True
+        self._dpr = self.devicePixelRatioF()
+        want = self.first_kind()
+        pm = image_io._get_tile_cache().get(self._key())
+        if pm is not None:                      # 같은 크기로 이미 맞춘 그림(타일을 다시 만든 화면)
+            self._kind, self._ok = want, True
+            self.setPixmap(pm)
+            return
+        for kind in (want, "mid", "thumb"):
+            if (pm := _cached(self.path, kind)) is not None:
+                break
+        if pm is None and (ready := image_io.peek_thumb(self.path)):
+            pm = _keep(self.path, "thumb", QImage(str(ready)))
+        if pm is not None:
+            self.receive(kind, pm)              # 모자라면 여기서 중간 이미지를 부탁한다
+            return
+        if self._kind:                          # 캐시에서 밀려났다 — 새로 읽을 때까지 보이던 것을 맞춰 둔다
+            self.setPixmap(fit(self.pixmap(), *self._box(), self._dpr))
+        loads().request(self, str(self.path), want)
 
     def receive(self, kind: str, pm: QPixmap | None) -> None:
         if pm is None:
             self._failed = True
-            if self._src is None:
+            if not self._kind:
                 bad = QPixmap(*self._box())
                 bad.fill(_FAILED)
                 self.setPixmap(bad)
             return
-        self._src, self._kind = pm, kind
-        self._show()
-        if kind == "thumb" and self._asked and not self._enough():
+        self._kind = kind
+        self._ok = kind == "mid" or (not self._mid and max(pm.width(), pm.height()) >= self._need())
+        self._show(pm)
+        if self._ok:
+            image_io._get_tile_cache().put(self._key(), self.pixmap())
+        elif self._asked:
             loads().request(self, str(self.path), "mid")       # 원본이 작아도 한 번 더 읽고 끝난다
 
-    def _show(self) -> None:
-        if self._src is None:
-            return
+    def _show(self, src: QPixmap) -> None:
         self._dpr = self.devicePixelRatioF()
-        pm = fit(self._src, *self._box(), self._dpr)
+        pm = fit(src, *self._box(), self._dpr)
         if self._dim:
             faded = QPixmap(pm.size())
             faded.setDevicePixelRatio(self._dpr)
@@ -222,9 +230,8 @@ class PhotoLabel(QLabel):
         self.setPixmap(pm)
 
     def paintEvent(self, event):  # noqa: N802
-        if self._src is not None and self.devicePixelRatioF() != self._dpr:
-            self._asked = False                      # 배율이 다른 모니터로 옮겼다
-            self._show()
+        if self._kind and self.devicePixelRatioF() != self._dpr:
+            self._ok = self._asked = False           # 배율이 다른 모니터로 옮겼다
         if not self._asked:
             self.load()
         super().paintEvent(event)
@@ -235,7 +242,7 @@ class PhotoLabel(QLabel):
         super().showEvent(event)
 
     def hideEvent(self, event):  # noqa: N802
-        if self._asked and not self._enough():
+        if self._asked and not self._ok:
             loads().drop(self)
             self._asked = False
         super().hideEvent(event)
@@ -244,7 +251,7 @@ class PhotoLabel(QLabel):
 def wait_for(labels, timeout: float) -> None:
     """화면을 찍기 직전 — 덜 채운 칸을 ``timeout`` 초까지 기다려 채운다.  못 채운 칸은 평소처럼 나중에."""
     pool = loads()
-    futs = {pool.warm(t.path, t.first_kind()): t for t in labels if not t._enough()}
+    futs = {pool.warm(t.path, t.first_kind()): t for t in labels if not t._ok}
     for f in wait(futs, timeout=timeout)[0]:
         t = futs[f]
         kind = t.first_kind()

@@ -972,6 +972,9 @@ class MainWindow(MultiValFlow, QMainWindow):
         """ref/val 한쪽에만 있는 슬롯이 있으면 바로 수동 매핑 창을 연다 (#23, P11 — 앞의 '직접 짝지을까요?' 질문은 뺐다).
 
         [검증 중지] 로 닫으면 False — 부른 쪽이 설정 화면으로 돌아간다(기능 UI 검토 A2)."""
+        # 한쪽이 비면 짝지을 상대가 없다 — 알릴 것(notes)이 없으면 창을 띄우지 않는다.
+        if not (sr.ref_only and sr.val_only) and not notes:
+            return True
         from PyQt6.QtWidgets import QDialog
 
         from .widgets.slot_mapping_dialog import SlotMappingDialog
@@ -1052,6 +1055,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         """정보파일 읽기를 백그라운드에서 돌리고 끝나면 ``then({(side, 이름): WaferID})`` 를 부른다.
 
         UI 스레드에서 폴더마다 읽으면 덮개 애니메이션까지 멈춘다 — 진행은 시그널로 덮개에 보낸다."""
+        self._kla_all_camtek = False
         if not jobs:
             then({})
             return
@@ -1070,6 +1074,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             if token != self._scan_token:
                 return                      # [중지] 로 접힌 세션의 늦은 결과
             self._kla_info_worker = None
+            self._kla_all_camtek = worker.all_camtek
             then(read)
 
         worker.signals.done.connect(_done)
@@ -1546,6 +1551,7 @@ class MainWindow(MultiValFlow, QMainWindow):
 
     def _detect_kla_side(self, sr: ScanResult, then) -> None:
         """짝 없는 폴더의 KLA 정보파일 헤더로 KLA 쪽을 정한다 → ``then("ref"/"val"/"both"/None)``.
+        헤더가 없어도 모든 폴더가 Camtek 이면 ``then("camtek")`` — KLA 가 아니니 묻지 않는다.
 
         좌표 보정 단계(`_kla_camtek_side`)와 같은 판정(`kla_info.read_wafer_id`)이다.  헤더가 없거나
         비어 있으면(깨진 .001) None — 그때는 지금처럼 묻는다.  읽은 헤더는 `read_header_ids` 캐시에
@@ -1559,6 +1565,9 @@ class MainWindow(MultiValFlow, QMainWindow):
 
         def _done(read: dict) -> None:
             sides = {side for side, _n in read}
+            if not sides and getattr(self, "_kla_all_camtek", False):
+                then("camtek")
+                return
             then("both" if len(sides) == 2 else next(iter(sides), None))
 
         self._read_kla_info(jobs, _done, message=i18n.KO.LOAD_KLA_DETECT)
@@ -1569,6 +1578,9 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._stage = ""
         if found is None:
             self._kla_side_decided(sr, None, ask=True)
+            return
+        if found == "camtek":
+            self._kla_side_decided(sr, None)        # 'KLA 아님' 과 같은 길
             return
         _LOG.info("KLA 장비 자동 확인(정보파일): %s", found)
         self._kla_side_decided(
@@ -3281,7 +3293,9 @@ class MainWindow(MultiValFlow, QMainWindow):
 
         if getattr(inp, "extract", False):
             tp = read_title_parts(inp.ref_root)
-            return {"machine": inp.ref_machine, "layer": tp.layer,
+            # 호기를 비웠으면 파일 이름에서 뺀다 — '기준호기 …' 로 시작하지 않게.
+            machine = "" if inp.ref_machine == i18n.KO.DEFAULT_REF_MACHINE else inp.ref_machine
+            return {"machine": machine, "layer": tp.layer,
                     "material": tp.material, "sm": tp.sm}
         tp = read_title_parts(inp.val_root)
         if not (tp.material and tp.layer and tp.sm):

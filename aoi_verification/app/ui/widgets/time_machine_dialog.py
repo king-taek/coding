@@ -68,7 +68,7 @@ NOTICE_MS = 5000
 TOAST_MS = 3500
 TILE_W = 260                       # 사진 칸 폭 기본값 — 아래 줄 오른쪽 막대로 바꾼다
 TILE_MIN, TILE_MAX = 160, 420
-BIG_PX = 320                       # 큰 사진을 줄여 읽는 긴 변(칸 폭이 바뀌어도 같은 그림을 다시 쓴다)
+BIG_PX = 420                       # 칸 최대 폭.  큰 사진을 줄여 읽는 긴 변(칸 폭이 바뀌어도 같은 그림을 다시 쓴다)
 SMALL_PX = 52
 MORE_STEP = 24                     # [+N] 을 누를 때마다 더 펴는 작은 후보 수
 FILM_PX = 72
@@ -336,7 +336,24 @@ class _Pic(QLabel):
         if img is None or img.isNull():
             return
         self._img = img
-        self.setPixmap(fit(QPixmap.fromImage(img), self.width(), self.height(), self.devicePixelRatioF()))
+        pm = fit(QPixmap.fromImage(img), self.width(), self.height(), self.devicePixelRatioF())
+        self.setPixmap(pm)
+        self._hug(pm)
+
+    def _hug(self, pm: QPixmap) -> None:
+        """사진 아래 이름 띠 · ☆ 를 사진 폭에 맞춘다 — 둘레 바탕색 위로 띠가 삐져나오지 않게."""
+        cap = self.findChild(QLabel, "tmCap")
+        if cap is None:
+            return
+        size = pm.deviceIndependentSize()
+        w = max(round(size.width()), min(TILE_MIN, self.width()))      # 아주 좁은 사진도 글은 읽히게
+        x, bottom = (self.width() - w) // 2, (self.height() + round(size.height())) // 2
+        cap.setFixedWidth(w)
+        cap.adjustSize()
+        cap.move(x, bottom - cap.height())
+        star = self.findChild(_Star)
+        if star is not None:
+            star.move(x + w - 30, (self.height() - round(size.height())) // 2 + 6)
 
     def mousePressEvent(self, e):           # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton and self.path is not None:
@@ -398,7 +415,7 @@ class _Tile(QFrame):
         self.setProperty("pending", "true" if pending is not None else "false")
         self.setFixedWidth(w + 4)
         v = QVBoxLayout(self)
-        v.setContentsMargins(2, 2, 2, 2)
+        v.setContentsMargins(0, 0, 0, 0)      # 테두리 2 px 는 스타일시트가 이미 비운다 — 더 비우면 사진이 오른쪽 테두리를 덮는다
         v.setSpacing(4)
         if pending is not None:
             self.big = _Pic(None, w, h, self)
@@ -466,9 +483,12 @@ class _Tile(QFrame):
                 grid.addWidget(b, shown // per, shown % per)
             v.addLayout(grid)
         v.addStretch(1)
+        if not self.big.pixmap().isNull():           # 이미 읽어 둔 사진은 이름 띠 · ☆ 를 만들기 전에 들어왔다
+            self.big._hug(self.big.pixmap())
 
     def _caption(self, top: str, bottom: str) -> None:
         cap = QLabel(f"{top}\n{bottom}" if bottom else top, self.big)
+        cap.setObjectName("tmCap")
         cap.setProperty("role", "tmCap")
         cap.setWordWrap(True)
         cap.setFixedWidth(self.big.width())
@@ -711,6 +731,7 @@ class TimeMachineDialog(DropTarget, QDialog):
         self._bg: Optional[BgCall] = None
         self._prep: Optional[_Prepare] = None
         self._tile_w = TILE_W
+        self._size_touched = False               # 막대를 움직이기 전에는 칸 폭을 창에 맞춘다
         self._tgen = 0
         self._thumb_jobs: List[_ThumbJob] = []
         self._images: "OrderedDict[tuple, QImage]" = OrderedDict()   # (경로, px) → QImage, 오래 안 본 것부터 버림
@@ -1921,8 +1942,30 @@ class TimeMachineDialog(DropTarget, QDialog):
         w = self.cards_scroll.viewport().width() - 2 * GRID_GAP
         return max(1, (w + GRID_GAP) // (self._tile_w + 4 + GRID_GAP))
 
+    def _fit_w(self, n: int) -> int:
+        """칸 ``n`` 개가 창 폭을 채우는 칸 폭.  세로 스크롤바 자리는 늘 빼 둔다(생기고 없어지며 왔다 갔다 하지 않게)."""
+        area = self.cards_scroll
+        room = (area.maximumViewportSize().width() - area.verticalScrollBar().sizeHint().width()
+                - 2 * GRID_GAP)
+        cols = max(1, min(n, (room + GRID_GAP) // (TILE_W + 4 + GRID_GAP)))
+        return max(TILE_MIN, min(TILE_MAX, (room - (cols - 1) * GRID_GAP) // cols - 4))
+
+    def _fill_width(self, n: int) -> None:
+        self._tile_w = self._fit_w(n)
+        self.size_row.slider.blockSignals(True)
+        self.size_row.slider.setValue(self._tile_w)
+        self.size_row.slider.blockSignals(False)
+        self.size_row.value_label.setText(f"{self._tile_w} px")
+
+    def _tile_count(self) -> int:
+        pending = 0 if self._result is None else sum(
+            1 for u in self._units if u.key in self._pending and u.key not in self._hidden)
+        return len(self.tile_steps()) + pending
+
     def _render_cards(self) -> None:
         self._new_gen()
+        if not self._size_touched and self._result is not None:
+            self._fill_width(self._tile_count())
         box = QWidget()
         grid = QGridLayout(box)
         grid.setContentsMargins(GRID_GAP, GRID_GAP, GRID_GAP, GRID_GAP)
@@ -2168,6 +2211,7 @@ class TimeMachineDialog(DropTarget, QDialog):
                         self.want(cand.path, BIG_PX, None, pre=True)
 
     def _on_size(self, v: int) -> None:
+        self._size_touched = True
         self._tile_w = int(v)
         if self._result is not None:
             self._relayout_timer.start()
@@ -2446,7 +2490,9 @@ class TimeMachineDialog(DropTarget, QDialog):
     @tolerate_teardown
     def eventFilter(self, obj, ev):     # noqa: N802
         if ev.type() == QEvent.Type.Resize:
-            if obj is self.cards_scroll.viewport() and self._result is not None and self._last_cols != self._cols():
+            if obj is self.cards_scroll.viewport() and self._result is not None and (
+                    self._last_cols != self._cols()
+                    or (not self._size_touched and self._fit_w(self._tile_count()) != self._tile_w)):
                 self._relayout_timer.start()
             elif obj is self.film.viewport():
                 self._film_timer.start()

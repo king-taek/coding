@@ -188,3 +188,25 @@ def test_main_window_asks_with_the_card_dialog(styled_qapp, monkeypatch):
     monkeypatch.setattr(mw.sheets, "run", fake_run)
     assert mw.MainWindow._ask_kla_side(None) == "val"
     assert seen == ["KlaSideDialog"]
+
+
+def test_all_camtek_folders_are_not_asked(styled_qapp, tmp_path):
+    """짝 없는 폴더가 모두 Camtek 정보파일을 가지면 KLA 일 수 없다 — 'KLA 아님' 길로."""
+    from aoi_verification.app.workers.kla_info_read import KlaInfoReadWorker
+
+    def run(*names):
+        jobs = []
+        for i, name in enumerate(names):
+            d = tmp_path / f"{len(list(tmp_path.iterdir()))}_{i}"
+            d.mkdir()
+            if name:
+                (d / name).write_text("", encoding="ascii")
+            jobs.append(("ref" if i else "val", d.name, d))
+        w = KlaInfoReadWorker(jobs)
+        w.run()
+        return w.all_camtek
+
+    assert run("ColorImageGrabingInfo.ini", "WaferInfo.ini")
+    assert not run("WaferInfo.ini", None)      # 하나라도 없으면 지금처럼 묻는다
+    assert not run()
+    assert _scan_done_with(kd.CANCEL, detected="camtek") == ["next"]

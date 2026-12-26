@@ -276,6 +276,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._img_scroll.setWidgetResizable(False)
         self._img_scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._img_scroll.setWidget(self.center_img)
+        self.center_img.fit_until_moved(self._img_scroll, self.size_slider)
         # 색은 QSS 가 준다 — 인스턴스 스타일시트로 굽지 않는다.
         self._img_scroll.setProperty("role", "imageViewport")
         self._img_scroll.setMinimumHeight(300)

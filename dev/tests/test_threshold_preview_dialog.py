@@ -556,14 +556,14 @@ def test_add_keeps_screen_usable_and_reports_in_chip(styled_qapp, tmp_path):
         assert dlg._overlay_on                                                     # 처음 — 화면이 아직 없다
         wait()
         assert dlg._w is not None and not dlg._overlay_on and dlg._w.folders == (a,)
-        assert dlg.notice_label.text() == f"{a.name} 를 더했습니다 · 웨이퍼 1장 · Defect 14"
+        assert dlg.notice_label.text() == f"{a.name} 를 더했습니다 · 웨이퍼 1장 · Defect 14개"
         dlg.add_folders([lot])
         assert not dlg._overlay_on and dlg._w is not None                          # 화면은 그대로
         chip = next(c for c in _chips(dlg, T) if c.info.root == lot)
         assert chip.info.state == "loading" and "읽는 중" in chip.side.text()
         wait()
         assert dlg._w.folders[0] == a and len(dlg._w.folders) == 3
-        assert dlg.notice_label.text() == "lot 를 더했습니다 · 웨이퍼 2장 · Defect 28"
+        assert dlg.notice_label.text() == "lot 를 더했습니다 · 웨이퍼 2장 · Defect 28개"
         assert dlg._flash.get(lot) == "added"
     finally:
         dlg.deleteLater()
@@ -1090,7 +1090,7 @@ def test_detail_chip_shows_value_and_recipe_criterion_without_sentence(styled_qa
         assert crits and len(chips) == len(crits)
         for chip, cr in zip(chips, crits):
             txt = _chip_texts(chip)
-            assert cr.name in txt and f"{cr.value:.{cr.dec}f}" in txt
+            assert cr.name in txt and f"{cr.value:,.{max(cr.dec, 2)}f}" in txt     # Defect 값은 둘째 자리까지
             assert T._KO.THRESH_PREVIEW_RECIPE_VALUE.format(v=f"{cr.op} {cr.recipe:.{cr.dec}f}") in txt
             assert not any(t.startswith("조정") for t in txt)                 # 안 옮겼다 — 조정 없음
         dlg.set_value(14, R.FEATURE_AREA, 40.0)                                  # 슬라이더를 옮긴 뒤
@@ -2408,5 +2408,25 @@ def test_closing_detail_band_fades_with_its_height(styled_qapp, tmp_path, monkey
         monkeypatch.setattr(motion, "enabled", lambda: True)
         dlg._close_band(band)
         assert band.graphicsEffect() is not None and band._motionHeightAnim.duration() == motion.DUR_ROW_SHRINK
+    finally:
+        dlg.deleteLater()
+
+
+def test_resize_while_band_is_opening_keeps_the_band(styled_qapp, tmp_path, monkeypatch):
+    """처음 펼칠 때 띠 때문에 화면 폭이 바뀌어도 사진 칸을 다시 깔지 않는다 — 깔면 띠가 새것이 되어 툭 섰다."""
+    from aoi_verification.app.ui import motion
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    try:
+        dlg._set_tab("keep")
+        styled_qapp.processEvents()
+        monkeypatch.setattr(motion, "enabled", lambda: True)
+        dlg._toggle(dlg._tile_rows[0][0])
+        band = dlg._band
+        assert band._motionHeightAnim.state() == band._motionHeightAnim.State.Running
+        dlg._last_cols = -1                      # 폭이 바뀐 것과 같은 상태
+        dlg.resize(dlg.width() + 1, dlg.height())
+        styled_qapp.processEvents()
+        assert dlg._band is band
     finally:
         dlg.deleteLater()

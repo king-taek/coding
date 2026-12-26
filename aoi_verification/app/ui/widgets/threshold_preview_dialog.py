@@ -67,6 +67,7 @@ from ...coords import scan_crop_cache as SCC
 from ...coords import scan_image as SI
 from ...coords import surface_flt as _flt
 from ...coords.pixel_size import scan_pixel_size_xy
+from ...coords.single_info import fmt_value
 from ...coords.zone_name import recipe_of
 from ..thread_pools import thread_pool
 from ...models.lot_info import read_active_slot, read_wafer_ids
@@ -135,8 +136,8 @@ INI_UM_DEC = 2
 ALG_SURFACE = "Surface"
 ALG_FEATURE_FILTER = "Surface Feature Filter"
 
-SORT_KEYS = (("area", "Area", "µm²", 1), ("width", "Width", "µm", 2),
-             ("length", _KO.OVERKILL_SORT_LENGTH, "µm", 2), ("contrast", "Contrast", "", 1))
+SORT_KEYS = (("area", "Area", "µm²", 2), ("width", "Width", "µm", 2),
+             ("length", _KO.OVERKILL_SORT_LENGTH, "µm", 2), ("contrast", "Contrast", "", 2))
 CAPTION_H = 18              # 정렬 중 사진 아래 값 띠 높이
 
 
@@ -1936,6 +1937,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self._open: Optional[int] = None  # 펼친 Defect.index
         self._band: Optional[_DetailBand] = None    # 지금 펼쳐진 값 띠
         self._band_row: Optional[QWidget] = None    # 그 띠가 붙은 타일 줄
+        self._opening = False                       # 띠를 펼치기 시작하는 중(resizeEvent 참조)
         self._row_of: dict = {}           # 타일 키 → 그 타일이 든 줄 위젯
         self._col_of: dict = {}           # 타일 키 → 줄 안 몇 번째(삼각형 x 계산)
         self._tile_why: dict = {}         # 타일 키 → 빠진 이유(상세를 새로 만들 때)
@@ -2444,6 +2446,11 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         """읽어 둔 웨이퍼로 합쳐 화면에 올린다(동기).  방금 더한 칩이 있으면 그 결과를 알린다."""
         self._rebuild_owner()
         added, self._added = self._added, []
+        # 읽을 웨이퍼가 0장인 폴더는 더하지 않는다 — '더했습니다 · 웨이퍼 0장' 과 0짜리 줄 대신 경고만
+        empty = [r for r in added if r in self._roots and self._expand.get(r) == []]
+        if empty:
+            self._roots = [r for r in self._roots if r not in empty]
+            added = [r for r in added if r not in empty]
         dups = [r for r in added if r in self._roots and self._expand.get(r)
                 and all(self._real_owner.get(real) != r for _d, real in self._expand[r])]
         if dups:                                    # LOT 안 웨이퍼를 이미 다 갖고 있다 — 칩을 늘리지 않고 그 칩을 알린다
@@ -2469,6 +2476,10 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self.set_wafer(w)
         self._render_chips()
         self._announce(added)
+        if empty:
+            self._show_notice(_KO.ZO_NO_INFO_FMT.format(n=len(empty), names=" · ".join(r.name for r in empty)),
+                              "warn")
+            self.notice.raise_()                    # 빈 화면의 흐린 덮개 위에
         self._maybe_rich()
 
     def _announce(self, added: list) -> None:
@@ -3943,7 +3954,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
             cl = QHBoxLayout(chip)
             cl.setContentsMargins(12, 6, 12, 6)
             cl.setSpacing(10)
-            for text, role in ((cr.name, "ovChipName"), (f"{cr.value:.{cr.dec}f}", "ovChipValue"),
+            for text, role in ((cr.name, "ovChipName"), (fmt_value(cr.value, max(cr.dec, 2)), "ovChipValue"),
                                *(((cr.unit, "ovChipName"),) if cr.unit else ()),
                                *(((cr.alt, "ovChipRef"),) if cr.alt else ()),
                                (_KO.THRESH_PREVIEW_RECIPE_VALUE.format(v=f"{cr.op} {cr.recipe:.{cr.dec}f}"), "ovChipRef"),
@@ -4018,7 +4029,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
             return ""
         _k, _n, unit, dec = next(x for x in SORT_KEYS if x[0] == cur[0])
         v = sort_value(self._w, d, cur[0])
-        return "—" if v is None else f"{v:,.{dec}f} {unit}".rstrip()
+        return "—" if v is None else f"{fmt_value(v, dec)} {unit}".rstrip()
 
     def _toggle(self, index: int) -> None:
         """타일을 눌러 값 띠를 펼치고 접는다 — 타일은 다시 만들지 않고 띠만 줄 사이에 끼우고 뺀다(썸네일이 깜박이지 않게)."""
@@ -4139,7 +4150,11 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         band.show()
         h = band.sizeHint().height()
         if motion.enabled():
-            motion.animate_height(band, 0, h, duration=motion.DUR_ROW_RESIZE, on_tick=_settle_layout)
+            self._opening = True
+            try:
+                motion.animate_height(band, 0, h, duration=motion.DUR_ROW_RESIZE, on_tick=_settle_layout)
+            finally:
+                self._opening = False
             motion.fade_in(band.content, duration=motion.DUR_TILE_IN)
             anim = getattr(band, "_motionHeightAnim", None)
             if anim is not None:                       # 다 펼쳐진 뒤 띠가 보이게 스크롤(그 전에는 아직 자리가 모자라 끝이 잘린다)
@@ -4931,6 +4946,10 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
 
     def resizeEvent(self, e):       # noqa: N802
         super().resizeEvent(e)
+        # 띠를 펼치는 중의 폭 변화는 띠가 만든 것이다 — 여기서 사진 칸을 다시 깔면 띠가 새것으로 바뀌어 툭 선다.
+        anim = getattr(self._band, "_motionHeightAnim", None)
+        if self._opening or (anim is not None and anim.state() == anim.State.Running):
+            return
         if self._w is not None and self.grid.count():
             cols = self._cols()
             if cols != getattr(self, "_last_cols", cols):

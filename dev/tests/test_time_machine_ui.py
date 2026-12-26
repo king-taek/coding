@@ -1267,3 +1267,22 @@ def test_uncertain_number_is_marked_on_the_tile_and_in_excel(styled_qapp, tmp_pa
         assert row.warn == why and (row.col is None) == (warn == "no_grid")
     finally:
         dlg.close()
+
+
+def test_tiles_fill_width_until_size_is_touched(styled_qapp, tmp_path):
+    """크기를 손대지 않았으면 칸이 창 폭을 채우고(가로 스크롤 없음), 막대를 움직이면 그 값을 지킨다."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TILE_W, TimeMachineDialog
+    dlg = TimeMachineDialog()
+    dlg.resize(1700, 900)
+    dlg.show()
+    try:
+        dlg.open_path(_lot(tmp_path, n_defects=2))
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
+        assert _wait(styled_qapp, lambda: dlg.tile_w() == dlg._fit_w(dlg._tile_count()))
+        assert dlg.tile_w() > TILE_W and dlg.size_row.slider.value() == dlg.tile_w()
+        assert dlg.cards_scroll.horizontalScrollBar().maximum() == 0
+        dlg.size_row.slider.setValue(200)
+        dlg.resize(1400, 900)
+        assert _wait(styled_qapp, lambda: dlg.tile_w() == 200)
+    finally:
+        dlg.close()

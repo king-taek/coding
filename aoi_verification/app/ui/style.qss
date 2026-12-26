@@ -1939,9 +1939,10 @@ QFrame[role="tmTile"] {
 QFrame[role="tmTile"][base="true"] {
     border-color: $accent;
 }
+/* 사진 둘레 남는 자리는 화면 바탕색 — 네모난 사진 양옆에 검은 띠가 서지 않게 */
 QLabel[role="tmPic"] {
-    background: $viewer_bg;
-    color: $viewer_ink;
+    background: $bg;
+    color: $mute;
     border: none;
 }
 QFrame[role="tmTile"][pending="true"] QLabel[role="tmPic"] {

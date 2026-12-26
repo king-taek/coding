@@ -35,6 +35,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFrame, Q
 
 from ... import i18n
 from ...coords import scan_image as SI
+from ...coords.single_info import fmt_value
 from ...models.slot import wafer_title
 from ...threshold import browse as B
 from ...utils import image_io, paths
@@ -75,8 +76,8 @@ NOTICE_MS = 5000
 _LIVE: set = set()          # 화면이 닫혀도 도는 읽기 스레드를 붙들어 둔다
 
 # 정렬 — (키, 이름, 소수 자리).  browse.SORT_KEYS 중 값 정렬만(웨이퍼 순은 기본 묶음이 이미 그렇다).
-SORTS = (("area", "Area", 1), ("width", "Width", 2), ("length", "Length", 2), ("contrast", "Contrast", 1),
-         ("height", "Height", 1))
+SORTS = (("area", "Area", 2), ("width", "Width", 2), ("length", "Length", 2), ("contrast", "Contrast", 2),
+         ("height", "Height", 2))
 # 왼쪽 바 아래 하한 칸 — (Flags 키, 이름).  [파라미터 열기] 로 펴야 보인다.
 PARAMS = (("min_area", _KO.ZO_MIN_AREA), ("min_width", _KO.ZO_MIN_WIDTH), ("min_length", _KO.ZO_MIN_LENGTH),
           ("min_contrast", _KO.ZO_MIN_CONTRAST))
@@ -90,10 +91,6 @@ TABLE_COLS = (("lot", _KO.ZO_COL_LOT, None), ("wafer", _KO.ZO_COL_WAFER, None),
 
 def item_key(it: B.Item) -> tuple:
     return (it.wafer, it.kind, it.index)
-
-
-def fmt_num(v, dec: int) -> str:
-    return "—" if v is None else f"{v:,.{dec}f}"
 
 
 class _Load(QThread):
@@ -1123,7 +1120,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         shown = min(self._shown, n)
         tail = (" · " + _KO.ZO_SHOWN_FMT.format(shown=f"{shown:,}")) if self._view == "tiles" and n > shown else ""
         self.count_label.setText(f'<span style="font-family: {theme.MONO_HTML}; font-size: 16px; font-weight: 700;">{n:,}</span>'
-                                 f'<span style="color: {theme.MUTE};"> {_KO.ZO_UNIT}{tail}</span>')
+                                 f'<span style="color: {theme.MUTE};">{_KO.ZO_UNIT}{tail}</span>')
         for k, b in self.sort_btns.items():
             on = self._sort is not None and self._sort[0] == k
             name = next(nm for kk, nm, _d in SORTS if kk == k)
@@ -1208,7 +1205,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
                 self._batch_add(tile.wait_path)
                 self._want(tile.wait_path, TILE_PX, "thumb")
             if self._sort is not None:
-                tile.set_caption(fmt_num(getattr(it, self._sort[0]), dec.get(self._sort[0], 1)))
+                tile.set_caption(fmt_value(getattr(it, self._sort[0]), dec.get(self._sort[0], 2)))
             tile.set_open(self._open == k)
             tile.clicked.connect(lambda k=k: self.open_item(k))
             tile.enlarge.connect(lambda k=k: (self.open_item(k), call_later(self, 0, self.enlarge_open)))
@@ -1263,7 +1260,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
                 elif k == "photo":
                     text = "●" if it.photo is not None else ""
                 elif d is not None:
-                    text = fmt_num(getattr(it, k), d)
+                    text = fmt_value(getattr(it, k), d)
                 else:
                     text = str(getattr(it, k))
                 cell = QTableWidgetItem(text)
@@ -1301,10 +1298,10 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
                 (_KO.ZO_ROW_CUR, _class_name(it.cur_name)),
                 (_KO.ZO_ROW_TYPE, it.type_name), None]
         if it.kind == B.KIND_HEIGHT:
-            rows.append(("Height", f"{fmt_num(it.height, 2)} µm"))
+            rows.append(("Height", f"{fmt_value(it.height)} µm"))
         else:
-            rows += [("Area", f"{fmt_num(it.area, 1)} µm²"), ("Width", f"{fmt_num(it.width, 2)} µm"),
-                     ("Length", f"{fmt_num(it.length, 2)} µm"), ("Contrast", fmt_num(it.contrast, 1))]
+            rows += [("Area", f"{fmt_value(it.area)} µm²"), ("Width", f"{fmt_value(it.width)} µm"),
+                     ("Length", f"{fmt_value(it.length)} µm"), ("Contrast", fmt_value(it.contrast))]
         r = 0
         for row in rows:
             if row is None:

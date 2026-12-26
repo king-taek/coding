@@ -41,6 +41,7 @@ from . import menus
 from .gl_canvas import TOOLS, GlCanvas
 from .gl_charts import ALL_ROW, HistogramChart
 from .loading_overlay import LoadingOverlay
+from .notice_bar import NoticeBar
 from .neon_button import NeonButton, chip_button
 from . import popup_layout
 from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
@@ -252,6 +253,9 @@ class GlViewerDialog(DropTarget, QDialog):
         body.setSpacing(0)
         body.addWidget(self._build_left(), 1)
         body.addWidget(self._build_right())
+        self.notice = NoticeBar(self, on_undo=lambda: None, ms=6000)   # 못 연 것 — 다른 도구와 같은 경고 띠
+        self.notice.undo_btn.hide()
+        root.addWidget(self.notice)
         root.addLayout(body, 1)
         root.addWidget(self._build_status())
         self._empty_open = EmptyOpen(self, _KO.GL_OPEN, self._on_pick, _KO.EMPTY_DROP_HINT,
@@ -660,8 +664,9 @@ class GlViewerDialog(DropTarget, QDialog):
             return
         self._loading.hide_overlay()
         if err or result is None:
-            self._toast(_KO.GL_OPEN_FAILED_FMT.format(why=err), error=True)
+            self._open_failed(err)
             return
+        self.notice.hide()
         self.show_view(result)
 
     def show_view(self, v: loader.ViewLoad) -> None:
@@ -753,8 +758,9 @@ class GlViewerDialog(DropTarget, QDialog):
             return
         self._loading.hide_overlay()
         if err or result is None:
-            self._toast(_KO.GL_OPEN_FAILED_FMT.format(why=err), error=True)
+            self._open_failed(err)
             return
+        self.notice.hide()
         self.show_compare(result)
 
     def show_compare(self, v: loader.ViewLoad) -> None:
@@ -1050,6 +1056,11 @@ class GlViewerDialog(DropTarget, QDialog):
                 self._set_role(self.zone_word, role)
         self.zoom_status.setText(_KO.GL_STATUS_ZOOM_FMT.format(zoom=zoom))
         self.zoom_label.setText(f"{zoom}%")
+
+    def _open_failed(self, why: str) -> None:
+        _LOG.warning("GL 사진 열기 실패: %s", why)      # 영어 원문은 화면이 아니라 로그에
+        self.notice.show_notice(_KO.PHOTO_OPEN_FAILED, kind="warn")
+        self.notice.raise_()                            # 빈 화면의 흐린 덮개 위에 — 밑에 깔리면 안 보인다
 
     def _toast(self, text: str, *, error: bool = False) -> None:
         # 라벨이 타이머를 하나만 쓴다 — 새 알림이 오면 다시 시작해 앞 예약이 뒤 오류를 지우지 않는다.

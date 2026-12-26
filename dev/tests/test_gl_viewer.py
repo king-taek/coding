@@ -402,9 +402,11 @@ def test_open_failure_shows_message_not_crash(styled_qapp, tmp_path):
     for _ in range(100):
         QTest.qWait(20)
         _pump(1)
-        if d.toast.text():
+        if d.notice.label.text():
             break
-    assert "열지 못했습니다" in d.toast.text() and d._gl is None
+    # 다른 도구처럼 경고 띠에 — ✓ 가 그려지는 머리줄 알림에는 적지 않는다
+    assert "열지 못했습니다" in d.notice.label.text() and d._gl is None
+    assert d.notice.isVisible() and not d.toast.text()
     d.close()
 
 
