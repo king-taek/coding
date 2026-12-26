@@ -686,8 +686,10 @@ class GlViewerDialog(DropTarget, QDialog):
         self._lo, self._hi = analysis.auto_thresholds(self._full_hist)
         self._sync_spins()
         rgb = self._make_rgb()
-        self.canvas.set_image(self._gl.data, rgb)
-        self.canvas.set_thresholds(self._lo, self._hi)
+        # 다음 사진이 툭 갈리지 않게(빈 화면에서는 캔버스가 숨어 있어 바로 올라간다).
+        motion.swap_over(self.canvas, lambda: (self.canvas.set_image(self._gl.data, rgb),
+                                               self.canvas.set_thresholds(self._lo, self._hi)),
+                         duration=motion.DUR_SWIPE_IN)
         name = Path(v.source_path or self._gl.path).name
         self.file_label.setText(f"{name} · {self._gl.shape[1]}×{self._gl.shape[0]} · {self._bits} bit")
         notes = []
