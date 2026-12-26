@@ -28,11 +28,11 @@ def test_shutdown_drops_queued_work_and_late_submits_quietly():
 
 
 def test_singleton_pools_come_back_after_a_close(qapp):
-    from aoi_verification.app.ui.pages import match_review_page as mr
+    from aoi_verification.app.ui.widgets import photo_tile as pt
     from aoi_verification.app.ui.widgets import scalable_image as si
-    p1, l1 = si._prefetch_pool(), mr._get_thumb_loader()
+    p1, l1 = si._prefetch_pool(), pt.loads()
     thread_pools.shutdown_all()
-    p2, l2 = si._prefetch_pool(), mr._get_thumb_loader()
+    p2, l2 = si._prefetch_pool(), pt.loads()
     assert p2 is not p1 and thread_pools.alive(p2)
-    assert l2 is not l1 and thread_pools.alive(l2._pool)
+    assert l2 is not l1 and thread_pools.alive(l2.pool)
     assert p2.submit(lambda: 7).result(5) == 7
