@@ -143,10 +143,13 @@ class ResultPage(QWidget):
         self._miss_grid = ThumbGrid(columns=99, truncate=False, tile_px=_MISS_TILE_PX)
         self._miss_grid.layout().setAlignment(Qt.AlignmentFlag.AlignLeft
                                               | Qt.AlignmentFlag.AlignTop)
+        self._miss_grid.setMinimumWidth(1)      # 창이 좁아지면 열이 줄게 — 없으면 오른쪽 열이 잘린 채 남는다
+        self._miss_stale = False                # 카드가 숨어 있는 동안에는 타일을 만들지 않는다
         scroll = QScrollArea(self._miss_card)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         scroll.setStyleSheet(theme.CLEAR_SCROLL_QSS)
         host = QWidget(scroll)
         host.setProperty("role", "rowHost")
@@ -394,17 +397,26 @@ class ResultPage(QWidget):
     # ------------------------------------------------------------------
     def _show_miss_photos(self) -> None:
         """오른쪽 카드 — 이번 결과의 '매치 없음' 사진.  없거나 창이 좁으면 카드째 숨는다."""
+        self._miss_stale = True
+        self._sync_miss_card()
+
+    def _sync_miss_card(self) -> None:
         misses = self._result.unmatched_refs if self._result is not None else []
-        self._miss_title.setText(i18n.KO.RESULT_MISS_TITLE_FMT.format(n=len(misses)))
-        self._miss_grid.set_entries(
-            [ThumbEntry(ImageItem(m.slot, Path(m.path), m.side)) for m in misses])
-        self._miss_card.setVisible(bool(misses) and self.width() >= _MISS_MIN_W)
+        show = bool(misses) and self.width() >= _MISS_MIN_W
+        if show and self._miss_stale:
+            self._miss_stale = False
+            self._miss_title.setText(i18n.KO.RESULT_MISS_TITLE_FMT.format(n=len(misses)))
+            two_way = len({m.side for m in misses}) > 1      # 교차검증 — 어느 쪽 사진인지 함께 적는다
+            side = {"ref": i18n.KO.COL_REF, "val": i18n.KO.COL_VAL}
+            self._miss_grid.set_entries([
+                ThumbEntry(ImageItem(m.slot, Path(m.path), m.side),
+                           {"footer": f"{side.get(m.side, '')} · {m.slot}" if two_way else m.slot})
+                for m in misses])
+        self._miss_card.setVisible(show)
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
-        self._miss_card.setVisible(
-            self._result is not None and bool(self._result.unmatched_refs)
-            and self.width() >= _MISS_MIN_W)
+        self._sync_miss_card()
 
     def _on_wafer_map(self) -> None:
         """Wafer map 시트 — 이번 결과의 슬롯별/LOT 합산 결함 위치."""

@@ -83,7 +83,7 @@ class _ThumbTile(QFrame):
             cap.setProperty("role", "fileCaption")
             cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
             cap.setWordWrap(False)
-            cap.setToolTip(footer)
+            cap.setToolTip("\n".join(dict.fromkeys((footer, entry.item.filename))))
             self._cap = cap
             self._cap_text = footer
             lay.addWidget(cap)
@@ -322,7 +322,7 @@ class ThumbGrid(QWidget):
         for ent in visible:
             tile = _ThumbTile(ent, select_mode=self._select_mode,
                               inline_select=self._inline_select,
-                              footer=ent.item.filename,
+                              footer=(ent.extra or {}).get("footer", ent.item.filename),
                               show_expand=self._show_expand,
                               tile_px=self._tile_px,
                               prefer_mid=self._prefer_mid)
