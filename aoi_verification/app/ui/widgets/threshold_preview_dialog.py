@@ -1605,7 +1605,7 @@ class _RatioBar(QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(36)         # 막대 + 아래 범례 한 줄
+        self.setFixedHeight(40)         # 막대 + 아래 범례 한 줄(36 이면 받침이 잘렸다)
         self.setMaximumWidth(self.MAX_W)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.drop, self.total = 0, 0

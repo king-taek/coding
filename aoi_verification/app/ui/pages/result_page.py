@@ -233,7 +233,7 @@ class ResultPage(QWidget):
         #   덮어쓰기가 놀람이 아니라 예고가 된다.
         target_row = QHBoxLayout()
         self.save_target_label = QLabel("", self)
-        self.save_target_label.setProperty("role", "monoMuted")
+        self.save_target_label.setProperty("role", "muted")
         target_row.addWidget(self.save_target_label)
         # '저장 완료 HH:MM' — 목적지 바로 옆.  예전엔 같은 경로를 요약 카드에도 한 번 더
         # 적었다(한 화면에 같은 경로가 두 번).  같은 줄 안이라 숨겨도 높이는 그대로다 —

@@ -2663,10 +2663,11 @@ class SetupPage(QWidget):
         self._die_result = (pitch, src, broken)
         self._apply_die_hint(pitch, src, broken)
 
-    def _set_die_hint_text(self, text: str, role: str) -> None:
+    def _set_die_hint_text(self, text: str, role: str, tip: str = "") -> None:
         """문구 + 동적 프로퍼티 repolish(안 하면 QSS 가 다시 그려지지 않는다)."""
         hint = self._die_hint
         hint.setText(text)
+        hint.setToolTip(tip)
         hint.setProperty("role", role)
         hint.style().unpolish(hint)
         hint.style().polish(hint)
@@ -2679,8 +2680,7 @@ class SetupPage(QWidget):
             self._set_die_hint_text(i18n.KO.DIE_SIZE_NOT_FOUND if broken else "",
                                     "warn" if broken else "muted")
             return
-        text = i18n.KO.DIE_SIZE_DETECTED_FMT.format(x=pitch[0], y=pitch[1], src=src)
-        self._set_die_hint_text(text, "muted")
+        self._set_die_hint_text(i18n.KO.DIE_SIZE_DETECTED_FMT.format(x=pitch[0], y=pitch[1]), "muted", src)
 
     @staticmethod
     def _detect_die_geometry(ref_text: str):

@@ -318,8 +318,8 @@ def describe(image_path: Path) -> list[InfoGroup]:
     ]
     groups.append(InfoGroup(i18n.KO.IMAGE_INFO_GROUP_FILE, tuple(file_rows)))
 
-    defect_rows = [InfoRow(m.label, m.value, mono=True, cluster=m.cluster)
-                   for m in coord_measures(p)]
+    defect_rows = [InfoRow(m.label, m.value, mono=m.label != i18n.KO.DEFECT_NUMBER_WARN_LABEL,
+                           cluster=m.cluster) for m in coord_measures(p)]
     xy = _safe(lambda: abs_coord.absolute_xy(p))
     if xy is not None:
         defect_rows.append(InfoRow(

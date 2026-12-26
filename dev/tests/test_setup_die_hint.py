@@ -71,7 +71,7 @@ def _hint(page: SetupPage) -> str:
 
 
 def test_detected_die_size_is_shown(qapp, tmp_path):
-    """정상 — 감지된 die 크기와 출처를 보여준다."""
+    """정상 — 감지된 die 크기를 보여주고, 출처 파일은 툴팁에 둔다."""
     _slot(tmp_path, 37247.7, 44905.4)
     page = SetupPage()
     page.ref_path_edit.setText(str(tmp_path))
@@ -79,7 +79,7 @@ def test_detected_die_size_is_shown(qapp, tmp_path):
     page._validate()
     text = _hint(page)
     assert "37,248" in text and "44,905" in text
-    assert "Params_WaferInfo.ini" in text
+    assert ".ini" not in text and "Params_WaferInfo.ini" in page._die_hint.toolTip()
     assert page._die_hint.property("role") == "muted"
     page.deleteLater()
 
@@ -133,7 +133,7 @@ def test_kla_slot_shows_die_pitch_not_a_warning(qapp, tmp_path):
     page.val_path_edit.setText(str(tmp_path))
     page._validate()
     text = _hint(page)
-    assert i18n.KO.DIE_SIZE_SRC_KLA in text
+    assert page._die_hint.toolTip() == i18n.KO.DIE_SIZE_SRC_KLA
     assert "37,248" in text
     assert page._die_hint.property("role") == "muted"
     page.deleteLater()

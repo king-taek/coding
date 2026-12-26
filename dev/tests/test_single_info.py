@@ -247,7 +247,7 @@ def test_describe_defect_group_carries_measures_and_stamp(tmp_path, monkeypatch)
     assert i18n.KO.DEFECT_AREA_LABEL in labels
     assert i18n.KO.IMAGE_INFO_ROW_PIXEL in labels
     # 수치 행은 모노로 찍힌다(도면 컨셉의 계측 표기).
-    assert all(r.mono for r in defect.rows if r.label)
+    assert all(r.mono for r in defect.rows if r.label and r.label != i18n.KO.DEFECT_NUMBER_WARN_LABEL)
     # 측정정보가 있으면 판정 스탬프를 띄우지 않는다(수치 행이 대신한다).
     assert not any(r.stamp for r in defect.rows)
 
