@@ -66,19 +66,20 @@ class ScalableImage(QLabel):
         # 색은 QSS 가 준다(role="imagePlate") — 인스턴스 스타일시트로 굽지 않는다.
         self.setProperty("role", "imagePlate")
         self.setMinimumSize(QSize(self.MIN_LONG_EDGE, self.MIN_LONG_EDGE))
-        self._fit = None            # (scroll, slider, 시작값) — 사용자가 막대를 움직이면 None
+        self._fit = None            # (scroll, slider, 시작 크기) — 사용자가 막대를 움직이면 None
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
-    def fit_until_moved(self, scroll, slider) -> None:
-        """사용자가 막대를 움직이기 전까지 '막대 시작값' 과 '칸에 들어가는 크기' 중 작은 쪽.
+    def fit_until_moved(self, scroll, slider=None) -> None:
+        """사용자가 막대를 움직이기 전까지(막대가 없으면 늘) '시작 크기' 와 '칸에 들어가는 크기' 중 작은 쪽.
 
         작은 창에서 사진 아래가 잘린 채 열리지 않게 — 막대 숫자도 실제 크기를 따라간다."""
-        self._fit = (scroll, slider, slider.value())
+        self._fit = (scroll, slider, self._target_long_edge)
         self._fitting = False
         scroll.viewport().installEventFilter(self)
-        slider.valueChanged.connect(self._stop_fit)
+        if slider is not None:
+            slider.valueChanged.connect(self._stop_fit)
 
     def _stop_fit(self, _value: int) -> None:
         if not self._fitting:
@@ -91,9 +92,13 @@ class ScalableImage(QLabel):
             if obj is scroll.viewport():
                 # 스크롤바가 없을 때의 크기로 잰다 — 바가 잠깐 뜬 크기를 따라 줄지 않게.
                 room = scroll.maximumViewportSize()
-                self._fitting = True
-                slider.setValue(min(start, room.width(), room.height()))
-                self._fitting = False
+                size = min(start, room.width(), room.height())
+                if slider is None:
+                    self.set_target_size(size)
+                else:
+                    self._fitting = True
+                    slider.setValue(size)
+                    self._fitting = False
         return super().eventFilter(obj, event)
 
     def enable_photo_mouse(self) -> None:
