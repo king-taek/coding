@@ -6,8 +6,11 @@ Pillow 기반으로 안전한 리사이즈를 수행하고, 캐시가 있으면 
 
 from __future__ import annotations
 
+import io
 import logging
 import os
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -26,6 +29,21 @@ _LOG = logging.getLogger("aoi.image_io")
 Image.MAX_IMAGE_PIXELS = None  # 매우 큰 AOI 이미지를 허용
 
 
+_held = threading.local()
+
+
+@contextmanager
+def read_once(src: Path):
+    """이 안에서 같은 원본을 여러 크기로 만들어도 파일은 한 번만 읽는다(NAS 왕복을 아낀다).
+
+    스레드마다 따로다 — 썸네일 일꾼끼리 섞이지 않는다."""
+    _held.src, _held.data = str(src), None
+    try:
+        yield
+    finally:
+        _held.src = _held.data = None
+
+
 def _open(src: Path, *, draft_long_edge: Optional[int] = None) -> Image.Image:
     """이미지 로드 + EXIF 회전 보정.
 
@@ -33,7 +51,13 @@ def _open(src: Path, *, draft_long_edge: Optional[int] = None) -> Image.Image:
     디코드를 사용한다 (전체 해상도로 디코드 후 리사이즈하는 것보다
     3~5× 빠름). 다른 포맷에는 영향이 없다.
     """
-    img = Image.open(str(src))
+    path = str(src)
+    if getattr(_held, "src", None) == path:
+        if _held.data is None:
+            _held.data = Path(path).read_bytes()
+        img = Image.open(io.BytesIO(_held.data))
+    else:
+        img = Image.open(path)
     if draft_long_edge is not None:
         try:
             # libjpeg 가 1/2, 1/4, 1/8 스케일로 다운스케일 디코드.
