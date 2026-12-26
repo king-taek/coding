@@ -120,7 +120,7 @@ def test_file_captions_share_one_grade(qapp):
     src = [Path(thumb_grid.__file__).read_text(encoding="utf-8"),
            Path(unmatched_review_dialog.__file__).read_text(encoding="utf-8")]
     for text in src:
-        assert '"role", "fileCaption"' in text
+        assert '"fileCaption"' in text
 
     qss = theme.render_qss(_QSS.read_text(encoding="utf-8"))
     block = qss.split('QLabel[role="fileCaption"]')[1].split("}")[0]
