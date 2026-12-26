@@ -2534,3 +2534,30 @@ def test_axis_end_value_is_written_like_other_defect_values(styled_qapp, tmp_pat
             assert end == T.fmt_value(float(end.replace(",", "")), 2)
     finally:
         dlg.close()
+
+
+def test_seven_photos_per_row_fit_the_1280_window(styled_qapp, tmp_path):
+    """1280 창의 Overkill 자리(1204px)에는 사진 일곱 칸이 든다 — 가로로 넘치지 않으면서 오른쪽이 비지 않게."""
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QScrollArea
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    area = QScrollArea()
+    try:
+        area.setFrameShape(QScrollArea.Shape.NoFrame)
+        area.setWidgetResizable(True)
+        area.setWidget(dlg)
+        area.resize(1204, 600)
+        area.show()
+        dlg.show()
+        dlg._set_tab("keep")
+        QTest.qWait(100)
+        dlg._render_tiles()
+        QTest.qWait(100)
+        assert area.verticalScrollBar().isVisible()
+        assert dlg._cols() == 7 and area.horizontalScrollBar().maximum() == 0
+        assert dlg.grid_host.width() >= 7 * T.TILE_PX + 6 * T.TILE_GAP
+    finally:
+        area.takeWidget()
+        area.close()
+        dlg.close()
