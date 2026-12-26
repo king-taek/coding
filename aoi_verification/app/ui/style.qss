@@ -167,13 +167,6 @@ QLabel[role="muted"] {
     color: $mute;
 }
 
-/* 빈 칸 안내 — 아직 아무것도 없는 패널이 '고장난 회색 칸' 으로 보이지 않게,
-   이 칸이 무엇을 담는 곳인지 한 줄로 알려 준다. */
-QLabel[role="emptyHint"] {
-    color: $mute;
-    padding: 28px 12px;
-}
-
 QLabel[role="mono"] {
     font-family: $font_mono;
 }

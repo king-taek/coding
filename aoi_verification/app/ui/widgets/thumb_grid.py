@@ -197,12 +197,10 @@ class _PlusTile(QFrame):
 class ThumbGrid(QWidget):
     """+N 처리(5장 이상 → 첫 4장 + +N) 가 들어간 그리드.
 
-    selected_changed: 선택 모드에서 체크 변경될 때 emit.
     """
 
     tile_clicked = pyqtSignal(object)                  # ThumbEntry
     plus_clicked = pyqtSignal()
-    selected_changed = pyqtSignal(list)                # list[ThumbEntry]
     expand_requested = pyqtSignal(object)              # ThumbEntry
     inline_changed = pyqtSignal()                      # 인라인 선택 변경 알림
 
@@ -239,7 +237,6 @@ class ThumbGrid(QWidget):
     def set_entries(self, entries: Iterable[ThumbEntry]) -> None:
         self._entries = list(entries)
         self._selected.clear()
-        self.selected_changed.emit([])
         self._rebuild()
 
     def selected(self) -> list[ThumbEntry]:
@@ -334,7 +331,6 @@ class ThumbGrid(QWidget):
         else:
             if entry in self._selected:
                 self._selected.remove(entry)
-        self.selected_changed.emit(list(self._selected))
 
     # ------------------------------------------------------------------
     # 인라인 선택 (체크박스 없이 클릭/드래그/전체선택) (#2)
