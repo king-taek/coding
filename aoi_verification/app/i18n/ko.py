@@ -724,7 +724,7 @@ SLOT_MAP_REF_LABEL = "기준 (남은 슬롯)"
 SLOT_MAP_VAL_LABEL = "검증 (남은 슬롯)"
 SLOT_MAP_ADD = "연결 ↔"
 SLOT_MAP_REMOVE = "선택 해제"
-SLOT_MAP_PAIRS_LABEL = "연결된 Slot"
+SLOT_MAP_PAIRS_LABEL = "연결된 슬롯"
 # 기능 UI 검토 A2 — 바로 앞 'KLA 장비는 어느 쪽?' 창의 [취소] 는 멈추는데 이 창의 [취소] 는
 #   그대로 진행했다.  버튼이 하는 일을 이름에 적는다.
 SLOT_MAP_STOP = "검증 중지"
