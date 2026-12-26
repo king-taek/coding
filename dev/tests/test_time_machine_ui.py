@@ -1298,3 +1298,19 @@ def test_tiles_fill_width_until_size_is_touched(styled_qapp, tmp_path):
         assert _wait(styled_qapp, lambda: dlg.tile_w() == 200)
     finally:
         dlg.close()
+
+
+def test_film_slide_finishes_within_220ms(styled_qapp, monkeypatch):
+    """아래 사진 줄 넘김은 220ms 를 넘기지 않는다(기본 스크롤은 240ms 라 245ms 로 재였다)."""
+    from types import SimpleNamespace
+
+    from PyQt6.QtWidgets import QScrollBar
+    from aoi_verification.app.ui import motion
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    bar, asked = QScrollBar(), []
+    bar.setRange(0, 100)
+    bar.setValue(50)
+    monkeypatch.setattr(motion, "animate_scroll", lambda b, t, duration=motion.DUR_BASE: asked.append(motion.dur(duration)))
+    me = SimpleNamespace(film=SimpleNamespace(horizontalScrollBar=lambda: bar), _film_moved=0.0)
+    TimeMachineDialog._slide_film(me, 0)
+    assert asked and asked[0] <= 220 - 16          # 첫 프레임 몫(16ms)을 남긴다

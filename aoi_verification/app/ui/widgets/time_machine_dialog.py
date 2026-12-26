@@ -2115,7 +2115,7 @@ class TimeMachineDialog(DropTarget, QDialog):
             anim.stop()                              # 앞 미끄럼이 지금 자리를 덮어쓰지 않게
         if not held and target != before:
             bar.setValue(before)
-            motion.animate_scroll(bar, target)
+            motion.animate_scroll(bar, target, duration=motion.DUR_FILM_SLIDE)
 
     def film_badge(self, row: int) -> Tuple[Optional[int], bool]:
         """아래 줄 ``row`` 의 ``(짝 있는 Step 수 — 그 웨이퍼 표가 하나도 없으면 None, 담았나)``."""

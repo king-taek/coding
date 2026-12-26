@@ -86,6 +86,7 @@ class _InputSwallow(QObject):
 #   체감이 거의 안 달라진다 — 둘은 함께 정해야 한다.
 DUR_BASE = 300           # 실제 240ms(motion_scale 0.8)
 DUR_SLOW = 400
+DUR_FILM_SLIDE = 250     # 타임머신 아래 사진 줄 넘김 — 실제 200ms(첫 프레임까지 220ms 안)
 
 # ── 사용자가 **실제 밀리초로 지정한** 지속시간 ────────────────────────────────
 # ★ 이 셋은 `dur()` 스케일을 타지 않는다.  `motion_scale`(0.8)을 곱하면 400ms 지정이
