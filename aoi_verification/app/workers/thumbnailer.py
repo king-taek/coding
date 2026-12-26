@@ -216,9 +216,10 @@ class _PoolWorker(QThread):
             ok = True
             err = ""
             try:
-                image_io.get_thumb_path(job.item.path, tier=self._pool._tier)
-                if job.also_mid:
-                    image_io.get_mid_path(job.item.path, tier=self._pool._tier)
+                with image_io.read_once(job.item.path):
+                    image_io.get_thumb_path(job.item.path, tier=self._pool._tier)
+                    if job.also_mid:
+                        image_io.get_mid_path(job.item.path, tier=self._pool._tier)
             except Exception as exc:
                 ok = False
                 err = str(exc)

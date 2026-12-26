@@ -1679,8 +1679,11 @@ class MainWindow(MultiValFlow, QMainWindow):
                                            PRIORITY_BACKGROUND, ThumbnailPool)
         if self._thumb_pool is not None:
             self._thumb_pool.stop()
+        # 좌표 매칭은 큰 화면용 중간 이미지를 기다리지 않는다 — 선별에 들어간 뒤 `_start_mid_pool` 이
+        # 만든다(아직 없는 사진은 화면이 그 자리에서 만든다).
+        self._mid_items = all_items if self._lazy_val_thumbs else []
         self._thumb_pool = ThumbnailPool(
-            tier=self._sizing_tier, also_mid=True, parent=self,
+            tier=self._sizing_tier, also_mid=not self._lazy_val_thumbs, parent=self,
         )
         self._thumb_pool.enqueue(all_items, priority=PRIORITY_BACKGROUND)
         if common:
@@ -1707,6 +1710,8 @@ class MainWindow(MultiValFlow, QMainWindow):
     # 클래스 기본값이라 `_on_start` 전에 읽혀도 안전하다(`_cross_stage` 와 같은 방식).
     _lazy_val_thumbs = False
     _cand_pool = None
+    _mid_pool = None
+    _mid_items: list = []
     _cross_b_pool = None
     _b_wait_pool = None
     _b_wait_queue: Optional[list] = None
@@ -1714,6 +1719,18 @@ class MainWindow(MultiValFlow, QMainWindow):
     def _new_thumb_pool(self, **kw):
         from ..workers.thumbnailer import ThumbnailPool
         return ThumbnailPool(tier=self._sizing_tier, also_mid=True, parent=self, **kw)
+
+    def _start_mid_pool(self) -> None:
+        """기준 사진의 중간 이미지를 뒤에서 — 후보 사진 풀처럼 절반 코어·최저 우선순위."""
+        items, self._mid_items = self._mid_items, []
+        if not items:
+            return
+        if self._mid_pool is not None:
+            self._mid_pool.stop()
+        self._mid_pool = self._new_thumb_pool(
+            num_workers=max(1, (os.cpu_count() or 2) // 2), low_priority=True)
+        self._mid_pool.enqueue(items)
+        self._mid_pool.start()
 
     def _on_coord_candidates(self, _slot: str, items: list) -> None:
         """좌표 매칭이 슬롯 하나를 끝냈다 — 그 슬롯의 후보 사진 썸네일을 뒤에서 만든다.
@@ -1796,7 +1813,7 @@ class MainWindow(MultiValFlow, QMainWindow):
 
     def _stop_lazy_thumb_pools(self, wait_ms: int = 0) -> None:
         """뒤에서 도는 썸네일 풀을 멈춘다 — 새 실행·새 세션·종료 때."""
-        for name in ("_cand_pool", "_cross_b_pool", "_b_wait_pool"):
+        for name in ("_cand_pool", "_mid_pool", "_cross_b_pool", "_b_wait_pool"):
             pool = getattr(self, name, None)
             if pool is not None:
                 pool.stop()
@@ -1870,6 +1887,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         pool = self._thumb_pool
         if pool is not None and not self._thumbs_handled:
             pool.stop()                 # 이미 완료된 풀이어도 무해(플래그만 set)
+            self._mid_items = []        # [건너뛰기] — 뒤에서도 만들지 않는다
             self._on_thumbs_ready()     # one-shot 가드로 1회만 진행
 
     def _cancel_pre_match(self) -> None:
@@ -1909,6 +1927,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         한 번 더 돌려 busy 물결과 ETA 시계를 이유 없이 재시작한다."""
         if self._input is None:
             return
+        self._start_mid_pool()
         if self._input.automation_level == AutomationLevel.AUTO_ALL:
             self._loading.hide_overlay()
             if self._is_extract():          # 선별을 건너뛴다 = 전부 추출
