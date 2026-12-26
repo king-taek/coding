@@ -12,6 +12,8 @@ import 가 실패했고, 그러면 순차 추론으로 폴백한다.  결과(임
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import pytest
 
@@ -30,6 +32,11 @@ def _tiny_compiled(batch: int = 1):
 
 def _x(v: float, batch: int = 1):
     return np.full((batch, 3, 4, 4), v, dtype=np.float32)
+
+
+def test_usage_statistics_are_switched_off():
+    """OpenVINO 는 불러오기만 해도 사용 통계를 인터넷으로 보내려 한다 — 회사 PC 에서 나가지 않게 끈다."""
+    assert os.environ.get("OPENVINO_TELEMETRY_OPTOUT") == "1"
 
 
 def test_async_infer_queue_is_found():

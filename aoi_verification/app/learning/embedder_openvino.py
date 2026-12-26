@@ -30,6 +30,8 @@ import numpy as np
 # ---------------------------------------------------------------------------
 # Optional dependency — openvino.  (torch 는 런타임에 필요하지 않다: 위 참고)
 # ---------------------------------------------------------------------------
+# OpenVINO 는 불러오는 것만으로 사용 통계를 인터넷(google-analytics)에 보내려 한다 — 부르기 전에 끈다.
+os.environ.setdefault("OPENVINO_TELEMETRY_OPTOUT", "1")
 try:  # pragma: no cover — 옵션
     import openvino as ov
     _HAS_OPENVINO = True
