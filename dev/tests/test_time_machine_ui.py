@@ -564,6 +564,18 @@ def test_photo_opens_large_on_double_click_like_the_rest_of_the_app(styled_qapp,
         dlg.close()
 
 
+def test_cards_are_not_rebuilt_right_after_loading(styled_qapp, tmp_path):
+    """읽는 동안 창 폭이 바뀌어 예약된 '다시 맞추기' 는 그 사이 새로 그리면 버린다 — 같은 칸을 한 번 더 만들었다."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    dlg = TimeMachineDialog()
+    dlg.open_path(_lot(tmp_path))
+    assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
+    dlg._relayout_timer.start()
+    dlg._render()
+    assert not dlg._relayout_timer.isActive()
+    dlg.close()
+
+
 def test_wafers_flow_in_one_strip_and_basket_crosses_them(styled_qapp, tmp_path, monkeypatch):
     """웨이퍼를 고르지 않는다(사용자 고름 2026-12-17 '1A') — 아래 줄에 웨이퍼가 이어 붙고 ← → 로 넘어가며,
     넘어가도 담은 Defect 는 그대로 · 엑셀은 웨이퍼마다 제 줄."""

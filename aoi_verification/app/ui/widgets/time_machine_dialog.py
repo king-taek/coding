@@ -1967,6 +1967,7 @@ class TimeMachineDialog(DropTarget, QDialog):
         return len(self.tile_steps()) + pending
 
     def _render_cards(self) -> None:
+        self._relayout_timer.stop()      # 지금 폭으로 그린다 — 남은 예약이 똑같은 칸을 한 번 더 만들지 않게
         self._new_gen()
         if not self._size_touched and self._result is not None:
             self._fill_width(self._tile_count())
