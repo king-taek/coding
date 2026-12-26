@@ -425,6 +425,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         hl.setSpacing(8)
         # 위 왼쪽 회색 [폴더 선택] · 오른쪽 위 파랑 [엑셀로 저장](현택님 2026-11-24)
         self.pick_btn = _nf(NeonButton(_KO.ZO_ADD_FOLDER, role="ghost"))
+        self.pick_btn.setProperty("grade", "panel")
         self.pick_btn.setToolTip(_KO.ZO_ADD_FOLDER_TIP)
         self.pick_btn.clicked.connect(self._on_pick)
         bind_open_key(self, self._on_pick, self.pick_btn)      # S7
@@ -440,6 +441,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         self.saved_line = SavedLine(head)
         hl.addWidget(self.saved_line)
         self.excel_btn = _nf(NeonButton(_KO.ZO_BTN_EXCEL, role="primary"))
+        self.excel_btn.setProperty("grade", "panel")
         self.excel_btn.setToolTip(_KO.ZO_BTN_EXCEL_TIP)
         self.excel_btn.clicked.connect(self.save_excel)
         hl.addWidget(self.excel_btn)
@@ -545,7 +547,14 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         self._relayout_timer.timeout.connect(self._relayout_now)
         cl.addWidget(self.grid_scroll, 1)
         self.table = QTableWidget(0, len(TABLE_COLS), center)
+        self.table.setProperty("role", "diffTable")
+        self.table.setProperty("dense", True)             # 13칸 — 칸 여백을 좁혀 한 화면에 더 보인다
         self.table.setHorizontalHeaderLabels([n for _k, n, _d in TABLE_COLS])
+        head = self.table.horizontalHeader()
+        head.setProperty("role", "diffHead")
+        head.setProperty("dense", True)
+        head.style().unpolish(head)                       # 표가 만들 때 이미 다듬은 머리줄 — 역할을 준 뒤 다시
+        head.style().polish(head)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)

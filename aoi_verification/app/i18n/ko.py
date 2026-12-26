@@ -311,7 +311,7 @@ COORD_TOLERANCE_LABEL = "허용 오차"
 COORD_TOLERANCE_TOOLTIP = "같은 Defect 로 볼 최대 좌표 거리 (µm)"
 # 기준 폴더에서 읽어낸 die 크기 안내 — 허용 오차를 자재에 맞게 정하도록 돕는다.
 # 값을 대신 바꾸지는 않는다(기존 결과가 조용히 달라지면 안 된다).
-DIE_SIZE_DETECTED_FMT = "감지된 die: {x:,.0f} × {y:,.0f} µm  ({src})"
+DIE_SIZE_DETECTED_FMT = "감지된 die {x:,.0f} × {y:,.0f} µm"     # 어느 파일에서 읽었는지는 툴팁
 DIE_SIZE_SRC_KLA = "KLA .001 DiePitch"
 # 폴더를 훑는 동안 보여 줄 문구.  ★ 빈 줄로 두지 않는다 — 이 스캔은 자재에 따라
 # 1초를 넘고(슬롯 25 × 결함 3,000 실측 1.4초), 아무 표시도 없으면 '안내가 원래
@@ -1921,7 +1921,6 @@ TM_PICK_TITLE = "LOT 폴더 선택"
 TM_OPENING = "폴더를 살펴보는 중"
 TM_LOADING = "다른 공정에서 같은 자리를 찾는 중"
 TM_LOADING_STEP_FMT = "읽는 중 — {name}"
-TM_OPEN = "열기"
 TM_OPEN_TIP = "사진 · 폴더를 엽니다(끌어 놓아도 됩니다) — 지금 연 LOT 안이면 그 자리로 갑니다"
 TM_BASE_TIP = "기준 Step — 이 Step 웨이퍼의 Defect 를 하나씩 넘깁니다"
 TM_WAFER_TIP = "보고 있는 웨이퍼 — 웨이퍼는 아래 줄에 이어져 있어 ← → 로 넘어갑니다"

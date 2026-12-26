@@ -2037,7 +2037,7 @@ QPushButton[role="tmMore"]:hover {
     border-color: $accent;
 }
 
-/* Overkill 튜닝 '기준과 다른 값' 표(recipe_diff_dialog) — 앱 종이색 · 회갈색 선.
+/* Overkill 튜닝 '기준과 다른 값' 표(recipe_diff_dialog) · 어느 Zone 표 — 앱 종이색 · 회갈색 선.
    ::item 에 color 를 두지 마라 — 칸마다 준 글자색(다른 값 주황)을 덮는다. */
 QTableWidget[role="diffTable"] {
     background-color: $panel;
@@ -2048,6 +2048,13 @@ QTableWidget[role="diffTable"] {
 QTableWidget[role="diffTable"]::item {
     padding: 4px 8px;
 }
+QTableWidget[role="diffTable"][dense="true"]::item {
+    padding: 4px 0px;
+}
+QTableWidget[role="diffTable"]::item:selected {
+    background-color: $selected_fill;
+    color: $selected_ink;
+}
 QHeaderView[role="diffHead"]::section {
     background-color: $bg;
     color: $mute;
@@ -2056,4 +2063,7 @@ QHeaderView[role="diffHead"]::section {
     border-right: 1px solid $line2;
     padding: 6px 8px;
     font-weight: 600;
+}
+QHeaderView[role="diffHead"][dense="true"]::section {
+    padding: 6px 2px;
 }

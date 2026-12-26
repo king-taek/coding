@@ -211,11 +211,9 @@ class _MapPanel(QWidget):
         self._chips.hide()
         row.addWidget(self._chips)
         self.legend = QLabel("", self)
-        self.legend.setProperty("role", "mono")
         self.legend.setWordWrap(True)
         row.addWidget(self.legend, stretch=1)
         self.count = QLabel("", self)
-        self.count.setProperty("role", "mono")
         self.count.setAlignment(Qt.AlignmentFlag.AlignRight
                                 | Qt.AlignmentFlag.AlignBottom)
         row.addWidget(self.count)
@@ -515,7 +513,10 @@ class WaferMapDialog(DropTarget, QDialog):
 
     # ------------------------------------------------------------------
     def _build(self) -> None:
-        root = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        root = self._body_lay = QVBoxLayout()
         root.setContentsMargins(16, 16, 16, 16)
         root.setSpacing(theme.PROFILE.section_gap // 2)
 
@@ -555,11 +556,14 @@ class WaferMapDialog(DropTarget, QDialog):
             self.setAcceptDrops(True)
             install_paste(self, self._on_paths, self._on_no_path)
             self.folder_label = QLabel("", self)
-            self.folder_label.setProperty("role", "monoMuted")
+            self.folder_label.setProperty("role", "muted")
             top.addWidget(self.folder_label, stretch=1)
         top.addStretch(1)
         self._add_view_options(top)
-        root.addWidget(self._top_host)
+        for b in self._top_host.findChildren(NeonButton):
+            b.setProperty("grade", "panel")        # 머리줄 버튼은 모두 32 px
+        outer.addWidget(self._top_host)            # 다른 도구처럼 폭 가득
+        outer.addLayout(root, 1)
 
         # 실제와 다르게 그려졌을 수 있는 맵 — 칸이 틀렸을 수 있을 때만 뜬다(map_warnings).
         self.warn_banner = QLabel("", self)
@@ -742,7 +746,7 @@ class WaferMapDialog(DropTarget, QDialog):
         for panel in (self.left, self.right):
             panel.set_chrome_visible(not on)
         m = 0 if on else 16
-        self.layout().setContentsMargins(m, m, m, m)
+        self._body_lay.setContentsMargins(m, m, m, m)
         sheets.set_chrome_visible(self, not on)     # 시트 제목줄(+ ✕)
         self._sync_window_fullscreen(on)
         self.exit_btn.setVisible(on)
