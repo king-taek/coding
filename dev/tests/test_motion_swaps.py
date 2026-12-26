@@ -151,3 +151,23 @@ def test_undo_side_lists_are_ready_before_the_first_paint(styled_qapp, monkeypat
         assert len(live) == len(panel._sections)          # 지운 옛 묶음이 밑에 남아 칠해지지 않는다
     QCoreApplication.processEvents()
     page.close()
+
+
+def test_second_height_move_does_not_jump_to_the_end_first(styled_qapp, monkeypatch):
+    """펼쳤던 것을 접을 때 — 다 끝난 애니메이션의 끝값을 바꾸면 그 자리에서 새 끝값(0)이 한 번 나가, 아랫줄이
+    먼저 올라붙은 채 옛 줄이 그 위에 칠해졌다(Zone 조건 줄 끄기 · Overkill 값 띠 닫기의 첫 프레임)."""
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QWidget
+
+    from aoi_verification.app.ui import motion
+
+    monkeypatch.setattr(motion, "enabled", lambda: True)
+    w, ticks = QWidget(), []
+    motion.animate_height(w, 0, 100, duration=30, on_tick=ticks.append)
+    QTest.qWait(150)
+    assert ticks and ticks[-1] == 100
+    ticks.clear()
+    motion.animate_height(w, 100, 0, duration=200, on_tick=ticks.append)
+    assert 0 not in ticks and w.maximumHeight() == 100
+    QTest.qWait(350)
+    assert ticks[-1] == 0

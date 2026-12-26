@@ -1019,3 +1019,18 @@ def test_dialog_wafer_already_inside_lot_is_not_added_again(dlg, tmp_path, monke
     n = sum(1 for it in w.items if not it.good)
     assert dlg.loaded_label.text() == i18n.KO.ZO_LOADED_FMT.format(f=2, w=1, n=f"{n:,}")
     assert before == i18n.KO.ZO_LOADED_FMT.format(f=1, w=1, n=f"{n:,}")
+
+
+def test_tiles_are_shown_before_the_first_paint(dlg, monkeypatch):
+    """조건 줄을 끄면 사진이 통째로 다시 깔린다 — 돌아온 그 자리에서 줄과 칸이 다 보여야 한다.  show 가 다음
+    이벤트로 밀리면 빈 높이로 재배치된 첫 프레임에 사진이 납작하게 겹쳐 칠해졌다."""
+    from aoi_verification.app.ui import motion
+    monkeypatch.setattr(motion, "enabled", lambda: True)
+    dlg.show()
+    name = next(iter(dlg._sel["wafer"] or [dlg.items()[0].wafer]))
+    dlg.toggle("wafer", name)
+    dlg.toggle("wafer", name)
+    rows = [w for w in (dlg.grid.itemAt(i).widget() for i in range(dlg.grid.count())) if w is not None]
+    assert rows and all(w.isVisible() for w in rows)
+    assert dlg._tiles and all(t.isVisible() for t in dlg._tiles.values())
+    assert dlg.grid_host.height() >= dlg.grid_host.sizeHint().height()

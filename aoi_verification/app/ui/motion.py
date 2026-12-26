@@ -467,10 +467,13 @@ def _animate_extent(widget, axis: str, v0: int, v1: int, duration: int, easing, 
         anim.finished.connect(lambda: _release_extent(widget, axis))
         setattr(widget, f"_motion{axis}Anim", anim)
     anim.stop()
+    # 다 끝난 애니메이션은 값을 바꾸는 그 자리에서 tick 을 낸다 — 접을 때 끝값(0)이 먼저 나가 아랫줄이 올라붙었다.
+    anim.blockSignals(True)
     anim.setStartValue(float(v0))
     anim.setEndValue(float(v1))
     anim.setDuration(int(duration))
     anim.setEasingCurve(easing)
+    anim.blockSignals(False)
     getattr(widget, f"setFixed{axis}")(int(v0))
     anim.start()
 

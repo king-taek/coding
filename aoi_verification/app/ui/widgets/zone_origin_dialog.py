@@ -1168,6 +1168,10 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         self._batch = None
         self._add_tiles(shown)
         self._add_tail()
+        for i in range(self.grid.count()):     # 다음 이벤트를 기다리면 첫 프레임에 빈 높이로 재배치돼 납작하게 겹친다
+            w = self.grid.itemAt(i).widget()
+            if w is not None:
+                w.show()
         self._keep_pos = pos if keep_scroll else 0
         call_later(self, 0, self._restore_scroll)
         self._hot_timer.start()
