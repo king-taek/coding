@@ -3297,7 +3297,9 @@ class MainWindow(MultiValFlow, QMainWindow):
 
         if getattr(inp, "extract", False):
             tp = read_title_parts(inp.ref_root)
-            return {"machine": inp.ref_machine, "layer": tp.layer,
+            # 호기를 비웠으면 파일 이름에서 뺀다 — '기준호기 …' 로 시작하지 않게.
+            machine = "" if inp.ref_machine == i18n.KO.DEFAULT_REF_MACHINE else inp.ref_machine
+            return {"machine": machine, "layer": tp.layer,
                     "material": tp.material, "sm": tp.sm}
         tp = read_title_parts(inp.val_root)
         if not (tp.material and tp.layer and tp.sm):
