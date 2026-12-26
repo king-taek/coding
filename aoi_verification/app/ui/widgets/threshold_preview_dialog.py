@@ -4161,16 +4161,28 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         band.show()
         h = band.sizeHint().height()
         if motion.enabled():
+            area = self._outer_scroll()
+            follow = [None, 0, 0]                      # 스크롤 막대 · 시작 · 목표 — 펼침과 한 동작으로 스크롤한다
+
+            def tick(v):
+                _settle_layout()
+                if follow[0] is not None:
+                    follow[0].setValue(follow[1] + round((follow[2] - follow[1]) * v / h))
+
             self._opening = True
             try:
-                motion.animate_height(band, 0, h, duration=motion.DUR_ROW_RESIZE, on_tick=_settle_layout)
+                motion.animate_height(band, 0, h, duration=motion.DUR_ROW_RESIZE, on_tick=tick)
+                if area is not None:
+                    _settle_layout()
+                    bar = area.verticalScrollBar()
+                    running = getattr(bar, "_motionScrollAnim", None)
+                    if running is not None:            # 방향키가 막 건 타일 스크롤과 다투지 않게
+                        running.stop()
+                    follow[:] = bar, bar.value(), motion.visible_target(area, area.widget(), band, h)
             finally:
                 self._opening = False
             motion.fade_in(band.content, duration=motion.DUR_TILE_IN)
-            anim = getattr(band, "_motionHeightAnim", None)
-            if anim is not None:                       # 다 펼쳐진 뒤 띠가 보이게 스크롤(그 전에는 아직 자리가 모자라 끝이 잘린다)
-                anim.finished.connect(self._reveal_band, Qt.ConnectionType.SingleShotConnection)
-                return
+            return
         call_later(self, 0, self._reveal_band)
 
     def _reveal_band(self) -> None:

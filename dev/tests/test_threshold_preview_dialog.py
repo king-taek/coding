@@ -2486,3 +2486,37 @@ def test_detail_band_values_wrap_instead_of_widening_the_window(styled_qapp, tmp
         assert dlg._band.minimumSizeHint().width() < T.DETAIL_PX + sum(c.sizeHint().width() for c in chips)
     finally:
         dlg.close()
+
+
+def test_first_open_scrolls_while_the_band_grows(styled_qapp, tmp_path, monkeypatch):
+    """펼침(220ms)이 끝난 뒤에야 스크롤(240ms)이 시작돼 467ms 동안 두 번 움직였다 — 한 동작으로."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QScrollArea
+    from aoi_verification.app.ui import motion
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    area = QScrollArea()
+    try:
+        area.setWidgetResizable(True)
+        area.setWidget(dlg)
+        area.resize(1280, 600)
+        area.show()
+        dlg.show()
+        dlg._set_tab("keep")
+        QTest.qWait(100)
+        monkeypatch.setattr(motion, "enabled", lambda: True)
+        bar = area.verticalScrollBar()
+        v0 = bar.value()
+        dlg._toggle(next(iter(dlg.tiles)))
+        band = dlg._band
+        anim = band._motionHeightAnim
+        anim.setCurrentTime(anim.duration() // 3)          # 펼치는 중
+        assert anim.state() == anim.State.Running and bar.value() > v0
+        QTest.qWait(400)
+        end = bar.value()
+        assert end == min(bar.maximum(), motion.visible_target(area, area.widget(), band, band.height()))
+    finally:
+        area.takeWidget()
+        area.close()
+        dlg.close()

@@ -612,14 +612,21 @@ def ensure_visible_animated(area, host, widget, *, margin: int = 40) -> None:
         area.ensureWidgetVisible(widget, 0, margin)
         return
     bar = area.verticalScrollBar()
+    target = visible_target(area, host, widget, widget.height(), margin=margin)
+    if target != bar.value():
+        animate_scroll(bar, target)
+
+
+def visible_target(area, host, widget, height: int, *, margin: int = 40) -> int:
+    """widget(높이 ``height``)이 보이는 세로 스크롤 값 — 이미 보이면 지금 값."""
     vp_h = area.viewport().height()
     top = widget.mapTo(host, QPoint(0, 0)).y()
-    h = widget.height()
-    cur = bar.value()
+    cur = area.verticalScrollBar().value()
     if top - margin < cur:
-        animate_scroll(bar, top - margin)
-    elif top + h + margin > cur + vp_h:
-        animate_scroll(bar, top + h + margin - vp_h)
+        return top - margin
+    if top + height + margin > cur + vp_h:
+        return top + height + margin - vp_h
+    return cur
 
 
 def pulse(widget, *, attr: str = "_pulse", duration: int = DUR_SLOW) -> None:
