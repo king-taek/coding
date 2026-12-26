@@ -1121,7 +1121,11 @@ class ImageInfoDialog(DropTarget, QDialog):
             return
         self._groups = groups
         self._start_scan()
-        self._render()
+        # 사진을 넘길 때 미리보기가 툭 갈리지 않게 — 첫 사진(빈 칸)은 그대로.
+        if self.preview.pixmap().isNull():
+            self._render()
+        else:
+            motion.swap_over(self.preview, self._render, duration=motion.DUR_SWIPE_IN, own=True)
 
     # ------------------------------------------------------------------
     # 흑백 Scan 사진 — 안에 든 Defect 고르기

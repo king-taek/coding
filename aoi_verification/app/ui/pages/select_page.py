@@ -1268,7 +1268,9 @@ class SelectPage(ProgressRowMixin, QWidget):
             self._state.queue.remove(item)
         self._state.queue.insert(0, item)
         self.state_changed.emit()
-        self._advance_to_next()
+        from .. import motion
+        # 고를 때처럼 사진이 툭 갈리지 않게 — 옛 사진의 사본이 옅어진다.
+        motion.swap_over(self._img_scroll, self._advance_to_next, duration=motion.DUR_SWIPE_IN)
 
     # ------------------------------------------------------------------
     # Batch actions from panels

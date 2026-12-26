@@ -2040,7 +2040,8 @@ class SetupPage(QWidget):
             self._page_key = "match"
             self._pages.setCurrentWidget(self._match_host)
             if (key == "extract") != self._extract_mode:
-                self.set_extract_mode(key == "extract")
+                # 카드 · 줄이 한꺼번에 바뀐다 — 옛 모습의 사본을 얹어 흐린다.
+                motion.swap_over(self._match_host, lambda: self.set_extract_mode(key == "extract"))
             self._apply_rail_collapsed(animate=True)
         else:
             page = self._tool_pages.get(key)

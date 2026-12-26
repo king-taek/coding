@@ -640,7 +640,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         self._undo_snap = snap
         for _i, f in reversed(snap):
             self._roots.remove(f)
-        self._after_roots()
+        motion.swap_over(self, self._after_roots)
         self._show_notice(_KO.ZO_NOTICE_REMOVED.format(name=name), undo=True)
 
     def lot_roots(self, lot: str) -> list:
@@ -1545,7 +1545,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
     def toggle_params(self) -> None:
         """[파라미터 열기] — Area · Width · Length · Contrast 하한 칸을 펴고 접는다(기본 접힘)."""
         self._params_open = not self._params_open
-        self._render(keep_scroll=True)
+        motion.swap_over(self.side_scroll, lambda: self._render(keep_scroll=True))
 
     def clear_all(self) -> None:
         for e in self._edits().values():        # 쓰다 만 글자도 지운다
@@ -1560,7 +1560,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
     def set_sort(self, key: str) -> None:
         """한 번 = 큰 순, 두 번 = 작은 순, 세 번 = 끄기(분류 이름별 묶음으로) — Overkill 과 같은 `next_sort`."""
         self._sort = next_sort(self._sort, key)
-        self._render()
+        motion.swap_over(self.table if self._view == "table" else self.grid_scroll, self._render)
 
     def set_view(self, view: str) -> None:
         if view != self._view:
@@ -1614,7 +1614,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         if k in self._tiles:
             self._tiles[k].set_open(True)
         if old != k:
-            self._render_detail()
+            motion.swap_over(self.detail, self._render_detail, duration=motion.DUR_SWIPE_IN)
 
     def move_current(self, dx: int, dy: int) -> bool:
         rows = [r for r in self._tile_rows if r]

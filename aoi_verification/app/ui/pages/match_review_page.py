@@ -1699,7 +1699,7 @@ class MatchReviewPage(QWidget):
         row = self._rows_by_key.get(key)
         if row is not None:
             # 행은 제자리에 두고 빨간 테두리 강조만 토글한다 (#1).
-            row.set_unmatched(now_unmatched)
+            motion.swap_over(row, lambda: row.set_unmatched(now_unmatched))
         self._update_summary()
 
     def _update_summary(self) -> None:
