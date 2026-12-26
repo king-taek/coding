@@ -366,7 +366,6 @@ class SelectPage(ProgressRowMixin, QWidget):
     """Stage 1 메인 위젯."""
 
     # 외부로 전달되는 시그널
-    decision_made = pyqtSignal(str, object)            # ("verify"|"exclude", ImageItem)
     finished = pyqtSignal()                             # 큐가 모두 비었을 때
     state_changed = pyqtSignal()                        # 자동 저장 트리거
     # ★ Stage 2 의 [← 설정으로] 와 대칭.  이게 없어서 폴더를 잘못 고르고 들어오면
@@ -1109,7 +1108,6 @@ class SelectPage(ProgressRowMixin, QWidget):
         target_pool = self._state.targets if action == "verify" else self._state.excluded
         target_pool[item.slot].append(item)
         self._state.history.append((action, item))
-        self.decision_made.emit(action, item)
         self.state_changed.emit()
         # ★ 다음 사진은 **즉시** 보인다(사용자 결정 2026-10-25, '짧은 잔상' 안).  예전
         #   26안은 앞 사진이 180ms 밀려난 뒤 다음 사진이 120ms 떠올랐는데, 그 300ms 동안
@@ -1316,11 +1314,9 @@ class SelectPage(ProgressRowMixin, QWidget):
                 if action_id == "batch_verify":
                     self._state.targets[it.slot].append(it)
                     self._state.history.append(("verify", it))
-                    self.decision_made.emit("verify", it)
                 elif action_id == "batch_exclude":
                     self._state.excluded[it.slot].append(it)
                     self._state.history.append(("exclude", it))
-                    self.decision_made.emit("exclude", it)
         self.state_changed.emit()
         self._advance_to_next()
 
@@ -1425,7 +1421,6 @@ class SelectPage(ProgressRowMixin, QWidget):
         for it in list(self._state.queue):
             self._state.excluded[it.slot].append(it)
             self._state.history.append(("exclude", it))
-            self.decision_made.emit("exclude", it)
         self._state.queue.clear()
         # 현재 결정 중인 사진은 _advance_to_next 에서 자연스럽게 None 으로
         # 떨어지면서 finished 시그널이 emit 된다.

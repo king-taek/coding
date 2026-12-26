@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import (QDialog, QHBoxLayout, QLabel,
+from PyQt6.QtWidgets import (QHBoxLayout, QLabel,
                              QSizePolicy, QVBoxLayout)
 
 from ... import i18n
@@ -22,6 +22,7 @@ from ..input_mode import QuietFocusButton
 from .. import theme
 from . import popup_layout
 from .neon_button import NeonButton
+from .sheet_host import NoEnterDialog
 
 __all__ = ["CANCEL", "KlaSideDialog"]
 
@@ -89,7 +90,7 @@ class _Card(QuietFocusButton):
         p.end()
 
 
-class KlaSideDialog(QDialog):
+class KlaSideDialog(NoEnterDialog):
     """KLA 장비가 어느 쪽인지 묻는다.  결과는 :attr:`answer`."""
 
     POPUP_SMALL = True      # S14 — 자기 [취소] 가 있어 제목줄 ✕ 를 뺀다
@@ -130,12 +131,3 @@ class KlaSideDialog(QDialog):
     def _pick(self, key) -> None:
         self.answer = key
         self.accept()
-
-    def keyPressEvent(self, event):  # noqa: N802
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            event.accept()                   # Enter 는 아무것도 누르지 않는다
-            return
-        if event.key() == Qt.Key.Key_Escape:
-            self.reject()                    # answer 는 CANCEL 그대로
-            return
-        super().keyPressEvent(event)

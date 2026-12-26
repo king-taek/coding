@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 import stat
 import threading
 import time
@@ -127,3 +128,21 @@ def read_ini_text(path: Path) -> Optional[str]:
     except OSError as e:
         note_read_failure(e)
         return None
+
+
+def scan_id_names(paths, name_key: str, id_key: str) -> dict:
+    """ini 들의 섹션마다 (``name_key``, ``id_key``) 쌍 → {번호: 이름}.  먼저 읽은 것이 이긴다."""
+    name_re = re.compile(rf"(?im)^\s*{name_key}[ \t]*=[ \t]*(\S.*?)\s*$")
+    id_re = re.compile(rf"(?im)^\s*{id_key}[ \t]*=[ \t]*(\d+)")
+    out: dict = {}
+    for p in paths:
+        try:
+            txt = read_ini_text(p) or ""
+        except OSError:
+            continue
+        for body in re.split(r"\[[^\]]*\]", txt):
+            nm = name_re.search(body)
+            num = id_re.search(body)
+            if nm and num:
+                out.setdefault(int(num.group(1)), nm.group(1).strip())
+    return out

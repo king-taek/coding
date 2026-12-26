@@ -109,10 +109,8 @@ def test_nothing_cached_keeps_the_old_full_worker(qapp, monkeypatch):
         page.deleteLater()
 
 
-@pytest.mark.parametrize("auto", [True, False])
-def test_basic_precompute_releases_slot_features(qapp, monkeypatch, auto):
-    """기본 모드 사전 계산은 슬롯을 끝낼 때마다 특징을 놓는다(최적화 검토 14) — 예전엔 자동
-    모드(늘 이쪽)에서 모든 슬롯 특징이 실행 내내 RAM 에 남았다."""
+def test_basic_precompute_releases_slot_features(qapp, monkeypatch):
+    """기본 모드 사전 계산은 슬롯을 끝낼 때마다 특징을 놓는다(최적화 검토 14) — 예전엔 모든 슬롯 특징이 실행 내내 RAM 에 남았다."""
     from dataclasses import replace
     from aoi_verification.app import config
     from aoi_verification.app.utils.prefs import EngineMode
@@ -134,7 +132,6 @@ def test_basic_precompute_releases_slot_features(qapp, monkeypatch, auto):
     page = mp.MatchPage()
     try:
         page._engine_cfg = replace(config.DEFAULT_SIM_CONFIG, engine=EngineMode.BASIC)
-        page._auto_mode = auto
         ref = ImageItem(slot="S1", path=Path("/r/a.jpg"), side="ref")
         page._state = SimpleNamespace(queue=[ref], val_pool={"S1": _vals(2)})
         page._start_precompute()

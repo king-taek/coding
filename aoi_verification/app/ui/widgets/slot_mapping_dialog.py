@@ -307,21 +307,18 @@ class SlotMappingDialog(QDialog):
             btn.setEnabled(bool(self._ref_sel and self._val_sel))
 
     def _on_ref_clicked(self, item: QListWidgetItem) -> None:
-        name = item.data(Qt.ItemDataRole.UserRole)
-        if self._ref_sel == name:
-            self._ref_list.clearSelection()
-            self._ref_sel = None
-        else:
-            self._ref_sel = name
-        self._sync_pair_btn()
+        self._toggle_sel("_ref_sel", self._ref_list, item)
 
     def _on_val_clicked(self, item: QListWidgetItem) -> None:
+        self._toggle_sel("_val_sel", self._val_list, item)
+
+    def _toggle_sel(self, attr: str, lst, item: QListWidgetItem) -> None:
+        """고른 것을 다시 누르면 고름을 푼다."""
         name = item.data(Qt.ItemDataRole.UserRole)
-        if self._val_sel == name:
-            self._val_list.clearSelection()
-            self._val_sel = None
-        else:
-            self._val_sel = name
+        if getattr(self, attr) == name:
+            lst.clearSelection()
+            name = None
+        setattr(self, attr, name)
         self._sync_pair_btn()
 
     def _on_clear_sel(self) -> None:

@@ -173,14 +173,12 @@ class EfficiencyScheduler(QThread):
                  *,
                  cfg=None,
                  threshold: float = 0.0,
-                 auto: bool = False,
                  results: Optional[dict] = None,
                  parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
         self._tasks = [(s, list(r), list(v)) for s, r, v in tasks]
         self._cfg = cfg
         self._threshold = float(threshold)
-        self._auto = bool(auto)
         self._results = results if results is not None else {}
         # 임베딩 없이 **기본 모드 방식**으로 채점한 기준 사진 {(slot, ref_path)} — 그 점수는 융합 점수
         # (0.80~0.98)와 척도가 달라 검토 화면이 '기본 방식 점수' 로 표시한다(사용자 결정 2026-12-05 'A1').

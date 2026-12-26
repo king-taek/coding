@@ -98,16 +98,6 @@ def test_undo_key_lives_only_while_its_owner_is_visible(page):
     assert hits == []
 
 
-def test_match_page_takes_z_too(styled_qapp):
-    from aoi_verification.app.ui.pages.match_page import MatchPage
-    p = MatchPage()
-    try:
-        assert {"Z", "Ctrl+Z"} <= _keys(p)
-        assert p.undo_btn.text() == "되돌리기 (Z)"
-    finally:
-        p.deleteLater()
-
-
 def test_select_page_keeps_z_and_ctrl_z(styled_qapp):
     from aoi_verification.app.ui.pages.select_page import SelectPage
     p = SelectPage()

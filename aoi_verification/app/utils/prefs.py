@@ -35,12 +35,6 @@ class AutomationLevel:
     USER_SELECT = "user_select"
     AUTO_ALL = "auto_all"
 
-    AUTO_MODES = frozenset({USER_SELECT, AUTO_ALL})
-
-    @classmethod
-    def is_auto(cls, level: str) -> bool:
-        return level in cls.AUTO_MODES
-
 
 # 유사도 엔진 모드 — 기본(현행) vs 고효율(CPU+GPU fusion) vs 좌표 기반(v2).
 class EngineMode:
@@ -76,7 +70,6 @@ class UiPrefs:
     splitter_state_select_h: str = ""
     # 선별 화면 '가운데 확대' — "100"(전체) | "50" | "30" (사진 가운데 그 % 만 크게).
     select_center_crop: str = "100"
-    splitter_state_match_h: str = ""
     # 썸네일 빠른 모드 (사용자가 강제로 가장 낮은 품질 티어 사용)
     # 자동화 수준 — 사용자 개입 정도 (#3 올인원 모드)
     #   "user_select" : Stage 1 만 직접, Stage 2 자동 매치 + 검토.  (기본)

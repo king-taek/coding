@@ -117,8 +117,8 @@ def test_unmatched_buttons_match_expand_view(styled_qapp):
     """이름은 크게 보기와 같고, [검토 종료]·'?' 도움말·사용법 문단은 없다."""
     dlg = _unmatched_dialog()
     try:
-        assert dlg.btn_prev.text() == i18n.KO.BTN_EXPAND_PREV == "◀ 이전"
-        assert dlg.btn_skip.text() == i18n.KO.BTN_EXPAND_NEXT == "다음 ▶"
+        assert dlg.btn_prev.text() == i18n.KO.BTN_UNMATCHED_PREV == "◀ 이전"
+        assert dlg.btn_skip.text() == i18n.KO.BTN_UNMATCHED_NEXT == "다음 ▶"
         # 고른 짝을 모두 확정하는 단추 — 고른 수를 달고, 고른 게 없으면 꺼진다(B5).
         assert dlg.btn_confirm.text() == "고른 짝 확정 (0)"
         assert not dlg.btn_confirm.isEnabled()
@@ -211,7 +211,7 @@ def test_main_window_notch_cancel_returns_to_setup(styled_qapp, monkeypatch, tmp
     me = SimpleNamespace(
         _input=SimpleNamespace(ref_machine="A", val_machine="B",
                                ref_root=tmp_path / "r", val_root=tmp_path / "v"),
-        _scan=object(), _calib_next=([], {}, False), _notch_dirs=(),
+        _scan=object(), _calib_next=([], {}), _notch_dirs=(),
         _notch_worker=worker, _notch_guess=("down", "down", None),
         _loading=SimpleNamespace(hide_overlay=lambda: None),
         _notch_needs_confirm=mw.MainWindow._notch_needs_confirm,
@@ -225,7 +225,7 @@ def test_main_window_notch_cancel_returns_to_setup(styled_qapp, monkeypatch, tmp
     assert calls == ["cancelled"] and me._calib_next is None
 
     calls.clear()
-    me._calib_next, me._notch_worker = ([], {}, False), worker
+    me._calib_next, me._notch_worker = ([], {}), worker
     code["v"] = QDialog.DialogCode.Accepted
     mw.MainWindow._on_notch_auto_done(me, res)
     assert calls == ["after"]

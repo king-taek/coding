@@ -16,13 +16,11 @@ Surface.flt 의 recipe 코드가 곧 ``[Recipe-<N>]`` 의 N 이다(실측 대조
 from __future__ import annotations
 
 import re
+from functools import partial
 from pathlib import Path
 from typing import Optional
-from .ini_text import cache_reads, read_ini_text
+from .ini_text import cache_reads, read_ini_text, scan_id_names
 
-_SECTION = re.compile(r"\[[^\]]*\]")
-_NAME = re.compile(r"(?im)^\s*RecipeName[ \t]*=[ \t]*(\S.*?)\s*$")
-_ID = re.compile(r"(?im)^\s*RecipeNumber[ \t]*=[ \t]*(\d+)")
 # RecipesInfo.ini 의 [Recipe-<N>] 섹션 + 그 안의 Name=
 _RECIPE_SEC = re.compile(r"\[Recipe-(\d+)\]([^\[]*)", re.IGNORECASE)
 _SEC_NAME = re.compile(r"(?im)^\s*Name[ \t]*=[ \t]*(\S.*?)\s*$")
@@ -46,20 +44,7 @@ def _scan_sectioned(folder: Path) -> dict:
     return out
 
 
-def _scan(paths) -> dict:
-    """주어진 ini 파일들에서 (RecipeName, RecipeNumber) 쌍 → {id: name} (폴백 형식)."""
-    out: dict = {}
-    for p in paths:
-        try:
-            txt = read_ini_text(p) or ""
-        except OSError:
-            continue
-        for body in _SECTION.split(txt):
-            nm = _NAME.search(body)
-            rid = _ID.search(body)
-            if nm and rid:
-                out.setdefault(int(rid.group(1)), nm.group(1).strip())
-    return out
+_scan = partial(scan_id_names, name_key="RecipeName", id_key="RecipeNumber")
 
 
 def single_recipe_name(folder: Path) -> str:

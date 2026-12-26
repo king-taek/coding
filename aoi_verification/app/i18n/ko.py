@@ -198,18 +198,8 @@ CROSS_REVERSE_SUFFIX = " · 2차: 검증 → 기준"
 CROSS_FORWARD_SUFFIX = " · 1차: 기준 → 검증"
 
 # Stage 2 의 '매치 없음' 사진 팝업
-# ★ 이 팝업의 이름에서 '보류' 를 뺐다.  버튼은 오래 "보류된 사진 보기 (n)" 이었지만
-#   n = 보류(defer) + 매치 없음(no_match) 합계이고, **보류를 만드는 경로가 없다**
-#   (`match_page._skip_current` 의 프로덕션 호출부 0건 — 아래 SKIPPED_SECTION_DEFER_FMT
-#   주석 참조).  즉 내용물은 항상 '매치 없음' 뿐인데 이름은 비어 있는 절반만 불렀다.
 BTN_VIEW_SKIPPED_FMT = "매치 없음 사진 보기 ({n})"
 SKIPPED_DIALOG_TITLE = "매치 없음 사진"
-# ⚠ 아래 두 문구는 **지금 화면에 뜨지 않는다** — '잠시 보류' 절은 defer 가 1건 이상일
-#   때만 그려지는데 그 풀을 채우는 `_skip_current` 를 부르는 프로덕션 코드가 없다.
-#   기능(코드·테스트)은 그대로 두고 문구만 남긴다: 지우면 보류를 되살릴 때 다시
-#   만들어야 하고, 남겨 두어도 숨어 있어 해가 없다.  되살린다면 위 버튼 이름도
-#   함께 '보류' 를 되돌려야 한다.
-SKIPPED_SECTION_DEFER_FMT = "잠시 보류 ({n}장)"
 SKIPPED_SECTION_NO_MATCH_FMT = "매치 없음 확정 ({n}장)"
 SKIPPED_DIALOG_EMPTY = "매치 없음 사진이 없습니다."
 
@@ -223,7 +213,7 @@ UNMATCHED_REVIEW_NO_CANDIDATES = "이 슬롯에는 검증 장비 후보가 없�
 UNMATCHED_REVIEW_DONE_FMT = "Defect {n}개의 신규 매치를 확정했습니다."
 UNMATCHED_REVIEW_EMPTY = "검토할 매치 없음 사진이 없습니다."
 UNMATCHED_CONFIRM_ON_CLOSE = "선택한 대로 매치를 확정할까요?"
-# [이전]·[다음] 이름은 크게 보기(BTN_EXPAND_*)와 같게 둔다 — 같은 동작이다.
+# [이전]·[다음] 이름은 크게 보기 창과 같게 둔다 — 같은 동작이다.
 # 고른 짝을 모두 확정한다(다른 사진에서 고른 것까지) — 그래서 고른 수를 단다.
 BTN_UNMATCHED_CONFIRM_FMT = "고른 짝 확정 ({n})"
 UNMATCHED_PICK_MOVED = "앞 사진의 선택을 옮겼습니다"
@@ -255,9 +245,8 @@ ZOOM_TITLE_CANDIDATES = "검증 후보 사진들 — {slot}"
 ZOOM_BTN_EXCLUDE = "검증에서 제외"
 ZOOM_BTN_TO_TARGET = "검증 대상으로 변경"
 ZOOM_BTN_TO_CENTER = "다시 결정"
-# ★ 같은 동작(이 후보를 매치로 확정)을 하는 버튼이 세 화면에 있다 — 확대 보기
-#   (BTN_CONFIRM_AS_MATCH) · 좌우 비교(BTN_MATCH_THIS) · 줌 윈도우(여기).  한때
-#   '매치' / '이 후보로 매치' / '이 사진으로 매칭' 세 이름이었다.  **한 이름으로 둔다.**
+# ★ 같은 동작(이 후보를 매치로 확정)을 하는 버튼이 두 화면에 있다 — 좌우 비교(BTN_MATCH_THIS) ·
+#   줌 윈도우(여기).  **한 이름으로 둔다.**
 ZOOM_BTN_PICK_MATCH = "이 후보로 매치"
 
 # ── 단축키 ────────────────────────────────────────────────────────────────
@@ -339,13 +328,6 @@ MEMORY_PRESSURE_TOAST = "메모리 사용량이 높습니다 — 슬롯을 나�
 
 # ── Stage 2 더 크게 보기 ───────────────────────────────────────────────────
 EXPAND_VIEW_TOOLTIP = "크게 보기"
-# 확대 보기의 확정 버튼 — 좌우 비교(BTN_MATCH_THIS)·줌 윈도우(ZOOM_BTN_PICK_MATCH)와
-# **같은 동작이므로 같은 이름**을 쓴다(예전엔 여기만 '매치' 였다).
-BTN_CONFIRM_AS_MATCH = "이 후보로 매치"
-BTN_BACK_TO_GRID = "돌아가기"            # 확대 보기 — 화살표 제거 (#2)
-BTN_EXPAND_PREV = BTN_UNMATCHED_PREV   # 같은 낱말은 대표 키 하나로(S20)
-BTN_EXPAND_NEXT = BTN_UNMATCHED_NEXT   # 같은 낱말은 대표 키 하나로(S20)
-EXPAND_POSITION_FMT = "{cur} / {total}"
 
 # ── 양식 파일 / 저장 파일 명명 ─────────────────────────────────────────────
 # 결과 엑셀 제목 — "장비Layer_자재검증(장비기준)" (사용자 요청).
@@ -406,8 +388,6 @@ PHASE_COORD = "좌표 매칭 중"                # 좌표 기반 매칭 v2
 PHASE_COORD_PARSE = "좌표 읽는 중"         # 좌표 매칭 1단계
 # 수동 모드: 첫 슬롯만 기다리고 나머지는 백그라운드 (#streaming).
 # 선행 단계(특징 분석/임베딩) 동안에도 '유사도 계산' 으로 오인되지 않도록 중립 문구.
-LOAD_PRECOMPUTE_FIRST_SLOT = "첫 슬롯 준비 중"
-LOAD_PRECOMPUTE_WAIT_FMT = "{slot} 슬롯 계산 중"
 PRECOMPUTE_BG_STATUS_FMT = "백그라운드 유사도 계산: {idx} / {total} 슬롯 완료"
 PRECOMPUTE_BG_DONE = "유사도 계산 완료"
 
@@ -637,7 +617,7 @@ COMPARE_VAL_CAPTION_FMT = "검증 — {name}"     # 교차검증 역방향
 # (사용자 결정) — 기준을 그대로 두고 후보만 파고들어 볼 수 있다.
 COMPARE_HINT = "← → 후보 · 휠 확대 · F 맞춤 · 드래그 이동 · 우클릭 메뉴"
 # 액션 버튼이 달려 열린 비교 뷰어 전용 — Enter 로 확정할 수 있다는 사실을 싣는다.
-# Stage 2 확대 보기(match_expand_view)가 이미 ←/→ + Enter + Esc 문법을 쓰므로,
+# 크게 보기 창이 이미 ←/→ + Enter + Esc 문법을 쓰므로,
 # 같은 목적의 이 화면만 키가 다르면 손이 마지막에만 마우스로 옮겨 간다.
 COMPARE_HINT_ACTION = "← → 후보 · Enter 선택 · 휠 확대 · F 맞춤 · 드래그 이동 · 우클릭 메뉴"
 # 단일 풀스크린 뷰어 — 화면에 사진 말고는 아무 표시가 없어 확대가 되는 줄 모른다.
@@ -824,12 +804,6 @@ KLA_SIDE_NONE = "KLA 아님"
 # ※ INFO_PHASE_TRANSITION_TITLE('단계 전환')·INFO_PHASE_A_TO_MATCH 는 제거했다 —
 #   U-14 로 '선택지 없는 안내 모달' 을 없앨 때 문구만 남아 참조가 0건이었다
 #   (`dev/tests/test_sheet_default_and_flow.py::test_phase_transition_modal_is_gone`).
-# ⚠ 아래 문구는 **지금 화면에 뜨지 않는다** — 호출부 두 곳이 모두 `if not self._auto_mode:`
-#   안이고, 자동화 수준 두 가지가 둘 다 `AutomationLevel.AUTO_MODES` 라 2단계는 언제나
-#   자동이다.  수동 스트리밍 경로가 되살아날 때를 대비해 문구·경로를 남기되, 화면에
-#   없는 영어 낱말('Skip')과 낱말 규약을 어긴 표기는 지금 고쳐 둔다.
-INFO_NO_MATCH_FOUND = "조건에 맞는 검증 후보가 없습니다. 자동으로 ‘매치 없음’ 으로 처리됩니다."
-INFO_NO_VAL_PHOTOS = "이 슬롯에 검증 사진이 없습니다. 자동으로 ‘매치 없음’ 으로 처리됩니다."
 INFO_ALREADY_MATCHED_SECTION = "이미 매치됨 (자동 제외)"
 
 # ── 저장/엑셀 ──────────────────────────────────────────────────────────────

@@ -137,19 +137,16 @@ class HistogramChart(QWidget):
     def set_rows(self, rows: Sequence[tuple[int, str, str, np.ndarray]], levels: int,
                  selected: Optional[int]) -> None:
         """줄 쌓기 — [(번호, 이름, 색, 히스토그램)].  ``selected`` 는 밝게·크게 그린다."""
-        self._rows = [(int(i), n, c, np.asarray(h)) for i, n, c, h in rows]
-        self._sel_row = selected
-        self._compare = False
-        self._series = []
-        self._levels = int(levels)
-        self._update_domain()
-        self.update()
+        self._set_stack(rows, levels, selected, compare=False)
 
     def set_compare(self, rows: Sequence[tuple[int, str, str, np.ndarray]], levels: int) -> None:
         """A · B 비교 — 줄마다 이름 견본 · 자기 구역 비율 · 자기 분포 선, 축과 임계선은 하나."""
+        self._set_stack(rows, levels, None, compare=True)
+
+    def _set_stack(self, rows, levels: int, selected: Optional[int], *, compare: bool) -> None:
         self._rows = [(int(i), n, c, np.asarray(h)) for i, n, c, h in rows]
-        self._sel_row = None
-        self._compare = True
+        self._sel_row = selected
+        self._compare = compare
         self._series = []
         self._levels = int(levels)
         self._update_domain()
