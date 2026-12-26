@@ -3727,7 +3727,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             self._reenter_review()
 
     def _ask_back_to_setup(self, body: str) -> bool:
-        """'설정으로 돌아갈까요?' — [처음부터 다시] 면 True.  기본은 [돌아가기]."""
+        """'설정으로 돌아갈까요?' — [새로 시작] 이면 True.  기본은 [취소]([돌아가기] 는 '예' 로 읽힌다)."""
         return sheets.ask(self, i18n.KO.JOURNEY_BACK_TO_SETUP_TITLE, body,
                           QMessageBox.StandardButton.Yes
                           | QMessageBox.StandardButton.No,
@@ -3735,7 +3735,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                           labels={QMessageBox.StandardButton.Yes:
                                   i18n.KO.BTN_START_NEW,
                                   QMessageBox.StandardButton.No:
-                                  i18n.KO.BTN_GO_BACK},
+                                  i18n.KO.BTN_CANCEL},
                           ) == QMessageBox.StandardButton.Yes
 
     def _can_back_to_select(self) -> bool:
@@ -3764,7 +3764,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                       labels={QMessageBox.StandardButton.Yes:
                               i18n.KO.BTN_BACK_TO_SELECT,
                               QMessageBox.StandardButton.No:
-                              i18n.KO.BTN_GO_BACK},
+                              i18n.KO.BTN_CANCEL},
                       ) != QMessageBox.StandardButton.Yes:
             return
         snap = self._stage1_a_snapshot or {}
