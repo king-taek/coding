@@ -26,12 +26,12 @@ from ... import config, i18n
 from .. import motion
 from .. import theme
 from ...models.slot import ImageItem
-from ...utils import image_io
 from .neon_button import NeonButton
 from . import popup_layout
 from .no_wheel_slider import SizeRow
 from .option_group import columns_for_width
 from . import photo_menu
+from .photo_tile import NameLabel, PhotoClicks, PhotoLabel
 
 
 _TILE_PX = config.Sizing.BULK_TILE_PX   # 다중 선택 그리드 기본 타일 (= 180)
@@ -51,7 +51,7 @@ _PAGINATE_THRESHOLD = 1000
 _PAGE_SIZE = 200
 
 
-class _SelectTile(QFrame):
+class _SelectTile(PhotoClicks, QFrame):
     """클릭 토글 가능한 큰 썸네일. 선택 시 네온 사이언 보더로 강조.
 
     좌클릭 = 선택 토글, 우클릭 = 풀스크린 확대 뷰.
@@ -78,28 +78,16 @@ class _SelectTile(QFrame):
         lay.setContentsMargins(6, 6, 6, 6)
         lay.setSpacing(4)
 
-        # 이미지 영역 — 정사각 박스에 KeepAspectRatio 로 들어가므로 가로/세로
-        # 사진 모두 잘림 없이 원본 비율 그대로 표시된다.
-        self._img = QLabel(self)
-        self._img.setFixedSize(self._tile_px, self._tile_px)
-        self._img.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        # ★ 소스는 **가장 큰 표시 크기 하나**로만 읽는다.  `load_thumb_qpixmap` 의 LRU
-        #   키에 size 가 들어가므로, 슬라이더가 움직일 때마다 새 크기로 부르면 매번
-        #   캐시 미스 → 디스크 재로드 + 스무스 스케일이었고(1 tick 당 209~247ms 실측)
-        #   크기별 엔트리가 쌓여 512MB 캐시까지 오염시켰다.  한 번 읽어 두고 재스케일한다.
-        self._source_pix = image_io.load_thumb_qpixmap(item.path, _TILE_MAX)
-        self._apply_scaled()
+        # 보이는 타일만 읽는다 — 만들 때 전부 읽으면 사진이 많은 창은 뜨기 전에 멈췄다.
+        self._img = PhotoLabel(item.path, self._tile_px, parent=self)
         lay.addWidget(self._img, alignment=Qt.AlignmentFlag.AlignCenter)
 
         # 파일명 — 한 줄 고정, 너무 길면 가운데 ‘…’ 으로 elide (사진을 가리지 않게).
-        cap = QLabel(self)
+        cap = NameLabel(item.filename, self._tile_px - 4, self)
         cap.setFixedHeight(_CAP_PX)
-        cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
         cap.setProperty("role", "muted")
-        cap.setWordWrap(False)
         cap.setToolTip(i18n.KO.BULK_TILE_ZOOM_TOOLTIP + "\n" + item.filename)
         self._cap = cap
-        self._elide_caption()
         lay.addWidget(cap)
         # P11A — 슬롯 고르기 타일(`_SlotTile`)과 같은 언어: 체크 배지 + 옛 모습 크로스페이드.
         self._badge = motion.CheckBadge(self, on=False)
@@ -114,57 +102,33 @@ class _SelectTile(QFrame):
         super().resizeEvent(event)
         self._place_badge()
 
-    def _apply_scaled(self) -> None:
-        if self._source_pix is None or self._source_pix.isNull():
-            return
-        self._img.setPixmap(self._source_pix.scaled(
-            self._tile_px, self._tile_px,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        ))
-
-    def _elide_caption(self) -> None:
-        from PyQt6.QtGui import QFontMetrics
-        self._cap.ensurePolished()                  # 앱 글꼴이 입혀지기 전에 재면 실제보다 좁게 재서 양끝이 잘린다
-        fm = QFontMetrics(self._cap.font())
-        self._cap.setText(fm.elidedText(
-            self.item.filename, Qt.TextElideMode.ElideMiddle, self._tile_px - 4,
-        ))
-
     def set_display_size(self, size: int) -> None:
-        """크기 슬라이더 — 타일을 **재생성하지 않고** 보관 픽스맵만 재스케일한다.
-
-        참조 구현: `unmatched_review_dialog._CandidateTile.set_display_size`."""
+        """크기 슬라이더 — 타일을 **재생성하지 않고** 들고 있는 그림만 다시 맞춘다."""
         self._tile_px = int(size)
         self.setFixedSize(self._tile_px + _TILE_CHROME_W,
                           self._tile_px + _CAP_PX + 18)
-        self._img.setFixedSize(self._tile_px, self._tile_px)
-        self._apply_scaled()
-        self._elide_caption()
+        self._img.set_side(self._tile_px)
+        self._cap.set_width(self._tile_px - 4)
 
     def mousePressEvent(self, event):  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            before = self.grab() if motion.enabled() else None
-            self._selected = not self._selected
-            self._refresh_visual(animate=True)
-            if before is not None:
-                motion.crossfade_from(self, before)
-            self.toggled.emit(self.item, self._selected)
-        elif event.button() == Qt.MouseButton.RightButton:
+        if event.button() == Qt.MouseButton.RightButton:
             # 우클릭 → 모든 사진과 같은 메뉴(``photo_menu``).  선택 상태는 건드리지 않는다.
             if photo_menu.ask(self, event.globalPosition().toPoint(), self.item.path):
-                self.zoom_requested.emit(self.item)
+                self.on_view()
             event.accept()
             return
         super().mousePressEvent(event)
 
-    def mouseDoubleClickEvent(self, event):  # noqa: N802
-        # 더블클릭 = 크게 보기(현택님 2026-11-24).  첫 누름이 이미 선택을 토글했다 — 그대로 둔다.
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.zoom_requested.emit(self.item)
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
+    def on_click(self) -> None:
+        before = self.grab() if motion.enabled() else None
+        self._selected = not self._selected
+        self._refresh_visual(animate=True)
+        if before is not None:
+            motion.crossfade_from(self, before)
+        self.toggled.emit(self.item, self._selected)
+
+    def on_view(self) -> None:
+        self.zoom_requested.emit(self.item)
 
     def set_selected(self, selected: bool) -> None:
         if selected == self._selected:
