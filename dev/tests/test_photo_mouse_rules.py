@@ -117,14 +117,14 @@ _PHOTO_SCREENS = [
     "widgets/unmatched_review_dialog.py", "widgets/threshold_preview_dialog.py",
     "widgets/overkill_pick_dialog.py", "widgets/zone_origin_dialog.py", "widgets/bulk_select_dialog.py",
     "widgets/thumb_grid.py", "widgets/scalable_image.py", "widgets/coord_calibration_dialog.py",
-    "widgets/image_info_dialog.py",
+    "widgets/image_info_dialog.py", "widgets/photo_tile.py",
 ]
 
 
 @pytest.mark.parametrize("rel", _PHOTO_SCREENS)
 def test_every_photo_screen_uses_the_one_menu(rel):
     src = (_APP / "ui" / rel).read_text(encoding="utf-8")
-    assert "photo_menu.ask(" in src, rel
+    assert "photo_menu.ask(" in src or "PhotoClicks)" in src or "(PhotoClicks," in src, rel   # 타일은 공통 누르기로
     # 사진이 아닌 버튼 메뉴는 그 줄에 '사진 메뉴 아님' 을 적어 둔다(Overkill 선택 목록 저장 · 열기).
     code = "\n".join(ln for ln in src.splitlines() if "사진 메뉴 아님" not in ln)
     assert not re.search(r"\bQMenu\(", code), f"{rel} 가 자기 QMenu 를 만든다"

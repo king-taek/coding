@@ -25,9 +25,8 @@ from PyQt6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
 
 from ... import i18n
 from ...coords import calibration as cal
-from ...utils import image_io
 from .. import theme
-from . import photo_menu
+from .photo_tile import PhotoClicks, PhotoLabel
 from .neon_button import NeonButton
 from . import popup_layout
 from .option_group import columns_for_width
@@ -70,7 +69,7 @@ def _two_line_name(text: str, fm: QFontMetrics, width: int) -> str:
     return first + "\n" + fm.elidedText(rest, Qt.TextElideMode.ElideMiddle, width)
 
 
-class _PhotoTile(QFrame):
+class _PhotoTile(PhotoClicks, QFrame):
     """타일 전체가 클릭 영역인 사진 카드(UI 관습 — 작은 체크박스 금지)."""
 
     clicked = pyqtSignal(object)          # key
@@ -83,21 +82,16 @@ class _PhotoTile(QFrame):
         self._selected = False
         self._px = px
         self._name_text = path.name
-        # 더블클릭 = 크게 · 우클릭 = 모든 사진과 같은 메뉴(현택님 2026-11-24)
-        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.customContextMenuRequested.connect(self._on_context_menu)
+        self.init_clicks()                      # 더블클릭 = 크게 · 우클릭 = 모든 사진과 같은 메뉴
+        if not clickable:
+            self.unsetCursor()
         self.setObjectName("calTile")
         self.setProperty("role", "card-soft")
-        if clickable:
-            self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedSize(px + _TILE_CHROME_W, px + (_NAME_LINES + 1) * _CAP_H + 20)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
         lay.setSpacing(2)
-        img = QLabel(self)
-        img.setFixedSize(px, px)
-        img.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        img.setPixmap(image_io.load_thumb_qpixmap(path, px, kind=kind))
+        img = PhotoLabel(path, px, parent=self, mid=kind == "mid")
         lay.addWidget(img, alignment=Qt.AlignmentFlag.AlignCenter)
         name = QLabel(self)
         name.setProperty("role", "muted")
@@ -137,22 +131,12 @@ class _PhotoTile(QFrame):
         self._selected = bool(on)
         theme.set_picked(self, self._selected)      # 고른 모양은 QSS 한 규칙(E1a · C8)
 
-    def mousePressEvent(self, event):  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit(self.key)
-        super().mousePressEvent(event)
+    def photo_path(self):
+        return self._path
 
-    def mouseDoubleClickEvent(self, event):  # noqa: N802
-        # 첫 누름이 이미 골랐다 — 고른 뒤 크게 보는 것은 괜찮다(현택님 2026-11-24).
-        if event.button() == Qt.MouseButton.LeftButton:
-            event.accept()
-            photo_menu.open_large(self, self._path)
-            return
-        super().mouseDoubleClickEvent(event)
-
-    def _on_context_menu(self, pos) -> None:
-        if photo_menu.ask(self, self.mapToGlobal(pos), self._path):
-            photo_menu.open_large(self, self._path)
+    # 더블클릭의 첫 누름이 이미 골랐다 — 고른 뒤 크게 보는 것은 괜찮다(현택님 2026-11-24).
+    def on_click(self) -> None:
+        self.clicked.emit(self.key)
 
 
 class CoordCalibrationDialog(QDialog):
