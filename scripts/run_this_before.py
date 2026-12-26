@@ -120,11 +120,6 @@ def verify_imports() -> None:
         ("psutil", "psutil"),
         ("openvino", "openvino (Intel GPU 가속 — 필수)"),
     ]
-    # 대용량 후보 검색 가속 — 없으면 NumPy 브루트포스로 폴백한다(정확도 동일).
-    optional: list[tuple[str, str]] = [
-        ("hnswlib", "hnswlib (대용량 후보 검색 가속 — 옵션)"),
-    ]
-
     failed: list[str] = []
     for mod, label in required:
         try:
@@ -133,13 +128,6 @@ def verify_imports() -> None:
         except Exception as exc:
             _fail(f"{label} import 실패: {exc}")
             failed.append(label)
-
-    for mod, label in optional:
-        try:
-            importlib.import_module(mod)
-            _ok(label)
-        except Exception:
-            _info(f"{label} 미설치 — 기본 탐지 모드로만 동작합니다.")
 
     if failed:
         _fail(f"누락/실패한 필수 모듈: {', '.join(failed)}")

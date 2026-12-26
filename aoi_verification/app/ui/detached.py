@@ -44,7 +44,8 @@ class BgCall(QThread):
 
 
 def stop_export(worker) -> None:
-    """도는 엑셀 저장(``signals.progress · done · failed`` + ``stop``)의 알림을 끊고 멈춘다."""
+    """도는 엑셀 저장(``signals.progress · done · failed`` + ``stop``)의 알림을 끊고 멈춘다.
+    끝난 일꾼은 그대로 둔다 — 이미 줄 선 '저장 완료' 알림까지 끊지 않는다."""
     if worker is None or not worker.isRunning():
         return
     for sig in (worker.signals.progress, worker.signals.done, worker.signals.failed):
