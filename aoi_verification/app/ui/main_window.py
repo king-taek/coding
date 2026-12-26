@@ -3321,27 +3321,32 @@ class MainWindow(MultiValFlow, QMainWindow):
                 ))
         return out
 
-    def _new_session(self) -> None:
-        session_mod.clear()
-        # 준비 중인 좌표 보정은 버린다(뒤늦은 ready 는 `_on_calib_ready` 가 무시한다).
+    def _drop_match_state(self) -> None:
+        """매칭 쪽 상태를 버린다 — 새 세션 · 선별로 돌아가기가 같이 쓴다(한쪽만 빠뜨리지 않게).
+
+        준비 중인 좌표 보정도 버린다(뒤늦은 ready 는 `_on_calib_ready` 가 무시한다)."""
         self._calib_worker = None
         self._notch_worker = None
-        self._bg_check = None
-        self._query_worker = None
         self._calib_next = None
         self._coord_offset = None
         self._notch_dirs = ()
-        # #14 세션 종료 — 절전 억제 해제.
-        wakelock.release()
-        self._stop_lazy_thumb_pools()
         self._matches_a.clear()
         self._skipped_a.clear()
-        self._stage1_a_snapshot = None
         self._reviewed_matches.clear()
         self._a_reviewed = False
         self._reviewed_unmatched.clear()
         self._reviewed_unmatched_keys = set()
         self._reviewed_all_matches = []
+
+    def _new_session(self) -> None:
+        session_mod.clear()
+        self._bg_check = None
+        self._query_worker = None
+        self._drop_match_state()
+        # #14 세션 종료 — 절전 억제 해제.
+        wakelock.release()
+        self._stop_lazy_thumb_pools()
+        self._stage1_a_snapshot = None
         self._reset_cross_state()
         self._legs = []
         self._leg_idx = 0
@@ -3766,18 +3771,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         # ★ 매칭 계산은 반드시 버린다 — 남기면 다음 매칭이 옛 후보를 재사용한다.
         if self._match_page is not None:
             self._match_page.discard_run()
-        self._calib_worker = None
-        self._notch_worker = None
-        self._calib_next = None
-        self._coord_offset = None
-        self._notch_dirs = ()
-        self._matches_a.clear()
-        self._skipped_a.clear()
-        self._reviewed_matches.clear()
-        self._a_reviewed = False
-        self._reviewed_unmatched.clear()
-        self._reviewed_unmatched_keys = set()
-        self._reviewed_all_matches = []
+        self._drop_match_state()
         targets = {k: list(v) for k, v in snap.get("targets", {}).items()}
         excluded = {k: list(v) for k, v in snap.get("excluded", {}).items()}
         history = list(snap.get("history", []))
