@@ -15,12 +15,15 @@ BOM 으로 UTF-16 을 판별하고, 아니면 UTF-8(BOM 허용) → 그래도 �
 from __future__ import annotations
 
 import functools
+import os
+import stat
 import threading
+import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-__all__ = ["read_ini_text", "decode_ini_bytes", "note_read_failure", "cache_reads"]
+__all__ = ["read_ini_text", "decode_ini_bytes", "note_read_failure", "read_failures", "is_file", "cache_reads"]
 
 # ── 읽기 실패는 기억하지 않는다 ─────────────────────────────────────────────
 # 좌표 파서는 읽기 실패를 삼키고 '없음' 으로 계속 간다.  그 결과를 ``lru_cache`` 가 기억하면 NAS 순단 한 번이
@@ -28,6 +31,7 @@ __all__ = ["read_ini_text", "decode_ini_bytes", "note_read_failure", "cache_read
 # — 계산 중에 실패가 한 번이라도 있었으면 (안쪽 캐시의 실패 포함) 결과를 돌려주기만 하고 저장하지 않는다.
 _failures = threading.local()
 _MISSING_WINERRORS = (None, 2, 3)      # 파일 · 폴더가 원래 없음.  53(네트워크 경로 없음) 등은 순단이다
+_RETRY_S = 5.0                         # 두 번 이어 못 읽은 것은 이만큼(또는 걸린 시간의 10배) 뒤에 다시 읽는다
 
 
 def note_read_failure(exc: BaseException) -> None:
@@ -40,6 +44,20 @@ def note_read_failure(exc: BaseException) -> None:
     _failures.n = getattr(_failures, "n", 0) + 1
 
 
+def read_failures() -> int:
+    """이 스레드에서 지금까지 센 읽기 실패 수 — 앞뒤로 견주면 '비었다' 와 '못 읽었다' 를 가른다."""
+    return getattr(_failures, "n", 0)
+
+
+def is_file(path) -> bool:
+    """``Path.is_file`` 과 같되, NAS 가 끊겨 '없음' 으로 보인 것은 읽기 실패로 센다(:func:`note_read_failure`)."""
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except OSError as e:
+        note_read_failure(e)
+        return False
+
+
 class _Unsaved(Exception):
     def __init__(self, value) -> None:
         super().__init__()
@@ -47,23 +65,43 @@ class _Unsaved(Exception):
 
 
 def cache_reads(maxsize: int):
-    """``lru_cache`` 와 같되, 계산 중에 읽기 실패가 있었으면 결과를 기억하지 않는다."""
+    """``lru_cache`` 와 같되, 계산 중에 읽기 실패가 있었으면 결과를 기억하지 않는다.
+
+    늘 못 읽는 파일(권한 없음 · 잠김)이 있는 폴더는 사진마다 처음부터 다시 계산하게 된다(5,000장에 1분) — 이어서
+    두 번 실패한 것만 잠깐 기억한다.  그동안에도 실패로 세어 바깥 캐시가 저장하지 않게 한다."""
     def deco(fn):
+        failed: dict = {}              # 인자 → (이 시각까지 기억 | None = 한 번 실패, 그때 값)
+
         @lru_cache(maxsize=maxsize)
         def cached(*args):
-            before = getattr(_failures, "n", 0)
+            before = read_failures()
             value = fn(*args)
-            if getattr(_failures, "n", 0) != before:
+            if read_failures() != before:
                 raise _Unsaved(value)
             return value
 
         @functools.wraps(fn)
         def wrapper(*args):
+            hit = failed.get(args)
+            t0 = time.monotonic()
+            if hit is not None and hit[0] is not None and t0 < hit[0]:
+                _failures.n = getattr(_failures, "n", 0) + 1
+                return hit[1]
             try:
-                return cached(*args)
+                value = cached(*args)
             except _Unsaved as u:
+                now = time.monotonic()
+                if len(failed) >= maxsize:
+                    failed.clear()
+                failed[args] = (None if hit is None else now + max(_RETRY_S, 10 * (now - t0)), u.value)
                 return u.value
-        wrapper.cache_clear = cached.cache_clear
+            failed.pop(args, None)
+            return value
+
+        def clear() -> None:
+            failed.clear()
+            cached.cache_clear()
+        wrapper.cache_clear = clear
         wrapper.cache_info = cached.cache_info
         return wrapper
     return deco

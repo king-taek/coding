@@ -25,7 +25,7 @@ from typing import Optional
 from . import excel_ref
 from .models import NUMBER_WARN_KLA_GUESS, DefectCoord
 from .wafer_geometry import KLA_CENTER_SOURCE, kla_geometry
-from .ini_text import decode_ini_bytes, read_ini_text, cache_reads, note_read_failure
+from .ini_text import decode_ini_bytes, is_file, read_ini_text, cache_reads, note_read_failure
 
 _LOG = logging.getLogger("aoi.coords")
 
@@ -83,7 +83,7 @@ def _find_info_file(folder: Path) -> Optional[Path]:
             p for p in folder.iterdir()
             if p.suffix.lower() not in _NON_INFO_SUFFIXES
             and not p.name.startswith('.')
-            and p.is_file()
+            and is_file(p)
         ]
     except OSError as e:
         note_read_failure(e)
@@ -103,7 +103,7 @@ def _info_candidates(folder: Path) -> list[Path]:
         files = [p for p in folder.iterdir()
                  if p.suffix.lower() not in _NON_INFO_SUFFIXES
                  and not p.name.startswith('.')
-                 and p.is_file()]      # ★ stat 은 맨 뒤 — `_find_info_file` 주석 참조
+                 and is_file(p)]      # ★ stat 은 맨 뒤 — `_find_info_file` 주석 참조
     except OSError as e:
         note_read_failure(e)
         return []

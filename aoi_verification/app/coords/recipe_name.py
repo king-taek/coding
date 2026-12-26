@@ -16,10 +16,9 @@ Surface.flt 의 recipe 코드가 곧 ``[Recipe-<N>]`` 의 N 이다(실측 대조
 from __future__ import annotations
 
 import re
-from functools import lru_cache
 from pathlib import Path
 from typing import Optional
-from .ini_text import read_ini_text
+from .ini_text import cache_reads, read_ini_text
 
 _SECTION = re.compile(r"\[[^\]]*\]")
 _NAME = re.compile(r"(?im)^\s*RecipeName[ \t]*=[ \t]*(\S.*?)\s*$")
@@ -72,7 +71,7 @@ def _scan_single_recipe(folder: Path) -> dict:
     return {0: m.group(1).strip()} if m and m.group(1).strip() else {}
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def recipe_map(folder: Path) -> tuple:
     """{recipe_number: recipe_name} 을 (id, name) 튜플들로 반환(hashable).  fail-safe.
 

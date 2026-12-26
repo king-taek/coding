@@ -8,14 +8,13 @@
 from __future__ import annotations
 
 import json
-from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from .ini_text import cache_reads, note_read_failure
+from .ini_text import cache_reads, is_file, note_read_failure
 from .models import NUMBER_WARN_NO_GRID, DefectCoord
 
-__all__ = ["SIDECAR_NAME", "resolve", "photo_key"]
+__all__ = ["NUMBER_WARN_NO_GRID", "SIDECAR_NAME", "resolve", "photo_key"]
 
 SIDECAR_NAME = ".excel_ref.json"
 
@@ -34,12 +33,12 @@ def _load_all(root: str) -> dict:
         return {}
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def _has_sidecar(root: str) -> bool:
     """루트에 사이드카가 있나 — 모든 사진이 이 파서를 먼저 거치므로 사진마다 stat 하지 않게
     루트 단위로 기억한다(검증 시작 때 비운다).  사이드카는 엑셀을 풀 때 임시 폴더에 쓰고
     폴더째 이름을 바꿔 생기므로, 그 루트의 사진 경로가 알려진 뒤에 새로 생기는 일은 없다."""
-    return (Path(root) / SIDECAR_NAME).is_file()
+    return is_file(Path(root) / SIDECAR_NAME)
 
 
 def _load(root: str) -> dict:
@@ -53,7 +52,7 @@ def kla_slot_ids(folder: Path) -> tuple:
     WaferID 이므로 폴더 이름이 곧 WaferID 다.  이게 KLA 로 인식돼야 KLA↔Camtek 좌표 보정·
     슬롯 번호 표기가 일반 KLA 폴더와 같게 돈다."""
     f = Path(folder)
-    if not (f.parent / SIDECAR_NAME).is_file():
+    if not is_file(f.parent / SIDECAR_NAME):
         return None, None
     rec = _load_all(str(f.parent)).get("slots", {}).get(f.name)
     if not rec or not rec.get("kla"):

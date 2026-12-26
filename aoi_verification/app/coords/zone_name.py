@@ -14,10 +14,9 @@ zone 이름은 **자재/제품(recipe)별로 다르다** — 실측: 같은 zone
 from __future__ import annotations
 
 import re
-from functools import lru_cache
 from pathlib import Path
 from typing import Optional
-from .ini_text import read_ini_text
+from .ini_text import cache_reads, read_ini_text
 
 _SECTION = re.compile(r"\[[^\]]*\]")
 _NAME = re.compile(r"(?im)^\s*ZoneName[ \t]*=[ \t]*(\S.*?)\s*$")
@@ -83,7 +82,7 @@ def _recipe_dir(recipe: int) -> str:
     return zone_dir(recipe)
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def zone_map(folder: Path) -> tuple:
     """{zone_id: zone_name} 을 (id, name) 튜플들로 반환(캐시용 hashable).  fail-safe.
 
@@ -111,7 +110,7 @@ def zone_map(folder: Path) -> tuple:
     return tuple(sorted(out.items()))
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def _recipe_zone_map(folder: Path, recipe: int) -> tuple:
     try:
         return tuple(sorted(_scan(sorted((folder / _recipe_dir(recipe)).glob("*.ini"))).items()))

@@ -26,7 +26,7 @@ from .models import (CAMTEK_COL_OFFSET, NUMBER_WARN_NO_GRID, NUMBER_WARN_NO_TABL
                      NUMBER_WARN_PITCH_UNCHECKED, NUMBER_WARN_TABLE_EDGE, DefectCoord)
 from .wafer_geometry import (EXPORT_EDGE_SOURCE_TAG, CamtekGeometry, FALLBACK_CAMTEK,
                              is_trusted_source, camtek_geometry, unchecked_geometry)
-from .ini_text import read_ini_text, cache_reads, note_read_failure
+from .ini_text import is_file, read_ini_text, cache_reads, note_read_failure
 
 __all__ = ["resolve", "load_folder", "load_abs_folder", "load_raw_folder",
            "load_recipe_folder", "abs_coord", "has_ini", "coord_from_xy", "coord_at"]
@@ -45,7 +45,7 @@ _SECTION_PAT = re.compile(r'\[([^\]]+)\]')
 def _find_ini(folder: Path) -> Optional[Path]:
     for name in _INI_CANDIDATES:
         p = folder / name
-        if p.exists():
+        if is_file(p):
             return p
     return None
 
@@ -80,6 +80,7 @@ def _cache_ok(fn):
         try:
             return cached(folder)
         except _ReadFailed as e:
+            note_read_failure(e)            # 이 값을 쓰는 바깥 캐시도 저장하지 않게
             _LOG.warning("Camtek INI 를 읽지 못했다 — 이번엔 비우고 다음에 다시 읽는다: %s", e)
             return {}
     wrapper.cache_clear = cached.cache_clear

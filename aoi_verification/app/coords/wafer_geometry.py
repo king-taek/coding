@@ -37,7 +37,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from .ini_text import decode_ini_bytes, read_ini_text, cache_reads, note_read_failure
+from .ini_text import decode_ini_bytes, is_file, read_ini_text, cache_reads, note_read_failure
 from .models import (CAMTEK_COL_OFFSET, CAMTEK_PITCH_X, CAMTEK_PITCH_Y,
                      DEFAULT_WAFER_DIAMETER, KLA_ZERO_X, KLA_ZERO_Y)
 
@@ -1115,7 +1115,7 @@ def unchecked_geometry(folder: Path) -> Optional[CamtekGeometry]:
     from . import camtek_ini      # 순환 import 회피
     try:
         folder = Path(folder)
-        if any((folder / n).exists() for n in camtek_ini._INI_CANDIDATES):
+        if any(is_file(folder / n) for n in camtek_ini._INI_CANDIDATES):
             return None
         pi = folder / _EXPORT_FILE
         txt = _ini_text(pi)
@@ -1220,7 +1220,7 @@ def _lot_cells(folder: Path, px: float, py: float
     dia, (cx, cy), _ = key
     r = dia / 2.0
     siblings = sorted(p for p in folder.parent.iterdir()     # OSError 는 캐시하지 않고 위로
-                      if p != folder and (p / _DIE_MAP_FILE).is_file())
+                      if p != folder and is_file(p / _DIE_MAP_FILE))
     union: set[tuple[int, int]] = set()
     for sib in siblings:
         sib_key = _grid_key(sib, px, py)

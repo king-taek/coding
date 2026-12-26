@@ -47,11 +47,10 @@ import logging
 import math
 import re
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from .ini_text import decode_ini_bytes, note_read_failure
+from .ini_text import cache_reads, decode_ini_bytes, is_file, note_read_failure
 
 __all__ = ["WaferTxt", "parse", "load"]
 
@@ -154,7 +153,7 @@ def load(slot_folder: Path) -> Optional[WaferTxt]:
         return None
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def load_strict(slot_folder: Path) -> Optional[WaferTxt]:
     """:func:`load` 의 본체 — 읽기 실패(OSError)는 **위로 올린다**(캐시되지 않게).
 
@@ -162,7 +161,7 @@ def load_strict(slot_folder: Path) -> Optional[WaferTxt]:
     실행 내내 굳지 않게 한다(좌표 점검 2026-12-05 L6)."""
     p = slot_folder.parent / f"{slot_folder.name}.txt"
     wafer = slot_folder.name
-    if not p.is_file():
+    if not is_file(p):
         p = _named_like(slot_folder)
         if p is None:
             return None

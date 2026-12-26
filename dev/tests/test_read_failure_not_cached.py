@@ -108,3 +108,58 @@ def test_missing_file_is_still_remembered(tmp_path):
     net(1)
     net(1)
     assert len(calls) == 3
+
+
+def test_a_file_that_never_opens_is_not_reread_for_every_photo(tmp_path, monkeypatch):
+    """늘 못 읽는 파일(권한 없음)이 있어도 사진마다 폴더를 다시 계산하지 않는다 — 5,000장에 1분 걸렸다."""
+    d = _copy(SHIFTED, tmp_path)
+    photos = [d / f"{stem}.jpeg" for stem in camtek_ini.load_folder(d)] * 100
+    assert len(photos) >= 200
+    coords.clear_caches()
+    real, reads = pathlib.Path.read_bytes, []
+
+    def fake(self):
+        reads.append(self)
+        if self.name == "Recipe.ini":
+            raise PermissionError(errno.EACCES, "잠김", str(self))
+        return real(self)
+    monkeypatch.setattr(pathlib.Path, "read_bytes", fake)
+    got = coords.resolve_batch(photos)
+    assert all(c is not None for c in got.values())
+    assert len(reads) < 60, f"사진 {len(photos)}장에 파일을 {len(reads)}번 읽었다"
+
+
+def test_existence_check_during_an_outage_is_not_remembered(tmp_path, monkeypatch):
+    """끊긴 순간의 '없음'(WinError 53)도 기억하지 않는다 — ``exists()`` 는 조용히 False 를 준다."""
+    d = _copy(SHIFTED, tmp_path)
+    want = camtek_ini.load_folder(d)
+    coords.clear_caches()
+    real = ini_text.os.stat
+
+    def gone(p, *a, **k):
+        if str(p).startswith(str(d)):
+            e = FileNotFoundError(errno.ENOENT, "network path", str(p))
+            e.winerror = 53
+            raise e
+        return real(p, *a, **k)
+    with monkeypatch.context() as m:
+        m.setattr(ini_text.os, "stat", gone)
+        assert camtek_ini.load_folder(d) == {}
+    assert camtek_ini.load_folder(d) == want
+
+
+def test_every_parser_cache_follows_the_same_rule():
+    """폴더 파일을 읽는 캐시는 ``cache_reads`` 하나만 쓴다.  예외는 까닭을 적은 것뿐이다."""
+    import re
+    app = Path(ini_text.__file__).resolve().parents[1]
+    allowed = {
+        "ini_text.py": "본체",
+        "scan_image.py": "사진 한 장이 깨졌다고 폴더의 Scan 수천 장을 다시 열지 않게",
+        "camtek_ini.py": "읽기 실패는 예외로 올린다", "wafer_geometry.py": "읽기 실패는 예외로 올린다",
+        "camtek_live.py": "읽기 실패는 예외로 올린다", "wafer_map.py": "파일을 읽지 않는 계산",
+    }
+    bad = [f"{p.name}:{i}" for d in ("coords", "threshold", "models") for p in sorted((app / d).glob("*.py"))
+           if p.name not in allowed
+           for i, ln in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+           if re.match(r"\s*@(functools\.)?(lru_cache|cache)\b", ln)]
+    assert bad == []

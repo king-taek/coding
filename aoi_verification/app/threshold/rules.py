@@ -19,12 +19,11 @@ import math
 import os
 import re
 from dataclasses import dataclass, field
-from functools import lru_cache
 from pathlib import Path
 
 import logging
 
-from ..coords.ini_text import read_ini_text
+from ..coords.ini_text import cache_reads, read_ini_text
 from ..coords.zone_name import ZONE_DIR_RE as _RECIPE_DIR, zone_dir as _zone_dir
 from ..coords.pixel_size import recipe_pixel_pair, scan_pixel_size_xy, scan_pixel_size_xy_recipe
 
@@ -173,7 +172,7 @@ def _parse_zone(text: str) -> Zone | None:
                 {c: tuple(fs) for c, fs in bundles.items()}, _parse_detect(text, heads))
 
 
-@lru_cache(maxsize=64)
+@cache_reads(64)
 def read_zones(folder: Path) -> dict:
     r"""``{(Zone 폴더 이름, ZoneID): Zone}`` — ``Zones\`` 와 ``RecipeN-Zones\`` 전부."""
     out: dict = {}
@@ -199,7 +198,7 @@ def read_zones(folder: Path) -> dict:
     return out
 
 
-@lru_cache(maxsize=64)
+@cache_reads(64)
 def read_classes(folder: Path) -> dict:
     """``ManReClassify.ini [General]`` 의 ``번호=이름,종류,…`` → ``{번호: ClassInfo}``.  없으면 빈 dict."""
     text = read_ini_text(folder / "ManReClassify.ini") or ""
@@ -431,7 +430,7 @@ def same_recipe(a: tuple, b: tuple) -> bool:
     return all(na[k] == nb[k] for k in na.keys() & nb.keys())
 
 
-@lru_cache(maxsize=64)
+@cache_reads(64)
 def read_recipe_names(folder: Path) -> dict:
     r"""레시피 이름 → ``{N: 이름}``.  ``RecipesInfo.ini [Recipe-N] Name=`` 이 1순위(다중 레시피 스캔에만 있다).
     없으면(레시피 하나뿐인 폴더) ``{1: 이름}`` — ``Recipe.ini [General] Recipe Name=``, 그것도 없으면
@@ -467,7 +466,7 @@ def read_recipe_values(folder: Path, key: str) -> dict:
 _RT_LINE = re.compile(r"(?m)^\s*(-?\d+)\s*=\s*([^;\r\n]*);\s*(RT2D_[A-Z_]+)")
 
 
-@lru_cache(maxsize=64)
+@cache_reads(64)
 def surface_result_types(folder: Path) -> dict:
     r"""``EquipmentClassifications.ini [SURFACE]`` → ``{비트 값: (이름, 'RT2D_…')}``.  없으면 빈 dict.
 

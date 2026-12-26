@@ -18,11 +18,10 @@ Type 2097152 = [Height] 'Missing Bump', reclassify 51 = 'B R Height LSL' = Expor
 from __future__ import annotations
 
 import re
-from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from .ini_text import read_ini_text
+from .ini_text import cache_reads, read_ini_text
 
 __all__ = ["type_name", "class_name"]
 
@@ -39,7 +38,7 @@ def _sections(text: str) -> list[tuple[str, dict[int, str]]]:
     return out
 
 
-@lru_cache(maxsize=128)
+@cache_reads(128)
 def _kind_tables(folder: Path) -> tuple:
     """``EquipmentClassifications.ini`` → ``((사진 Type, {비트: 이름}), …)``."""
     try:
@@ -67,7 +66,7 @@ def type_name(folder: Path, photo_type: Optional[int], mask: Optional[int]) -> s
         return ""
 
 
-@lru_cache(maxsize=128)
+@cache_reads(128)
 def _class_table(folder: Path) -> tuple:
     try:
         text = read_ini_text(folder / "ManReClassify.ini") or ""

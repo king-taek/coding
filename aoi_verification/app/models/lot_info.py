@@ -41,11 +41,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from ..coords.ini_text import read_ini_text
+from ..coords.ini_text import cache_reads, read_ini_text
 
 __all__ = ["TitleParts", "parse_title_parts", "read_title_parts", "read_active_slot",
            "WaferIds", "read_wafer_ids"]
@@ -172,7 +171,7 @@ def read_title_parts(root: Path) -> TitleParts:
     return got
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def read_active_slot(folder: Path) -> Optional[str]:
     """``folder`` 의 ``WaferInfo.ini`` 에서 ``ActiveSlot``(카세트 슬롯 번호) 를 읽는다.
 
