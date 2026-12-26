@@ -471,6 +471,29 @@ def test_combined_review_marks_refs_scored_without_coords(tmp_path, styled_qapp)
     assert set(got["coord_classical_refs"]) == {(0, "S1", Path("/r/a.jpg"))}
 
 
+def test_combined_review_shows_the_cassette_slot_numbers(tmp_path, styled_qapp):
+    """검증 장비가 여러 대면 합친 검토에서 '슬롯 #N' 이 통째로 빠졌다 — 단일 실행은 넘긴다.  장비마다
+    카세트 자리가 다르면 함께 적는다."""
+    def scan(val, no):
+        d = tmp_path / val / "S1"
+        d.mkdir(parents=True)
+        (d / "WaferInfo.ini").write_text(f"[AutoCycleInfo]\nActiveSlot={no}\n", encoding="utf-8")
+        return SimpleNamespace(slots={"S1": SimpleNamespace(ref_dir=None, val_dir=d)})
+
+    MW, win, pages = _window(tmp_path, styled_qapp)
+    win._scan = scan("v4", 6)
+    win._multi_after_match()
+    win._scan = scan("v5", 3)
+    win._multi_after_match()
+    got = {}
+    win._match_review_page = SimpleNamespace(set_reverse=lambda *a, **k: None,
+                                             load_state=lambda *a, **k: got.update(k))
+    win._notify_ready_for_review = lambda: None
+    win._show_page = lambda p: None
+    MW.MainWindow._show_multi_review(win)
+    assert got["slot_numbers"] == {"S1": "6 / 3"}
+
+
 def test_rows_keep_one_pitch_and_columns(styled_qapp, isolated_cache):
     """첫 줄과 추가 줄의 간격·칸이 같다(2026-12-05 검토)."""
     from PyQt6.QtCore import QPoint

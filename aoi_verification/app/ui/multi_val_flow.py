@@ -21,6 +21,7 @@ from types import SimpleNamespace
 
 from .. import i18n
 from ..models import multi_val
+from ..models.lot_info import slot_numbers_of
 
 _LOG = logging.getLogger("aoi.ui")
 
@@ -274,6 +275,16 @@ class MultiValFlow:
                 out |= {(k, s, p) for s, p in refs}
         return frozenset(out)
 
+    def _multi_slot_numbers(self) -> dict:
+        """장비 구간마다 읽은 카세트 슬롯 번호를 합친다 — 합친 검토 화면의 '슬롯 #N' 용(다르면 함께 적는다)."""
+        out: dict = {}
+        for leg in self._legs:
+            st = leg["state"] or {}
+            for slot, text in slot_numbers_of(st.get("_scan"), st.get("_kla_folders")).items():
+                have = out.setdefault(slot, [])
+                have += [n for n in text.split(" / ") if n not in have]
+        return {slot: " / ".join(nums) for slot, nums in out.items()}
+
     def _show_multi_review(self) -> None:
         """구간 전부의 1차 매칭 → 검토 화면 한 번(기준 사진 1장 + 장비별 줄)."""
         self._save_leg()
@@ -290,7 +301,8 @@ class MultiValFlow:
             coord_mode=ctx.coord_mode, tolerance=ctx.tolerance,
             coord_failed_count=failed, unmatched_keys=marked, lanes=lanes,
             number_risk=self._multi_number_risk(),
-            coord_classical_refs=self._multi_coord_classical_refs())
+            coord_classical_refs=self._multi_coord_classical_refs(),
+            slot_numbers=self._multi_slot_numbers())
         self._notify_ready_for_review()
         self._show_page(self._match_review_page)
 
@@ -396,7 +408,8 @@ class MultiValFlow:
             coord_failed_count=ctx.coord_failed_count,
             unmatched_keys=self._b_unmatched_keys,
             number_risk=getattr(ctx, "number_risk", ()),
-            coord_classical_refs=getattr(ctx, "coord_classical_refs", ()))
+            coord_classical_refs=getattr(ctx, "coord_classical_refs", ()),
+            slot_numbers=self._slot_numbers())
         self._legs[self._leg_idx]["b_done"] = False
         self._show_page(self._match_review_page)
         return True

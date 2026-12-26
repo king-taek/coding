@@ -32,6 +32,7 @@ from . import deferred, theme
 from ..coords import kla_info
 from ..models import cross_check
 from ..models import session as session_mod
+from ..models.lot_info import slot_numbers_of
 from ..models.result import FinalResult, MatchResult, MissEntry, extract_result
 from ..models.slot import (LOT_SEP, ImageItem, ScanResult, drop_empty_unmatched,
                            kla_folder_slot_no, merge_unmatched_by_wafer_id,
@@ -3257,25 +3258,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         최대 두 번(INI 1개씩)이고 :func:`read_active_slot` 이 폴더별로 캐시하므로,
         결과↔검토를 오가며 이 함수가 다시 돌아도 왕복이 늘지 않는다.
         """
-        from ..models.lot_info import read_active_slot
-
-        out: dict[str, str] = {}
-        if self._scan is None:
-            return out
-        # KLA 로 해석된 슬롯만 정보파일을 본다 — 다른 폴더까지 보면 사진 수천 장 폴더를
-        # 슬롯마다 한 번 더 훑는다(정보파일 후보를 찾는 열거).
-        kla_slots = set(getattr(self, "_kla_folders", {}) or {})
-        for name, slot in self._scan.slots.items():
-            nums: list[str] = []
-            for d in (slot.ref_dir, slot.val_dir):
-                n = read_active_slot(Path(d)) if d else None
-                if n is None and d and name in kla_slots:
-                    n = kla_info.read_slot_no(Path(d))
-                if n and n not in nums:
-                    nums.append(n)
-            if nums:
-                out[name] = " / ".join(nums)
-        return out
+        return slot_numbers_of(self._scan, getattr(self, "_kla_folders", None))
 
     @staticmethod
     def _title_fields(inp: SetupInput) -> dict[str, str]:
