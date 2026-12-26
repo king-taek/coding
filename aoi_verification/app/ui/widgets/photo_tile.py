@@ -13,6 +13,7 @@ import weakref
 from concurrent.futures import wait
 from pathlib import Path
 
+from PyQt6 import sip
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPixmap
 from PyQt6.QtWidgets import QLabel
@@ -120,7 +121,7 @@ _loads: PhotoLoads | None = None
 
 def loads() -> PhotoLoads:
     global _loads
-    if _loads is None or not alive(_loads.pool):
+    if _loads is None or sip.isdeleted(_loads) or not alive(_loads.pool):      # 지워짐 = QApplication 을 새로 만든 경우(시험)
         _loads = PhotoLoads()
     return _loads
 
@@ -234,8 +235,8 @@ class PhotoLabel(QLabel):
         super().showEvent(event)
 
     def hideEvent(self, event):  # noqa: N802
-        if self._asked and not self._enough() and _loads is not None:
-            _loads.drop(self)
+        if self._asked and not self._enough():
+            loads().drop(self)
             self._asked = False
         super().hideEvent(event)
 
