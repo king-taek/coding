@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import kla_info, wafer_geometry as wg, wafer_txt
+from .ini_text import cache_reads, note_read_failure
 from .models import (NUMBER_WARN_PITCH_UNCHECKED, NUMBER_WARN_SHIFT_DOUBT, NUMBER_WARN_SHIFT_UNKNOWN,
                      DefectCoord)
 from ..models.result import EXTRACT_MODE
@@ -104,6 +105,8 @@ class MapData:
     frame: Optional[WaferFrame]     # 격자·원 크기의 기준(첫 번째로 놓인 폴더의 것)
     points: tuple[MapPoint, ...]
     unplaced: tuple[Path, ...]      # 좌표를 못 놓은 사진
+    # 매칭 결과가 있는 맵 — 상태 없는 점을 '그 밖' 으로 그린다(한쪽에 매치가 하나도 없어도 같은 색).
+    judged: bool = False
     # 점을 놓은 폴더들의 die pitch 가 첫 폴더와 다르다 — LOT 합산에서 다른 슬롯
     # 점이 엉뚱한 칸에 찍힌다(실측: 파일명 (3,3) 이 (9,3) 칸).  :func:`map_warnings`.
     # 위상(중심)만 다른 것은 :func:`_align_phase` 가 맞추므로 여기 들지 않는다.
@@ -170,11 +173,12 @@ def _live_extent(folder: Path) -> Optional[tuple[float, float]]:
 def _folder_lot_key(folder: Path):
     try:
         return _folder_lot_key_cached(folder)
-    except OSError:                   # NAS 일시 오류는 기억하지 않는다
+    except OSError as e:                   # NAS 일시 오류는 기억하지 않는다
+        note_read_failure(e)
         return None
 
 
-@lru_cache(maxsize=1024)
+@cache_reads(1024)
 def _folder_lot_key_cached(folder: Path):
     """폴더 목록은 슬롯마다 형제 전부를 비교할 때 다시 읽혀(슬롯²) 폴더 단위로 기억한다."""
     from .camtek_live import lot_key
@@ -185,7 +189,7 @@ def _folder_lot_key_cached(folder: Path):
     return None
 
 
-@lru_cache(maxsize=64)
+@cache_reads(64)
 def _lot_extent(parent: Path, key) -> Optional[tuple[float, float]]:
     from .camtek_live import lot_key, parse_live_name
     if key is None:
@@ -194,12 +198,14 @@ def _lot_extent(parent: Path, key) -> Optional[tuple[float, float]]:
     ys: list[float] = []
     try:
         dirs = sorted(d for d in parent.iterdir() if d.is_dir())[:_MAX_SIBLINGS]
-    except OSError:
+    except OSError as e:
+        note_read_failure(e)
         return None
     for d in dirs:
         try:
             names = [f.stem for f in d.iterdir()]
-        except OSError:
+        except OSError as e:
+            note_read_failure(e)
             continue
         for stem in names:
             got = parse_live_name(stem)
@@ -296,7 +302,7 @@ def _fit_to_wafer(cells, px: float, py: float, diameter: float,
     return max(px * s, lo_x), max(py * s, lo_y)
 
 
-@lru_cache(maxsize=64)
+@cache_reads(64)
 def _lot_txt_cells(folder: Path, wt: "wafer_txt.WaferTxt") -> frozenset:
     """같은 LOT 슬롯들의 웨이퍼 맵 칸 합집합 — 맵에 중심이 없을 때 중심·크기 가정용.
 
@@ -310,7 +316,8 @@ def _lot_txt_cells(folder: Path, wt: "wafer_txt.WaferTxt") -> frozenset:
         return frozenset(cells)
     try:
         dirs = sorted(d for d in folder.parent.iterdir() if d.is_dir())[:_MAX_SIBLINGS]
-    except OSError:
+    except OSError as e:
+        note_read_failure(e)
         return frozenset(cells)
     for d in dirs:
         if d == folder:
@@ -329,7 +336,7 @@ def _assumed_edge(first_full_index: int, pitch: float) -> float:
     return first_full_index * pitch - pitch / 2.0
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def _camtek(folder: Path) -> _Camtek:
     geom = wg.camtek_geometry(folder)
     pitch_assumed = False
@@ -395,7 +402,7 @@ def _camtek(folder: Path) -> _Camtek:
                    pitch_assumed=pitch_assumed)
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def _kla(folder: Path) -> Optional[_Kla]:
     geom = wg.kla_geometry(folder)
     dia = wg.DEFAULT_WAFER_DIAMETER
@@ -413,7 +420,8 @@ def _kla(folder: Path) -> Optional[_Kla]:
             cm = wg._SAMPLE_CENTER_PAT.search(head)
             if cm:
                 cx, cy = float(cm.group(1)), float(cm.group(2))
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         pass
     # 칸은 검사한 die 목록 — 평면 칸 (kx, ky) 가 곧 (XINDEX, YINDEX) 다(:func:`to_plane` 의
     # x = XINDEX·px + XREL − cx 와 격자 위상 −cx 가 같은 틀).  없으면 None → 계산 격자.
@@ -493,7 +501,8 @@ def to_plane(coord: DefectCoord, folder: Path) -> Optional[tuple[float, float]]:
         sx = (coord.col + g.col_origin) * g.pitch_x + x
         sy = (g.row_total - coord.row) * g.pitch_y + y
         return (sx - c.cx, c.cy - sy)
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         return None
 
 
@@ -529,11 +538,12 @@ def _align_phase(xy: tuple[float, float], own: Optional[WaferFrame],
             xy[1] + _wrap(ref.grid_y0 - own.grid_y0, own.pitch_y))
 
 
-def build_map(coords: dict, matched=None) -> MapData:
+def build_map(coords: dict, matched=None, missing=None) -> MapData:
     """``{path: DefectCoord | None}`` → :class:`MapData`.
 
     ``matched`` 가 None 이면 모든 점의 ``matched`` 가 None(매칭 정보 없음), 아니면
-    그 집합에 든 경로만 True.  여러 폴더(LOT 합산)를 섞어도 된다 — 점은 전부 평면
+    그 집합에 든 경로만 True 다.  ``missing``(결과 화면의 '매치 없음')을 주면 거기 든 경로만
+    False 이고 나머지(선별에서 뺀 사진 등)는 None 이다.  여러 폴더(LOT 합산)를 섞어도 된다 — 점은 전부 평면
     좌표라 그대로 겹치고, 격자·원은 **첫 번째로 놓인 폴더**의 프레임을 쓴다.
     """
     points: list[MapPoint] = []
@@ -573,7 +583,8 @@ def build_map(coords: dict, matched=None) -> MapData:
             path=path, x=xy[0], y=xy[1],
             col=coord.screen_col if die_known else None,
             row=coord.screen_row if die_known else None,
-            matched=None if matched is None else (path in matched),
+            matched=(None if matched is None else True if path in matched
+                     else False if missing is None or path in missing else None),
             die_x=coord.x if die_known else None,
             die_y=coord.y if die_known else None,
             has_photo=not path.name.startswith(FLT_KEY_PREFIX),
@@ -595,6 +606,7 @@ def build_map(coords: dict, matched=None) -> MapData:
         if len(union) > len(frame.die_cells):
             frame = replace(frame, die_cells=frozenset(union))
     return MapData(frame=frame, points=tuple(points), unplaced=tuple(unplaced),
+                   judged=matched is not None,
                    mixed_frames=mixed, mixed_kinds=mixed_kinds,
                    guessed_points=guessed,
                    notch_up_points=notch_up, shift_unknown_points=shift_unknown,
@@ -850,6 +862,9 @@ def slot_maps(result, slot: str = ALL_SLOTS_KEY,
         val_paths += list(v)
     matched = {Path(m.ref_path) for m in result.matches if m.slot in names}
     matched |= {Path(m.val_path) for m in result.matches if m.slot in names}
+    # 빨간 점 = 결과 화면의 '매치 없음' 과 같은 사진 — 예전엔 선별에서 뺀 사진까지 빨갛게
+    # 칠해 결과 화면 1장, 맵 31장으로 달랐다.
+    missing = {Path(u.path) for u in result.unmatched_refs if u.slot in names}
     # Defect 추출은 매칭을 하지 않는다 — '미매치' 로 칠하면 거짓이므로 매칭 정보 없음
     # (셋업 단계와 같은 결함 색)으로 둔다.
     if getattr(result, "mode", "") == EXTRACT_MODE:
@@ -859,5 +874,5 @@ def slot_maps(result, slot: str = ALL_SLOTS_KEY,
     if progress is not None:
         ref_prog = lambda d, _t: progress(d, total)             # noqa: E731
         val_prog = lambda d, _t: progress(n_ref + d, total)     # noqa: E731
-    return (build_map(resolve_batch(ref_paths, ref_prog), matched),
-            build_map(resolve_batch(val_paths, val_prog), matched))
+    return (build_map(resolve_batch(ref_paths, ref_prog), matched, missing),
+            build_map(resolve_batch(val_paths, val_prog), matched, missing))

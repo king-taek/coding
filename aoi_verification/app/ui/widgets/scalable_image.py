@@ -10,12 +10,14 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import Qt, QSize
+from PyQt6.QtCore import QEvent, Qt, QSize
 from PyQt6.QtGui import QColor, QImage, QPixmap
 from PyQt6.QtWidgets import QLabel
 
 from ...utils import image_io
+from ..teardown import tolerate_teardown
 from ..thread_pools import alive, thread_pool
+from .photo_tile import fit
 
 #: 다음 사진 미리 읽기 — 한 줄짜리 작업자 하나면 된다(넘기는 순서대로 한 장씩).
 #: QPixmap 은 메인 스레드 전용이라 여기서는 QImage 까지만 만든다.
@@ -65,10 +67,41 @@ class ScalableImage(QLabel):
         # 색은 QSS 가 준다(role="imagePlate") — 인스턴스 스타일시트로 굽지 않는다.
         self.setProperty("role", "imagePlate")
         self.setMinimumSize(QSize(self.MIN_LONG_EDGE, self.MIN_LONG_EDGE))
+        self._fit = None            # (scroll, slider, 시작 크기) — 사용자가 막대를 움직이면 None
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+    def fit_until_moved(self, scroll, slider=None) -> None:
+        """사용자가 막대를 움직이기 전까지(막대가 없으면 늘) '시작 크기' 와 '칸에 들어가는 크기' 중 작은 쪽.
+
+        작은 창에서 사진 아래가 잘린 채 열리지 않게 — 막대 숫자도 실제 크기를 따라간다."""
+        self._fit = (scroll, slider, self._target_long_edge)
+        self._fitting = False
+        scroll.viewport().installEventFilter(self)
+        if slider is not None:
+            slider.valueChanged.connect(self._stop_fit)
+
+    def _stop_fit(self, _value: int) -> None:
+        if not self._fitting:
+            self._fit = None
+
+    @tolerate_teardown
+    def eventFilter(self, obj, event):                  # noqa: N802
+        if self._fit and event.type() == QEvent.Type.Resize:
+            scroll, slider, start = self._fit
+            if obj is scroll.viewport():
+                # 스크롤바가 없을 때의 크기로 잰다 — 바가 잠깐 뜬 크기를 따라 줄지 않게.
+                room = scroll.maximumViewportSize()
+                size = min(start, room.width(), room.height())
+                if slider is None:
+                    self.set_target_size(size)
+                else:
+                    self._fitting = True
+                    slider.setValue(size)
+                    self._fitting = False
+        return super().eventFilter(obj, event)
+
     def enable_photo_mouse(self) -> None:
         """더블클릭 = 크게 보기 · 우클릭 = 모든 사진과 같은 메뉴(``photo_menu``, 현택님 2026-11-24).
 
@@ -201,11 +234,8 @@ class ScalableImage(QLabel):
     def _rescale(self) -> None:
         if self._pix_orig is None or self._pix_orig.isNull():
             return
-        scaled = self._pix_orig.scaled(
-            self._target_long_edge, self._target_long_edge,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
+        scaled = fit(self._pix_orig, self._target_long_edge, self._target_long_edge,
+                     self.devicePixelRatioF())
         self.setPixmap(scaled)
         # 라벨의 고정 크기를 픽스맵에 맞춰서 QScrollArea 가 정확히 스크롤 영역을 계산하도록
-        self.setFixedSize(scaled.size())
+        self.setFixedSize(scaled.deviceIndependentSize().toSize())

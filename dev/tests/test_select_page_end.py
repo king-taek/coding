@@ -107,3 +107,20 @@ def test_end_selection_button_enabled_state(qapp, isolated_cache):
     # 큐에 사진 있을 때 — 활성.
     sp.load_state(queue=_items("S1", 3))
     assert sp.btn_end_selection.isEnabled() is True
+
+
+def test_extract_with_nothing_left_goes_to_save_again(qapp, isolated_cache):
+    """추출 저장 창에서 취소하면 0장인 채 남는다 — [선택 종료] 가 저장으로 다시 간다."""
+    from aoi_verification.app.ui.pages.select_page import SelectPage
+    sp = SelectPage()
+    sp.set_extract_mode(True)
+    sp.show()                        # 안 보이는 화면은 결정을 받지 않는다
+    sp.load_state(queue=_items("S1", 2))
+    finished_emits = []
+    sp.finished.connect(lambda: finished_emits.append(True))
+    sp._decide("verify")
+    sp._decide("verify")
+    assert sp._state.queue == [] and len(finished_emits) == 1
+    assert sp.btn_end_selection.isEnabled()
+    sp._end_selection_now()
+    assert len(finished_emits) == 2

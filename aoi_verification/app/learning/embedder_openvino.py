@@ -30,6 +30,8 @@ import numpy as np
 # ---------------------------------------------------------------------------
 # Optional dependency — openvino.  (torch 는 런타임에 필요하지 않다: 위 참고)
 # ---------------------------------------------------------------------------
+# OpenVINO 는 불러오는 것만으로 사용 통계를 인터넷(google-analytics)에 보내려 한다 — 부르기 전에 끈다.
+os.environ.setdefault("OPENVINO_TELEMETRY_OPTOUT", "1")
 try:  # pragma: no cover — 옵션
     import openvino as ov
     _HAS_OPENVINO = True
@@ -190,13 +192,6 @@ def _optimal_streams(compiled) -> int:  # pragma: no cover — 환경 의존
         return max(1, int(n))
     except Exception:
         return 4    # 합리적 기본값 (GPU 4~8 사이).
-
-
-def invalidate_caches() -> None:
-    """모델 변경 등으로 컴파일 캐시를 무효화해야 할 때 호출."""
-    compile_model_on.cache_clear()
-    _compiled_units.clear()
-    _compile_errors.clear()
 
 
 # ---------------------------------------------------------------------------

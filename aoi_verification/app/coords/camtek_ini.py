@@ -26,7 +26,7 @@ from .models import (CAMTEK_COL_OFFSET, NUMBER_WARN_NO_GRID, NUMBER_WARN_NO_TABL
                      NUMBER_WARN_PITCH_UNCHECKED, NUMBER_WARN_TABLE_EDGE, DefectCoord)
 from .wafer_geometry import (EXPORT_EDGE_SOURCE_TAG, CamtekGeometry, FALLBACK_CAMTEK,
                              is_trusted_source, camtek_geometry, unchecked_geometry)
-from .ini_text import read_ini_text
+from .ini_text import is_file, read_ini_text, cache_reads, note_read_failure
 
 __all__ = ["resolve", "load_folder", "load_abs_folder", "load_raw_folder",
            "load_recipe_folder", "abs_coord", "has_ini", "coord_from_xy", "coord_at"]
@@ -45,7 +45,7 @@ _SECTION_PAT = re.compile(r'\[([^\]]+)\]')
 def _find_ini(folder: Path) -> Optional[Path]:
     for name in _INI_CANDIDATES:
         p = folder / name
-        if p.exists():
+        if is_file(p):
             return p
     return None
 
@@ -59,7 +59,8 @@ def has_ini(folder: Path) -> bool:
     (`wafer_geometry.peek_die_pitch` 주석).  존재 확인은 stat 두 번이다."""
     try:
         return _find_ini(Path(folder)) is not None
-    except OSError:
+    except OSError as e:
+        note_read_failure(e)
         return False
 
 
@@ -72,13 +73,14 @@ def _cache_ok(fn):
 
     예전에는 한 번의 순단이 ``{}`` 로 캐시돼 그 폴더 사진이 실행 내내 '좌표 없음'(고전 유사도)으로
     굳었다(좌표 점검 2026-12-05 A4).  ``cache_clear`` 는 그대로 내놓는다(:func:`coords.clear_caches`)."""
-    cached = lru_cache(maxsize=256)(fn)
+    cached = cache_reads(256)(fn)
 
     @functools.wraps(fn)
     def wrapper(folder):
         try:
             return cached(folder)
         except _ReadFailed as e:
+            note_read_failure(e)            # 이 값을 쓰는 바깥 캐시도 저장하지 않게
             _LOG.warning("Camtek INI 를 읽지 못했다 — 이번엔 비우고 다음에 다시 읽는다: %s", e)
             return {}
     wrapper.cache_clear = cached.cache_clear
@@ -113,7 +115,8 @@ def load_folder(folder: Path) -> dict[str, DefectCoord]:
         return out
     except _ReadFailed:
         raise
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.warning("Camtek INI 파싱 실패 — 이 폴더의 좌표를 비웁니다: %s", folder,
                      exc_info=True)
         return {}
@@ -126,7 +129,7 @@ _ORIENT_SHIFTED = "2"      # Left Bottom — 장비가 시프트를 더한다(�
 _ORIENT_DEFAULT = "1"      # System Default — 더하지 않는다(관측)
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def display_shift(folder: Path) -> tuple[int, int]:
     """``Recipe.ini [Display]`` 의 ``(DisplayColShift, DisplayRowShift)`` — 없으면 ``(0, 0)``.
 
@@ -255,7 +258,8 @@ def coord_at(folder: Path, X: float, Y: float) -> Optional[DefectCoord]:
             return c if c.number_warn else replace(c, number_warn=NUMBER_WARN_PITCH_UNCHECKED)
         return DefectCoord(col=0, row=0, x=float(math.floor(X)), y=float(math.floor(Y)),
                            source="camtek_abs", number_warn=NUMBER_WARN_NO_GRID)
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.warning("절대좌표 → die 좌표 실패: %s (%s, %s)", folder, X, Y, exc_info=True)
         return None
 
@@ -355,6 +359,7 @@ def _sections(folder: Path) -> tuple:
     try:
         st = ini.stat()
     except OSError as e:
+        note_read_failure(e)
         raise _ReadFailed(ini) from e
     return _parse_sections(ini, st.st_mtime_ns, st.st_size)
 
@@ -388,7 +393,8 @@ def load_name_folder(folder: Path) -> dict[str, str]:
     try:
         st = ini.stat()
         return dict(_section_names(ini, st.st_mtime_ns, st.st_size))
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.warning("Camtek INI 섹션 이름 읽기 실패: %s", folder, exc_info=True)
         return {}
 
@@ -414,7 +420,8 @@ def load_raw_folder(folder: Path) -> dict[str, tuple[float, float, int, int]]:
                 if raw is not None}
     except _ReadFailed:
         raise
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.warning("Camtek INI 원시값 파싱 실패: %s", folder, exc_info=True)
         return {}
 
@@ -433,7 +440,8 @@ def load_recipe_folder(folder: Path) -> dict[str, int]:
         return {stem: recipe for stem, _raw, _xy, recipe, _t in _sections(folder)}
     except _ReadFailed:
         raise
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.warning("Camtek INI RecipeNumber 파싱 실패: %s", folder, exc_info=True)
         return {}
 
@@ -449,7 +457,8 @@ def load_type_folder(folder: Path) -> dict[str, Optional[int]]:
         return {stem: t for stem, _raw, _xy, _recipe, t in _sections(folder)}
     except _ReadFailed:
         raise
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.warning("Camtek INI Type 파싱 실패: %s", folder, exc_info=True)
         return {}
 
@@ -473,6 +482,7 @@ def load_abs_folder(folder: Path) -> dict[str, tuple[float, float]]:
                 if xy is not None}
     except _ReadFailed:
         raise
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.warning("Camtek INI 절대 좌표 파싱 실패: %s", folder, exc_info=True)
         return {}

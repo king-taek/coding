@@ -95,3 +95,22 @@ def test_failed_dimmed_tile_pixmap_is_not_cached(qapp, isolated_cache, tmp_path,
                         lambda p: (_ for _ in ()).throw(RuntimeError("x")))
     image_io.cached_tile_pixmap(src, 40, dim=True)
     assert image_io._get_tile_cache().get((str(src), 40, False, True)) is None
+
+
+def test_read_once_reads_source_once_with_same_pixels(isolated_cache, tmp_path, monkeypatch):
+    """썸네일 + 중간 이미지를 같이 만들 때 원본은 한 번만 읽고, 결과 파일은 따로 읽은 것과 같다."""
+    src = _src(tmp_path)
+    tier = image_io.config.SIZING_TIERS[-1]
+    made = lambda: (image_io.get_thumb_path(src, tier=tier), image_io.get_mid_path(src, tier=tier))
+    apart = [p.read_bytes() for p in made()]
+    for p in made():
+        p.unlink()
+
+    from_path, reads = [], []
+    real_open, real_read = Image.open, type(src).read_bytes
+    monkeypatch.setattr(Image, "open", lambda f, *a: (from_path.append(f) if f == str(src) else None) or real_open(f, *a))
+    monkeypatch.setattr(type(src), "read_bytes", lambda s: (reads.append(s) if s == src else None) or real_read(s))
+    with image_io.read_once(src):
+        outs = made()
+    assert (len(reads), from_path) == (1, [])
+    assert [p.read_bytes() for p in outs] == apart

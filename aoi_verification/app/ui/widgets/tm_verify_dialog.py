@@ -338,7 +338,7 @@ class TimeMachineVerifyDialog(QDialog):
     # -- 저장 -------------------------------------------------------------
     def _ask_save(self) -> None:
         name = _KO.TMV_NAME_FMT.format(ts=datetime.now().strftime("%Y%m%d_%H%M"))
-        dev = Path.home() / "Desktop" / "프로그램 개발중"
+        dev = Path.home() / "Desktop" / _KO.TMV_DEV_DIR
         start = str(dev / name) if dev.is_dir() else name
         self._save.open(_KO.TMV_SAVE_TITLE, start, "Excel (*.xlsx)", "xlsx")
 

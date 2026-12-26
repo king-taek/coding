@@ -34,24 +34,25 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFrame, Q
                              QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ... import i18n
-from ...config import CONFIG
 from ...coords import scan_image as SI
+from ...coords.single_info import fmt_value
 from ...models.slot import wafer_title
 from ...threshold import browse as B
 from ...utils import image_io, paths
 from .. import motion, theme
-from ..drop_overlay import add_folder_judge, drag_paths, drop_clear, dropped_paths
-from ..drop_paths import folders_of, install_paste
+from ..drop_overlay import FolderDropTarget
+from ..drop_paths import install_paste
 from ..folder_picker import SCAN_FOLDER, FolderPicker, SavePicker, start_for_scan_folder
 from ..thread_pools import thread_pool
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
+from .popup_layout import clear_layout
 from .neon_button import NeonButton
 from .notice_bar import NoticeBar
 from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
 from ..deferred import call_later
-from ..detached import start_detached
+from ..detached import BgCall, start_detached, stop_export
 from ..teardown import tolerate_teardown
 from .threshold_preview_dialog import (_CountBar, _OnMark, _ThumbBus, _Tile, _clear_folder_caches, _mid_key,
                                        _tile_key, expand_root, next_sort, no_flt_dirs, scan_crops)
@@ -75,8 +76,8 @@ NOTICE_MS = 5000
 _LIVE: set = set()          # 화면이 닫혀도 도는 읽기 스레드를 붙들어 둔다
 
 # 정렬 — (키, 이름, 소수 자리).  browse.SORT_KEYS 중 값 정렬만(웨이퍼 순은 기본 묶음이 이미 그렇다).
-SORTS = (("area", "Area", 1), ("width", "Width", 2), ("length", "Length", 2), ("contrast", "Contrast", 1),
-         ("height", "Height", 1))
+SORTS = (("area", "Area", 2), ("width", "Width", 2), ("length", "Length", 2), ("contrast", "Contrast", 2),
+         ("height", "Height", 2))
 # 왼쪽 바 아래 하한 칸 — (Flags 키, 이름).  [파라미터 열기] 로 펴야 보인다.
 PARAMS = (("min_area", _KO.ZO_MIN_AREA), ("min_width", _KO.ZO_MIN_WIDTH), ("min_length", _KO.ZO_MIN_LENGTH),
           ("min_contrast", _KO.ZO_MIN_CONTRAST))
@@ -84,16 +85,12 @@ TABLE_COLS = (("lot", _KO.ZO_COL_LOT, None), ("wafer", _KO.ZO_COL_WAFER, None),
               ("colrow", _KO.ZO_COL_COLROW, None), ("recipe", _KO.ZO_COL_RECIPE, None), ("zone", _KO.ZO_COL_ZONE, None),
               ("first_name", _KO.ZO_COL_CLASS, None), ("cur_name", _KO.ZO_COL_CUR, None),
               ("type_name", _KO.ZO_COL_TYPE, None),
-              ("area", _KO.ZO_COL_AREA, 1), ("width", _KO.ZO_COL_WIDTH, 2), ("length", _KO.ZO_COL_LENGTH, 2),
-              ("contrast", _KO.ZO_COL_CONTRAST, 1), ("height", _KO.ZO_COL_HEIGHT, 1), ("photo", _KO.ZO_COL_PHOTO, None))
+              ("area", _KO.ZO_COL_AREA, 2), ("width", _KO.ZO_COL_WIDTH, 2), ("length", _KO.ZO_COL_LENGTH, 2),
+              ("contrast", _KO.ZO_COL_CONTRAST, 2), ("height", _KO.ZO_COL_HEIGHT, 2), ("photo", _KO.ZO_COL_PHOTO, None))
 
 
 def item_key(it: B.Item) -> tuple:
     return (it.wafer, it.kind, it.index)
-
-
-def fmt_num(v, dec: int) -> str:
-    return "—" if v is None else f"{v:,.{dec}f}"
 
 
 class _Load(QThread):
@@ -153,27 +150,14 @@ class _Load(QThread):
         self.signals.done.emit(t, True)
 
 
-class _ScanFind(QThread):
+class _ScanFind(BgCall):
     """이 Defect 의 Scan 300 µm Crop 을 뒤에서 찾는다 — Overkill 튜닝 · 사진 정보와 같은 :func:`scan_crops`(Crop 캐시 포함).
-    ``done(키, QImage | None)`` — 키를 같이 보내 화면이 바뀐 뒤 늦게 온 결과를 가린다."""
-
-    class _Signals(QObject):
-        done = pyqtSignal(object, object)
+    결과는 ``(키, QImage | None)`` — 키를 같이 보내 화면이 바뀐 뒤 늦게 온 결과를 가린다."""
 
     def __init__(self, key: tuple, folder: Path, xy: tuple) -> None:
-        super().__init__()
-        self._item = (key, folder, xy)
-        self.signals = self._Signals()
-        _LIVE.add(self)
-        self.finished.connect(lambda: _LIVE.discard(self))
-
-    def run(self) -> None:      # type: ignore[override]
-        got = None
-        try:
-            got = scan_crops([self._item]).get(self._item[0])
-        except Exception:       # noqa: BLE001 — 못 찾으면 '없음'
-            _LOG.exception("어느 Zone에서 왔니? Scan 찾기 실패")
-        self.signals.done.emit(self._item[0], got)
+        item = (key, folder, xy)
+        super().__init__(lambda: (key, scan_crops([item]).get(key)), failed=(key, None))
+        self._item = item
 
 
 class _FacetRow(QFrame):
@@ -334,7 +318,7 @@ class _Pic(QLabel):
             self.clicked.emit()
 
 
-class ZoneOriginDialog(QDialog):
+class ZoneOriginDialog(FolderDropTarget, QDialog):
     """왼쪽 메뉴 '어느 Zone에서 왔니?' 화면."""
 
     def __init__(self, parent=None) -> None:
@@ -425,6 +409,7 @@ class ZoneOriginDialog(QDialog):
         hl.setSpacing(8)
         # 위 왼쪽 회색 [폴더 선택] · 오른쪽 위 파랑 [엑셀로 저장](현택님 2026-11-24)
         self.pick_btn = _nf(NeonButton(_KO.ZO_ADD_FOLDER, role="ghost"))
+        self.pick_btn.setProperty("grade", "panel")
         self.pick_btn.setToolTip(_KO.ZO_ADD_FOLDER_TIP)
         self.pick_btn.clicked.connect(self._on_pick)
         bind_open_key(self, self._on_pick, self.pick_btn)      # S7
@@ -440,6 +425,7 @@ class ZoneOriginDialog(QDialog):
         self.saved_line = SavedLine(head)
         hl.addWidget(self.saved_line)
         self.excel_btn = _nf(NeonButton(_KO.ZO_BTN_EXCEL, role="primary"))
+        self.excel_btn.setProperty("grade", "panel")
         self.excel_btn.setToolTip(_KO.ZO_BTN_EXCEL_TIP)
         self.excel_btn.clicked.connect(self.save_excel)
         hl.addWidget(self.excel_btn)
@@ -545,7 +531,14 @@ class ZoneOriginDialog(QDialog):
         self._relayout_timer.timeout.connect(self._relayout_now)
         cl.addWidget(self.grid_scroll, 1)
         self.table = QTableWidget(0, len(TABLE_COLS), center)
+        self.table.setProperty("role", "diffTable")
+        self.table.setProperty("dense", True)             # 13칸 — 칸 여백을 좁혀 한 화면에 더 보인다
         self.table.setHorizontalHeaderLabels([n for _k, n, _d in TABLE_COLS])
+        head = self.table.horizontalHeader()
+        head.setProperty("role", "diffHead")
+        head.setProperty("dense", True)
+        head.style().unpolish(head)                       # 표가 만들 때 이미 다듬은 머리줄 — 역할을 준 뒤 다시
+        head.style().polish(head)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -624,8 +617,9 @@ class ZoneOriginDialog(QDialog):
                           str(self._roots[-1]) if self._roots else start_for_scan_folder())
 
     def add_folders(self, folders) -> None:
-        new = [f for f in dict.fromkeys(map(Path, folders)) if f not in self._roots]
-        dup = [f for f in map(Path, folders) if f in self._roots]
+        have = {*self._roots, *self._wafer_folders()}          # 담은 LOT 안의 웨이퍼도 '이미 있다'
+        new = [f for f in dict.fromkeys(map(Path, folders)) if f not in have]
+        dup = [f for f in map(Path, folders) if f in have]
         if dup:
             self._show_notice(_KO.OVERKILL_NOTICE_DUP.format(name=dup[0].name))
         if new:
@@ -643,7 +637,7 @@ class ZoneOriginDialog(QDialog):
         self._undo_snap = snap
         for _i, f in reversed(snap):
             self._roots.remove(f)
-        self._after_roots()
+        motion.swap_over(self, self._after_roots)
         self._show_notice(_KO.ZO_NOTICE_REMOVED.format(name=name), undo=True)
 
     def lot_roots(self, lot: str) -> list:
@@ -735,7 +729,7 @@ class ZoneOriginDialog(QDialog):
         """[중지] — 아직 다 읽지 못한 폴더는 빼고, 다 읽은 폴더로 화면을 그린다."""
         if not self._overlay_on:
             # L6: 읽기 덮개가 아니면 엑셀 저장 덮개의 [중지] — 저장만 멈추고 덮개를 걷는다.
-            self._stop_excel()
+            stop_export(self._exporter)
             self._loading.hide_overlay()
             return
         self._token += 1
@@ -819,17 +813,22 @@ class ZoneOriginDialog(QDialog):
         return self._data.get(self._folder_of.get(n))
 
     def _wafer_rank(self, n: int) -> tuple:
-        """LOT 안 웨이퍼 순서 — 슬롯 번호 순(모르면 뒤), 같으면 읽은 순."""
+        """LOT 안 웨이퍼 순서 — 슬롯 번호 순(모르면 뒤), 같으면 폴더 이름 순.
+        읽은 순으로 두면 여러 장을 동시에 읽어서 열 때마다 차례가 바뀐다."""
         w = self.wafer_of(n)
         slot = w.slot if w is not None else ""
-        return (int(slot) if slot.isdecimal() else 1 << 30, n)
+        return (int(slot) if slot.isdecimal() else 1 << 30, str(self._folder_of.get(n, "")), n)
 
     def lot_open(self, lot: str) -> bool:
         return self._lot_open.get(lot, False)
 
     def toggle_lot(self, lot: str) -> None:
         self._lot_open[lot] = not self.lot_open(lot)
-        self._render(keep_scroll=True)
+        self._swap_side()
+
+    def _swap_side(self) -> None:
+        """왼쪽 칸만 다시 그린다 — 사진 줄까지 새로 만들면 한 순간 겹쳐 보였다(녹화로 확인)."""
+        motion.swap_over(self.side_scroll, lambda: self._render_side(self.compute()[1]))
 
     def facet_label(self, k: str, v) -> str:
         return self.wafer_label(v) if k == "wafer" else str(v)
@@ -894,15 +893,14 @@ class ZoneOriginDialog(QDialog):
         # 빈 화면 뒤의 두 칸이 창 최소 폭을 정해 1024px 에서 가로 스크롤이 생겼다 — 비어 있으면 뺀다.
         for panel in (self._side, self.detail):
             panel.setVisible(bool(self._roots))
-        wafers = [self._data[d] for r in self._roots for d in self._expand.get(r, ()) if d in self._data]
+        wafers = [self._data[d] for d in self._wafer_folders() if d in self._data]   # 겹친 폴더는 한 번만
         n = sum(1 for w in wafers for it in w.items if not it.good)
         self.loaded_label.setText(_KO.ZO_LOADED_FMT.format(f=len(self._roots), w=len(wafers), n=f"{n:,}"))
         self.loaded_label.setVisible(bool(self._roots))
         self.excel_btn.setEnabled(bool(self._roots))
         total = sum(1 for it in self.items() if not it.good or self._flags.good)
-        mono = theme.FONT_MONO.split(",")[0].strip('" ')
         self.big_count.setText(
-            f'<span style="font-family: {mono}; font-size: 20px; font-weight: 700; color: {theme.INK};">'
+            f'<span style="font-family: {theme.MONO_HTML}; font-size: 20px; font-weight: 700; color: {theme.INK};">'
             f'{len(self._passed):,}</span><span style="color: {theme.MUTE};">  / {total:,}</span>' if self._roots else "")
 
     def _render_alert(self) -> None:
@@ -918,7 +916,7 @@ class ZoneOriginDialog(QDialog):
                  if d in self._data and self._data[d].note]
         lines += notes[:3]
         self.alert_label.setText("\n".join(lines))
-        self.alert.setVisible(bool(lines))
+        motion.reveal(self.alert, bool(lines))
 
     def _edits(self) -> dict:
         """지금 왼쪽 바의 입력칸 ``{키: QLineEdit}`` (좌표 · 파라미터)."""
@@ -1095,7 +1093,7 @@ class ZoneOriginDialog(QDialog):
         il.addWidget(box)
 
     def _render_sel(self) -> None:
-        _clear(self._sel_lay)
+        clear_layout(self._sel_lay)
         chips = []
         for k, _t in B.FACETS:
             for v in self._order.get(k, []):
@@ -1120,15 +1118,14 @@ class ZoneOriginDialog(QDialog):
             c = _nf(NeonButton(_KO.ZO_CLEAR, role="textAction"))
             c.clicked.connect(self.clear_all)
             self._sel_lay.addWidget(c)
-        self.chips_host.setVisible(bool(chips))
+        motion.reveal(self.chips_host, bool(chips))
 
     def _render_bar(self) -> None:
         n = len(self._passed)
-        mono = theme.FONT_MONO.split(",")[0].strip('" ')
         shown = min(self._shown, n)
         tail = (" · " + _KO.ZO_SHOWN_FMT.format(shown=f"{shown:,}")) if self._view == "tiles" and n > shown else ""
-        self.count_label.setText(f'<span style="font-family: {mono}; font-size: 16px; font-weight: 700;">{n:,}</span>'
-                                 f'<span style="color: {theme.MUTE};"> {_KO.ZO_UNIT}{tail}</span>')
+        self.count_label.setText(f'<span style="font-family: {theme.MONO_HTML}; font-size: 16px; font-weight: 700;">{n:,}</span>'
+                                 f'<span style="color: {theme.MUTE};">{_KO.ZO_UNIT}{tail}</span>')
         for k, b in self.sort_btns.items():
             on = self._sort is not None and self._sort[0] == k
             name = next(nm for kk, nm, _d in SORTS if kk == k)
@@ -1146,7 +1143,7 @@ class ZoneOriginDialog(QDialog):
         self.table_note.setVisible(False)
         self.grid_scroll.setVisible(True)
         pos = self.grid_scroll.verticalScrollBar().value()
-        _clear(self.grid)
+        clear_layout(self.grid)
         self._tiles = {}
         self._tile_rows: list = []
         self._wanted = set()
@@ -1171,6 +1168,10 @@ class ZoneOriginDialog(QDialog):
         self._batch = None
         self._add_tiles(shown)
         self._add_tail()
+        for i in range(self.grid.count()):     # 다음 이벤트를 기다리면 첫 프레임에 빈 높이로 재배치돼 납작하게 겹친다
+            w = self.grid.itemAt(i).widget()
+            if w is not None:
+                w.show()
         self._keep_pos = pos if keep_scroll else 0
         call_later(self, 0, self._restore_scroll)
         self._hot_timer.start()
@@ -1179,14 +1180,13 @@ class ZoneOriginDialog(QDialog):
         """타일을 격자 끝에 이어 붙인다(묶음 머리 · 마지막 줄의 빈자리를 이어서 채운다)."""
         cols = self._cols()
         self._last_cols = cols
-        mono = theme.FONT_MONO.split(",")[0].strip('" ')
         dec = dict((k, d) for k, _n, d in SORTS)
         for it in items:
             gname = it.first_name if self._sort is None else ""
             if gname != self._grp_name:
                 self._grp_name, self._grp_row = gname, None
                 if gname:
-                    head = QLabel(f'{html.escape(gname)}<span style="font-family: {mono}; font-weight: 400;'
+                    head = QLabel(f'{html.escape(gname)}<span style="font-family: {theme.MONO_HTML}; font-weight: 400;'
                                   f' color: {theme.MUTE};">  {self._grp_total.get(gname, 0):,}</span>', self.grid_host)
                     head.setProperty("role", "ovGroupName")
                     head.setTextFormat(Qt.TextFormat.RichText)
@@ -1214,7 +1214,7 @@ class ZoneOriginDialog(QDialog):
                 self._batch_add(tile.wait_path)
                 self._want(tile.wait_path, TILE_PX, "thumb")
             if self._sort is not None:
-                tile.set_caption(fmt_num(getattr(it, self._sort[0]), dec.get(self._sort[0], 1)))
+                tile.set_caption(fmt_value(getattr(it, self._sort[0]), dec.get(self._sort[0], 2)))
             tile.set_open(self._open == k)
             tile.clicked.connect(lambda k=k: self.open_item(k))
             tile.enlarge.connect(lambda k=k: (self.open_item(k), call_later(self, 0, self.enlarge_open)))
@@ -1269,7 +1269,7 @@ class ZoneOriginDialog(QDialog):
                 elif k == "photo":
                     text = "●" if it.photo is not None else ""
                 elif d is not None:
-                    text = fmt_num(getattr(it, k), d)
+                    text = fmt_value(getattr(it, k), d)
                 else:
                     text = str(getattr(it, k))
                 cell = QTableWidgetItem(text)
@@ -1296,7 +1296,7 @@ class ZoneOriginDialog(QDialog):
         self.detail_empty.setVisible(not show)
         if it is None:
             return
-        _clear(self.kv)
+        clear_layout(self.kv)
         w = self.wafer_of(it.wafer)
         rows = [(_KO.ZO_ROW_LOT, it.lot or "—"), (_KO.ZO_ROW_WAFER, (w.wafer_id if w else "") or "—"),
                 (_KO.ZO_ROW_SLOT, (w.slot if w else "") or "—"), (_KO.ZO_ROW_COLROW, _colrow(it))]
@@ -1307,10 +1307,10 @@ class ZoneOriginDialog(QDialog):
                 (_KO.ZO_ROW_CUR, _class_name(it.cur_name)),
                 (_KO.ZO_ROW_TYPE, it.type_name), None]
         if it.kind == B.KIND_HEIGHT:
-            rows.append(("Height", f"{fmt_num(it.height, 2)} µm"))
+            rows.append(("Height", f"{fmt_value(it.height)} µm"))
         else:
-            rows += [("Area", f"{fmt_num(it.area, 1)} µm²"), ("Width", f"{fmt_num(it.width, 2)} µm"),
-                     ("Length", f"{fmt_num(it.length, 2)} µm"), ("Contrast", fmt_num(it.contrast, 1))]
+            rows += [("Area", f"{fmt_value(it.area)} µm²"), ("Width", f"{fmt_value(it.width)} µm"),
+                     ("Length", f"{fmt_value(it.length)} µm"), ("Contrast", fmt_value(it.contrast))]
         r = 0
         for row in rows:
             if row is None:
@@ -1394,10 +1394,13 @@ class ZoneOriginDialog(QDialog):
         th = self._scan_threads.get(k)
         if th is None:
             th = _ScanFind(k, folder, xy)
-            th.signals.done.connect(self._on_scan)
+            th.done.connect(self._on_scan_found)
             self._scan_threads[k] = th
-            th.start()
+            start_detached(th, _LIVE)
         return th
+
+    def _on_scan_found(self, _gen: int, res, _err: str) -> None:
+        self._on_scan(*res)
 
     def _on_scan(self, k: tuple, crop) -> None:
         self._scan_threads.pop(k, None)
@@ -1548,7 +1551,7 @@ class ZoneOriginDialog(QDialog):
     def toggle_params(self) -> None:
         """[파라미터 열기] — Area · Width · Length · Contrast 하한 칸을 펴고 접는다(기본 접힘)."""
         self._params_open = not self._params_open
-        self._render(keep_scroll=True)
+        self._swap_side()
 
     def clear_all(self) -> None:
         for e in self._edits().values():        # 쓰다 만 글자도 지운다
@@ -1563,7 +1566,7 @@ class ZoneOriginDialog(QDialog):
     def set_sort(self, key: str) -> None:
         """한 번 = 큰 순, 두 번 = 작은 순, 세 번 = 끄기(분류 이름별 묶음으로) — Overkill 과 같은 `next_sort`."""
         self._sort = next_sort(self._sort, key)
-        self._render()
+        motion.swap_over(self.table if self._view == "table" else self.grid_scroll, self._render)
 
     def set_view(self, view: str) -> None:
         if view != self._view:
@@ -1617,7 +1620,7 @@ class ZoneOriginDialog(QDialog):
         if k in self._tiles:
             self._tiles[k].set_open(True)
         if old != k:
-            self._render_detail()
+            motion.swap_over(self.detail, self._render_detail, duration=motion.DUR_SWIPE_IN)
 
     def move_current(self, dx: int, dy: int) -> bool:
         rows = [r for r in self._tile_rows if r]
@@ -1797,19 +1800,8 @@ class ZoneOriginDialog(QDialog):
 
     def done(self, r: int) -> None:     # type: ignore[override]
         """창을 닫으면 도는 엑셀 저장도 멈춘다 — 반쯤 쓴 파일이 남거나 닫힌 창이 저장 끝 안내를 띄우지 않게."""
-        self._stop_excel()
+        stop_export(self._exporter)
         super().done(r)
-
-    def _stop_excel(self) -> None:
-        ex = self._exporter
-        if ex is None or not ex.isRunning():
-            return
-        for sig in (ex.signals.progress, ex.signals.done, ex.signals.failed):
-            try:
-                sig.disconnect()
-            except TypeError:
-                pass
-        ex.stop()
 
     def _on_excel_progress(self, done: int, total: int, msg: str) -> None:
         self._loading.set_progress(done, total, msg or _KO.LOAD_EXPORT)
@@ -1823,23 +1815,15 @@ class ZoneOriginDialog(QDialog):
 
     def _offer_open(self) -> None:
         path = self._saved
-        choice = sheets.choose(self, _KO.SAVE_SUCCESS_TITLE, _KO.SAVE_SUCCESS_FMT.format(path=path),
-                               [("open_file", _KO.BTN_OPEN_SAVED_FILE, "primary"),
-                                ("open_dir", _KO.BTN_OPEN_SAVED_FOLDER, "ghost"),
-                                ("close", _KO.MSG_BTN_CLOSE, "ghost")], default="open_file")
-        if choice in ("open_file", "open_dir"):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path if choice == "open_file" else path.parent)))
+        target = sheets.ask_open_saved(self, path)
+        if target is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
     def _on_excel_failed(self, msg: str) -> None:
         if not self._overlay_on:
             self._loading.hide_overlay()
         if sheets.save_failed(self, msg) and getattr(self, "_last_excel", None):
             self._start_excel(*self._last_excel)
-
-    # ------------------------------------------------------------------ 끌어다 놓기
-    def hideEvent(self, event):         # noqa: N802
-        drop_clear(self)
-        super().hideEvent(event)
 
     @tolerate_teardown
     def eventFilter(self, obj, ev):     # noqa: N802
@@ -1850,35 +1834,6 @@ class ZoneOriginDialog(QDialog):
 
     def _relayout_now(self) -> None:
         self._render(keep_scroll=True)
-
-    def dragEnterEvent(self, e):    # noqa: N802
-        drag_paths(self, e, add_folder_judge)
-
-    def dragMoveEvent(self, e):     # noqa: N802
-        self.dragEnterEvent(e)
-
-    def dragLeaveEvent(self, e):    # noqa: N802
-        drop_clear(self)
-        e.accept()
-
-    def dropEvent(self, e):         # noqa: N802
-        p = dropped_paths(self, e)
-        if p:
-            self._add_dropped(p)
-
-    def _add_dropped(self, paths_) -> None:
-        """끌어놓기·붙여넣기 경로 — 폴더는 그대로, 사진은 들어 있는 폴더를 더한다(`drop_paths.folders_of`)."""
-        dirs = [Path(f) for f in folders_of(paths_, is_dir=lambda p: Path(p).is_dir(),
-                                             is_image=lambda p: CONFIG.is_image(Path(p).name))]
-        if dirs:
-            self.add_folders(dirs)
-        else:
-            self._show_notice(_KO.DROP_WRONG_KIND_FOLDER, kind="warn")
-
-    def _on_paste_no_path(self, has_image: bool) -> None:
-        self._show_notice(_KO.DROP_NO_PATH_IMAGE if has_image else _KO.DROP_NOTHING_TO_PASTE, kind="warn")
-
-
 
 def _with_wafer(it: B.Item, n: int) -> B.Item:
     return it if it.wafer == n else replace(it, wafer=n)
@@ -1917,13 +1872,3 @@ def _float(text: str) -> float:
     except ValueError:
         return 0.0
 
-
-def _clear(lay) -> None:
-    while lay.count():
-        item = lay.takeAt(0)
-        w = item.widget()
-        if w is not None:
-            w.hide()                # 부모에서 떼지 않는다 — 떼면 잠깐 맨 위 창이 돼 입력칸의 포커스(Enter 전 적용)를 가져갔다
-            w.deleteLater()
-        elif item.layout() is not None:
-            _clear(item.layout())

@@ -14,7 +14,6 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-import threading
 from pathlib import Path
 from typing import Optional
 
@@ -78,15 +77,6 @@ def put(folder, sig: Optional[str], xy, px, crop, src, side_um: float = CROP_SID
         info.add_text("src", str(src))
         info.add_text("src_sig", src_sig)
         out = _path(folder, sig, xy, px, side_um)
-        tmp = out.with_name(f"{out.stem}.{os.getpid()}-{threading.get_ident()}.part.png")
-        try:
-            crop.save(str(tmp), format="PNG", pnginfo=info, compress_level=1)
-            os.replace(tmp, out)
-        except BaseException:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-            raise
+        paths.save_via_temp(out, lambda tmp: crop.save(str(tmp), format="PNG", pnginfo=info, compress_level=1))
     except Exception:       # noqa: BLE001
         _LOG.debug("Scan Crop 캐시 저장 실패", exc_info=True)

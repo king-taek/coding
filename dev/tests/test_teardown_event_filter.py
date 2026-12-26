@@ -47,6 +47,80 @@ def test_window_teardown_with_a_half_cleared_sheet_host_does_not_abort():
         f"rc={r.returncode}\n{r.stderr[-1500:]}")
 
 
+# 속성은 남아 있는데 C++ 쪽만 먼저 지워진 로딩 덮개 — 다음 창을 만들 때 GC 가 옛 창을 치우며 난 abort(2026-12-26).
+_SCRIPT_DELETED = r"""
+import os, sys
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+sys.path.insert(0, sys.argv[1])
+from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6 import sip
+app = QApplication([])
+from aoi_verification.app.ui.widgets.loading_overlay import LoadingOverlay
+host = QWidget()
+host.resize(400, 300)
+ov = LoadingOverlay(host)
+host.show()
+app.processEvents()
+sip.setdeleted(ov)
+host.resize(500, 400)
+app.processEvents()
+print("survived")
+"""
+
+
+def test_a_filter_whose_cpp_side_is_already_gone_does_not_abort():
+    r = subprocess.run([sys.executable, "-c", _SCRIPT_DELETED, str(_ROOT)],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and "survived" in r.stdout, (
+        f"rc={r.returncode}\n{r.stderr[-1500:]}")
+
+
+# 사진 읽는 일꾼이 객체를 만들다 저절로 GC 를 돌려 닫힌 창을 치운다 → 창에 걸린 타이머가 빈 람다를 부른다(세그폴트, 2026-12-26).
+_SCRIPT_GC = r"""
+import gc, os, sys, threading, time
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+sys.path.insert(0, sys.argv[1])
+from PyQt6.QtWidgets import QApplication, QWidget
+app = QApplication([])
+from aoi_verification.app.ui.deferred import call_later
+from aoi_verification.app.ui.teardown import collect_on_gui_thread
+if len(sys.argv) < 3:                           # 셋째 값을 주면 보호를 끄고 돈다(손으로 확인할 때)
+    collect_on_gui_thread(app)
+def window():
+    w = QWidget()
+    w.me = w                                    # 화면처럼 자기를 가리키는 고리
+    call_later(w, 50, lambda: w)
+gc.collect()
+window()
+ran = []
+gc.callbacks.append(lambda phase, info: ran.append(threading.current_thread().name))
+t = threading.Thread(target=lambda: [[] for _ in range(20000)], name="worker")
+t.start(); t.join()
+end = time.monotonic() + .4
+while time.monotonic() < end:
+    app.processEvents()
+print("survived", "worker" in ran)
+"""
+
+
+def test_a_worker_thread_never_collects_a_closed_window():
+    r = subprocess.run([sys.executable, "-c", _SCRIPT_GC, str(_ROOT)],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and "survived False" in r.stdout, (
+        f"rc={r.returncode}\n{r.stderr[-1500:]}")
+    assert "collect_on_gui_thread(app)" in (_ROOT / "main.py").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("count, want", [((2001, 0, 0), [0]), ((2001, 11, 0), [1]), ((2001, 11, 11), [2]), ((9, 3, 0), [])])
+def test_collection_keeps_pythons_own_limits(monkeypatch, count, want):
+    from aoi_verification.app.ui import teardown
+    done = []
+    monkeypatch.setattr(teardown, "gc", type("G", (), dict(
+        get_count=lambda: count, get_threshold=lambda: (2000, 10, 10), collect=done.append)))
+    teardown.collect_if_due()
+    assert done == want
+
+
 def test_every_event_filter_tolerates_teardown():
     """새 `eventFilter` 도 같은 보호를 받는다 — 빠뜨리면 그 위젯이 다음 abort 지점이다."""
     bad = []

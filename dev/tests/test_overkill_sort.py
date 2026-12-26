@@ -66,7 +66,7 @@ def test_click_sorts_toggles_direction_and_shows_value(styled_qapp, tmp_path):
         a = _areas(dlg)
         assert a == sorted(a, reverse=True) and dlg.sort_btns["area"].text() == "Area ▼"
         t0 = next(iter(dlg.tiles.values()))
-        assert t0.cap.isVisibleTo(t0) and t0.cap.text() == f"{a[0]:,.1f} µm²"
+        assert t0.cap.isVisibleTo(t0) and t0.cap.text() == f"{a[0]:,.2f} µm²"     # Defect 값은 둘째 자리까지
         dlg.sort_btns["area"].click()                                  # 다시 누르면 낮은 순
         a = _areas(dlg)
         assert a == sorted(a) and dlg.sort_btns["area"].text() == "Area ▲"

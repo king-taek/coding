@@ -100,3 +100,20 @@ def test_dialog_shows_both_in_a_red_line(styled_qapp, tmp_path, monkeypatch):
         assert d.alert.isHidden()                           # 폴더를 빼면 줄도 사라진다
     finally:
         d.deleteLater()
+
+
+def test_folder_with_nothing_to_read_is_not_added(styled_qapp, tmp_path, monkeypatch):
+    """읽을 웨이퍼가 0장이면 '더했습니다 · 웨이퍼 0장' 줄을 만들지 않고 경고 띠만."""
+    from aoi_verification.app import i18n
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    monkeypatch.setattr(T._Load, "start", lambda self: (_ for _ in ()).throw(AssertionError("읽기 스레드 금지")))
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    d = T.ThresholdPreviewDialog()
+    try:
+        d._expand[empty] = T.expand_root(empty)
+        d.add_folders([empty])
+        assert d._roots == []
+        assert d.notice.label.text() == i18n.KO.ZO_NO_INFO_FMT.format(n=1, names="empty")
+    finally:
+        d.deleteLater()

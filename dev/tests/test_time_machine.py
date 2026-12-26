@@ -133,7 +133,6 @@ def test_scanresult_units_are_job_setup_and_labelled(tmp_path):
     assert op.kind == "scanresult" and [u.label for u in op.units] == ["Scanresult · AOI-15 · TB500_PIDS3"]
     more, _ = TM.extra_units(root / "TB500_RDL4", op.units)
     assert [u.label for u in more] == ["Scanresult · AOI-15 · TB500_RDL4"]
-    assert TM.folder_kind(root) == "scanresult"
 
 
 def test_scan_and_alignment_photos_are_not_defects(tmp_path):
@@ -141,18 +140,9 @@ def test_scan_and_alignment_photos_are_not_defects(tmp_path):
     _photo(w, "a.jpg")
     _photo(w, "1500.2300.t.jpeg")                               # Scan 사진
     _photo(w, "148988.179602.wlup.-12.jpeg")                    # 정렬 사진
+    _photo(w, "CognexInSight17xx_Bottom_OnPal_Station1_Slot21.jpg")   # 웨이퍼 전경 — 매칭도 늘 뺀다
     assert [p.name for p in TM.list_photos(w)] == ["a.jpg"]
-    assert TM.skipped_photos(w) == 2
-
-
-def test_folder_kind(tmp_path):
-    lot = _lot(tmp_path)
-    _photo(lot / "1. RDL4" / WID, "a.jpg")
-    assert TM.folder_kind(lot) == "lot"
-    assert TM.folder_kind(lot / "1. RDL4") == "step"
-    assert TM.folder_kind(lot / "1. RDL4" / WID) == "wafer"
-    assert TM.folder_kind(lot.parent) == "above"
-    assert TM.folder_kind(tmp_path / "nothing") == ""
+    assert TM.skipped_photos(w) == 3
 
 
 # ---------------------------------------------------------------- 웨이퍼 ID
@@ -450,7 +440,6 @@ def test_a_stray_capture_does_not_hide_the_wafers_below(tmp_path):
         _photo(step / WID, f"a{k}.jpg")
     _photo(step / "OTHER0000001", "b.jpg")
     assert TM.wafers_under(step) == [step / "OTHER0000001", step / WID]
-    assert TM.folder_kind(step) == "step"
 
 
 def test_a_wafer_folder_with_a_small_subfolder_stays_a_wafer(tmp_path):
@@ -458,7 +447,7 @@ def test_a_wafer_folder_with_a_small_subfolder_stays_a_wafer(tmp_path):
     for k in range(3):
         _photo(w, f"a{k}.jpg")
     _photo(w / "extra", "b.jpg")
-    assert TM.wafers_under(w) == [w] and TM.folder_kind(w) == "wafer"
+    assert TM.wafers_under(w) == [w]
     _photo(w / "extra", "c.jpg")
     _photo(w / "extra", "d.jpg")
     assert TM.wafers_under(w) == [w]                    # 같으면(3 = 3) 지금처럼 이 폴더
@@ -547,7 +536,6 @@ def test_a_tagged_step_folder_is_not_taken_as_the_lot(tmp_path):
     tgt = _photo(step / WID, "a.jpg")
     _photo(lot / "1. RDL4" / WID, "b.jpg")
     assert TM.lot_of(tgt) == lot and TM.lot_of(step) == lot
-    assert TM.folder_kind(step) == "step"
     op = TM.open_path(tgt)
     assert op.lot == lot and op.base.step_dir == step and len(op.units) == 2
 
@@ -563,4 +551,69 @@ def test_an_unnumbered_wafer_folder_keeps_its_photos_over_a_bigger_subfolder(tmp
     _photo(w, "a.jpg")
     for k in range(3):
         _photo(w / "extra", f"b{k}.jpg")
-    assert TM.wafers_under(tmp_path / "1. RDL4") == [w] and TM.folder_kind(w) == "wafer"
+    assert TM.wafers_under(tmp_path / "1. RDL4") == [w]
+
+
+# ---------------------------------------------------------------- 두 스캔의 번호 출발점(실물 INI)
+def test_two_scans_with_different_start_numbers_still_find_each_other(tmp_path):
+    """SQ67P01-D1 을 두 장비가 찍은 실물 — 번호가 (3, 7) 어긋나지만 같은 Defect 5개를 찾고, 보이는 번호는 그대로다."""
+    import shutil
+
+    from aoi_verification.app.coords import camtek_ini, clear_caches
+
+    root = Path(__file__).resolve().parents[1] / "좌표 확인" / "장비격자(ExportData)"
+    lot = tmp_path / "LOT-A"
+    dirs, coords = [], []
+    for src, step in (("Camtek_CTX_6321", "1. A"), ("Camtek_CTX", "2. B")):
+        d = lot / step / "W01-D1"
+        shutil.copytree(root / src / "SQ67P01-D1", d)
+        got = camtek_ini.load_folder(d)
+        for stem in got:
+            (d / f"{stem}.jpeg").write_bytes(b"")
+        dirs.append(d)
+        coords.append(got)
+    clear_caches()
+    for base_i in (0, 1):
+        units = TM.units_of_lot(lot)
+        base = next(u for u in units if dirs[base_i] in u.wafer_dirs)
+        sess = TM.prepare(base, dirs[base_i], units)
+        found = []
+        for p in sess.photos:
+            res = TM.locate(sess, p)
+            other = next(s for s in res.steps if not s.is_target)
+            found += [(res.target_coord, c) for c in other.candidates]
+        assert len(found) == 5
+        for t, c in found:
+            own = coords[1 - base_i][c.path.stem]
+            assert (c.col, c.row) == (own.col, own.row)          # 보이는 번호는 그 스캔의 장비 번호 그대로
+            assert (t.col - c.col, t.row - c.row) == ((3, 7) if base_i == 0 else (-3, -7))
+
+
+def test_a_second_folder_of_the_same_wafer_does_not_turn_the_alignment_off(tmp_path):
+    """같은 Step 에 번호 출발점을 모르는 사본 폴더가 하나 더 있어도, 아는 폴더의 짝은 그대로 찾는다."""
+    import shutil
+
+    from aoi_verification.app.coords import camtek_ini, clear_caches
+
+    root = Path(__file__).resolve().parents[1] / "좌표 확인" / "장비격자(ExportData)"
+    lot = tmp_path / "LOT-A"
+    for src, d in (("Camtek_CTX_6321", lot / "1. A" / "W01-D1"), ("Camtek_CTX", lot / "2. B" / "W01-D1"),
+                   ("Camtek_CTX", lot / "2. B" / "W01-D1_2")):
+        shutil.copytree(root / src / "SQ67P01-D1", d)
+        for stem in camtek_ini.load_folder(d):
+            (d / f"{stem}.jpeg").write_bytes(b"")
+    (lot / "2. B" / "W01-D1_2" / "WaferMapRecipe.ini").unlink()
+    clear_caches()
+    units = TM.units_of_lot(lot)
+    base = next(u for u in units if lot / "1. A" / "W01-D1" in u.wafer_dirs)
+    sess = TM.prepare(base, lot / "1. A" / "W01-D1", units)
+    found = [c for p in sess.photos for s in TM.locate(sess, p).steps if not s.is_target
+             for c in s.candidates if c.path.parent.name == "W01-D1"]
+    assert len(found) == 5
+
+
+def test_candidates_carry_the_number_warning():
+    t = DefectCoord(col=3, row=5, x=10.0, y=10.0, source="camtek_ini")
+    c = DefectCoord(col=3, row=5, x=11.0, y=10.0, source="camtek_ini", number_warn="no_table")
+    found, _ = TM.select_candidates(t, {(3, 5): [(Path("b.jpg"), c)]}, 100.0)
+    assert [x.number_warn for x in found] == ["no_table"]

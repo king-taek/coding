@@ -6,16 +6,15 @@ from dataclasses import dataclass
 from typing import Iterable, Optional
 
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QFontMetrics
 from PyQt6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QLabel,
                               QToolButton, QVBoxLayout, QWidget)
 
 from ... import config, i18n
 from .. import theme
 from ...models.slot import ImageItem
-from ...utils import image_io
 from .option_group import columns_for_width
 from .check_box import CheckBox
+from .photo_tile import NameLabel, PhotoClicks, PhotoLabel
 
 
 THUMB_PX = config.Sizing.THUMB_PX
@@ -31,7 +30,7 @@ class ThumbEntry:
     extra: dict | None = None     # 추가 메타 (예: score, dim_overlay)
 
 
-class _ThumbTile(QFrame):
+class _ThumbTile(PhotoClicks, QFrame):
     """단일 썸네일 박스."""
 
     clicked = pyqtSignal(object)              # ThumbEntry
@@ -52,7 +51,6 @@ class _ThumbTile(QFrame):
                  parent=None) -> None:
         super().__init__(parent)
         self.entry = entry
-        self._dim = dim
         self._inline_select = bool(inline_select)
         self._inline_selected = False
         self._tile_px = int(tile_px) if tile_px else THUMB_PX
@@ -67,10 +65,7 @@ class _ThumbTile(QFrame):
         lay.setContentsMargins(6, 6, 6, 6)
         lay.setSpacing(4)
 
-        self._img = QLabel(self)
-        self._img.setFixedSize(self._tile_px, self._tile_px)
-        self._img.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._load_pix()
+        self._img = PhotoLabel(entry.item.path, self._tile_px, parent=self, mid=self._prefer_mid, dim=dim)
         lay.addWidget(self._img, alignment=Qt.AlignmentFlag.AlignCenter)
 
         if footer:
@@ -79,15 +74,11 @@ class _ThumbTile(QFrame):
             #   말줄임표 없이 하드 클립됐다 — 같은 파일명을 보여 주는 실패 검토
             #   타일(`unmatched_review_dialog._CandidateTile`)은 처음부터 ElideMiddle 로
             #   줄이고 있었다.  두 화면이 같은 내용을 같게 처리하게 맞춘다.
-            cap = QLabel(self)
-            cap.setProperty("role", "fileCaption")
-            cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            cap.setWordWrap(False)
+            self._cap_text = footer
+            cap = NameLabel(footer, max(24, self._tile_px - 4), self, role="fileCaption")
             cap.setToolTip(footer)
             self._cap = cap
-            self._cap_text = footer
             lay.addWidget(cap)
-            self._elide_caption()
 
         self._checkbox: Optional[QCheckBox] = None
         if select_mode:
@@ -112,21 +103,11 @@ class _ThumbTile(QFrame):
             )
             self._expand_btn = btn
 
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        # 우클릭 = 모든 사진과 같은 메뉴(``photo_menu``, 현택님 2026-11-24).
-        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.customContextMenuRequested.connect(self._on_context_menu)
+        self.init_clicks()
 
     # ------------------------------------------------------------------
-    def _load_pix(self) -> None:
-        # 스케일(+dim) 완료 픽스맵을 RAM 캐시에서 가져온다(#렉) — 후보 선별에서
-        # 결정마다 타일을 재생성해도 디스크 재로딩/스케일을 반복하지 않는다.
-        # prefer_mid: 후보 패널처럼 더 선명한 표시가 필요하면 mid 캐시(~800px) 소스.
-        pix = image_io.cached_tile_pixmap(
-            self.entry.item.path, self._tile_px,
-            prefer_mid=self._prefer_mid, dim=self._dim,
-        )
-        self._img.setPixmap(pix)
+    def photo_path(self):
+        return self.entry.item.path
 
     def _enable_checkbox(self) -> None:
         cb = CheckBox(self)
@@ -158,54 +139,23 @@ class _ThumbTile(QFrame):
     def is_inline_selected(self) -> bool:
         return self._inline_selected
 
-    # ------------------------------------------------------------------
-    def _elide_caption(self) -> None:
-        """파일명 캡션을 타일 폭에 맞춰 **가운데를** 줄인다(ElideMiddle).
-
-        ★ 생성 시점과 ``showEvent`` 두 번 부른다 — QSS 의 ``font-size`` 는 polish 이후에야
-        위젯 폰트에 반영되므로, 생성 시점의 ``QFontMetrics`` 만 믿으면 캡션 등급을 키운 뒤
-        계산이 어긋난다(실제 폭보다 짧게 잡아 다시 잘린다)."""
-        cap = getattr(self, "_cap", None)
-        if cap is None:
-            return
-        fm = QFontMetrics(cap.font())
-        cap.setText(fm.elidedText(self._cap_text,
-                                  Qt.TextElideMode.ElideMiddle,
-                                  max(24, self._tile_px - 4)))
-
-    def showEvent(self, event):  # noqa: N802
-        super().showEvent(event)
-        self._elide_caption()
-
     # 마우스 클릭 → 시그널 (체크박스/확대 버튼 클릭과 분리) -----------------
     def mousePressEvent(self, event):  # noqa: N802
-        if self._checkbox is not None and self._checkbox.geometry().contains(event.pos()):
-            return super().mousePressEvent(event)
-        if self._expand_btn is not None and self._expand_btn.geometry().contains(event.pos()):
-            return super().mousePressEvent(event)
-        if event.button() == Qt.MouseButton.LeftButton:
-            if self._inline_select:
-                # 인라인 선택 모드: 클릭=선택 토글(파란 테두리), 즉시 동작 없음 (#2).
-                self.set_inline_selected(not self._inline_selected)
-                self.sel_toggled.emit(self.entry, self._inline_selected)
-            else:
-                self.clicked.emit(self.entry)
+        for w in (self._checkbox, self._expand_btn):
+            if w is not None and w.geometry().contains(event.pos()):
+                return QFrame.mousePressEvent(self, event)
         super().mousePressEvent(event)
 
-    def mouseDoubleClickEvent(self, event):  # noqa: N802
-        # 더블클릭 = 크게 보기(현택님 2026-11-24 결정 — 예전 '인라인 선택 해제' 를 바꿨다).
-        # 첫 누름이 이미 선택을 토글했다면 그대로 둔다.  super() 를 부르면 QWidget 기본
-        # 구현이 누름을 한 번 더 만들어 다시 토글하므로 여기서 끝낸다.
-        if event.button() == Qt.MouseButton.LeftButton:
-            event.accept()
-            self.open_large()
-            return
-        super().mouseDoubleClickEvent(event)
+    def on_click(self) -> None:
+        if self._inline_select:
+            # 인라인 선택 모드: 클릭=선택 토글(파란 테두리), 즉시 동작 없음 (#2).
+            self.set_inline_selected(not self._inline_selected)
+            self.sel_toggled.emit(self.entry, self._inline_selected)
+        else:
+            self.clicked.emit(self.entry)
 
-    def _on_context_menu(self, pos) -> None:
-        from . import photo_menu
-        if photo_menu.ask(self, self.mapToGlobal(pos), self.entry.item.path):
-            self.open_large()
+    def on_view(self) -> None:
+        self.open_large()
 
     def open_large(self) -> None:
         """사진 한 장을 큰 화면(``FullscreenViewer``)으로 — 휠 확대 · 끌어 옮기기."""
@@ -246,12 +196,10 @@ class _PlusTile(QFrame):
 class ThumbGrid(QWidget):
     """+N 처리(5장 이상 → 첫 4장 + +N) 가 들어간 그리드.
 
-    selected_changed: 선택 모드에서 체크 변경될 때 emit.
     """
 
     tile_clicked = pyqtSignal(object)                  # ThumbEntry
     plus_clicked = pyqtSignal()
-    selected_changed = pyqtSignal(list)                # list[ThumbEntry]
     expand_requested = pyqtSignal(object)              # ThumbEntry
     inline_changed = pyqtSignal()                      # 인라인 선택 변경 알림
 
@@ -286,13 +234,6 @@ class ThumbGrid(QWidget):
     def set_entries(self, entries: Iterable[ThumbEntry]) -> None:
         self._entries = list(entries)
         self._selected.clear()
-        self.selected_changed.emit([])
-        self._rebuild()
-
-    def set_select_mode(self, on: bool) -> None:
-        self._select_mode = on
-        self._selected.clear()
-        self.selected_changed.emit([])
         self._rebuild()
 
     def selected(self) -> list[ThumbEntry]:
@@ -387,7 +328,6 @@ class ThumbGrid(QWidget):
         else:
             if entry in self._selected:
                 self._selected.remove(entry)
-        self.selected_changed.emit(list(self._selected))
 
     # ------------------------------------------------------------------
     # 인라인 선택 (체크박스 없이 클릭/드래그/전체선택) (#2)

@@ -1,4 +1,4 @@
-"""가속 장치 감지 — OpenVINO(Intel GPU) 경로와 설치 도우미.
+"""가속 장치 감지 — OpenVINO(Intel GPU) 경로.
 
 torch 는 배포본에 없다(백본 IR 을 빌드 때 만들어 동봉한다).  그래서 예전의
 CUDA/XPU/MPS/DirectML 감지 테스트도 함께 사라졌다 — 검증할 코드가 없다.
@@ -40,33 +40,6 @@ def test_accelerator_presence_reports_reason_without_openvino():
     info = embedder_openvino.accelerator_presence()
     assert info["GPU"] is False
     assert info["reason"]
-
-
-def test_openvino_installer_skips_when_already_installed(monkeypatch):
-    from aoi_verification.app.learning import openvino_installer as _oi
-    monkeypatch.setattr(_oi, "is_openvino_installed", lambda: True)
-    assert _oi.should_offer_install(declined=False) is False
-
-
-def test_openvino_installer_skips_when_declined(monkeypatch):
-    from aoi_verification.app.learning import openvino_installer as _oi
-    monkeypatch.setattr(_oi, "is_openvino_installed", lambda: False)
-    monkeypatch.setattr(_oi, "is_intel_cpu", lambda: True)
-    assert _oi.should_offer_install(declined=True) is False
-
-
-def test_openvino_installer_skips_on_non_intel(monkeypatch):
-    from aoi_verification.app.learning import openvino_installer as _oi
-    monkeypatch.setattr(_oi, "is_openvino_installed", lambda: False)
-    monkeypatch.setattr(_oi, "is_intel_cpu", lambda: False)
-    assert _oi.should_offer_install(declined=False) is False
-
-
-def test_openvino_installer_offers_when_intel_and_missing(monkeypatch):
-    from aoi_verification.app.learning import openvino_installer as _oi
-    monkeypatch.setattr(_oi, "is_openvino_installed", lambda: False)
-    monkeypatch.setattr(_oi, "is_intel_cpu", lambda: True)
-    assert _oi.should_offer_install(declined=False) is True
 
 
 def test_device_list_is_remembered_only_after_a_successful_query(monkeypatch):

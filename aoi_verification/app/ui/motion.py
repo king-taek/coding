@@ -86,6 +86,7 @@ class _InputSwallow(QObject):
 #   체감이 거의 안 달라진다 — 둘은 함께 정해야 한다.
 DUR_BASE = 300           # 실제 240ms(motion_scale 0.8)
 DUR_SLOW = 400
+DUR_FILM_SLIDE = 250     # 타임머신 아래 사진 줄 넘김 — 실제 200ms(첫 프레임까지 220ms 안)
 
 # ── 사용자가 **실제 밀리초로 지정한** 지속시간 ────────────────────────────────
 # ★ 이 셋은 `dur()` 스케일을 타지 않는다.  `motion_scale`(0.8)을 곱하면 400ms 지정이
@@ -112,7 +113,6 @@ DUR_FINISH_TICK = 200    # 23안 — 수 분짜리 작업이 100% 에 닿는 순
 DUR_RISE_IN = 220        # 25안 — 검토 행 페이드-라이즈
 STAGGER_RISE_MS = 30     # 25안 — 행 사이 지연(07안에서 60→30: 다 보일 때까지가 절반)
 RISE_PX = 10             # 25안 — 행이 올라오는 거리(07안에서 18→10)
-DUR_SWIPE_OUT = 180      # 26안 — 결정한 사진이 방향으로 밀려나는 시간
 DUR_SWIPE_IN = 120       # 26안 — 다음 사진 페이드인
 DUR_SWIPE_OVER = 120     # 선별 — 다음 사진 **위에서** 떠나는 사진 잔상이 옅어지는 시간(2026-10-25)
 DUR_KNOB = 180           # 24안 — 토글 스위치 노브 슬라이드(누른 즉시의 답)
@@ -468,10 +468,13 @@ def _animate_extent(widget, axis: str, v0: int, v1: int, duration: int, easing, 
         anim.finished.connect(lambda: _release_extent(widget, axis))
         setattr(widget, f"_motion{axis}Anim", anim)
     anim.stop()
+    # 다 끝난 애니메이션은 값을 바꾸는 그 자리에서 tick 을 낸다 — 접을 때 끝값(0)이 먼저 나가 아랫줄이 올라붙었다.
+    anim.blockSignals(True)
     anim.setStartValue(float(v0))
     anim.setEndValue(float(v1))
     anim.setDuration(int(duration))
     anim.setEasingCurve(easing)
+    anim.blockSignals(False)
     getattr(widget, f"setFixed{axis}")(int(v0))
     anim.start()
 
@@ -488,19 +491,11 @@ def _release_extent(widget, axis: str) -> None:
     getattr(widget, f"setMaximum{axis}")(16777215)          # QWIDGETSIZE_MAX
 
 
-def _height_tick(widget, h: int) -> None:
-    _extent_tick(widget, "Height", h)
-
-
-def _release_height(widget) -> None:
-    _release_extent(widget, "Height")
-
-
 def settle_layout(_v: int = 0) -> None:
     """밀린 재배치를 **지금** 끝낸다 — 높이 · 폭을 바꾼 그 틱에서 부른다.
 
     레이아웃은 다음 이벤트 처리로 미뤄지는데(줄 → 카드 → … → 스크롤 안 위젯까지 겹겹이), 그 사이
-    한 프레임이 칠해지면 다른 줄이 벌어지거나 출렁인다(`setup_page._settle_rows` 의 실측)."""
+    한 프레임이 칠해지면 다른 줄이 벌어지거나 출렁인다(3번이면 윗카드가 8px 흔들렸다, 실측)."""
     for _ in range(10):
         QCoreApplication.sendPostedEvents(None, int(QEvent.Type.LayoutRequest))
 
@@ -597,9 +592,17 @@ def swap_over(widget, change, *, duration: int = DUR_TILE_TOGGLE, easing=EASE_PR
         return
     old = widget.grab() if own else grab_in_place(widget)
     parent, geometry = widget.parentWidget(), widget.geometry()    # ``change`` 가 위젯을 떼거나 지워도 된다
-    change()
-    settle_layout()
-    _ghost_over(parent, geometry, old, duration=duration, easing=easing)
+    # 사본을 얹기 전에 칠해지면 새 모습 → 옛 모습 → 새 모습으로 번쩍인다 — `QProgressBar.setValue` 는 그
+    # 자리에서 창을 칠한다(선별 [되돌리기] 녹화에서 실측).  사본까지 얹은 뒤 한 번에 칠한다.
+    top = widget.window()
+    painting = top.updatesEnabled()
+    top.setUpdatesEnabled(False)
+    try:
+        change()
+        settle_layout()
+        _ghost_over(parent, geometry, old, duration=duration, easing=easing)
+    finally:
+        top.setUpdatesEnabled(painting)
 
 
 def ensure_visible_animated(area, host, widget, *, margin: int = 40) -> None:
@@ -610,14 +613,21 @@ def ensure_visible_animated(area, host, widget, *, margin: int = 40) -> None:
         area.ensureWidgetVisible(widget, 0, margin)
         return
     bar = area.verticalScrollBar()
+    target = visible_target(area, host, widget, widget.height(), margin=margin)
+    if target != bar.value():
+        animate_scroll(bar, target)
+
+
+def visible_target(area, host, widget, height: int, *, margin: int = 40) -> int:
+    """widget(높이 ``height``)이 보이는 세로 스크롤 값 — 이미 보이면 지금 값."""
     vp_h = area.viewport().height()
     top = widget.mapTo(host, QPoint(0, 0)).y()
-    h = widget.height()
-    cur = bar.value()
+    cur = area.verticalScrollBar().value()
     if top - margin < cur:
-        animate_scroll(bar, top - margin)
-    elif top + h + margin > cur + vp_h:
-        animate_scroll(bar, top + h + margin - vp_h)
+        return top - margin
+    if top + height + margin > cur + vp_h:
+        return top + height + margin - vp_h
+    return cur
 
 
 def pulse(widget, *, attr: str = "_pulse", duration: int = DUR_SLOW) -> None:
@@ -703,6 +713,9 @@ class _OffsetFade(QGraphicsEffect):
         # ★ update() 가 아니라 updateBoundingRect() — 오프셋만큼 위젯 **밖**을 칠하므로
         #   갱신 영역을 넓히지 않으면 밀려난 부분이 잔상으로 남는다.
         self.updateBoundingRect()
+        # ★ 그것만으로는 스크롤 영역 위의 사본이 다시 그려지지 않는다 — Qt 는 **부모**를 갱신하는데, 불투명한
+        #   viewport 가 부모를 다 덮고 있으면 칠할 것이 없다고 본다(실측: 그대로 있다가 끝에 툭 사라졌다).
+        self.parent().update()
 
     progress = pyqtProperty(float, _get_progress, _set_progress)
 
@@ -834,18 +847,6 @@ def fade_in(widget, *, delay_ms: int = 0, duration: int = DUR_SWIPE_IN,
                             easing=QEasingCurve(QEasingCurve.Type.Linear))
 
 
-def swipe_out(widget, *, dx: int = 64, duration: int = DUR_SWIPE_OUT,
-              on_done=None):
-    """결정한 방향으로 밀려나며 사라진다 — 부호가 곧 방향이다(+오른쪽/−왼쪽, 26안).
-
-    ★ 살아 있는 위젯에 걸지 마라.  다음 사진이 곧바로 그 자리에 들어오므로
-      **떠나는 그림의 사본(고스트)** 에 걸어야 한다."""
-    return _run_offset_fade(widget, offset_from=(0, 0), offset_to=(dx, 0),
-                            opacity_from=1.0, opacity_to=0.0,
-                            duration=duration, delay_ms=0, on_done=on_done,
-                            easing=EASE_EXIT)
-
-
 def grow_in(widget, *, origin, scale_from: float, opacity_from: float = 0.0,
             rise_px: int = 0, duration: int = DUR_SHEET_OPEN, on_done=None,
             easing=EASE_PRIMARY):
@@ -972,18 +973,7 @@ def crossfade_from(widget, pixmap, *, duration: int = DUR_TILE_TOGGLE) -> None:
 
     QSS 로 칠하는 상태(``:checked``)는 Qt 가 한 프레임에 바꾸므로, 이렇게 옛 그림을
     덮었다가 흐려야 색이 '바뀌는' 것으로 보인다.  헤드리스면 no-op."""
-    from PyQt6.QtCore import Qt
-    if not enabled() or pixmap is None or pixmap.isNull():
-        return
-    ghost = QLabel(widget)
-    ghost.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-    ghost.setPixmap(pixmap)
-    ghost.setGeometry(widget.rect())
-    ghost.show()
-    ghost.raise_()
-    _run_offset_fade(ghost, offset_from=(0, 0), offset_to=(0, 0),
-                     opacity_from=1.0, opacity_to=0.0, duration=duration,
-                     delay_ms=0, on_done=ghost.deleteLater)
+    _ghost_over(widget, widget.rect(), pixmap, duration=duration)
 
 
 def grab_in_place(widget):
@@ -992,9 +982,16 @@ def grab_in_place(widget):
     ★ ``widget.grab()`` 은 위젯이 칠하지 않은 곳이 비어(투명/기본 팔레트) 나온다.
       그 사본을 새 모습 위에 얹어 흐리면, 새 모습이 빈 곳으로 **첫 프레임부터** 비쳐
       크로스페이드가 아니라 '툭 바뀜' 이 된다(회색 점선 버튼 → 파란 버튼에서 실측).
-      창에서 그 자리를 찍으면 뒤 카드 색까지 함께 담긴다 — 색을 하드코딩하지 않는다."""
+      창에서 그 자리를 찍으면 뒤 카드 색까지 함께 담긴다 — 색을 하드코딩하지 않는다.
+
+    찍을 것이 없으면 빈 그림을 준다(얹는 쪽이 건너뛴다).  ① 크기가 0 — Qt 는 넓이 · 높이가 0 인 자리를
+    찍으라면 창 전체를 빈 그림에 그리다가, 그때 다른 위젯이 흐려지는 중이면 앱이 죽는다(Overkill 에서 띠가
+    펼쳐지기 전에 방향키를 연달아 눌러 재현).  ② 창 칠하기를 멈춘 동안(:func:`swap_over`) — 회색 판만 찍힌다."""
     from PyQt6.QtCore import QRect
+    from PyQt6.QtGui import QPixmap
     win = widget.window()
+    if widget.size().isEmpty() or not win.updatesEnabled():
+        return QPixmap()
     top = widget.mapTo(win, QPoint(0, 0))
     return win.grab(QRect(top, widget.size()))
 

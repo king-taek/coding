@@ -35,12 +35,6 @@ class AutomationLevel:
     USER_SELECT = "user_select"
     AUTO_ALL = "auto_all"
 
-    AUTO_MODES = frozenset({USER_SELECT, AUTO_ALL})
-
-    @classmethod
-    def is_auto(cls, level: str) -> bool:
-        return level in cls.AUTO_MODES
-
 
 # 유사도 엔진 모드 — 기본(현행) vs 고효율(CPU+GPU fusion) vs 좌표 기반(v2).
 class EngineMode:
@@ -76,20 +70,13 @@ class UiPrefs:
     splitter_state_select_h: str = ""
     # 선별 화면 '가운데 확대' — "100"(전체) | "50" | "30" (사진 가운데 그 % 만 크게).
     select_center_crop: str = "100"
-    splitter_state_match_h: str = ""
     # 썸네일 빠른 모드 (사용자가 강제로 가장 낮은 품질 티어 사용)
     # 자동화 수준 — 사용자 개입 정도 (#3 올인원 모드)
     #   "user_select" : Stage 1 만 직접, Stage 2 자동 매치 + 검토.  (기본)
     #   "auto_all"    : Stage 1 건너뜀 (모든 ref 사용), Stage 2 자동 매치 + 검토.
     automation_level: str = "user_select"
-    # Defect 추출의 Recipe 나누기 — 마지막으로 고른 것(요약 창의 기본 버튼).
-    #   "single"(한 시트) | "sheets"(Recipe별 시트) | "columns"(Recipe별 열 나란히)
-    extract_recipe_layout: str = "single"
     # Defect 추출 엑셀에 Wafer Map 시트를 넣을지 — 설정 화면 스위치의 마지막 값.
     extract_wafer_map: bool = True
-    # OpenVINO (Intel GPU 가속) 자동 설치 안내를 거절한 경우 — 다시 묻지
-    # 않음.  사용자가 ‘다시 보지 않기’ 를 선택했거나 설치 시도 후 실패하면 True.
-    openvino_install_declined: bool = False
     # 업데이트 안내 팝업 — 마지막으로 본 항목 id(`i18n/whats_new.py`).  "" = 아직 없음.
     whats_new_seen: str = ""
     # 유사도 엔진 모드 — 마지막으로 '실제 실행된' 모드(파생값).
@@ -323,12 +310,7 @@ def save(prefs: UiPrefs) -> None:
         _LOG.warning("설정 파일을 읽지 못한 상태라 저장을 건너뛴다: %s", p)
         return
     try:
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(
-            json.dumps(prefs.to_dict(), ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        tmp.replace(p)
+        paths.write_json(p, prefs.to_dict())
     except OSError:
         pass
     finally:

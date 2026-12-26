@@ -16,7 +16,7 @@ from typing import Optional
 
 import numpy as np
 from PyQt6.QtCore import QPointF, QRectF, Qt, QVariantAnimation, pyqtSignal
-from PyQt6.QtGui import (QColor, QFont, QImage, QPainter, QPen, QCursor,
+from PyQt6.QtGui import (QColor, QFont, QImage, QPainter, QPen,
                          QFontMetrics)
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
@@ -317,7 +317,7 @@ class GlCanvas(QWidget):
                 p.drawRect(QRectF(c.x() - hs / 2, c.y() - hs / 2, hs, hs))
 
     def _paint_pill(self, p: QPainter, text: str, at: QPointF, color: str, *, above: bool) -> None:
-        f = QFont(theme.FONT_MONO.split(",")[0].strip('" '), 9)
+        f = QFont(theme.MONO_FAMILIES, 9)
         p.setFont(f)
         fm = QFontMetrics(f)
         w, h = fm.horizontalAdvance(text) + 10, fm.height() + 4

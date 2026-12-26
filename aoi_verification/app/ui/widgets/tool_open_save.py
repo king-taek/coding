@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
-from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt, QUrl
+from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QUrl
 from PyQt6.QtGui import (QBrush, QColor, QDesktopServices, QIcon, QKeySequence,
                          QPainter, QPixmap, QRadialGradient, QShortcut)
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget

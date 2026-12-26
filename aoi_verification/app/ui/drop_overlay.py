@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable, Optional
 
 from PyQt6 import sip
@@ -18,8 +19,9 @@ from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from .. import i18n
+from ..config import CONFIG
 from . import theme
-from .drop_paths import guess_kinds, local_paths
+from .drop_paths import folders_of, guess_kinds, local_paths
 
 _INSET = 3          # 창 전체 표적: 가장자리에서 테두리까지(안쪽)
 _OUTSET = 3         # 카드 표적: 카드 바깥으로 이만큼 띄운다(안의 글자·버튼을 안 가리게)
@@ -146,3 +148,47 @@ def dropped_paths(host: QWidget, event) -> list[str]:
     else:
         event.ignore()
     return paths
+
+
+class DropTarget:
+    """창 전체가 표적인 화면의 끌어놓기 — ``QDialog`` 앞에 섞고 ``_drop_judge`` · ``_dropped`` 만 둔다."""
+
+    def hideEvent(self, e):         # noqa: N802
+        drop_clear(self)            # 끌던 중에 숨겨져도 표시가 남지 않게
+        super().hideEvent(e)
+
+    def dragEnterEvent(self, e):    # noqa: N802
+        drag_paths(self, e, self._drop_judge)
+
+    def dragMoveEvent(self, e):     # noqa: N802
+        self.dragEnterEvent(e)
+
+    def dragLeaveEvent(self, e):    # noqa: N802
+        drop_clear(self)
+        e.accept()
+
+    def dropEvent(self, e):         # noqa: N802
+        paths = dropped_paths(self, e)
+        if paths:
+            self._dropped(paths)
+
+
+class FolderDropTarget(DropTarget):
+    """폴더를 더하는 화면(Overkill · Zone) — ``add_folders`` · ``_show_notice`` 를 가진 창에 섞는다."""
+
+    _drop_judge = staticmethod(add_folder_judge)
+
+    def _dropped(self, paths) -> None:
+        self._add_dropped(paths)
+
+    def _add_dropped(self, paths) -> None:
+        """끌어놓기·붙여넣기 경로 — 폴더는 그대로, 사진은 들어 있는 폴더를 더한다(`drop_paths.folders_of`)."""
+        dirs = [Path(f) for f in folders_of(paths, is_dir=lambda p: Path(p).is_dir(),
+                                             is_image=lambda p: CONFIG.is_image(Path(p).name))]
+        if dirs:
+            self.add_folders(dirs)
+        else:
+            self._show_notice(i18n.KO.DROP_WRONG_KIND_FOLDER, kind="warn")
+
+    def _on_paste_no_path(self, has_image: bool) -> None:
+        self._show_notice(i18n.KO.DROP_NO_PATH_IMAGE if has_image else i18n.KO.DROP_NOTHING_TO_PASTE, kind="warn")

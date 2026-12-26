@@ -1,4 +1,4 @@
-"""'슬롯 수동 매핑' 창의 바닥 버튼은 하는 일을 이름에 적는다(기능 UI 검토 A2).
+"""'슬롯 매핑' 창의 바닥 버튼은 하는 일을 이름에 적는다(기능 UI 검토 A2).
 
 예전 [취소] 는 닫기만 하고 검증이 그대로 이어졌다 — 바로 앞에 뜨는 'KLA 장비는 어느
 쪽?' 창의 [취소] 는 멈추는데.  이제 [검증 중지] 는 멈추고(설정으로), [이대로 진행] 은
@@ -27,8 +27,6 @@ def test_buttons_say_stop_and_proceed(styled_qapp):
         texts = {b.text() for b in dlg.findChildren(NeonButton)}
         assert i18n.KO.SLOT_MAP_STOP in texts and i18n.KO.SLOT_MAP_PROCEED in texts
         assert i18n.KO.BTN_CANCEL not in texts, "모호한 [취소] 가 남았다"
-        labels = [w.text() for w in dlg.findChildren(SM.QLabel)]
-        assert i18n.KO.SLOT_MAP_LEFT_NOTE in labels, "짝 없는 슬롯이 어떻게 남는지 말하지 않는다"
     finally:
         dlg.deleteLater()
 
@@ -84,3 +82,14 @@ def test_main_window_returns_to_setup_on_stop(qapp, monkeypatch):
         assert went == ["cancel"], went
     finally:
         win.close()
+
+
+@pytest.mark.parametrize("ref,val", [(["R1"], []), ([], ["V1"])])
+def test_no_dialog_when_nothing_to_pair(monkeypatch, ref, val):
+    """한쪽이 비면 짝지을 상대가 없다 — 창 없이 지나간다(목록은 그대로)."""
+    from types import SimpleNamespace
+    from aoi_verification.app.ui import main_window as mw
+    monkeypatch.setattr(mw.sheets, "run", lambda *a, **k: pytest.fail("창이 떴다"))
+    sr = SimpleNamespace(ref_only=list(ref), val_only=list(val))
+    assert mw.MainWindow._resolve_slot_mismatch(SimpleNamespace(), sr) is True
+    assert (sr.ref_only, sr.val_only) == (ref, val)

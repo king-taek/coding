@@ -38,7 +38,6 @@ class ThumbnailerSignals(QObject):
     progress = pyqtSignal(int, int, str)   # done, total, current path
     finished = pyqtSignal()
     failed = pyqtSignal(str)               # error message
-    item_ready = pyqtSignal(object)        # ImageItem (캐시 완료)
 
 
 # ---------------------------------------------------------------------------
@@ -195,8 +194,6 @@ class ThumbnailPool(QObject):
                 self._finished_emitted = True
         if not ok:
             self.signals.failed.emit(f"{item.path}: {err}")
-        else:
-            self.signals.item_ready.emit(item)
         self.signals.progress.emit(done, total, str(item.path))
         if is_finished:
             self.signals.finished.emit()
@@ -219,9 +216,10 @@ class _PoolWorker(QThread):
             ok = True
             err = ""
             try:
-                image_io.get_thumb_path(job.item.path, tier=self._pool._tier)
-                if job.also_mid:
-                    image_io.get_mid_path(job.item.path, tier=self._pool._tier)
+                with image_io.read_once(job.item.path):
+                    image_io.get_thumb_path(job.item.path, tier=self._pool._tier)
+                    if job.also_mid:
+                        image_io.get_mid_path(job.item.path, tier=self._pool._tier)
             except Exception as exc:
                 ok = False
                 err = str(exc)

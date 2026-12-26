@@ -230,7 +230,7 @@ def test_lot_folder_merges_wafers_and_skips_other_recipe(tmp_path):
     ini.write_text(ini.read_text(encoding="utf-8", errors="replace").replace("LowValue=", "LowValue=1"),
                    encoding="utf-8")
     (lot / "메모").mkdir()                                                # Surface.flt 없는 폴더는 무시
-    folders = T.wafer_folders([lot, w2])
+    folders = [d for d, _ in T.expand_root(lot)]
     assert folders == [w1, w2, w3]
     m = T.merge_wafers([T.load_wafer(f) for f in folders])
     assert m.folders == (w1, w2) and m.skipped == (w3,)
@@ -518,7 +518,7 @@ def test_duplicate_add_flashes_and_does_not_reload(styled_qapp, tmp_path, monkey
         dlg.set_folders([a, lot])
         dlg.add_folders([a])
         assert dlg._roots == [a, lot] and dlg._flash == {a: "dup"}
-        assert dlg.notice_label.text() == f"{a.name} 는 이미 있습니다"
+        assert dlg.notice_label.text() == f"이미 있습니다: {a.name}"
         dlg._flash.clear()
         dlg.add_folders([lot / "27125535EWA6"])                                   # LOT 안 웨이퍼
         assert dlg._roots == [a, lot] and dlg._flash == {lot: "dup"}
@@ -532,7 +532,7 @@ def test_duplicate_add_flashes_and_does_not_reload(styled_qapp, tmp_path, monkey
         _prime(dlg, T, twin)
         dlg.add_folders([twin])
         assert dlg._roots == [a, lot] and dlg._flash == {lot: "dup"}
-        assert dlg.notice_label.text() == "twin 는 이미 있습니다"
+        assert dlg.notice_label.text() == "이미 있습니다: twin"
     finally:
         dlg.deleteLater()
 
@@ -556,14 +556,14 @@ def test_add_keeps_screen_usable_and_reports_in_chip(styled_qapp, tmp_path):
         assert dlg._overlay_on                                                     # 처음 — 화면이 아직 없다
         wait()
         assert dlg._w is not None and not dlg._overlay_on and dlg._w.folders == (a,)
-        assert dlg.notice_label.text() == f"{a.name} 를 더했습니다 · 웨이퍼 1장 · Defect 14"
+        assert dlg.notice_label.text() == f"{a.name} 를 더했습니다 · 웨이퍼 1장 · Defect 14개"
         dlg.add_folders([lot])
         assert not dlg._overlay_on and dlg._w is not None                          # 화면은 그대로
         chip = next(c for c in _chips(dlg, T) if c.info.root == lot)
         assert chip.info.state == "loading" and "읽는 중" in chip.side.text()
         wait()
         assert dlg._w.folders[0] == a and len(dlg._w.folders) == 3
-        assert dlg.notice_label.text() == "lot 를 더했습니다 · 웨이퍼 2장 · Defect 28"
+        assert dlg.notice_label.text() == "lot 를 더했습니다 · 웨이퍼 2장 · Defect 28개"
         assert dlg._flash.get(lot) == "added"
     finally:
         dlg.deleteLater()
@@ -1090,7 +1090,7 @@ def test_detail_chip_shows_value_and_recipe_criterion_without_sentence(styled_qa
         assert crits and len(chips) == len(crits)
         for chip, cr in zip(chips, crits):
             txt = _chip_texts(chip)
-            assert cr.name in txt and f"{cr.value:.{cr.dec}f}" in txt
+            assert cr.name in txt and f"{cr.value:,.{max(cr.dec, 2)}f}" in txt     # Defect 값은 둘째 자리까지
             assert T._KO.THRESH_PREVIEW_RECIPE_VALUE.format(v=f"{cr.op} {cr.recipe:.{cr.dec}f}") in txt
             assert not any(t.startswith("조정") for t in txt)                 # 안 옮겼다 — 조정 없음
         dlg.set_value(14, R.FEATURE_AREA, 40.0)                                  # 슬라이더를 옮긴 뒤
@@ -1922,6 +1922,47 @@ def test_arrow_keys_move_the_open_photo_in_the_grid(styled_qapp, tmp_path):
         dlg.deleteLater()
 
 
+def test_photo_columns_leave_room_for_the_scroll_bar(styled_qapp, tmp_path):
+    """사진 칸 수는 세로 막대 자리를 빼고 센다 — 막대가 없을 때 폭으로 세어 폭 1,280 창에서 가로로 8 px 넘쳤다."""
+    from PyQt6.QtWidgets import QScrollArea
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    holder = QScrollArea()                             # 설정 화면이 도구를 담는 방식 그대로
+    try:
+        holder.setFrameShape(QScrollArea.Shape.NoFrame)
+        holder.setWidgetResizable(True)
+        holder.setWidget(dlg)
+        holder.show()
+        bar, gap = holder.verticalScrollBar(), dlg.grid.spacing()
+        for width in range(1180, 1400, 7):
+            holder.resize(width, 900)
+            styled_qapp.processEvents()
+            assert not bar.maximum()
+            row = dlg._cols() * (T.TILE_PX + gap) - gap
+            assert row + T.SIDE_W + 24 + bar.sizeHint().width() <= width
+    finally:
+        holder.close()
+        holder.deleteLater()
+
+
+def test_two_quick_arrow_keys_do_not_close_the_app(styled_qapp, tmp_path, monkeypatch):
+    """탭을 바꾼 직후(옛 모습이 흐려지는 중) 방향키 두 번 — 값 띠가 아직 높이 0 일 때 두 번째 키가 와서 앱이 죽었다."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from aoi_verification.app.ui import motion
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    monkeypatch.setattr(motion, "enabled", lambda: True)
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    try:
+        dlg._cols = lambda: 4
+        dlg._set_tab("keep")
+        QTest.keyClick(dlg, Qt.Key.Key_Right)
+        QTest.keyClick(dlg, Qt.Key.Key_Right)
+        assert dlg._open == dlg._tile_rows[0][1]
+    finally:
+        dlg.deleteLater()
+
+
 def test_arrow_keys_stay_with_the_slider_when_it_has_focus(styled_qapp, tmp_path):
     """슬라이더에 포커스가 있으면 방향키는 슬라이더 값을 바꾸고 사진은 옮기지 않는다."""
     from PyQt6.QtCore import Qt
@@ -2410,3 +2451,113 @@ def test_closing_detail_band_fades_with_its_height(styled_qapp, tmp_path, monkey
         assert band.graphicsEffect() is not None and band._motionHeightAnim.duration() == motion.DUR_ROW_SHRINK
     finally:
         dlg.deleteLater()
+
+
+def test_resize_while_band_is_opening_keeps_the_band(styled_qapp, tmp_path, monkeypatch):
+    """처음 펼칠 때 띠 때문에 화면 폭이 바뀌어도 사진 칸을 다시 깔지 않는다 — 깔면 띠가 새것이 되어 툭 섰다."""
+    from aoi_verification.app.ui import motion
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    try:
+        dlg._set_tab("keep")
+        styled_qapp.processEvents()
+        monkeypatch.setattr(motion, "enabled", lambda: True)
+        dlg._toggle(dlg._tile_rows[0][0])
+        band = dlg._band
+        assert band._motionHeightAnim.state() == band._motionHeightAnim.State.Running
+        dlg._last_cols = -1                      # 폭이 바뀐 것과 같은 상태
+        dlg.resize(dlg.width() + 1, dlg.height())
+        styled_qapp.processEvents()
+        assert dlg._band is band
+    finally:
+        dlg.deleteLater()
+
+
+def test_detail_band_values_wrap_instead_of_widening_the_window(styled_qapp, tmp_path):
+    """값 칩을 한 줄로 두면 띠의 최소 폭이 1280 창보다 넓어 가로 막대가 생기고 [닫기] 가 창 밖에 걸쳤다."""
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    try:
+        dlg._set_tab("keep")
+        dlg._toggle(next(iter(dlg.tiles)))
+        styled_qapp.processEvents()
+        chips = dlg.detail_chips
+        assert len(chips) >= 2
+        assert dlg._band.minimumSizeHint().width() < T.DETAIL_PX + sum(c.sizeHint().width() for c in chips)
+    finally:
+        dlg.close()
+
+
+def test_first_open_scrolls_while_the_band_grows(styled_qapp, tmp_path, monkeypatch):
+    """펼침(220ms)이 끝난 뒤에야 스크롤(240ms)이 시작돼 467ms 동안 두 번 움직였다 — 한 동작으로."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QScrollArea
+    from aoi_verification.app.ui import motion
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    area = QScrollArea()
+    try:
+        area.setWidgetResizable(True)
+        area.setWidget(dlg)
+        area.resize(1280, 600)
+        area.show()
+        dlg.show()
+        dlg._set_tab("keep")
+        QTest.qWait(100)
+        monkeypatch.setattr(motion, "enabled", lambda: True)
+        bar = area.verticalScrollBar()
+        v0 = bar.value()
+        dlg._toggle(next(iter(dlg.tiles)))
+        band = dlg._band
+        anim = band._motionHeightAnim
+        anim.setCurrentTime(anim.duration() // 3)          # 펼치는 중
+        assert anim.state() == anim.State.Running and bar.value() > v0
+        QTest.qWait(400)
+        end = bar.value()
+        assert end == min(bar.maximum(), motion.visible_target(area, area.widget(), band, band.height()))
+    finally:
+        area.takeWidget()
+        area.close()
+        dlg.close()
+
+
+def test_axis_end_value_is_written_like_other_defect_values(styled_qapp, tmp_path):
+    """기준 막대 끝값만 '3527.5' 였다 — 다른 Defect 값처럼 천 단위 쉼표 · 둘째 자리."""
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    try:
+        feet = dlg.rules.findChildren(T._AxisFoot)
+        assert feet
+        for foot in feet:
+            end = foot.findChildren(T.QLabel)[-1].text()
+            assert end == T.fmt_value(float(end.replace(",", "")), 2)
+    finally:
+        dlg.close()
+
+
+def test_seven_photos_per_row_fit_the_1280_window(styled_qapp, tmp_path):
+    """1280 창의 Overkill 자리(1204px)에는 사진 일곱 칸이 든다 — 가로로 넘치지 않으면서 오른쪽이 비지 않게."""
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QScrollArea
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    area = QScrollArea()
+    try:
+        area.setFrameShape(QScrollArea.Shape.NoFrame)
+        area.setWidgetResizable(True)
+        area.setWidget(dlg)
+        area.resize(1204, 600)
+        area.show()
+        dlg.show()
+        dlg._set_tab("keep")
+        QTest.qWait(100)
+        dlg._render_tiles()
+        QTest.qWait(100)
+        assert area.verticalScrollBar().isVisible()
+        assert dlg._cols() == 7 and area.horizontalScrollBar().maximum() == 0
+        assert dlg.grid_host.width() >= 7 * T.TILE_PX + 6 * T.TILE_GAP
+    finally:
+        area.takeWidget()
+        area.close()
+        dlg.close()

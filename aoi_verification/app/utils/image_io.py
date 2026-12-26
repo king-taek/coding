@@ -6,9 +6,11 @@ Pillow 기반으로 안전한 리사이즈를 수행하고, 캐시가 있으면 
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -16,7 +18,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .. import config
-from . import cache
+from . import cache, paths
 
 _LOG = logging.getLogger("aoi.image_io")
 
@@ -27,6 +29,21 @@ _LOG = logging.getLogger("aoi.image_io")
 Image.MAX_IMAGE_PIXELS = None  # 매우 큰 AOI 이미지를 허용
 
 
+_held = threading.local()
+
+
+@contextmanager
+def read_once(src: Path):
+    """이 안에서 같은 원본을 여러 크기로 만들어도 파일은 한 번만 읽는다(NAS 왕복을 아낀다).
+
+    스레드마다 따로다 — 썸네일 일꾼끼리 섞이지 않는다."""
+    _held.src, _held.data = str(src), None
+    try:
+        yield
+    finally:
+        _held.src = _held.data = None
+
+
 def _open(src: Path, *, draft_long_edge: Optional[int] = None) -> Image.Image:
     """이미지 로드 + EXIF 회전 보정.
 
@@ -34,7 +51,13 @@ def _open(src: Path, *, draft_long_edge: Optional[int] = None) -> Image.Image:
     디코드를 사용한다 (전체 해상도로 디코드 후 리사이즈하는 것보다
     3~5× 빠름). 다른 포맷에는 영향이 없다.
     """
-    img = Image.open(str(src))
+    path = str(src)
+    if getattr(_held, "src", None) == path:
+        if _held.data is None:
+            _held.data = Path(path).read_bytes()
+        img = Image.open(io.BytesIO(_held.data))
+    else:
+        img = Image.open(path)
     if draft_long_edge is not None:
         try:
             # libjpeg 가 1/2, 1/4, 1/8 스케일로 다운스케일 디코드.
@@ -106,6 +129,21 @@ def get_thumb_path(src: Path, *,
                            extra=f"t{tier.thumb_px}q{tier.thumb_q}", pixels=pixels)
 
 
+def thumb_px() -> int:
+    """지금 세션의 썸네일 긴 변."""
+    return int(_active_tier.thumb_px) if _active_tier else config.Sizing.THUMB_PX
+
+
+def peek_thumb(src: Path) -> Optional[Path]:
+    """이미 만들어 둔 썸네일이 있으면 그 경로 — 만들지 않으므로 화면 스레드에서 불러도 된다."""
+    t = _active_tier
+    out = cache.cache_path(Path(src), "thumb", extra=f"t{t.thumb_px}q{t.thumb_q}" if t else "")
+    try:
+        return out if out.stat().st_size > 0 and _jpeg_complete(out) else None
+    except OSError:
+        return None
+
+
 def get_map_thumb_path(src: Path) -> Path:
     """Wafer map 툴팁용 **저화질** 썸네일(:data:`config.Sizing.MAP_THUMB_PX`).
 
@@ -170,18 +208,8 @@ def _ensure_resized(src: Path, *, size_option: str,
     out.parent.mkdir(parents=True, exist_ok=True)
     # ★ 캐시 파일에 곧장 쓰지 않는다 — 쓰는 도중 끊기면(앱 종료·디스크 가득) 크기만 있는 잘린
     #   JPEG 가 '적중' 으로 믿겨 영원히 깨진 썸네일을 낸다.  같은 폴더 임시 파일에 완성한 뒤
-    #   `os.replace`(원자적)로 바꾼다.  임시 이름에 pid·스레드를 넣어 UI 와 풀이 같은 사진을
-    #   동시에 만들어도 서로의 파일을 밟지 않는다.  `.jpg` 로 끝나 prune_old_cache 가 치운다.
-    tmp = out.with_name(f"{out.stem}.{os.getpid()}-{threading.get_ident()}.part.jpg")
-    try:
-        img.save(str(tmp), format="JPEG", quality=jpeg_q, optimize=True)
-        os.replace(tmp, out)
-    except BaseException:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
+    #   `os.replace`(원자적)로 바꾼다.  `.jpg` 로 끝나 prune_old_cache 가 치운다.
+    paths.save_via_temp(out, lambda tmp: img.save(str(tmp), format="JPEG", quality=jpeg_q, optimize=True))
     return out
 
 
@@ -343,7 +371,7 @@ def load_thumb_qpixmap(path: "Path", size: int, *,
 # ---------------------------------------------------------------------------
 # 타일 픽스맵 LRU 캐시 (#렉) — 후보 선별에서 결정마다 타일을 재생성해도 디스크
 # 재로딩/스케일을 반복하지 않도록 스케일 완료된 QPixmap 을 RAM 에 둔다.
-# GUI 스레드 전용(QPixmap main-thread only) — _ThumbTile._load_pix 에서 호출.
+# GUI 스레드 전용(QPixmap main-thread only).
 # ---------------------------------------------------------------------------
 _tile_pixmap_cache = None        # lazy 생성 (LRUPixmapCache)
 
@@ -367,7 +395,7 @@ def cached_tile_pixmap(src: "Path", size: int, *,
     """``size`` 박스에 맞춰 스케일(+옵션 dim) 완료된 QPixmap 을 캐시에서 반환.
 
     같은 (경로·크기·prefer_mid·dim) 조합은 한 번만 디스크에서 로드·스케일하고
-    이후엔 RAM 히트.  캐시 미스 시 기존 ``_ThumbTile._load_pix`` 와 동일 로직 수행.
+    이후엔 RAM 히트.
     GUI 스레드에서만 호출 (QPixmap main-thread only).
     """
     from PyQt6.QtCore import Qt

@@ -56,10 +56,6 @@ class DevModeDialog(QDialog):
         root.setContentsMargins(m, m, m, m)
         root.setSpacing(10)
 
-        head = QLabel(i18n.KO.DEV_MODE_TITLE, self)
-        head.setProperty("role", "title")
-        root.addWidget(head)
-
         body = QLabel(i18n.KO.DEV_MODE_BODY, self)
         body.setProperty("role", "muted")
         body.setWordWrap(True)

@@ -8,12 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import (QCoreApplication, QEvent, QObject, QSize, Qt, QThread, QTimer,
+from PyQt6.QtCore import (QEvent, QSize, Qt, QTimer,
                           QVariantAnimation, pyqtSignal)
 from PyQt6.QtGui import QDoubleValidator, QIcon, QIntValidator
-from PyQt6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QDoubleSpinBox, QFrame,
+from PyQt6.QtWidgets import (QApplication, QBoxLayout, QDoubleSpinBox, QFrame,
                               QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                              QMessageBox, QScrollArea, QSizePolicy, QSpacerItem, QSpacerItem,
+                              QMessageBox, QScrollArea, QSizePolicy, QSpacerItem,
                               QStackedWidget, QVBoxLayout, QWidget)
 
 from ..drop_overlay import drop_clear, drop_feedback
@@ -30,7 +30,7 @@ from ... import config
 from ...coords import coord_query as _cq
 from ...utils.prefs import AutomationLevel, EngineMode
 from ..rail_icons import rail_icon
-from ..detached import start_detached
+from ..detached import BgCall, start_detached
 from ..widgets.app_logo import build_logo_label
 from ..widgets.neon_button import NeonButton
 from ..widgets.neon_card import NeonCard
@@ -106,75 +106,7 @@ _DROP_TOAST_MS = 4000
 _LIVE_DIE_SCANS: set = set()
 
 
-class _DieGeometryScan(QThread):
-    """기준 폴더의 die 크기를 **워커 스레드에서** 읽는다(UI 가 멈추지 않게).
-
-    ★ 스레드만으로는 부족했다.  워커가 하는 일이 순수 파이썬 파싱(결함 수천 건의
-    INI·die 맵)이면 GIL 을 쥔 채 UI 스레드를 굶겨, 폴더를 고른 뒤 'die 안내가 뜰 때까지'
-    창이 멈춘다(사용자 신고 — 스캔을 워커로 옮긴 뒤에도 남았다).  그래서 워커가 하는
-    일 자체를 **작은 파일 몇 개의 읽기**로 줄였다(`SetupPage._detect_die_geometry`).
-    스레드는 그래도 남긴다 — NAS 왕복은 I/O 라 GIL 을 놓지만, 끊긴 경로에서는 OS
-    타임아웃까지 돌아오지 않는다.
-
-    ``token`` 은 **결과가 늦게 도착했을 때 버리기 위한 세대 번호**다.  사용자가 폴더를
-    연달아 바꾸면 스캔이 겹치는데, 늦게 끝난 옛 스캔이 새 폴더의 안내를 덮어쓰면 안 된다.
-    ``signals`` 는 메인 스레드에서 만들어지므로 emit 은 큐 연결이 된다."""
-
-    class _Signals(QObject):
-        done = pyqtSignal(int, object, str, bool)    # token, pitch|None, src, broken
-
-    def __init__(self, token: int, ref_text: str) -> None:
-        super().__init__()                  # 부모 없음(위 주석)
-        self._token = token
-        self._ref_text = ref_text
-        self.signals = self._Signals()
-
-    def run(self) -> None:      # type: ignore[override]
-        # `_detect_die_geometry` 는 전 구간 fail-safe 지만, 워커에서 예외가 새면
-        # 안내가 영원히 '확인 중' 으로 남는다 — 여기서도 한 번 더 막는다.
-        try:
-            pitch, src, broken = SetupPage._detect_die_geometry(self._ref_text)
-        except Exception:
-            pitch, src, broken = (None, "", False)
-        self.signals.done.emit(self._token, pitch, src, broken)
-
-
 _LIVE_DIR_PROBES: set = set()
-
-
-class _DirProbe(QThread):
-    """두 폴더가 실제로 있는지 **워커 스레드에서** 확인한다 (P-15).
-
-    ``Path.is_dir()`` 는 값싸 보이지만 네트워크 폴더(NAS)에서는 응답이 초 단위로
-    늦거나, 연결이 끊긴 경로에서는 OS 타임아웃까지 통째로 멈춘다.  이 확인은
-    입력란을 **한 글자 칠 때마다**(250ms 디바운스) 돌기 때문에, UI 스레드에서
-    하면 경로를 타이핑하는 내내 창이 끊긴다.
-
-    ``token`` 은 늦게 도착한 옛 확인을 버리기 위한 세대 번호다 — 사용자가 계속
-    타이핑하면 확인이 겹치는데, 옛 결과가 새 경로의 판정을 덮으면 안 된다."""
-
-    class _Signals(QObject):
-        done = pyqtSignal(int, str, str, str, str)   # token, ref_text, ref_state, val_text, val_state
-
-    def __init__(self, token: int, ref_text: str, val_text: str,
-                 multi: bool = False) -> None:
-        super().__init__()                  # 부모 없음(`_DieGeometryScan` 과 같은 이유)
-        self._token = token
-        self._ref_text = ref_text
-        self._val_text = val_text
-        # Defect 추출 — 입력란에 폴더 여러 개(`;` 구분).  매칭은 경로 하나다.
-        self._state = SetupPage._dirs_input_state if multi else SetupPage._dir_input_state
-        self.signals = self._Signals()
-
-    def run(self) -> None:      # type: ignore[override]
-        try:
-            ref_state = self._state(self._ref_text)
-            val_state = self._state(self._val_text)
-        except Exception:
-            # 여기서 예외가 새면 안내가 영원히 '확인 중' 으로 남는다.
-            ref_state = val_state = "missing"
-        self.signals.done.emit(self._token, self._ref_text, ref_state,
-                               self._val_text, val_state)
 
 
 # 끌어놓은 경로 → 폴더 — 하나뿐인 계산(`ui.drop_paths.folders_of`).  테스트가 이 이름을 쓴다.
@@ -208,7 +140,7 @@ class SetupPage(QWidget):
         self._die_scanned_for: Optional[str] = None
         self._die_scanning_for: Optional[str] = None
         self._die_result: tuple = (None, "", False)
-        self._die_scan: Optional[_DieGeometryScan] = None
+        self._die_scan: Optional[BgCall] = None
         # 폴더 존재 확인(P-15) — {경로 문자열: '' | 'missing'}.  네트워크 폴더에서
         # `is_dir()` 이 초 단위로 걸리기 때문에 워커가 채우고 UI 는 읽기만 한다.
         self._probe_token = 0
@@ -271,10 +203,7 @@ class SetupPage(QWidget):
         # ★ 뷰포트 배경은 '맨 선언(bare)' 스타일시트로 주면 안 된다 — 자식으로 캐스케이드돼
         #   선택된 세그먼트/타일의 :checked 배경(채움)을 덮어써 '빈 박스'로 렌더된다.
         #   뷰포트를 objectName 으로 스코프해 자식에 새지 않게 한다.
-        scroll.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
-            "QScrollArea > QWidget#qt_scrollarea_viewport { background: transparent; }"
-        )
+        scroll.setStyleSheet(theme.CLEAR_SCROLL_QSS)
         mh.addWidget(self._build_resume_bar())
         mh.addWidget(scroll)
         self._scroll = scroll
@@ -620,6 +549,7 @@ class SetupPage(QWidget):
                "slot_btn": slot_btn, "sel": None, "total": 0, "label": label,
                "tab": (edit, machine_edit, browse, slot_btn, remove)}
         self._lot_rows.append(rec)
+        edit.textEdited.connect(lambda t: self._normalize_pasted(edit, t))     # 첫 줄과 같게 따옴표를 벗긴다
         browse.clicked.connect(lambda: self._browse(edit) if rec in self._lot_rows else None)
         slot_btn.clicked.connect(lambda: self._pick_lot_slots(self._lot_rows.index(rec))
                                  if rec in self._lot_rows else None)
@@ -755,18 +685,12 @@ class SetupPage(QWidget):
         btn.setFixedWidth(self._ROW_REMOVE_W)
         return btn
 
-    @staticmethod
-    def _settle_rows(_h: int = 0) -> None:
-        """높이를 바꾼 틱에서 밀린 재배치를 바로 끝낸다 — 한 프레임 늦으면 다른 줄이 출렁인다."""
-        for _ in range(10):   # 줄 → 카드 → … → 스크롤 안 위젯까지 겹겹이(3번이면 윗카드가 8px 흔들렸다, 실측)
-            QCoreApplication.sendPostedEvents(None, int(QEvent.Type.LayoutRequest))
-
     def _open_row(self, host: QWidget) -> None:
         # P15A — 줄 높이가 0 에서 열리고(아래 폼이 툭 밀리지 않게) 내용이 뒤따라 나타난다.
         if not (motion.enabled() and self.isVisible()):
             return
         motion.animate_height(host, 0, host.sizeHint().height(),
-                              duration=motion.DUR_ROW_RESIZE, on_tick=self._settle_rows)
+                              duration=motion.DUR_ROW_RESIZE, on_tick=motion.settle_layout)
         motion.fade_in(host, delay_ms=motion.DEP_DELAY_MS,
                        duration=motion.DUR_TILE_IN)
 
@@ -781,7 +705,7 @@ class SetupPage(QWidget):
         for b in host.findChildren(NeonButton):
             b.drop_press_effect()       # 방금 누른 ✕ 의 딥 이펙트와 겹치지 않게
         motion.animate_height(host, host.height(), 0, duration=motion.DUR_ROW_SHRINK,
-                              easing=motion.EASE_EXIT, on_tick=self._settle_rows)
+                              easing=motion.EASE_EXIT, on_tick=motion.settle_layout)
         # 페이드는 높이와 **같이** 끝난다 — 먼저 끝나면 이펙트가 떨어져 마지막 40ms 옛 줄이 비친다.
         motion.fade_out(host, duration=motion.DUR_ROW_SHRINK)
         host._motionHeightAnim.finished.connect(host.hide)
@@ -1179,7 +1103,6 @@ class SetupPage(QWidget):
 
     @tolerate_teardown
     def eventFilter(self, obj, event):  # noqa: N802
-        from PyQt6.QtCore import QEvent
         if (event.type() == QEvent.Type.Resize
                 and obj is getattr(self, "_device_host", None)):
             self._reflow_device_row()
@@ -1615,14 +1538,6 @@ class SetupPage(QWidget):
         self._legacy_panel._revealParts = (self.legacy_group, self._threshold_row)
         engine_card.body().addWidget(self._legacy_panel)
 
-        # 지금 어느 파라미터가 유효한지 문장으로 — 비활성 컨트롤의 이유를 말해준다.
-        self._engine_inert_hint = QLabel("", engine_card)
-        self._engine_inert_hint.setProperty("role", "muted")
-        self._engine_inert_hint.setWordWrap(True)
-        # 구형 모드일 때만 글이 있다 — 묶음 맨 아래에 두어 같이 펼쳐지고 접히게 한다(밖에 두면 스위치
-        # 바로 밑에 먼저 나타났다가 묶음이 열리며 밀려 내려갔다).
-        legacy_lay.addWidget(self._engine_inert_hint)
-
         self._sync_engine_controls()
         return engine_card
 
@@ -1667,7 +1582,7 @@ class SetupPage(QWidget):
         `QLabel:disabled`) — 새 스타일 불필요.
         `setEnabled(False)` 는 자식에 전파되므로 행 전체가 한 번에 회색이 된다.
 
-        지금 어느 엔진이 도는지는 `_engine_inert_hint` 한 줄과 상단 모드 배지가 말한다."""
+        지금 어느 엔진이 도는지는 상단 모드 배지(판정 기준)가 말한다."""
         legacy_on = self.legacy_switch.isChecked()
         # P12A — 원인(스위치 노브)이 먼저, 결과(종속 줄)가 40ms 뒤에 바뀐다.  허용 오차 줄은 옛
         # 모습을 찍어 두었다가 그 위에 얹어 흐리고(회색↔활성), 하위 선택 · 임계치 묶음은 높이로
@@ -1676,21 +1591,11 @@ class SetupPage(QWidget):
         tol_pm = (motion.grab_in_place(self._tol_row)
                   if dep and self._tol_row.isVisible()
                   and self._tol_row.isEnabled() == legacy_on else None)
-        self._reveal_panel(self._legacy_panel, legacy_on, animate=True)
         self._tol_row.setVisible(True)
         self._tol_row.setEnabled(not legacy_on)
         if tol_pm is not None:
             motion.crossfade_over(self._tol_row, tol_pm, delay_ms=motion.DEP_DELAY_MS)
-        if legacy_on:
-            short = (i18n.KO.ENGINE_MODE_EFFICIENCY_SHORT
-                     if self.legacy_group.current_key() == EngineMode.EFFICIENCY
-                     else i18n.KO.ENGINE_MODE_BASIC_SHORT)
-            text = i18n.KO.ENGINE_ACTIVE_LEGACY_FMT.format(sub=short)
-        else:
-            # 좌표 매칭(기본)일 때는 문장을 두지 않는다(사용자 요청 — 배지가 이미 말한다).
-            text = ""
-        self._engine_inert_hint.setText(text)
-        self._engine_inert_hint.setVisible(bool(text))
+        self._reveal_panel(self._legacy_panel, legacy_on, animate=True)
         self._refresh_mode_badge()
 
     def _on_legacy_toggled(self, on: bool) -> None:
@@ -1746,7 +1651,7 @@ class SetupPage(QWidget):
         bl.setSizeConstraint(QHBoxLayout.SizeConstraint.SetNoConstraint)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(10)
-        self._rail_logo = build_logo_label(brand, inline=True)
+        self._rail_logo = build_logo_label(brand)
         self._rail_logo.setFixedSize(34, 34)
         self._rail_logo.setScaledContents(True)
         bl.addWidget(self._rail_logo)
@@ -2135,7 +2040,8 @@ class SetupPage(QWidget):
             self._page_key = "match"
             self._pages.setCurrentWidget(self._match_host)
             if (key == "extract") != self._extract_mode:
-                self.set_extract_mode(key == "extract")
+                # 카드 · 줄이 한꺼번에 바뀐다 — 옛 모습의 사본을 얹어 흐린다.
+                motion.swap_over(self._match_host, lambda: self.set_extract_mode(key == "extract"))
             self._apply_rail_collapsed(animate=True)
         else:
             page = self._tool_pages.get(key)
@@ -2145,9 +2051,11 @@ class SetupPage(QWidget):
                 self._pages.addWidget(page)
             entering = self._page_key == "match"
             self._page_key = key
-            self._pages.setCurrentWidget(page)
-            if entering:
+            if entering:                             # 메뉴 서랍이 같이 움직인다 — 화면은 누른 즉시
+                self._pages.setCurrentWidget(page)
                 self._rail_tool_open = False
+            elif self._pages.currentWidget() is not page:   # 도구 → 도구는 움직이는 것이 없어 통째로 툭 바뀌었다
+                motion.swap_over(self._pages, lambda: self._pages.setCurrentWidget(page))
             self._apply_rail_collapsed(animate=True)
             page.property("_dialog").setFocus(Qt.FocusReason.OtherFocusReason)
         self._sync_nav_checked()
@@ -2199,9 +2107,7 @@ class SetupPage(QWidget):
         holder = QScrollArea(self._pages)
         holder.setWidgetResizable(True)
         holder.setFrameShape(QScrollArea.Shape.NoFrame)
-        holder.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
-            "QScrollArea > QWidget#qt_scrollarea_viewport { background: transparent; }")
+        holder.setStyleSheet(theme.CLEAR_SCROLL_QSS)
         holder.setWidget(page)
         holder.setProperty("_dialog", dlg)
         return holder
@@ -2365,14 +2271,6 @@ class SetupPage(QWidget):
         return [t.strip() for t in (text or "").split("\n") if t.strip()]
 
     @staticmethod
-    def _dirs_state(text: str) -> str:
-        """여러 폴더 판정 — 하나라도 없으면 ``missing``, 하나도 없으면 ``empty``."""
-        roots = SetupPage.split_roots(text)
-        if not roots:
-            return "empty"
-        return "" if all(SetupPage._dir_state(r) == "" for r in roots) else "missing"
-
-    @staticmethod
     def _dirs_input_state(text: str) -> str:
         """여러 폴더 판정 — 없는 폴더가 하나라도 있으면 ``missing``, 사진 없는 폴더가 있으면 ``nophoto``."""
         roots = SetupPage.split_roots(text)
@@ -2505,7 +2403,7 @@ class SetupPage(QWidget):
         if self.isVisible():
             # 카드 · 줄 십여 개가 한 번에 바뀐다 — 밀린 재배치를 같은 틱에서 끝내지 않으면 몇 프레임 동안
             # 줄이 벌어지고 밀렸다가 제자리를 찾는다(칠해진 프레임으로 확인, 2026-12-22).
-            self._settle_rows()
+            motion.settle_layout()
         self.extract_mode_changed.emit(on)
 
     def _probe_state(self, text: str) -> Optional[str]:
@@ -2533,10 +2431,21 @@ class SetupPage(QWidget):
             return
         self._probing_for = (ref_text, val_text)
         self._probe_token += 1
-        probe = _DirProbe(self._probe_token, ref_text, val_text,
-                          multi=self._extract_mode)
-        probe.signals.done.connect(self._on_dir_probe_done)
+        probe = self._dir_probe(self._probe_token, ref_text, val_text, self._extract_mode)
+        probe.done.connect(self._on_dir_probed)
         start_detached(probe, _LIVE_DIR_PROBES)
+
+    def _dir_probe(self, token: int, ref_text: str, val_text: str, multi: bool) -> BgCall:
+        """두 폴더가 실제로 있는지 일꾼에서 확인한다(P-15) — NAS 의 `is_dir()` 은 초 단위로 늦고, 끊긴
+        경로는 OS 타임아웃까지 안 돌아온다.  ``token`` 은 늦게 온 옛 확인을 버리는 세대 번호."""
+        # Defect 추출 — 입력란에 폴더 여러 개(`;` 구분).  매칭은 경로 하나다.
+        state = SetupPage._dirs_input_state if multi else SetupPage._dir_input_state
+        # 실패해도 답은 보낸다 — 안 보내면 안내가 영원히 '확인 중' 이다.
+        return BgCall(lambda: (ref_text, state(ref_text), val_text, state(val_text)), gen=token,
+                      failed=(ref_text, "missing", val_text, "missing"))
+
+    def _on_dir_probed(self, token: int, res, _err: str) -> None:
+        self._on_dir_probe_done(token, *res)
 
     def _on_dir_probe_done(self, token: int, ref_text: str, ref_state: str,
                            val_text: str, val_state: str) -> None:
@@ -2572,10 +2481,13 @@ class SetupPage(QWidget):
                 state = self._row_probed.get(text)
                 if probe and text not in self._extra_probing:
                     self._extra_probing.add(text)
-                    worker = _DirProbe(0, text, "", multi=False)
-                    worker.signals.done.connect(self._on_extra_probe_done)
+                    worker = self._dir_probe(0, text, "", False)
+                    worker.done.connect(self._on_extra_probed)
                     start_detached(worker, _LIVE_DIR_PROBES)
             self._set_field_state(edit, state if state in ("missing", "nophoto") else "")
+
+    def _on_extra_probed(self, token: int, res, _err: str) -> None:
+        self._on_extra_probe_done(token, *res)
 
     def _on_extra_probe_done(self, _token: int, text: str, state: str, _v: str, _s: str) -> None:
         self._extra_probing.discard(text.strip())
@@ -2682,10 +2594,16 @@ class SetupPage(QWidget):
         self._die_token += 1
         self._die_scanning_for = ref_text
         self._set_die_hint_text(i18n.KO.DIE_SIZE_CHECKING, "muted")
-        scan = _DieGeometryScan(self._die_token, ref_text)
-        scan.signals.done.connect(self._on_die_scan_done)
+        # 일꾼이 하는 일은 작은 파일 몇 개 읽기로 묶여 있다(`_detect_die_geometry`) — 순수 파이썬 파싱이
+        # 길면 GIL 을 쥐어 스레드여도 창이 멈춘다(사용자 신고).  그래도 스레드는 둔다: NAS 왕복 · 끊긴 경로.
+        scan = BgCall(lambda: SetupPage._detect_die_geometry(ref_text), gen=self._die_token,
+                      failed=(None, "", False))
+        scan.done.connect(self._on_die_scanned)
         self._die_scan = scan
         start_detached(scan, _LIVE_DIE_SCANS)
+
+    def _on_die_scanned(self, token: int, res, _err: str) -> None:
+        self._on_die_scan_done(token, *res)
 
     def _on_die_scan_done(self, token: int, pitch, src: str, broken: bool) -> None:
         """워커가 끝났다 — **최신 세대의 결과만** 반영한다.
@@ -2700,10 +2618,11 @@ class SetupPage(QWidget):
         self._die_result = (pitch, src, broken)
         self._apply_die_hint(pitch, src, broken)
 
-    def _set_die_hint_text(self, text: str, role: str) -> None:
+    def _set_die_hint_text(self, text: str, role: str, tip: str = "") -> None:
         """문구 + 동적 프로퍼티 repolish(안 하면 QSS 가 다시 그려지지 않는다)."""
         hint = self._die_hint
         hint.setText(text)
+        hint.setToolTip(tip)
         hint.setProperty("role", role)
         hint.style().unpolish(hint)
         hint.style().polish(hint)
@@ -2716,8 +2635,7 @@ class SetupPage(QWidget):
             self._set_die_hint_text(i18n.KO.DIE_SIZE_NOT_FOUND if broken else "",
                                     "warn" if broken else "muted")
             return
-        text = i18n.KO.DIE_SIZE_DETECTED_FMT.format(x=pitch[0], y=pitch[1], src=src)
-        self._set_die_hint_text(text, "muted")
+        self._set_die_hint_text(i18n.KO.DIE_SIZE_DETECTED_FMT.format(x=pitch[0], y=pitch[1]), "muted", src)
 
     @staticmethod
     def _detect_die_geometry(ref_text: str):

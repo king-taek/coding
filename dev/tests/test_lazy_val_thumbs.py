@@ -238,7 +238,7 @@ def test_entering_b_finishes_remaining_thumbs_at_full_speed_then_selects(styled_
 def test_cancel_during_b_wait_goes_straight_to_select(styled_qapp):
     MW, win = _window(lazy=True)
     win._stage = ""
-    win._extract_exporter = win._ocr_worker = win._openvino_worker = None
+    win._extract_exporter = win._ocr_worker = None
     MW.MainWindow._enter_cross_b(win)
     (full,) = win._pools
     MW.MainWindow._on_loading_cancel(win)
@@ -318,3 +318,15 @@ def test_candidate_items_survives_a_writer_thread():
     finally:
         stop.set()
         t.join(5)
+
+
+def test_ref_mid_images_are_made_behind_the_select_screen(styled_qapp):
+    """좌표 매칭은 중간 이미지를 기다리지 않고 저부하 풀로 — 두 번 불려도 한 번만, 새 실행 때 멈춘다."""
+    MW, win = _window(lazy=True)
+    win._mid_items = _slots()["S1"].ref_images
+    MW.MainWindow._start_mid_pool(win)
+    MW.MainWindow._start_mid_pool(win)
+    (pool,) = win._pools
+    assert pool.kw["low_priority"] and pool.items == _slots()["S1"].ref_images and pool.started == 1
+    MW.MainWindow._stop_lazy_thumb_pools(win)
+    assert pool.stopped and win._mid_pool is None

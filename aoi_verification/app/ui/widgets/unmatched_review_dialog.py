@@ -54,7 +54,9 @@ from ...models.slot import ImageItem
 from ...utils import image_io
 from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
+from .option_group import steady_width
 from . import photo_menu
+from .photo_tile import PhotoClicks, PhotoLabel, fit
 from . import sheet_host as sheets
 
 # 허용 오차 폴백 — 값이 안 들어왔을 때만 쓴다.  **단일 출처는 config** 다
@@ -204,13 +206,12 @@ def _load_full_pixmap_scaled(path: Path, size: int) -> QPixmap:
         return fallback
 
 
-class _CandidateTile(QFrame):
+class _CandidateTile(PhotoClicks, QFrame):
     """후보 사진 타일.
 
     - 클릭 = 선택(파란 테두리)만, 즉시 매칭하지 않는다 (#1a).
     - 더블클릭 · 우클릭 [크게 보기] = 좌우(기준·후보) 비교 크게보기 (#1e).
-    - 이미지는 사전 생성된 mid 캐시를 소스로 빠르게 로드하고(#1c), 슬라이더로
-      재디코드 없이 인플레이스 재스케일한다.
+    - 이미지는 중간 이미지를 소스로(#1c), 슬라이더는 재디코드 없이 다시 맞춘다.
     """
 
     selected = pyqtSignal(object)          # ImageItem (클릭 선택)
@@ -230,29 +231,18 @@ class _CandidateTile(QFrame):
         self._coord_mode = bool(coord_mode)
         self._tolerance = float(tolerance) if tolerance > 0 else _DFLT_TOL
         self._size = int(size)
-        self._image_loaded = False
         self._is_selected = False
-        # 슬라이더 리사이즈를 재디코드 없이 처리하기 위한 소스(최대크기) 픽스맵.
-        self._source_pix: Optional[QPixmap] = None
         self.setObjectName("candTile")
         self.setProperty("role", "card-soft")
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.init_clicks()                      # 우클릭 → 좌우 비교 크게보기 (#1e)
         self.setFixedSize(self._size + 16,
                           self._size + _CAND_CAP_PX + _CAND_SCORE_PX + 24)
-        # 우클릭 → 좌우 비교 크게보기 (#1e).
-        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.customContextMenuRequested.connect(self._on_context_menu)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(4)
 
-        self._img_label = QLabel(self)
-        self._img_label.setFixedSize(self._size, self._size)
-        self._img_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ph = QPixmap(self._size, self._size)
-        ph.fill(QColor(theme.PANEL))
-        self._img_label.setPixmap(ph)
+        self._img_label = PhotoLabel(item.path, self._size, parent=self, mid=True, fill=theme.PANEL)
         lay.addWidget(self._img_label, alignment=Qt.AlignmentFlag.AlignCenter)
 
         self._score_label = QLabel(self.score_text(), self)
@@ -274,37 +264,12 @@ class _CandidateTile(QFrame):
         self._cap = cap
         lay.addWidget(cap)
 
-    def paintEvent(self, event):  # noqa: N802
-        super().paintEvent(event)
-        if not self._image_loaded:
-            self._image_loaded = True
-            QTimer.singleShot(0, self._load_full)
-
-    def _load_full(self) -> None:
-        try:
-            # 사전 생성된 mid 캐시(~800px)를 소스로 → 원본 디코드 없이 빠르게 (#1c).
-            self._source_pix = image_io.load_thumb_qpixmap(
-                Path(self.item.path), _SIZE_MAX_PX, kind="mid")
-            self._apply_scaled()
-        except Exception:
-            pass
-
-    def _apply_scaled(self) -> None:
-        if self._source_pix is None or self._source_pix.isNull():
-            return
-        self._img_label.setPixmap(self._source_pix.scaled(
-            self._size, self._size,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        ))
-
     def set_display_size(self, size: int) -> None:
-        """슬라이더로 타일 크기 변경 (#1) — 재생성/재디코드 없이 보관 픽스맵 재스케일."""
+        """슬라이더로 타일 크기 변경 (#1) — 재생성/재디코드 없이."""
         self._size = int(size)
         self.setFixedSize(self._size + 16,
                           self._size + _CAND_CAP_PX + _CAND_SCORE_PX + 24)
-        self._img_label.setFixedSize(self._size, self._size)
-        self._apply_scaled()
+        self._img_label.set_side(self._size)
 
     def score_text(self) -> str:
         """타일·비교뷰가 함께 쓰는 점수 표기 — **한 곳에서만** 만든다.
@@ -330,22 +295,12 @@ class _CandidateTile(QFrame):
         self._is_selected = bool(selected)
         theme.set_picked(self, self._is_selected)   # 고른 모양은 QSS 한 규칙(E1a · C8)
 
-    def mousePressEvent(self, event):  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.selected.emit(self.item)
-        super().mousePressEvent(event)
+    # 더블클릭의 첫 누름이 이미 골랐다 — 고른 뒤 크게 보는 것은 괜찮다(현택님 2026-11-24).
+    def on_click(self) -> None:
+        self.selected.emit(self.item)
 
-    def mouseDoubleClickEvent(self, event):  # noqa: N802
-        # 더블클릭 = 크게 보기(현택님 2026-11-24).  첫 누름이 이미 골랐다 — 고른 뒤 크게 보는 것은 괜찮다.
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.view_requested.emit(self.item)
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
-
-    def _on_context_menu(self, pos) -> None:
-        if photo_menu.ask(self, self.mapToGlobal(pos), self.item.path):
-            self.view_requested.emit(self.item)
+    def on_view(self) -> None:
+        self.view_requested.emit(self.item)
 
 
 class _RefPhoto(QLabel):
@@ -443,8 +398,6 @@ class UnmatchedReviewDialog(QDialog):
         self._cand_px = _CAND_PX
         # 기준 사진 원본(최대크기) 픽스맵 — 슬라이더 변경 시 재디코드 없이 재스케일.
         self._ref_source: QPixmap | None = None
-        # 현재 검토 중인 ref 원본 경로 — 우클릭 ‘크게보기’ 가 참조 (#13).
-        self._cur_ref_path: Path | None = None
         # 결과: 호출자가 다이얼로그가 끝난 뒤 가져갈 데이터.
         self.new_matches: list[MatchResult] = []
         self.resolved_refs: list[MissEntry] = []     # 매칭 찾음
@@ -537,7 +490,7 @@ class UnmatchedReviewDialog(QDialog):
         if self._session_coord_mode:
             self.coord_note = QLabel(i18n.KO.UNMATCHED_REVIEW_COORD_NOTE, self)
             self.coord_note.setWordWrap(True)
-            self.coord_note.setProperty("role", "emptyHint")
+            self.coord_note.setProperty("role", "muted")
             root.addWidget(self.coord_note)
 
         # 본문: 좌(실패 목록) + 중(기준 사진) + 우(후보 그리드)
@@ -810,7 +763,6 @@ class UnmatchedReviewDialog(QDialog):
         self._cand_title.setText(i18n.KO.PANEL_MATCH_CANDIDATES_REVERSE if on_val
                                  else i18n.KO.PANEL_MATCH_CANDIDATES)
         self.ref_filename.setText(Path(cur.path).name)
-        self._cur_ref_path = Path(cur.path)
 
         # 현재 슬라이더 크기를 ref 패널에 반영 (#1).
         self.ref_img.setFixedSize(self._ref_px, self._ref_px)
@@ -818,11 +770,7 @@ class UnmatchedReviewDialog(QDialog):
         # 기준 사진 — 원본을 최대 크기로 한 번만 디코드해 보관하고, 현재 크기로
         # 재스케일해 표시 (슬라이더 변경 시 재디코드 없이 재사용).
         self._ref_source = _load_full_pixmap_scaled(Path(cur.path), _SIZE_MAX_PX)
-        self.ref_img.setPixmap(self._ref_source.scaled(
-            self._ref_px, self._ref_px,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        ))
+        self.ref_img.setPixmap(fit(self._ref_source, self._ref_px, self._ref_px, self.devicePixelRatioF()))
 
         # 후보 = 같은 슬롯의 val_pool 중 (a) 이미 다른 매칭에 쓰이지 않은 항목.
         pool = (self._val_pool_keyed.get((cur.slot, cur.side))
@@ -988,13 +936,16 @@ class UnmatchedReviewDialog(QDialog):
         spacing = self._grid.spacing()
         margins = 8                      # 그리드 좌우 contentsMargins(4+4)
         frame = 16                       # 타일 1개의 chrome (set_display_size: size+16)
-        vp = self._scroll.viewport().width() or self.width()
-        # 3열이 들어가는 최대 타일 한 변 — 부족하면 줄이되 2열 한도까지만.
-        fit3 = (vp - margins - spacing * (_CAND_COLS - 1)) // _CAND_COLS - frame
-        fit2 = (vp - margins - spacing) // 2 - frame
-        display_px = max(60, min(self._cand_px, max(fit3, fit2)))
-        tile_w = display_px + frame + spacing
-        cols = max(2, min(_CAND_COLS, vp // tile_w))
+        vp = steady_width(self._scroll)
+
+        def side(n: int) -> int:         # n 열이 들어가는 최대 타일 한 변
+            return (vp - margins - spacing * (n - 1)) // n - frame
+
+        display_px = max(60, min(self._cand_px, side(2)))
+        # 열 수는 세로 막대가 없을 때의 폭으로 센다 — 막대 폭(8 px) 때문에 한 열이 줄지 않게, 그만큼은 타일이 줄어든다.
+        full = self._scroll.maximumViewportSize().width()
+        cols = max(2, min(_CAND_COLS, (full - margins + spacing) // (display_px + frame + spacing)))
+        display_px = max(60, min(display_px, side(cols)))
         for t in self._cand_tiles:
             if t._size != display_px:
                 t.set_display_size(display_px)
@@ -1395,7 +1346,6 @@ class UnmatchedReviewDialog(QDialog):
         )
         self.ref_filename.setText("")
         self.ref_img.clear()
-        self._cur_ref_path = None
         self.candidates_summary.setText("")
         self.btn_prev.setEnabled(bool(self._entry_rows()))
         self.btn_skip.setEnabled(False)

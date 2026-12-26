@@ -60,13 +60,14 @@ from PyQt6.QtWidgets import (QAbstractButton, QAbstractSlider, QButtonGroup, QDi
                              QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from ... import i18n
-from ...config import CONFIG, Sizing
+from ...config import Sizing
 from ...coords import abs_coord
 from ...coords.geometry import GEOMETRY_MATCH_TOL
 from ...coords import scan_crop_cache as SCC
 from ...coords import scan_image as SI
 from ...coords import surface_flt as _flt
 from ...coords.pixel_size import scan_pixel_size_xy
+from ...coords.single_info import fmt_value
 from ...coords.zone_name import recipe_of
 from ..thread_pools import thread_pool
 from ...models.lot_info import read_active_slot, read_wafer_ids
@@ -82,15 +83,17 @@ from ...utils import image_io
 from .. import theme
 from .. import motion
 from ..deferred import call_later
-from ..drop_overlay import add_folder_judge, drag_paths, drop_clear, dropped_paths
-from ..drop_paths import folders_of, install_paste
+from ..drop_overlay import FolderDropTarget
+from ..drop_paths import install_paste
 from ..folder_picker import SCAN_FOLDER, FolderPicker, SavePicker, start_for_scan_folder
 from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
+from .popup_layout import clear_layout
 from .neon_button import NeonButton, chip_button
 from .notice_bar import NoticeBar, notice_tint  # noqa: F401  (notice_tint: 예전 자리 — 테스트가 여기서 가져간다)
 from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
+from .option_group import steady_width
 from .overkill_pick_dialog import OverkillPickDialog
 from .no_wheel_slider import NoWheelSlider
 
@@ -104,7 +107,7 @@ LIVE_TILES_MAX = 100        # 이 수 이하일 때만 슬라이더를 끄는 �
 LIVE_MARKS_MAX = 3000
 SLIDER_COALESCE_MS = 30     # 슬라이더를 끄는 동안 다시 세기를 이 간격으로 모은다
 PAGE_TILES = 60             # 처음 보이는 사진 수 — 나머지는 [더 보기]
-TILE_PX = 132
+TILE_PX = 130                 # 132 면 1280 창(세로 막대 포함)에 일곱 칸이 8px 모자라 여섯 칸이 됐다
 TILE_GAP = 2                # 밀착 인화 — 타일 사이 간격
 DETAIL_PX = 200
 SIDE_W = 244                # 왼쪽 열(폴더 · Zone) 폭
@@ -134,8 +137,8 @@ INI_UM_DEC = 2
 ALG_SURFACE = "Surface"
 ALG_FEATURE_FILTER = "Surface Feature Filter"
 
-SORT_KEYS = (("area", "Area", "µm²", 1), ("width", "Width", "µm", 2),
-             ("length", _KO.OVERKILL_SORT_LENGTH, "µm", 2), ("contrast", "Contrast", "", 1))
+SORT_KEYS = (("area", "Area", "µm²", 2), ("width", "Width", "µm", 2),
+             ("length", _KO.OVERKILL_SORT_LENGTH, "µm", 2), ("contrast", "Contrast", "", 2))
 CAPTION_H = 18              # 정렬 중 사진 아래 값 띠 높이
 
 
@@ -330,18 +333,6 @@ def no_flt_dirs(p) -> list:
         photos = {f.name for f in _list_images(d)}
         if photos:
             out.append((d, all(n in photos or n.lower() == "thumbs.db" for n in names)))
-    return out
-
-
-def wafer_folders(paths) -> list:
-    """고른 폴더들 → 웨이퍼 폴더 목록.  같은 폴더는 한 번만."""
-    out: list = []
-    seen: set = set()
-    for p in paths:
-        for d, real in expand_root(p):
-            if real not in seen:
-                seen.add(real)
-                out.append(d)
     return out
 
 
@@ -906,8 +897,6 @@ class _AxisFoot(QWidget):
         self._axis = axis
         self._decades = log_decades(axis.lo, axis.hi) if axis.log else []
         self.setFixedHeight(22 + (self.DECADE_H if self._decades else 0))
-        mono = theme.FONT_MONO.split(",")[0].strip('" ')
-        self._mono = mono
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, self.DECADE_H if self._decades else 0)
         lay.setSpacing(0)
@@ -917,7 +906,7 @@ class _AxisFoot(QWidget):
         lay.addStretch(1)
         right = QLabel(max_text, self)
         right.setProperty("role", "axisNote")
-        right.setStyleSheet(f"font-family: {mono};")
+        right.setStyleSheet(f"font-family: {theme.FONT_MONO};")
         lay.addWidget(right)
 
     @staticmethod
@@ -930,7 +919,7 @@ class _AxisFoot(QWidget):
         x = _Hist.PAD + self._axis.frac(self._axis.rec) * span
         p.fillRect(QRectF(x - 0.5, 0, 1, 6), QColor(theme.MUTE))
         if self._decades:
-            f = QFont(self._mono)
+            f = QFont(theme.MONO_FAMILIES)
             f.setPixelSize(10)
             f.setStyleHint(QFont.StyleHint.Monospace)
             p.setFont(f)
@@ -1618,7 +1607,7 @@ class _RatioBar(QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(36)         # 막대 + 아래 범례 한 줄
+        self.setFixedHeight(40)         # 막대 + 아래 범례 한 줄(36 이면 받침이 잘렸다)
         self.setMaximumWidth(self.MAX_W)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.drop, self.total = 0, 0
@@ -1708,7 +1697,7 @@ class _ZoneRow(QAbstractButton):
         p.setPen(QColor(theme.ACCENT if on else theme.INK))
         p.drawText(QRectF(pad, 8, w - 2 * pad, 22), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
                    QFontMetrics(f1).elidedText(self._label, Qt.TextElideMode.ElideRight, w - 2 * pad))
-        mono = QFont(theme.FONT_MONO.split(",")[0].strip('" '))
+        mono = QFont(theme.MONO_FAMILIES)
         mono.setPixelSize(13)
         mono.setStyleHint(QFont.StyleHint.Monospace)
         p.setFont(mono)
@@ -1857,7 +1846,7 @@ class _DetailBand(QWidget):
         p.end()
 
 
-class ThresholdPreviewDialog(QDialog):
+class ThresholdPreviewDialog(FolderDropTarget, QDialog):
     """왼쪽 메뉴 'Overkill 튜닝' 화면."""
 
     def __init__(self, parent=None, folder: Optional[Path] = None) -> None:
@@ -1949,6 +1938,7 @@ class ThresholdPreviewDialog(QDialog):
         self._open: Optional[int] = None  # 펼친 Defect.index
         self._band: Optional[_DetailBand] = None    # 지금 펼쳐진 값 띠
         self._band_row: Optional[QWidget] = None    # 그 띠가 붙은 타일 줄
+        self._opening = False                       # 띠를 펼치기 시작하는 중(resizeEvent 참조)
         self._row_of: dict = {}           # 타일 키 → 그 타일이 든 줄 위젯
         self._col_of: dict = {}           # 타일 키 → 줄 안 몇 번째(삼각형 x 계산)
         self._tile_why: dict = {}         # 타일 키 → 빠진 이유(상세를 새로 만들 때)
@@ -2034,7 +2024,7 @@ class ThresholdPreviewDialog(QDialog):
         side.setFixedWidth(SIDE_W)
         sl = QVBoxLayout(side)
         sl.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea(side)
+        scroll = self._side_scroll = QScrollArea(side)
         scroll.setProperty("role", "ovSideScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -2457,6 +2447,11 @@ class ThresholdPreviewDialog(QDialog):
         """읽어 둔 웨이퍼로 합쳐 화면에 올린다(동기).  방금 더한 칩이 있으면 그 결과를 알린다."""
         self._rebuild_owner()
         added, self._added = self._added, []
+        # 읽을 웨이퍼가 0장인 폴더는 더하지 않는다 — '더했습니다 · 웨이퍼 0장' 과 0짜리 줄 대신 경고만
+        empty = [r for r in added if r in self._roots and self._expand.get(r) == []]
+        if empty:
+            self._roots = [r for r in self._roots if r not in empty]
+            added = [r for r in added if r not in empty]
         dups = [r for r in added if r in self._roots and self._expand.get(r)
                 and all(self._real_owner.get(real) != r for _d, real in self._expand[r])]
         if dups:                                    # LOT 안 웨이퍼를 이미 다 갖고 있다 — 칩을 늘리지 않고 그 칩을 알린다
@@ -2482,6 +2477,10 @@ class ThresholdPreviewDialog(QDialog):
         self.set_wafer(w)
         self._render_chips()
         self._announce(added)
+        if empty:
+            self._show_notice(_KO.ZO_NO_INFO_FMT.format(n=len(empty), names=" · ".join(r.name for r in empty)),
+                              "warn")
+            self.notice.raise_()                    # 빈 화면의 흐린 덮개 위에
         self._maybe_rich()
 
     def _announce(self, added: list) -> None:
@@ -2626,7 +2625,7 @@ class ThresholdPreviewDialog(QDialog):
 
     def _render_chips(self) -> None:
         """왼쪽 열의 폴더 목록을 다시 그린다 — 폴더가 많으면 열이 스크롤되고 접지 않는다."""
-        self._clear(self._folder_lay)
+        clear_layout(self._folder_lay)
         inc = self._included()
         for r in self._roots:
             info = self._chip_info(r, inc)
@@ -2691,12 +2690,12 @@ class ThresholdPreviewDialog(QDialog):
     def toggle_lot_open(self, root: Path) -> None:
         """LOT 줄의 ▾/▸ — 웨이퍼 목록을 펴고 접는다(합친 결과는 그대로)."""
         self._open_lots ^= {root}
-        self._render_chips()
+        motion.swap_over(self._side_scroll, self._render_chips)
 
     def toggle_lot_sort(self, root: Path) -> None:
         """[많은 순] — 목록을 Defect 많은 순 ↔ 폴더 순서."""
         self._by_count ^= {root}
-        self._render_chips()
+        motion.swap_over(self._side_scroll, self._render_chips)
 
     def _lot_wafers(self, root: Path) -> list:
         """그 LOT 칩이 가진 웨이퍼 중 읽힌 것(고를 수 있는 것)."""
@@ -2739,11 +2738,36 @@ class ThresholdPreviewDialog(QDialog):
 
     def select_folder(self, root: Path) -> None:
         """칩 이름을 누르면 그 폴더 Defect 만 사진 칸에 보인다 — 다시 누르면 전체.  숫자 · 값 계산은 늘 전체 기준."""
-        self._sel = None if self._sel == root else root
+        prev, self._sel = self._sel, None if self._sel == root else root
         self._open = None
         self._shown = PAGE_TILES
         self._render_chips()
         self._render_tiles()
+        self._move_seg(prev)
+
+    def _move_seg(self, prev: Optional[Path]) -> None:
+        """고른 폴더의 [컬러 | 스캔] 줄은 높이로 열고 닫는다 — 새로 그린 줄은 이미 끝 모습이라 되돌려 놓고 몬다."""
+        if not (motion.enabled() and self.isVisible()):
+            return
+        rows = {w.info.root: w for i in range(self._folder_lay.count())
+                if isinstance(w := self._folder_lay.itemAt(i).widget(), _FolderRow)}
+        old, new = (getattr(rows.get(r), "seg_host", None) for r in (prev, self._sel))
+        for r in (prev, self._sel):
+            if r in rows:
+                rows[r].show()
+        if old is not None:
+            old.show()
+        if new is not None:
+            new.hide()
+        motion.settle_layout()
+        if old is not None and new is not None:
+            # 바꿔 고를 때는 닫기도 열기와 같은 시간 · 곡선 — 둘을 합친 높이가 그대로라 아래 줄이 출렁이지 않는다.
+            motion.animate_height(old, old.height(), 0, duration=motion.DUR_ROW_RESIZE, on_tick=motion.settle_layout)
+            old._motionHeightAnim.finished.connect(old.hide)
+        elif old is not None:
+            motion.reveal(old, False)
+        if new is not None:
+            motion.reveal(new, True)
 
     def set_view(self, root: Path, mode: str) -> None:
         """칩의 [컬러 | 스캔] — 그 폴더 Defect 가 컬러 사진으로 보일지 Scan Crop 으로 보일지."""
@@ -2784,36 +2808,8 @@ class ThresholdPreviewDialog(QDialog):
         self._undo_snap = None
 
     def hideEvent(self, event):         # noqa: N802
-        drop_clear(self)                # 끌던 중에 숨겨져도 표시가 남지 않게
         self._flush_slide()
         super().hideEvent(event)
-
-    def dragEnterEvent(self, e):    # noqa: N802
-        drag_paths(self, e, add_folder_judge)
-
-    def dragMoveEvent(self, e):     # noqa: N802
-        self.dragEnterEvent(e)
-
-    def dragLeaveEvent(self, e):    # noqa: N802
-        drop_clear(self)
-        e.accept()
-
-    def dropEvent(self, e):         # noqa: N802
-        paths = dropped_paths(self, e)
-        if paths:
-            self._add_dropped(paths)
-
-    def _add_dropped(self, paths) -> None:
-        """끌어놓기·붙여넣기 경로 — 폴더는 그대로, 사진은 들어 있는 폴더를 더한다(`drop_paths.folders_of`)."""
-        dirs = [Path(f) for f in folders_of(paths, is_dir=lambda p: Path(p).is_dir(),
-                                             is_image=lambda p: CONFIG.is_image(Path(p).name))]
-        if dirs:
-            self.add_folders(dirs)
-        else:
-            self._show_notice(i18n.KO.DROP_WRONG_KIND_FOLDER, "warn")
-
-    def _on_paste_no_path(self, has_image: bool) -> None:
-        self._show_notice(i18n.KO.DROP_NO_PATH_IMAGE if has_image else i18n.KO.DROP_NOTHING_TO_PASTE, "warn")
 
     def set_wafer(self, w: Optional[WaferData]) -> None:
         """읽은 웨이퍼(여러 장이면 합친 것)를 화면에 올린다(테스트는 스레드 없이 이것만 부른다).
@@ -3093,21 +3089,10 @@ class ThresholdPreviewDialog(QDialog):
         self._render_summary()
         self._render_tiles()
 
-    @staticmethod
-    def _clear(lay) -> None:
-        while lay.count():
-            it = lay.takeAt(0)
-            wid = it.widget()
-            if wid is not None:
-                wid.hide()              # deleteLater 는 다음 이벤트 때라 그 사이 새 칸과 겹쳐 보인다
-                wid.deleteLater()
-            elif it.layout() is not None:
-                ThresholdPreviewDialog._clear(it.layout())
-
     def _render_zones(self) -> None:
         for b in self._zone_group.buttons():
             self._zone_group.removeButton(b)
-        self._clear(self._zone_col)
+        clear_layout(self._zone_col)
         self.zone_btns = {}
         self.recipe_heads = {}
         if self._w is None or self._w.note:
@@ -3135,7 +3120,7 @@ class ThresholdPreviewDialog(QDialog):
                                      len(self.dropped(key)), self.appeared(key), picks)
 
     def _render_rules(self) -> None:
-        self._clear(self._rules_lay)
+        clear_layout(self._rules_lay)
         self.sliders = {}
         w = self._w
         if w is None or w.note or self._zone is None:
@@ -3213,7 +3198,6 @@ class ThresholdPreviewDialog(QDialog):
         if z is None or not z.detect:
             return None
         mine = [d for d in self._in_zone() if not d.by_filter and d.stage is not None]
-        w = self._w
         out = []
         for stage in ("dark", "bright"):
             rows = [r for r in _DETECT_ROWS if r[0] == stage and _shown_limit(z, stage, r[1])]
@@ -3241,7 +3225,6 @@ class ThresholdPreviewDialog(QDialog):
         return f"{v:.4f}".rstrip("0").rstrip(".") + " " + INI_PX_META[feature][0]
 
     def _feature_cell(self, cls: int, f: R.Filter, name: str, unit: str, step: float, dec: int) -> QWidget:
-        w = self._w
         zone_vals = [v for v in (P._value(d, f.feature) for d in self._in_zone()) if v is not None]
         vals = [v for v in (P._value(d, f.feature) for d in self._in_zone() if d.bin == cls)
                 if v is not None]
@@ -3353,10 +3336,10 @@ class ThresholdPreviewDialog(QDialog):
         sl.setFixedHeight(16)
         sl.setRange(0, axis.n)
         lay.addWidget(sl)
-        mono = theme.FONT_MONO.split(",")[0].strip('" ')
-        rec_text = (_KO.THRESH_PREVIEW_RECIPE_VALUE.format(v=f'<span style="font-family: {mono};">{rec:.{dec}f}</span>')
+        rec_text = (_KO.THRESH_PREVIEW_RECIPE_VALUE.format(
+                        v=f'<span style="font-family: {theme.MONO_HTML};">{rec:.{dec}f}</span>')
                     + (f"   {_KO.THRESH_PREVIEW_LOWEST.format(v=f'{lo:.{dec}f}')}" if down else ""))
-        foot = _AxisFoot(rec_text, f"{hi:.{dec}f}", axis, cell)
+        foot = _AxisFoot(rec_text, fmt_value(hi, max(dec, 2)), axis, cell)
         lay.addWidget(foot)
         lay.addStretch(1)                      # 로그 축 칸만 눈금 글자 줄이 더 길다 — 위로 붙여 옆 칸과 머리·분포 높이를 맞춘다
 
@@ -3561,7 +3544,11 @@ class ThresholdPreviewDialog(QDialog):
         return [(d, None) for d in self._in_zone() if key_of(d) not in drop]
 
     def _cols(self) -> int:
-        avail = max(TILE_PX, self.grid_host.width() or self.width() - SIDE_W - 24)
+        avail = self.grid_host.width() or self.width() - SIDE_W - 24
+        area = self._outer_scroll()
+        if area is not None:
+            avail = min(avail, steady_width(area) - SIDE_W - 24)
+        avail = max(TILE_PX, avail)
         return max(1, (avail + self.grid.spacing()) // (TILE_PX + self.grid.spacing()))
 
     def _want(self, photo, size: int, kind: str) -> None:
@@ -3666,7 +3653,7 @@ class ThresholdPreviewDialog(QDialog):
         self._wanted = set(self._pick_wanted)   # 화면이 바뀌었다 — 줄 서 있던 것 중 이번 화면에 없는 건 건너뛴다
         self._detail_pic = None
         self._tiles_stale = False
-        self._clear(self.grid)
+        clear_layout(self.grid)
         self.tiles = {}
         self._tile_defects = {}
         self._row_of, self._col_of, self._tile_why = {}, {}, {}
@@ -3700,9 +3687,8 @@ class ThresholdPreviewDialog(QDialog):
         groups: dict = {}                              # 분류 이름 → 타일들 — 이름은 격자 위에 한 번만
         for d, why in shown:
             groups.setdefault(self._class_name(d.bin), []).append((d, why))
-        mono = theme.FONT_MONO.split(",")[0].strip('" ')      # 리치텍스트 style 속성에는 목록 대신 첫 이름만
         for gi, (cname, rows) in enumerate(groups.items()):
-            head = QLabel(f'{html.escape(cname)}<span style="font-family: {mono}; font-weight: 400;'
+            head = QLabel(f'{html.escape(cname)}<span style="font-family: {theme.MONO_HTML}; font-weight: 400;'
                           f' color: {theme.MUTE};">  {total[cname]:,}</span>', self.grid_host)
             head.setProperty("role", "ovGroupName")
             head.setTextFormat(Qt.TextFormat.RichText)
@@ -3964,7 +3950,8 @@ class ThresholdPreviewDialog(QDialog):
         crits = self._criteria(d, why)
         if not crits:
             return
-        row = QHBoxLayout()
+        from .zone_origin_dialog import _FlowLayout      # 저쪽이 이 파일을 먼저 가져다 쓴다
+        row = _FlowLayout()                             # 폭이 모자라면 다음 줄 — 한 줄이면 1280 창이 가로로 넘쳤다
         row.setSpacing(8)
         self.detail_chips = []
         for cr in crits:
@@ -3973,7 +3960,7 @@ class ThresholdPreviewDialog(QDialog):
             cl = QHBoxLayout(chip)
             cl.setContentsMargins(12, 6, 12, 6)
             cl.setSpacing(10)
-            for text, role in ((cr.name, "ovChipName"), (f"{cr.value:.{cr.dec}f}", "ovChipValue"),
+            for text, role in ((cr.name, "ovChipName"), (fmt_value(cr.value, max(cr.dec, 2)), "ovChipValue"),
                                *(((cr.unit, "ovChipName"),) if cr.unit else ()),
                                *(((cr.alt, "ovChipRef"),) if cr.alt else ()),
                                (_KO.THRESH_PREVIEW_RECIPE_VALUE.format(v=f"{cr.op} {cr.recipe:.{cr.dec}f}"), "ovChipRef"),
@@ -3986,7 +3973,6 @@ class ThresholdPreviewDialog(QDialog):
                 cl.addWidget(lab)
             row.addWidget(chip)
             self.detail_chips.append(chip)
-        row.addStretch(1)
         right.addLayout(row)
 
     def _mark_defect(self, pix: QPixmap, crop: QImage, d: P.Defect) -> None:
@@ -4014,17 +4000,14 @@ class ThresholdPreviewDialog(QDialog):
             self.zone_btns[key].setChecked(True)
         self._open = None
         self._shown = PAGE_TILES
-        self._render_rules()
-        self._render_summary()
-        self._render_tiles()
+        self._swap(lambda: (self._render_rules(), self._render_summary(), self._render_tiles()))
 
     def _set_tab(self, key: str) -> None:
         self._flush_slide()
         self._tab = key
         self._open = None
         self._shown = PAGE_TILES
-        self._render_summary()
-        self._render_tiles()
+        self._swap(lambda: (self._render_summary(), self._render_tiles()))
 
     def set_sort(self, key: str) -> None:
         """정렬 줄 — `next_sort`(큰 순 → 작은 순 → 끄기, Zone 과 같다).  '기본' 은 바로 원래 순서."""
@@ -4034,7 +4017,7 @@ class ThresholdPreviewDialog(QDialog):
         else:
             self._sort[self._tab] = nxt
         self._shown = PAGE_TILES
-        self._render_tiles()
+        self._swap(self._render_tiles)
 
     def _sync_sort_bar(self, visible: bool) -> None:
         cur = self._sort.get(self._tab)
@@ -4043,7 +4026,7 @@ class ThresholdPreviewDialog(QDialog):
         for k, b in self.sort_btns.items():
             b.setChecked(k == on)
             b.setText(f"{names[k]} {'▼' if cur[1] else '▲'}" if k == on and cur else names[k])
-        self.sort_bar.setVisible(visible)
+        motion.reveal(self.sort_bar, visible)
 
     def _caption(self, d: P.Defect) -> str:
         cur = self._sort.get(self._tab)
@@ -4051,7 +4034,7 @@ class ThresholdPreviewDialog(QDialog):
             return ""
         _k, _n, unit, dec = next(x for x in SORT_KEYS if x[0] == cur[0])
         v = sort_value(self._w, d, cur[0])
-        return "—" if v is None else f"{v:,.{dec}f} {unit}".rstrip()
+        return "—" if v is None else f"{fmt_value(v, dec)} {unit}".rstrip()
 
     def _toggle(self, index: int) -> None:
         """타일을 눌러 값 띠를 펼치고 접는다 — 타일은 다시 만들지 않고 띠만 줄 사이에 끼우고 뺀다(썸네일이 깜박이지 않게)."""
@@ -4113,6 +4096,17 @@ class ThresholdPreviewDialog(QDialog):
             w = w.parentWidget()
         return w
 
+    def _swap(self, change) -> None:
+        """탭 · 모드 · 정렬 — 보이는 사진 칸이 통째로 갈리므로 옛 모습의 사본을 얹어 흐린다."""
+        area = self._outer_scroll()
+        motion.swap_over(area.viewport() if area is not None else self, change)
+
+    def _render_marks(self) -> None:
+        """고른 Defect · Overkill 이 반영된 모습 — Zone 줄 · 기준 칸 · 숫자 · 사진을 함께 다시 그린다."""
+        self._render_zones()
+        self._render_rules()
+        self._changed(True)
+
     def _show_open(self, old, new) -> None:
         """펼친 타일이 ``old`` → ``new`` 로 바뀐 것을 화면에 옮긴다.  모션이 꺼진(헤드리스) 때는 모두 바로 적용된다."""
         if new is not None and new not in self.tiles:
@@ -4167,12 +4161,28 @@ class ThresholdPreviewDialog(QDialog):
         band.show()
         h = band.sizeHint().height()
         if motion.enabled():
-            motion.animate_height(band, 0, h, duration=motion.DUR_ROW_RESIZE, on_tick=_settle_layout)
+            area = self._outer_scroll()
+            follow = [None, 0, 0]                      # 스크롤 막대 · 시작 · 목표 — 펼침과 한 동작으로 스크롤한다
+
+            def tick(v):
+                _settle_layout()
+                if follow[0] is not None:
+                    follow[0].setValue(follow[1] + round((follow[2] - follow[1]) * v / h))
+
+            self._opening = True
+            try:
+                motion.animate_height(band, 0, h, duration=motion.DUR_ROW_RESIZE, on_tick=tick)
+                if area is not None:
+                    _settle_layout()
+                    bar = area.verticalScrollBar()
+                    running = getattr(bar, "_motionScrollAnim", None)
+                    if running is not None:            # 방향키가 막 건 타일 스크롤과 다투지 않게
+                        running.stop()
+                    follow[:] = bar, bar.value(), motion.visible_target(area, area.widget(), band, h)
+            finally:
+                self._opening = False
             motion.fade_in(band.content, duration=motion.DUR_TILE_IN)
-            anim = getattr(band, "_motionHeightAnim", None)
-            if anim is not None:                       # 다 펼쳐진 뒤 띠가 보이게 스크롤(그 전에는 아직 자리가 모자라 끝이 잘린다)
-                anim.finished.connect(self._reveal_band, Qt.ConnectionType.SingleShotConnection)
-                return
+            return
         call_later(self, 0, self._reveal_band)
 
     def _reveal_band(self) -> None:
@@ -4258,7 +4268,7 @@ class ThresholdPreviewDialog(QDialog):
         self._rec_zones.discard(z)
         self._mark_undo = []
         self._open = None
-        self._render()
+        self._swap(self._render)
 
     # ------------------------------------------------------------------ 자동 추천
     def set_mode(self, mode: str) -> None:
@@ -4269,8 +4279,7 @@ class ThresholdPreviewDialog(QDialog):
         self._tab = "keep" if mode == "auto" else "drop"
         self._open = None
         self._shown = PAGE_TILES
-        self._render_summary()
-        self._render_tiles()
+        self._swap(lambda: (self._render_summary(), self._render_tiles()))
         # 고르는 중인 것은 지우지 않는다 — 다만 [적용] 이 자동 추천에만 있다는 것을 알린다(C1).
         n = self._pending_count()
         if mode != "auto" and n:
@@ -4409,10 +4418,8 @@ class ThresholdPreviewDialog(QDialog):
         if staged_only:                              # 고르는 중만 되돌렸다
             self._refresh_stage()
             return
-        self._render_zones()
-        self._render_rules()
         self._keep_open = True
-        self._changed(True)
+        self._swap(self._render_marks)
 
     def open_classify_dialog(self) -> None:
         """[리뷰 결과 불러오기] — 사람이 바꾼 분류를 꼭 잡기 · Overkill 로 한 번에 고른다(현택님 2026-11-24 안 A) — [적용] 은 따로."""
@@ -4686,9 +4693,10 @@ class ThresholdPreviewDialog(QDialog):
             if self._w is not None and rec is not None:
                 self._merge_recommended(rec, self._pick_changed)
             if self._w is not None:
-                self._render_zones()
-                self._render_rules()
-                self._changed(True)
+                if self._loading.is_drawn():         # 로딩이 걷히면서 드러난다 — 사본에 로딩까지 찍히지 않게
+                    self._render_marks()
+                else:
+                    self._swap(self._render_marks)
         finally:
             if self._overlay_on:
                 self._loading.hide_overlay()
@@ -4778,7 +4786,16 @@ class ThresholdPreviewDialog(QDialog):
             self.check_label.setText(_KO.THRESH_EXPORT_FAILED.format(e=err))
             return
         self.saved_line.show_saved(path)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        call_later(self, 0, self._offer_open)        # 일꾼 시그널 안에서 창을 열지 않는다
+
+    def _offer_open(self) -> None:
+        """'저장 완료' 창 — 다른 도구와 같다.  저장 중에 창을 닫았거나 다른 화면으로 갔으면 띄우지 않는다."""
+        path = self.saved_line.saved_path()
+        if path is None or not self.isVisible():
+            return
+        target = sheets.ask_open_saved(self, path)
+        if target is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
     def export_html(self, path: Path, opts=None) -> None:
         """:meth:`_export_text` 를 그 자리에서 파일로(사진도 그 자리에서 담는다) — 화면의 [HTML로 저장] 은 :meth:`_export_to`."""
@@ -4960,6 +4977,10 @@ class ThresholdPreviewDialog(QDialog):
 
     def resizeEvent(self, e):       # noqa: N802
         super().resizeEvent(e)
+        # 띠를 펼치는 중의 폭 변화는 띠가 만든 것이다 — 여기서 사진 칸을 다시 깔면 띠가 새것으로 바뀌어 툭 선다.
+        anim = getattr(self._band, "_motionHeightAnim", None)
+        if self._opening or (anim is not None and anim.state() == anim.State.Running):
+            return
         if self._w is not None and self.grid.count():
             cols = self._cols()
             if cols != getattr(self, "_last_cols", cols):

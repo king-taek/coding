@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PyQt6.QtWidgets import QButtonGroup, QCheckBox, QDialog, QHBoxLayout, QLabel, QVBoxLayout
+from PyQt6.QtWidgets import QButtonGroup, QDialog, QHBoxLayout, QLabel, QVBoxLayout
 
 from ... import i18n
 from .neon_button import NeonButton, chip_button

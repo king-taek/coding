@@ -40,7 +40,7 @@ def _items(slot, n, side="ref"):
             for i in range(n)]
 
 
-def _page(monkeypatch, *, auto=True):
+def _page(monkeypatch):
     """워커·이미지 로딩 없이 진행 사슬만 돌릴 수 있는 MatchPage.
 
     ``_launch_matcher`` 는 호출 기록만 남긴다 — '다음 ref 로 넘어갔는가' 를
@@ -56,7 +56,7 @@ def _page(monkeypatch, *, auto=True):
     refs = _items("S1", 3, "ref")
     vals = _items("S1", 2, "val")
     mp.load_state(queue=list(refs), val_pool_by_slot={"S1": vals},
-                  threshold=0.5, auto_mode=auto)
+                  threshold=0.5)
     return mp, refs, vals, launched
 
 
@@ -80,24 +80,6 @@ def test_auto_chain_survives_while_page_is_not_visible(qapp, monkeypatch):
     mp.deleteLater()
 
 
-def test_user_shortcut_is_still_ignored_when_page_hidden(qapp, monkeypatch):
-    """가드를 지운 게 아니라 **경로를 나눈** 것 — 사람이 누른 건 여전히 무시한다.
-
-    'N' 단축키는 WindowShortcut 이라 다른 화면이 보일 때도 이 핸들러로 온다."""
-    mp, refs, _vals, launched = _page(monkeypatch)
-    assert mp.isVisible() is False
-    mp._current = refs[0]
-
-    mp._confirm_no_match()                  # user=True (기본값) = 사람이 누름
-    assert mp._state.no_match["S1"] == []
-    assert mp._state.queue[0] is refs[0]
-    assert launched == []
-
-    mp._skip_current()                      # 같은 규칙
-    assert mp._state.skipped["S1"] == []
-    mp.deleteLater()
-
-
 def test_ref_without_val_pool_advances_while_hidden(qapp, monkeypatch):
     """val 이 하나도 없는 슬롯도 자동으로 '매칭 없음' 처리되고 진행해야 한다."""
     from aoi_verification.app.ui.pages.match_page import MatchPage
@@ -106,8 +88,7 @@ def test_ref_without_val_pool_advances_while_hidden(qapp, monkeypatch):
     monkeypatch.setattr(mp, "_start_precompute", lambda: None)
     monkeypatch.setattr(mp, "_show_center", lambda item: None)
     refs = _items("S1", 2, "ref")
-    mp.load_state(queue=list(refs), val_pool_by_slot={}, threshold=0.5,
-                  auto_mode=True)
+    mp.load_state(queue=list(refs), val_pool_by_slot={}, threshold=0.5)
     assert mp.isVisible() is False
 
     mp._advance()
@@ -138,28 +119,6 @@ def test_matcher_failure_releases_overlay_and_advances(qapp, monkeypatch):
     mp.deleteLater()
 
 
-# ===========================================================================
-# 사전계산이 '아무 일도 안 하고' 끝나는 경로에도 안전망이 있어야 한다
-# ===========================================================================
-def test_precompute_finished_without_first_slot_still_advances(qapp,
-                                                               monkeypatch):
-    """스트리밍인데 첫 slot_finished 가 끝내 오지 않은 경우(중단·예외).
-
-    예전엔 `_waiting_for_slot` 이 None 이라 아무 것도 하지 않고 반환했다 —
-    '잠시만 기다려주세요' 오버레이가 영구히 남는 경로."""
-    mp, refs, _vals, launched = _page(monkeypatch)
-    mp._streaming_precompute = True
-    mp._waiting_for_slot = None
-    mp._current = None
-    mp._precompute_worker = None
-
-    mp._on_precompute_finished()
-    QApplication.processEvents()
-
-    assert launched == [refs[0]]
-    mp.deleteLater()
-
-
 def test_precompute_failed_with_empty_queue_emits_finished(qapp, monkeypatch):
     """큐도 비고 현재 ref 도 없으면 상위(main_window)에 '끝'을 알려야 한다.
 
@@ -169,7 +128,7 @@ def test_precompute_failed_with_empty_queue_emits_finished(qapp, monkeypatch):
     mp = MatchPage()
     monkeypatch.setattr(mp, "_start_precompute", lambda: None)
     monkeypatch.setattr(mp, "_show_center", lambda item: None)
-    mp.load_state(queue=[], val_pool_by_slot={}, threshold=0.5, auto_mode=True)
+    mp.load_state(queue=[], val_pool_by_slot={}, threshold=0.5)
     done: list = []
     mp.finished.connect(lambda: done.append(True))
     mp._current = None
@@ -187,13 +146,12 @@ def test_precompute_failed_with_empty_queue_emits_finished(qapp, monkeypatch):
 def test_cancel_clears_caches_so_rerun_recomputes(qapp, monkeypatch):
     mp, refs, vals, _launched = _page(monkeypatch)
     mp._score_cache.put("S1", refs[0].path, vals[0].path, 0.9)
-    assert mp._score_cache.has_pair("S1", refs[0].path, vals[0].path)
+    assert mp._score_cache.get_pair("S1", refs[0].path, vals[0].path) is not None
 
     mp._on_cancel_requested()
 
     assert mp._score_cache.size() == 0
     assert mp._slot_cache.size() == 0
-    assert mp._candidates == []
     assert mp._precompute_worker is None
     assert mp._worker is None
     mp.deleteLater()
@@ -244,7 +202,7 @@ def test_new_run_gets_fresh_score_caches(qapp, monkeypatch):
     assert mp._score_cache is not old
     assert mp._score_cache.size() == 0 and mp._review_scores.size() == 0 and mp._slot_cache.size() == 0
     old.put("S1", refs[0].path, vals[1].path, 0.1)          # 옛 워커의 늦은 쓰기
-    assert not mp._score_cache.has_pair("S1", refs[0].path, vals[1].path)
+    assert mp._score_cache.get_pair("S1", refs[0].path, vals[1].path) is None
     mp.deleteLater()
 
 

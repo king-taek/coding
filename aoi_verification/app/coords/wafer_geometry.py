@@ -37,7 +37,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from .ini_text import decode_ini_bytes, read_ini_text
+from .ini_text import decode_ini_bytes, is_file, read_ini_text, cache_reads, note_read_failure
 from .models import (CAMTEK_COL_OFFSET, CAMTEK_PITCH_X, CAMTEK_PITCH_Y,
                      DEFAULT_WAFER_DIAMETER, KLA_ZERO_X, KLA_ZERO_Y)
 
@@ -381,7 +381,8 @@ def _ini_text(path: Path) -> Optional[str]:
     Notch 방향마다 또).  없거나 못 읽은 파일은 기억하지 않는다 — NAS 순단이 그 실행 내내 굳지 않게."""
     try:
         return _ini_text_cached(path)
-    except OSError:
+    except OSError as e:
+        note_read_failure(e)
         return None
 
 
@@ -518,7 +519,8 @@ def peek_die_pitch(folder: Path) -> Optional[tuple[float, float, str]]:
             if src == _CONST_SOURCE:
                 break
             return (px, py, src)
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         pass
     return None
 
@@ -532,7 +534,8 @@ def has_camtek_entries(folder: Path) -> bool:
 
     try:
         return bool(camtek_ini.load_raw_folder(folder))
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         return False
 
 
@@ -564,7 +567,8 @@ def _grid_check(folder: Path, pitch_x: float, pitch_y: float) -> tuple[bool, boo
     try:
         raw = camtek_ini.load_raw_folder(folder)
         recipes = camtek_ini.load_recipe_folder(folder)
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         return (False, False)
     raw = {s: v for s, v in raw.items() if not is_alignment_photo(s)}
     if not raw:
@@ -597,7 +601,7 @@ def _grid_check(folder: Path, pitch_x: float, pitch_y: float) -> tuple[bool, boo
     return (True, meaningful)
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def camtek_geometry(folder: Path) -> Optional[CamtekGeometry]:
     """폴더의 Camtek die 격자 기하.
 
@@ -627,7 +631,8 @@ def camtek_geometry(folder: Path) -> Optional[CamtekGeometry]:
                 "die 내부 좌표·row 표기를 보려면 Params_WaferInfo.ini `DieStep_X/Y` 또는 "
                 "ProductInfo.ini `XDieIndex/YDieIndex` 가 필요합니다: %s", folder)
         return None
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         # 조용한 폴백 금지 — 여기서 None 이면 그 실행의 Camtek 좌표가 전부 절대좌표로 내려간다.
         _LOG.exception("die 격자 기하를 읽다 실패해 절대 wafer 좌표로 매칭합니다: %s", folder)
         return None
@@ -714,11 +719,13 @@ def _dielut_by_recipe(folder: Path) -> dict[Optional[int], frozenset[tuple[int, 
     p = folder / _DIELUT_FILE
     try:
         st = p.stat()
-    except OSError:
+    except OSError as e:
+        note_read_failure(e)
         return {}
     try:
         return dict(_dielut_records(p, st.st_mtime_ns, st.st_size))
-    except OSError:                 # 읽기 실패는 캐시하지 않는다(다음 호출이 다시 읽는다)
+    except OSError as e:                 # 읽기 실패는 캐시하지 않는다(다음 호출이 다시 읽는다)
+        note_read_failure(e)
         _LOG.warning("%s 를 읽지 못했다 — 이번엔 쓰지 않는다: %s", _DIELUT_FILE, folder)
         return {}
 
@@ -762,7 +769,8 @@ def recipe_label_shifts(folder: Path) -> dict[int, tuple[int, int]]:
     다른 다중 레시피 28 폴더는 Δ (0, 0).  전 구간 fail-safe."""
     try:
         return dict(_recipe_label_shifts(folder))
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.exception("레시피별 die 이름표 차이를 읽다 실패해 쓰지 않습니다: %s", folder)
         return {}
 
@@ -772,7 +780,7 @@ def _int_key(path: Path, key: str) -> Optional[int]:
     return int(v) if v is not None and v == int(v) else None
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def _recipe_label_shifts(folder: Path) -> tuple[tuple[int, tuple[int, int]], ...]:
     # 폴더를 못 읽으면(OSError) 위로 올린다 — 빈 값을 캐시하면 순단 한 번이 실행 내내 굳는다(A4).
     names = sorted(f.name for f in folder.iterdir() if _RECIPE_PI.match(f.name))
@@ -1057,7 +1065,7 @@ def _with_origins(folder: Path, px: float, py: float, src: str) -> CamtekGeometr
                           source=f"{src}{_agree(d_origin, d_total)}")
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def live_geometry(folder: Path) -> Optional[CamtekGeometry]:
     """**Camtek INI 항목이 없는** 폴더(LIVE 파일명 슬롯)의 die 기하 — Wafer map 배치 전용.
 
@@ -1075,7 +1083,8 @@ def live_geometry(folder: Path) -> Optional[CamtekGeometry]:
     try:
         got = peek_die_pitch(folder)
         return None if got is None else _with_origins(folder, *got)
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         return None
 
 
@@ -1084,7 +1093,7 @@ UNCHECKED_SOURCE_TAG = "검산 없음(정보파일 없음)"
 _BLOCK_KEY = re.compile(r"(?im)^\s*(ColsInBlock|RowsInBlock)\s*=\s*(\S*)\s*$")
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def unchecked_geometry(folder: Path) -> Optional[CamtekGeometry]:
     """**정보파일(``ColorImageGrabingInfo.ini``)이 아예 없는** 폴더의 die 기하 — Surface.flt Defect 번호 전용.
 
@@ -1106,7 +1115,7 @@ def unchecked_geometry(folder: Path) -> Optional[CamtekGeometry]:
     from . import camtek_ini      # 순환 import 회피
     try:
         folder = Path(folder)
-        if any((folder / n).exists() for n in camtek_ini._INI_CANDIDATES):
+        if any(is_file(folder / n) for n in camtek_ini._INI_CANDIDATES):
             return None
         pi = folder / _EXPORT_FILE
         txt = _ini_text(pi)
@@ -1128,7 +1137,8 @@ def unchecked_geometry(folder: Path) -> Optional[CamtekGeometry]:
             return None
         (px, py), src = next(iter(got.items()))
         return _with_origins(folder, px, py, f"{src}+{UNCHECKED_SOURCE_TAG}")
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.warning("정보파일 없는 폴더의 die 격자를 읽지 못함: %s", folder, exc_info=True)
         return None
 
@@ -1193,11 +1203,12 @@ def lot_die_map_cells(folder: Path, px: float, py: float
     (NAS 일시 오류)는 기억하지 않는다."""
     try:
         return _lot_cells(folder, px, py)
-    except OSError:
+    except OSError as e:
+        note_read_failure(e)
         return die_map_cells(folder, px, py)
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def _lot_cells(folder: Path, px: float, py: float
                ) -> Optional[frozenset[tuple[int, int]]]:
     own = die_map_cells(folder, px, py)
@@ -1209,7 +1220,7 @@ def _lot_cells(folder: Path, px: float, py: float
     dia, (cx, cy), _ = key
     r = dia / 2.0
     siblings = sorted(p for p in folder.parent.iterdir()     # OSError 는 캐시하지 않고 위로
-                      if p != folder and (p / _DIE_MAP_FILE).is_file())
+                      if p != folder and is_file(p / _DIE_MAP_FILE))
     union: set[tuple[int, int]] = set()
     for sib in siblings:
         sib_key = _grid_key(sib, px, py)
@@ -1222,7 +1233,7 @@ def _lot_cells(folder: Path, px: float, py: float
                          for x in (i * px, (i + 1) * px) for y in (j * py, (j + 1) * py))}
 
 
-@lru_cache(maxsize=1024)
+@cache_reads(1024)
 def _grid_key(folder: Path, px: float, py: float):
     """``(지름, 중심, 중심 유도 (col_origin, row_total))`` — 형제 비교용.  pitch 가 다르거나
     중심을 모르면 None.  슬롯마다 형제를 전부 훑으므로(N²) 폴더 단위로 캐시한다 —
@@ -1286,7 +1297,8 @@ def die_map_cells(folder: Path, px: float, py: float
         try:
             st = dat.stat()
             md = Path(str(dat) + ".md").stat()
-        except OSError:
+        except OSError as e:
+            note_read_failure(e)
             continue
         got = _dat_cells(dat, st.st_mtime_ns, st.st_size, md.st_mtime_ns, px, py)
         if got is not None:
@@ -1294,7 +1306,7 @@ def die_map_cells(folder: Path, px: float, py: float
     return None
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def _dat_cells(dat: Path, _mtime_ns: int, _size: int, _md_mtime_ns: int,
                px: float, py: float) -> Optional[frozenset[tuple[int, int]]]:
     layout = _dat_layout(dat)
@@ -1310,7 +1322,8 @@ def _dat_cells(dat: Path, _mtime_ns: int, _size: int, _md_mtime_ns: int,
         return None
     try:
         data = dat.read_bytes()
-    except OSError:
+    except OSError as e:
+        note_read_failure(e)
         return None
     if rec <= 0 or not data or len(data) % rec:
         return None
@@ -1433,7 +1446,7 @@ def parse_kla_header(text: str) -> Optional[KlaGeometry]:
                        source=src)
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def kla_geometry(folder: Path) -> KlaGeometry:
     """폴더의 KLA die 격자 기하.  못 읽으면 TB500 폴백(+경고).  fail-safe."""
     from . import kla_info        # 순환 import 회피
@@ -1462,7 +1475,8 @@ def kla_geometry(folder: Path) -> KlaGeometry:
         _LOG.warning(
             "KLA die 격자 정보를 찾지 못해 기본값을 씁니다: %s", folder)
         return FALLBACK_KLA
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.warning("KLA die 격자 판독 실패 — 기본값 사용: %s", folder, exc_info=True)
         return FALLBACK_KLA
 
@@ -1493,7 +1507,7 @@ def parse_kla_test_plan(text: str) -> Optional[frozenset]:
     return frozenset(cells) if cells else None
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def kla_test_plan(folder: Path) -> Optional[frozenset]:
     """폴더 KLA 정보파일의 검사 die 목록(:func:`parse_kla_test_plan`).  없거나 못 믿으면 None.
 
@@ -1511,7 +1525,8 @@ def kla_test_plan(folder: Path) -> Optional[frozenset]:
             _LOG.warning("KLA %s 의 검사 die 목록(SampleTestPlan)이 적힌 개수와 맞지 않아 "
                          "Wafer map 칸을 계산으로 그립니다.", info.name)
         return cells
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.warning("KLA 검사 die 목록 판독 실패 — 칸을 계산으로 그립니다: %s", folder,
                      exc_info=True)
         return None

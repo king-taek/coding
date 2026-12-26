@@ -134,12 +134,17 @@ def test_refresh_bats_copies_the_updated_launcher_to_the_install_root(tmp_path):
     (scripts / "run_aoi_debug.bat").write_text("new debug\n")
     (root / "run_aoi.bat").write_text("old run\n")          # 옛 bat — AOI_APP_HOME 없음
 
+    # 볼 때는 아무것도 바꾸지 않는다 — bat 이 도는 중에도 부른다
+    assert [p.name for _d, p in shortcut.stale_bats(None, root / "app")] == ["run_aoi.bat", "run_aoi_debug.bat"]
+    assert (root / "run_aoi.bat").read_text() == "old run\n" and not (root / "run_aoi_debug.bat").exists()
+
     changed = shortcut.refresh_bats(None, root / "app")      # 옛 bat 으로 켜도 찾는다
     assert sorted(p.name for p in changed) == ["run_aoi.bat", "run_aoi_debug.bat"]
     assert (root / "run_aoi.bat").read_text() == "new run\n"
     assert (root / "run_aoi_debug.bat").read_text() == "new debug\n"
     assert not list(root.glob("*.new"))
     assert shortcut.refresh_bats(root, root / "app") == []   # 같으면 다시 안 쓴다
+    assert shortcut.stale_bats(root, root / "app") == []
 
 
 def test_refresh_bats_leaves_dev_checkouts_alone(tmp_path):
@@ -155,6 +160,8 @@ def test_main_only_touches_bats_from_pythonw_after_bat_settles():
     src = (Path(__file__).resolve().parents[2] / "main.py").read_text(encoding="utf-8")
     body = src[src.index("class _StartupChecks"):src.index("def _wait_startup_checks")]
     assert '== "pythonw"' in body and "_BAT_SETTLE" in body
+    # 볼 때는 읽기만 하고, 바꾸는 줄은 늘 기다린 **뒤**에 있다
+    assert body.index("shortcut.stale_bats(") < body.index("time.sleep(") < body.index("shortcut.refresh_bats(")
     assert body.index("refresh_bats") < body.index("ensure_shortcut")   # bat 이 먼저 있어야 바로가기
 
 

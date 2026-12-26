@@ -58,6 +58,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple, Optional
 
+from .ini_text import note_read_failure
 from .models import NUMBER_WARN_SHIFT_DOUBT, NUMBER_WARN_SHIFT_UNKNOWN, DefectCoord
 
 _LOG = logging.getLogger("aoi.coords")
@@ -209,7 +210,8 @@ def _lot_shift_safe(lot_folder: Path) -> tuple[tuple[int, int], bool, bool]:
     예전엔 순단 한 번이 시프트 (0, 0) 으로 캐시돼 FS UBM 42장이 실행 내내 col 1 작았다(좌표 점검 2026-12-05 L6)."""
     try:
         return _lot_shift(lot_folder)
-    except OSError:
+    except OSError as e:
+        note_read_failure(e)
         _LOG.warning("LOT 맵 대조 중 폴더를 읽지 못했다 — 이번엔 시프트를 정하지 않고 다음에 다시 본다: %s",
                      lot_folder)
         return (0, 0), False, False

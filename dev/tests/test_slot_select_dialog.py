@@ -49,7 +49,7 @@ def qapp():
 def _shown(qapp, names=_NAMES, w=620, h=560):
     """★ `resize()` 는 show() **뒤에** 걸어야 실제로 먹는다.
 
-    이 다이얼로그는 `enable_window_controls(maximized=False)` 로 스스로 크기를 정한
+    이 다이얼로그는 스스로 크기를 정한
     뒤(`_size_to_content`) 열린다.  이전 구현은 `maximized=True`(기본값) 였고, 다음
     이벤트 tick 의 showMaximized() 가 크기 요청을 덮어써 `resize(560, 600)` 이 **죽은
     코드**였다 — 그걸 모르고 짠 테스트는 '요청한 폭' 을 검사하며 통과했을 것이다.
@@ -415,6 +415,7 @@ def test_a_slot_missing_on_the_val_side_says_so(qapp, tmp_path):
     """검증 폴더에 없는 슬롯은 '—' — **0 장과 구분된다**(둘은 다른 상황이다)."""
     dlg = _counted(qapp, tmp_path, {"S1": 3, "S9": 4}, {"S1": 0})
     assert i18n.KO.SLOT_SELECT_TILE_COUNT_NONE in dlg._tiles["S9"].count_text()
+    assert "—장" not in dlg._tiles["S9"].count_text()
     assert dlg._tiles["S1"].count_text() == \
         i18n.KO.SLOT_SELECT_TILE_COUNT_FMT.format(ref="3", val="0")
     dlg.deleteLater()

@@ -22,13 +22,14 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import time
 from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import (QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QImage, QImageReader,
                          QKeySequence, QPainter, QPen, QPixmap, QPolygonF, QShortcut)
 from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
@@ -37,13 +38,15 @@ from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayou
 
 from ... import i18n
 from ...coords import clear_caches
+from ...coords.models import NUMBER_WARN_NO_GRID
+from ...coords.single_info import number_warn_line
 from ...models import time_machine as TM
 from ...utils import image_io, paths
 from ...workers import time_machine_excel as TX
-from .. import theme
+from .. import motion, theme
 from ..deferred import call_later
-from ..detached import BgCall, start_detached
-from ..drop_overlay import drag_paths, drop_clear, dropped_paths
+from ..detached import BgCall, start_detached, stop_export
+from ..drop_overlay import DropTarget
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FolderPicker, SavePicker, start_for_scan_folder
 from ..teardown import tolerate_teardown
@@ -54,7 +57,9 @@ from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
 from .no_wheel_slider import SizeRow
 from .notice_bar import NoticeBar
+from .option_group import steady_width
 from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
+from .photo_tile import fit
 
 _LOG = logging.getLogger("aoi.time_machine")
 _KO = i18n.KO
@@ -64,7 +69,7 @@ NOTICE_MS = 5000
 TOAST_MS = 3500
 TILE_W = 260                       # 사진 칸 폭 기본값 — 아래 줄 오른쪽 막대로 바꾼다
 TILE_MIN, TILE_MAX = 160, 420
-BIG_PX = 320                       # 큰 사진을 줄여 읽는 긴 변(칸 폭이 바뀌어도 같은 그림을 다시 쓴다)
+BIG_PX = 420                       # 칸 최대 폭.  큰 사진을 줄여 읽는 긴 변(칸 폭이 바뀌어도 같은 그림을 다시 쓴다)
 SMALL_PX = 52
 MORE_STEP = 24                     # [+N] 을 누를 때마다 더 펴는 작은 후보 수
 FILM_PX = 72
@@ -94,17 +99,6 @@ def _nf(b):
     b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     b.setAutoDefault(False)
     return b
-
-
-def _clear(lay) -> None:
-    while lay.count():
-        item = lay.takeAt(0)
-        w = item.widget()
-        if w is not None:
-            w.hide()
-            w.deleteLater()
-        elif item.layout() is not None:
-            _clear(item.layout())
 
 
 def _repolish(w: QWidget) -> None:
@@ -150,6 +144,14 @@ def _warn_notes(res: TM.StepResult) -> List[str]:
     if res.n_no_coord:
         notes.append(_KO.TM_NO_COORD_FMT.format(n=res.n_no_coord))
     return notes
+
+
+def _num_text(c: TM.Candidate) -> str:
+    """칸의 col / row — 번호가 확실하지 않으면 앞에 ⚠, 격자를 못 읽었으면 번호 대신 '확인 불가'."""
+    if c.number_warn == NUMBER_WARN_NO_GRID:
+        return _KO.DEFECT_COL_UNKNOWN_VALUE
+    num = _KO.TM_NUM_FMT.format(c=c.screen_col, r=c.screen_row)
+    return f"{_KO.TM_WARN_MARK} {num}" if c.number_warn else num
 
 
 class _ThumbJob(QThread):
@@ -335,9 +337,24 @@ class _Pic(QLabel):
         if img is None or img.isNull():
             return
         self._img = img
-        self.setPixmap(QPixmap.fromImage(img).scaled(
-            self.width(), self.height(), Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation))
+        pm = fit(QPixmap.fromImage(img), self.width(), self.height(), self.devicePixelRatioF())
+        self.setPixmap(pm)
+        self._hug(pm)
+
+    def _hug(self, pm: QPixmap) -> None:
+        """사진 아래 이름 띠 · ☆ 를 사진 폭에 맞춘다 — 둘레 바탕색 위로 띠가 삐져나오지 않게."""
+        cap = self.findChild(QLabel, "tmCap")
+        if cap is None:
+            return
+        size = pm.deviceIndependentSize()
+        w = max(round(size.width()), min(TILE_MIN, self.width()))      # 아주 좁은 사진도 글은 읽히게
+        x, bottom = (self.width() - w) // 2, (self.height() + round(size.height())) // 2
+        cap.setFixedWidth(w)
+        cap.adjustSize()
+        cap.move(x, bottom - cap.height())
+        star = self.findChild(_Star)
+        if star is not None:
+            star.move(x + w - 30, (self.height() - round(size.height())) // 2 + 6)
 
     def mousePressEvent(self, e):           # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton and self.path is not None:
@@ -399,7 +416,7 @@ class _Tile(QFrame):
         self.setProperty("pending", "true" if pending is not None else "false")
         self.setFixedWidth(w + 4)
         v = QVBoxLayout(self)
-        v.setContentsMargins(2, 2, 2, 2)
+        v.setContentsMargins(0, 0, 0, 0)      # 테두리 2 px 는 스타일시트가 이미 비운다 — 더 비우면 사진이 오른쪽 테두리를 덮는다
         v.setSpacing(4)
         if pending is not None:
             self.big = _Pic(None, w, h, self)
@@ -410,7 +427,8 @@ class _Tile(QFrame):
         chosen = dlg.choice_of(res)
         cand, state = pick_of(res, chosen, dlg.tol())
         notes = _warn_notes(res)
-        tip = "\n".join([_KO.TM_TILE_TIP, *dlg.tile_details(res), *notes])
+        why = number_warn_line(cand.number_warn) if cand else ""
+        tip = "\n".join([_KO.TM_TILE_TIP, *dlg.tile_details(res), *notes, *([why] if why else [])])
         self.big = _Pic(cand.path if cand else None, w, h, self, tip)
         if cand is None:
             self.big.setText(_KO.TM_WARN_TARGET_NO_COORD if res.is_target else _KO.TM_NO_PAIR)
@@ -446,8 +464,10 @@ class _Tile(QFrame):
             if folded:
                 shown = min(n, per * 2 - 1 + MORE_STEP * dlg.more_of(res))
             for i, c in enumerate(res.candidates[:shown]):
+                why = number_warn_line(c.number_warn)
                 p = _Pic(c.path, SMALL_PX, SMALL_PX, self,
-                         f"{_KO.TM_CAND_DIST_FMT.format(d=c.dist)} ({c.screen_col}, {c.screen_row})\n{_KO.TM_CAND_TIP}",
+                         "\n".join([f"{_KO.TM_CAND_DIST_FMT.format(d=c.dist)} {_num_text(c)}",
+                                    *([why] if why else []), _KO.TM_CAND_TIP]),
                          role="tmSmall")
                 p.set_picked(cand is not None and c.path == cand.path)
                 p.clicked.connect(self._choose)
@@ -464,9 +484,12 @@ class _Tile(QFrame):
                 grid.addWidget(b, shown // per, shown % per)
             v.addLayout(grid)
         v.addStretch(1)
+        if not self.big.pixmap().isNull():           # 이미 읽어 둔 사진은 이름 띠 · ☆ 를 만들기 전에 들어왔다
+            self.big._hug(self.big.pixmap())
 
     def _caption(self, top: str, bottom: str) -> None:
         cap = QLabel(f"{top}\n{bottom}" if bottom else top, self.big)
+        cap.setObjectName("tmCap")
         cap.setProperty("role", "tmCap")
         cap.setWordWrap(True)
         cap.setFixedWidth(self.big.width())
@@ -650,7 +673,7 @@ class _FilmDelegate(QStyledItemDelegate):
         return QSize(FILM_PX + 8 + extra, int(FILM_PX * 0.8) + 8)
 
 
-class TimeMachineDialog(QDialog):
+class TimeMachineDialog(DropTarget, QDialog):
     """왼쪽 메뉴 'Defect 타임머신' 화면."""
 
     def __init__(self, parent=None) -> None:
@@ -675,6 +698,7 @@ class TimeMachineDialog(QDialog):
         self._strip_bg: Optional[BgCall] = None
         self._strip_done = False                     # 기준 단위 웨이퍼들의 사진 목록이 다 왔나
         self._film_reset = False                     # 기준을 바꿨다 — 아래 줄을 지금 Defect 가 맨 앞에 오게
+        self._film_moved = 0.0                       # 아래 줄을 마지막으로 옮긴 때(누르고 있는지 가른다)
         # 아래 줄 그림 — 칸 사진과 따로 읽는다(세대 · 일꾼 · 줄).  다시 그려도 그림은 이 사전에서 되쓴다.
         self._film_icons: Dict[Path, QIcon] = {}
         self._film_busy: set = set()                 # 일꾼이 맡은 사진(다시 걸지 않는다)
@@ -708,6 +732,7 @@ class TimeMachineDialog(QDialog):
         self._bg: Optional[BgCall] = None
         self._prep: Optional[_Prepare] = None
         self._tile_w = TILE_W
+        self._size_touched = False               # 막대를 움직이기 전에는 칸 폭을 창에 맞춘다
         self._tgen = 0
         self._thumb_jobs: List[_ThumbJob] = []
         self._images: "OrderedDict[tuple, QImage]" = OrderedDict()   # (경로, px) → QImage, 오래 안 본 것부터 버림
@@ -757,7 +782,8 @@ class TimeMachineDialog(QDialog):
         hl = QHBoxLayout(head)
         hl.setContentsMargins(16, 0, 16, 0)
         hl.setSpacing(6)
-        self.pick_btn = _nf(NeonButton(_KO.TM_OPEN, role="ghost"))
+        self.pick_btn = _nf(NeonButton(_KO.TM_PICK, role="ghost"))
+        self.pick_btn.setProperty("grade", "panel")
         self.pick_btn.setToolTip(_KO.TM_OPEN_TIP)
         self.pick_btn.clicked.connect(self._on_pick)
         bind_open_key(self, self._on_pick, self.pick_btn)
@@ -806,6 +832,7 @@ class TimeMachineDialog(QDialog):
         self.saved_line = SavedLine(head)
         hl.addWidget(self.saved_line)
         self.excel_btn = _nf(NeonButton(_KO.TM_BTN_EXCEL, role="primary"))
+        self.excel_btn.setProperty("grade", "panel")
         self.excel_btn.setToolTip(_KO.TM_BTN_EXCEL_TIP)
         self.excel_btn.clicked.connect(self.save_excel)
         hl.addWidget(self.excel_btn)
@@ -815,6 +842,9 @@ class TimeMachineDialog(QDialog):
         self.prep_bar.setProperty("role", "pageProgress")
         self.prep_bar.setTextVisible(False)
         self.prep_bar.setFixedHeight(2)
+        keep = self.prep_bar.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)           # 2 px 자리를 늘 둔다 — 뜨고 질 때 아래 화면이 들썩이지 않게
+        self.prep_bar.setSizePolicy(keep)
         self.prep_bar.setVisible(False)
         root.addWidget(self.prep_bar)
 
@@ -1307,7 +1337,7 @@ class TimeMachineDialog(QDialog):
     def _cancel(self) -> None:
         """[취소] · ✕ · Esc — 살피기 · 찾기를 멈추고, 무엇이 멈췄는지 화면에 남긴다."""
         if self._exporter is not None and self._exporter.isRunning():
-            self._stop_excel()
+            stop_export(self._exporter)
             self._loading.hide_overlay()
             return
         if self._fill is not None:                       # 출력 전 읽기 — 멈추면 저장도 하지 않는다
@@ -1561,8 +1591,12 @@ class TimeMachineDialog(QDialog):
             return
         self._idx = max(0, min(i, len(sess.photos) - 1))
         self._result = TM.locate(sess, sess.photos[self._idx])
+        held = time.monotonic() - self._film_moved < motion.DUR_BASE / 1000      # 방향키를 누르고 있다
         self._select_film(sess.photos[self._idx])
-        self._render()
+        if held or self._loading.is_drawn():
+            self._render()
+        else:           # 다음 · 이전 Defect 의 사진 칸이 툭 갈리지 않게 — Defect 정보 · GL 과 같은 길
+            motion.swap_over(self.cards_scroll, self._render, duration=motion.DUR_SWIPE_IN)
 
     def is_taken(self) -> bool:
         return self._result is not None and self._result.target in self._basket
@@ -1629,7 +1663,8 @@ class TimeMachineDialog(QDialog):
     def tile_status(self, res: TM.StepResult, cand: Optional[TM.Candidate], state: str) -> str:
         """칸 아래 짧은 상태 — 장비는 섞일 때만, 웨이퍼 이름은 기준과 다를 때만 붙인다."""
         if state == "base":
-            text = _KO.TM_TILE_BASE_FMT.format(c=cand.screen_col, r=cand.screen_row) if cand else ""
+            text = ("" if not cand else _KO.TM_TILE_BASE_NUM_FMT.format(num=_num_text(cand)) if cand.number_warn
+                    else _KO.TM_TILE_BASE_FMT.format(c=cand.screen_col, r=cand.screen_row))
         elif state == "picked":
             text = _KO.TM_TILE_PICKED_FMT.format(d=cand.dist)
         elif state == "match":
@@ -1796,7 +1831,7 @@ class TimeMachineDialog(QDialog):
             elif TM.W_TARGET_NO_COORD in t.warnings:
                 text = _KO.TM_WARN_TARGET_NO_COORD
         self.alert_label.setText(text)
-        self.alert.setVisible(bool(text))
+        motion.reveal(self.alert, bool(text))
 
     # ------------------------------------------------------------------ 좌표 수동 보정
     def _cal_failed(self) -> List[TM.Unit]:
@@ -1815,7 +1850,7 @@ class TimeMachineDialog(QDialog):
     def _render_cal_bar(self) -> None:
         failed = self._cal_failed()
         self.cal_bar.setToolTip("\n".join(u.label for u in failed))
-        self.cal_bar.setVisible(bool(failed))
+        motion.reveal(self.cal_bar, bool(failed))
 
     def _on_calibrate(self) -> None:
         failed = self._cal_failed()
@@ -1912,8 +1947,29 @@ class TimeMachineDialog(QDialog):
         w = self.cards_scroll.viewport().width() - 2 * GRID_GAP
         return max(1, (w + GRID_GAP) // (self._tile_w + 4 + GRID_GAP))
 
+    def _fit_w(self, n: int) -> int:
+        """칸 ``n`` 개가 창 폭을 채우는 칸 폭."""
+        room = steady_width(self.cards_scroll) - 2 * GRID_GAP
+        cols = max(1, min(n, (room + GRID_GAP) // (TILE_W + 4 + GRID_GAP)))
+        return max(TILE_MIN, min(TILE_MAX, (room - (cols - 1) * GRID_GAP) // cols - 4))
+
+    def _fill_width(self, n: int) -> None:
+        self._tile_w = self._fit_w(n)
+        self.size_row.slider.blockSignals(True)
+        self.size_row.slider.setValue(self._tile_w)
+        self.size_row.slider.blockSignals(False)
+        self.size_row.value_label.setText(f"{self._tile_w} px")
+
+    def _tile_count(self) -> int:
+        pending = 0 if self._result is None else sum(
+            1 for u in self._units if u.key in self._pending and u.key not in self._hidden)
+        return len(self.tile_steps()) + pending
+
     def _render_cards(self) -> None:
+        self._relayout_timer.stop()      # 지금 폭으로 그린다 — 남은 예약이 똑같은 칸을 한 번 더 만들지 않게
         self._new_gen()
+        if not self._size_touched and self._result is not None:
+            self._fill_width(self._tile_count())
         box = QWidget()
         grid = QGridLayout(box)
         grid.setContentsMargins(GRID_GAP, GRID_GAP, GRID_GAP, GRID_GAP)
@@ -2040,10 +2096,26 @@ class TimeMachineDialog(QDialog):
             if self._strip_done:
                 self._film_reset = False
         elif self.film.currentRow() != row:
+            before = self.film.horizontalScrollBar().value()
             self.film.blockSignals(True)
             self.film.setCurrentRow(row)
             self.film.blockSignals(False)
             self.film.scrollToItem(self.film.item(row))
+            self._slide_film(before)
+
+    def _slide_film(self, before: int) -> None:
+        """방금 옮긴 아래 줄을 ``before`` 에서부터 미끄러뜨린다(Overkill 고르기의 사진 줄처럼).
+        방향키를 누르고 있을 때(앞 이동이 방금)는 그대로 바로 바뀐다."""
+        bar = self.film.horizontalScrollBar()
+        now = time.monotonic()
+        held, self._film_moved = now - self._film_moved < motion.DUR_BASE / 1000, now
+        target = bar.value()
+        anim = getattr(bar, "_motionScrollAnim", None)
+        if anim is not None:
+            anim.stop()                              # 앞 미끄럼이 지금 자리를 덮어쓰지 않게
+        if not held and target != before:
+            bar.setValue(before)
+            motion.animate_scroll(bar, target, duration=motion.DUR_FILM_SLIDE)
 
     def film_badge(self, row: int) -> Tuple[Optional[int], bool]:
         """아래 줄 ``row`` 의 ``(짝 있는 Step 수 — 그 웨이퍼 표가 하나도 없으면 None, 담았나)``."""
@@ -2143,6 +2215,7 @@ class TimeMachineDialog(QDialog):
                         self.want(cand.path, BIG_PX, None, pre=True)
 
     def _on_size(self, v: int) -> None:
+        self._size_touched = True
         self._tile_w = int(v)
         if self._result is not None:
             self._relayout_timer.start()
@@ -2159,7 +2232,7 @@ class TimeMachineDialog(QDialog):
 
     def want(self, path: Path, px: int, setter: Optional[Callable[[QImage], None]], *,
              pre: bool = False) -> None:
-        key = (str(path), px)
+        key = (str(path), round(px * self.devicePixelRatioF()))      # 화면 배율만큼 크게 읽어야 또렷하다
         img = self._images.get(key)
         if img is not None:
             self._images.move_to_end(key)
@@ -2267,8 +2340,10 @@ class TimeMachineDialog(QDialog):
             label = TM.wafer_label(ws.base_wafer)
             if label not in wafers:
                 wafers.append(label)
-            rows.append(TX.Row(label, tc.screen_col if tc else None, tc.screen_row if tc else None,
-                               tc.x if tc else None, tc.y if tc else None, tuple(cells)))
+            known = tc is not None and tc.number_warn != NUMBER_WARN_NO_GRID
+            rows.append(TX.Row(label, tc.screen_col if known else None, tc.screen_row if known else None,
+                               tc.x if tc else None, tc.y if tc else None, tuple(cells),
+                               number_warn_line(tc.number_warn) if tc else ""))
         lots = list(dict.fromkeys(self._lot_name(ws.base_unit) or ws.base_unit.label for _p, ws in picked))
         lot = " · ".join(lots)                           # 다른 LOT 을 기준으로 담은 줄이 섞이면 둘 다
         wafer = wafers[0] if len(wafers) == 1 else _KO.TM_EXCEL_WAFERS_FMT.format(n=len(wafers))
@@ -2378,17 +2453,6 @@ class TimeMachineDialog(QDialog):
         ex.signals.failed.connect(self._on_excel_failed)
         start_detached(ex, _LIVE)
 
-    def _stop_excel(self) -> None:
-        ex = self._exporter
-        if ex is None or not ex.isRunning():
-            return
-        for sig in (ex.signals.progress, ex.signals.done, ex.signals.failed):
-            try:
-                sig.disconnect()
-            except TypeError:
-                pass
-        ex.stop()
-
     def _on_excel_progress(self, done: int, total: int, msg: str) -> None:
         self._loading.set_progress(done, total, msg or _KO.LOAD_EXPORT)
 
@@ -2403,12 +2467,9 @@ class TimeMachineDialog(QDialog):
         path = self._saved
         if path is None:
             return
-        choice = sheets.choose(self, _KO.SAVE_SUCCESS_TITLE, _KO.SAVE_SUCCESS_FMT.format(path=path),
-                               [("open_file", _KO.BTN_OPEN_SAVED_FILE, "primary"),
-                                ("open_dir", _KO.BTN_OPEN_SAVED_FOLDER, "ghost"),
-                                ("close", _KO.MSG_BTN_CLOSE, "ghost")], default="open_file")
-        if choice in ("open_file", "open_dir"):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path if choice == "open_file" else path.parent)))
+        target = sheets.ask_open_saved(self, path)
+        if target is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
     def _on_excel_failed(self, msg: str) -> None:
         self._loading.hide_overlay()
@@ -2416,6 +2477,9 @@ class TimeMachineDialog(QDialog):
             self._start_excel(*self._last_excel)
 
     # ------------------------------------------------------------------ 끌어다 놓기 · 닫기
+    def _dropped(self, paths_) -> None:
+        self._on_paths(paths_)
+
     def _on_paths(self, paths_: list) -> None:
         self.route([Path(p) for p in paths_])
 
@@ -2430,7 +2494,9 @@ class TimeMachineDialog(QDialog):
     @tolerate_teardown
     def eventFilter(self, obj, ev):     # noqa: N802
         if ev.type() == QEvent.Type.Resize:
-            if obj is self.cards_scroll.viewport() and self._result is not None and self._last_cols != self._cols():
+            if obj is self.cards_scroll.viewport() and self._result is not None and (
+                    self._last_cols != self._cols()
+                    or (not self._size_touched and self._fit_w(self._tile_count()) != self._tile_w)):
                 self._relayout_timer.start()
             elif obj is self.film.viewport():
                 self._film_timer.start()
@@ -2443,28 +2509,9 @@ class TimeMachineDialog(QDialog):
             return
         super().keyPressEvent(e)
 
-    def hideEvent(self, event):         # noqa: N802
-        drop_clear(self)
-        super().hideEvent(event)
-
-    def dragEnterEvent(self, e):        # noqa: N802
-        drag_paths(self, e, self._drop_judge)
-
-    def dragMoveEvent(self, e):         # noqa: N802
-        self.dragEnterEvent(e)
-
-    def dragLeaveEvent(self, e):        # noqa: N802
-        drop_clear(self)
-        e.accept()
-
-    def dropEvent(self, e):             # noqa: N802
-        p = dropped_paths(self, e)
-        if p:
-            self._on_paths(p)
-
     def done(self, r: int) -> None:     # type: ignore[override]
         """창을 닫으면 도는 찾기 · 사진 읽기 · 엑셀 저장도 멈춘다."""
-        self._stop_excel()
+        stop_export(self._exporter)
         self._stop_fill()
         self._stop_cal()
         self._stop_bgprep()

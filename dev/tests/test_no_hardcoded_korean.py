@@ -13,7 +13,7 @@
 
 `ui/` 만 보던 시절 이 가드는 사용자에게 실제로 보이는 한글 47건을 통째로 놓쳤다 —
 자동 업데이트 로딩바 문구·실패 사유(`utils/updater.py`), OpenVINO 설치 결과
-(`learning/openvino_installer.py`), 첫 실행 부트스트랩 콘솔(`utils/bootstrap.py`).
+첫 실행 부트스트랩 콘솔(`utils/bootstrap.py`).
 그중 `updater.py` 의 "준비 중…" 은 `ko.py` 에 `BTN_START_PREPARING` 으로 **이미
 있었고**, "다운로드 중…" 은 같은 오버레이의 첫 문구(`UPDATE_DOWNLOADING`)와 어긋난
 채 화면에서 바뀌었다.  그 셋을 i18n 으로 옮기고 가드 범위에 넣는다.
@@ -89,7 +89,6 @@ def _korean_literals(path: pathlib.Path) -> list[tuple[int, str]]:
 _ALSO_CLEAN = (
     "utils/updater.py",              # 로딩 오버레이 단계 문구 + 실패 사유
     "utils/bootstrap.py",            # 첫 실행 콘솔(온라인/lite 배포)
-    "learning/openvino_installer.py",  # 설치 결과 사유
 )
 
 

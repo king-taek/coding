@@ -34,6 +34,7 @@ PHOTO_ROW_PT = 120          # 사진 줄 높이(pt)
 PHOTO_PX = (168, 156)       # 사진 칸에 맞춘 긴 변(px) — 열 폭 24 · 줄 높이 120 에 든다
 COL_W = 24
 CORNER_W = 16
+CORNER_WARN_W = 26          # ⚠ 번호 줄이 있으면 A 열을 넓혀 사진 줄 높이 안에 다 보이게
 BLOCK = 5                   # 결함 하나가 차지하는 줄 수
 
 
@@ -51,6 +52,7 @@ class Row:
     x: Optional[float]
     y: Optional[float]
     cells: Tuple[Cell, ...]
+    warn: str = ""                          # 번호가 확실하지 않을 때의 ⚠ 한 줄
 
 
 @dataclass
@@ -65,6 +67,8 @@ def _corner_text(r: Row) -> str:
     lines = [r.wafer]
     if r.col is not None and r.row is not None:
         lines.append(f"die ({r.col}, {r.row})")
+    if r.warn:
+        lines.append(r.warn)
     if r.x is not None and r.y is not None:
         lines.append(f"x {r.x:.0f} · y {r.y:.0f}")
     return "\n".join(lines)
@@ -97,7 +101,7 @@ def write_sheet(sheet: Sheet, dst: Path, progress=None, stop=None) -> Path:
     box = Border(left=thin, right=thin, top=thin, bottom=thin)
     ws["A1"] = sheet.title
     ws["A1"].font = Font(bold=True, size=12)
-    ws.column_dimensions["A"].width = CORNER_W
+    ws.column_dimensions["A"].width = CORNER_WARN_W if any(r.warn for r in sheet.rows) else CORNER_W
     corner = ws.cell(2, 1, _KO.TM_EXCEL_CORNER)
     corner.font = Font(bold=True)
     for j, (name, is_base) in enumerate(sheet.heads):
@@ -117,6 +121,8 @@ def write_sheet(sheet: Sheet, dst: Path, progress=None, stop=None) -> Path:
         ws.cell(top, 1, _KO.TM_EXCEL_NO_FMT.format(k=k)).font = Font(bold=True)
         info = ws.cell(top + 1, 1, _corner_text(r))
         info.alignment = Alignment(wrap_text=True, vertical="top")
+        if r.warn:
+            info.font = Font(size=9)
         ws.row_dimensions[top + 1].height = PHOTO_ROW_PT
         for j, cell in enumerate(r.cells):
             col = j + 2

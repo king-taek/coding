@@ -71,3 +71,55 @@ def test_requested_size_remembered_for_reclamp(qapp):
     row.set_thumb_size(row._requested_thumb_px)
     assert row._thumb_px > narrow_applied
     row.deleteLater()
+
+
+def test_resizing_never_nests_one_row_inside_another(qapp, monkeypatch):
+    """줄이 다시 놓이는 동안 다음 줄의 resizeEvent 가 그 안에서 또 불리면, 줄 수만큼 겹쳐 500쌍쯤부터 앱이 꺼진다."""
+    from aoi_verification.app.models.slot import ImageItem
+    from aoi_verification.app.ui.pages import match_review_page as mrp
+    inside, most = [0], [0]
+    real = mrp._MatchRow.resizeEvent
+
+    def counted(self, event):
+        inside[0] += 1
+        most[0] = max(most[0], inside[0])
+        try:
+            real(self, event)
+        finally:
+            inside[0] -= 1
+
+    monkeypatch.setattr(mrp._MatchRow, "resizeEvent", counted)
+    ms = [MatchResult(slot="S1", ref_path=Path(f"/r/{i}.jpg"), val_path=Path(f"/v/{i}.jpg"), score=0.5)
+          for i in range(40)]
+    more = {("S1", m.ref_path.name): [(ImageItem(slot="S1", path=Path(f"/c/{i}_{k}.jpg"), side="val"), -2.0)
+                                      for k in range(2)] for i, m in enumerate(ms)}
+    page = mrp.MatchReviewPage()
+    page.resize(1728, 894)
+    page.show()
+    page.load_state(ms, coord_mode=True, tolerance=200.0, candidates_by_ref=more)
+    for size in ((1280, 716), (1000, 700), (1728, 894)):
+        page.resize(*size)
+        for _ in range(12):
+            qapp.processEvents()
+        row = page._visible_rows()[0]
+        assert row.width() <= page._scroll.viewport().width(), size
+    assert most[0] == 1
+    page.close()
+
+
+def test_snapshot_is_taken_after_the_rows_fit(qapp):
+    """화면 전환이 찍기 전에 보이는 줄의 폭 맞추기가 끝나 있어야 한다 — 찍은 뒤에 바뀌면 툭 튄다."""
+    from aoi_verification.app.ui.pages import match_review_page as mrp
+    ms = [MatchResult(slot="S1", ref_path=Path(f"/r/{i}.jpg"), val_path=Path(f"/v/{i}.jpg"), score=0.5)
+          for i in range(6)]
+    page = mrp.MatchReviewPage()
+    page.resize(1000, 700)
+    page.load_state(ms, coord_mode=True, tolerance=200.0)
+    page.ensurePolished()
+    page.prepare_snapshot()
+    assert not any(r._refit_queued for r in page._rows[:page._ENTRANCE_ROWS])
+    before = [(r.width(), r._thumb_px) for r in page._visible_rows()[:3]]
+    for _ in range(6):
+        qapp.processEvents()
+    assert [(r.width(), r._thumb_px) for r in page._visible_rows()[:3]] == before
+    page.close()

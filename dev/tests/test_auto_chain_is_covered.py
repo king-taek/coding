@@ -76,11 +76,10 @@ def _auto_page(monkeypatch, n_ref: int, *, per_ref_ms: float = 0.0):
     vals = _items(n_ref, "val")          # ref 마다 서로 다른 val 을 기대짝으로
     mp.show()
     mp.load_state(queue=list(refs), val_pool_by_slot={"S1": vals},
-                  threshold=-1e9, auto_mode=True)
+                  threshold=-1e9)
     # 실제 자동 선계산과 같은 상태 — 전체를 하나의 차단 오버레이로 덮고 시작한다.
     mp._loading.show_overlay("점수 계산 중", cancelable=True)
     mp._fast_mode = True
-    mp._streaming_precompute = False
     mp._precompute_worker = None
     for i, r in enumerate(refs):
         mp._fast_results[(r.slot, r.path)] = [(vals[i].path, float(i))]
@@ -107,7 +106,7 @@ def _covered(mp) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# ① 사슬이 도는 **전 구간** 덮개가 있고, [되돌리기] 좌표는 오버레이가 먹는다
+# ① 사슬이 도는 **전 구간** 덮개가 있고, 화면 안을 누르면 오버레이가 먹는다
 # ---------------------------------------------------------------------------
 def test_auto_chain_is_covered_for_its_entire_run(styled_qapp, monkeypatch):
     monkeypatch.setattr(motion, "enabled", lambda: True)
@@ -117,7 +116,7 @@ def test_auto_chain_is_covered_for_its_entire_run(styled_qapp, monkeypatch):
     orig_pick = mp._on_pick
 
     def spy(entry):
-        btn = mp.undo_btn
+        btn = mp.center_img
         c = btn.mapTo(mp, QPoint(btn.width() // 2, btn.height() // 2))
         hit = mp.childAt(c)
         blocked = hit is mp._loading or (hit is not None
@@ -135,7 +134,7 @@ def test_auto_chain_is_covered_for_its_entire_run(styled_qapp, monkeypatch):
     assert not no_cover and not clickable, (
         f"자동 매치 {len(refs)}장 중 덮개가 살아 있지 않은 채 처리된 것 "
         f"{len(no_cover)}장({len(no_cover) / len(samples) * 100:.1f}%), "
-        f"[되돌리기] 좌표가 그대로 노출된 것 {len(clickable)}장"
+        f"사진 자리가 그대로 노출된 것 {len(clickable)}장"
         + (f"(그때 그 자리의 위젯: {clickable[0][2]})" if clickable else "")
         + ". set_progress 는 숨은 오버레이를 다시 띄우지 않는다 — "
         "'작업 중에는 덮는다' 를 지켜야 한다"
@@ -173,65 +172,6 @@ def test_auto_chain_progress_keeps_the_loading_contract(styled_qapp, monkeypatch
         f"진행이 뒤로 갔다: {seen[:8]}")
     assert seen[0][0] == 0 and seen[-1][0] == len(refs) - 1, (
         f"진행이 처음부터 끝까지 흐르지 않았다: {seen[0]} → {seen[-1]}")
-    mp.deleteLater()
-    styled_qapp.processEvents()
-
-
-# ---------------------------------------------------------------------------
-# ② 사슬 중 Ctrl+Z 가 발화해도 ref↔val 짝이 밀리지 않는다
-# ---------------------------------------------------------------------------
-def test_ctrl_z_during_auto_chain_cannot_shift_the_pairs(styled_qapp,
-                                                          monkeypatch):
-    """200쌍 실측 사고(157쌍 오확정)의 축소판 — 여기서는 150쌍.
-
-    ref i 의 기대 val 은 `vals[i]` 이고 점수도 i 다.  한 칸이라도 밀리면 점수가
-    어긋나므로 '엉뚱한 val 로 확정' 을 개수로 셀 수 있다(중복·누락은 0인 채로
-    틀리는 것이 이 사고의 특징이라, 개수만 보는 검사로는 잡히지 않는다).
-
-    ★ 두 수치는 **함께 정해야 한다**: 사슬 길이(150 × 6ms ≈ 0.9초)가 오버레이
-      퇴장(최소 표시 350ms + 페이드 112ms)보다 길고, 누르는 시점(110장째 ≈ 0.66초)
-      이 그 뒤여야 한다.  짧게 잡으면 **수리 전에도 통과한다** — 덮개가 아직 안
-      걷혀서 우연히 막히기 때문이다(실제로 60장 시나리오가 그랬다).
-      이 배치의 실측: 수리 전 undo 5회 발화·오확정 38쌍 / 수리 후 0회·0쌍.
-
-    ★ 누르는 주체는 `_on_pick` 안이 아니라 **독립 타이머**다.  사고의 핵심은
-      "예약된 `singleShot(0, _on_pick)` 과 되돌리기가 **엇갈리는**" 것이라,
-      `_on_pick` 안에서 누르면 그 엇갈림이 재현되지 않는다.
-    """
-    monkeypatch.setattr(motion, "enabled", lambda: True)
-    mp, refs, vals = _auto_page(monkeypatch, 150, per_ref_ms=6.0)
-    expect = {r.path: float(i) for i, r in enumerate(refs)}
-
-    fired = {"n": 0, "covered": 0}
-
-    def press():
-        if fired["n"] >= 5 or not (mp._state and mp._state.queue):
-            return
-        if len(mp._state.matches) < 110:      # 덮개가 걷힐 시간을 지난 뒤부터
-            QTimer.singleShot(1, press)
-            return
-        if _covered(mp):
-            fired["covered"] += 1
-        QTest.keyClick(mp, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
-        fired["n"] += 1
-        QTimer.singleShot(3, press)
-
-    QTimer.singleShot(0, press)
-    _run_chain(styled_qapp, mp)
-
-    assert fired["n"] == 5, "Ctrl+Z 를 계획대로 발사하지 못했다(시나리오 오류)"
-    ms = mp._state.matches
-    wrong = [m for m in ms if float(m.score) != expect[m.ref_path]]
-    seen = [m.ref_path for m in ms]
-    assert len(ms) == len(refs)
-    assert not wrong, (
-        f"{len(wrong)}/{len(refs)} 쌍이 엉뚱한 val 로 확정됐다 — "
-        "예약돼 있던 _on_pick 이 되돌리기로 바뀐 _current 에 적용됐다. "
-        f"(중복 {len(seen) - len(set(seen))} · 누락 {len(refs) - len(set(seen))} "
-        "— 개수로는 티가 나지 않는다)")
-    assert fired["covered"] == fired["n"], (
-        "덮개가 없는 순간에 눌렸는데도 짝이 안 밀렸다 — 우연일 수 있으니 "
-        "① 을 먼저 확인하라")
     mp.deleteLater()
     styled_qapp.processEvents()
 
@@ -332,62 +272,6 @@ def test_transition_snapshot_swallows_shortcuts(styled_qapp, monkeypatch):
     styled_qapp.processEvents()
     assert fired, "전환이 끝났는데도 키가 막혀 있다 — 필터가 해제되지 않았다"
     host.deleteLater()
-    styled_qapp.processEvents()
-
-
-def test_ctrl_z_during_page_transition_does_not_emit_finished_twice(
-        styled_qapp, monkeypatch):
-    """`main_window._show_page` 와 **같은 절차**로 전환하는 동안 Ctrl+Z 한 번."""
-    monkeypatch.setattr(motion, "enabled", lambda: True)
-    mp, refs, _vals = _auto_page(monkeypatch, 8)
-
-    stack = QStackedWidget()
-    stack.resize(1280, 800)
-    nxt = QLabel("검토 화면")
-    stack.addWidget(mp)
-    stack.addWidget(nxt)
-    stack.show()
-    styled_qapp.processEvents()
-
-    fins = {"n": 0}
-    committed = {"v": False}
-    during: dict = {}
-
-    def _show_next():
-        old = stack.currentWidget()
-        stack.setCurrentWidget(nxt)
-        pix = motion.snapshot(nxt)
-        stack.setCurrentWidget(old)          # ← 나가는 페이지가 다시 current 다
-        motion.transition_in(
-            stack, pix, forward=True,
-            on_commit=lambda: (stack.setCurrentWidget(nxt),
-                               committed.__setitem__("v", True)))
-        # 이 구간의 전제 — 나가는 MatchPage 는 **진짜로 보이고** 스택의 current 다.
-        # 그래서 '각 페이지의 isVisible 가드' 로는 이 키를 막을 수 없다.
-        during["visible"] = mp.isVisible()
-        during["is_current"] = stack.currentWidget() is mp
-        # 전환 중간에 사용자가 Ctrl+Z 를 누른다.
-        QTest.keyClick(mp, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
-
-    def on_fin():
-        fins["n"] += 1
-        if fins["n"] == 1:
-            _show_next()
-
-    mp.finished.connect(on_fin)
-    mp._on_precompute_finished()
-    t0 = time.perf_counter()
-    while not committed["v"] and time.perf_counter() - t0 < 10:
-        styled_qapp.processEvents()
-    styled_qapp.processEvents()
-
-    assert during.get("visible") and during.get("is_current"), (
-        f"전제가 깨졌다 — 나가는 페이지는 전환 내내 보이고 current 다: {during}")
-    assert fins["n"] == 1, (
-        f"finished 가 {fins['n']}회 나갔다 — 전환 중 되돌리기가 _advance 를 다시 "
-        "태웠다.  상위는 그때마다 미탐을 다시 쌓고 검토 화면을 다시 연다")
-    assert len(mp._state.matches) == len(refs), "전환 중 매치가 되돌려졌다"
-    stack.deleteLater()
     styled_qapp.processEvents()
 
 

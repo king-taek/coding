@@ -152,13 +152,8 @@ def ensure_shortcut(install_root: Optional[Path], app_root: Path) -> Optional[Pa
         return None
 
 
-def refresh_bats(install_root: Optional[Path], app_root: Path) -> list:
-    """업데이트로 받은 ``app\\scripts\\`` 의 실행 bat 을 설치 루트로 옮긴다(다를 때만).
-
-    ★ cmd 는 bat 을 **한 줄씩 다시 열어 읽는다** — 실행 중인 bat 을 바꾸면 옛 위치부터
-      새 내용을 읽어 엉뚱한 줄을 실행한다.  그래서 부르는 쪽이 bat 이 이미 끝난 뒤
-      (``start`` 로 띄워진 pythonw 에서 몇 초 뒤)에만 부른다(`main._StartupChecks`).
-    바꾼 파일 목록을 돌려준다."""
+def stale_bats(install_root: Optional[Path], app_root: Path) -> list:
+    """설치 루트에서 바꿔야 할 실행 bat — ``(새 내용, 놓을 자리)`` 들.  **읽기만** 하므로 언제 불러도 된다."""
     roots = [install_root] if install_root is not None else []
     if app_root.name == "app":
         roots.append(app_root.parent)
@@ -166,7 +161,7 @@ def refresh_bats(install_root: Optional[Path], app_root: Path) -> list:
                  if (r / "python" / "pythonw.exe").is_file()), None)
     if root is None:
         return []                              # 개발 작업트리·온라인 배포
-    changed = []
+    stale = []
     for name in _ROOT_BATS:
         src, dst = app_root / "scripts" / name, root / name
         try:
@@ -178,6 +173,19 @@ def refresh_bats(install_root: Optional[Path], app_root: Path) -> list:
                 continue
         except OSError:
             pass
+        stale.append((data, dst))
+    return stale
+
+
+def refresh_bats(install_root: Optional[Path], app_root: Path) -> list:
+    """업데이트로 받은 ``app\\scripts\\`` 의 실행 bat 을 설치 루트로 옮긴다(다를 때만).
+
+    ★ cmd 는 bat 을 **한 줄씩 다시 열어 읽는다** — 실행 중인 bat 을 바꾸면 옛 위치부터
+      새 내용을 읽어 엉뚱한 줄을 실행한다.  그래서 부르는 쪽이 bat 이 이미 끝난 뒤
+      (``start`` 로 띄워진 pythonw 에서 몇 초 뒤)에만 부른다(`main._StartupChecks`).
+    바꾼 파일 목록을 돌려준다."""
+    changed = []
+    for data, dst in stale_bats(install_root, app_root):
         try:
             tmp = dst.with_name(dst.name + ".new")
             tmp.write_bytes(data)

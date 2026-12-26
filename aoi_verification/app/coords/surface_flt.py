@@ -49,9 +49,10 @@ import math
 import re
 import struct
 from collections import namedtuple
-from functools import lru_cache
 from pathlib import Path
 from typing import Optional
+
+from .ini_text import cache_reads, is_file, note_read_failure
 
 __all__ = ["load_folder", "has_flt", "RawRecord", "sidecar_table"]
 
@@ -109,7 +110,7 @@ RawRecord = namedtuple(
 def _find_flt(folder: Path) -> Optional[Path]:
     for name in _FLT_CANDIDATES:
         p = folder / name
-        if p.exists():
+        if is_file(p):
             return p
     return None
 
@@ -292,7 +293,7 @@ def _parse_flt(path: Path) -> tuple[RawRecord, ...]:
     return ()
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def load_folder(folder: Path) -> tuple[RawRecord, ...]:
     """폴더의 Surface.flt 를 파싱해 RawRecord 튜플 반환(없거나 손상이면 빈 튜플).
 
@@ -306,7 +307,8 @@ def load_folder(folder: Path) -> tuple[RawRecord, ...]:
         if flt is None:
             return ()
         return _parse_flt(flt)
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.warning("Surface.flt 파싱 실패 — 측정정보 없음으로 처리: %s", folder,
                      exc_info=True)
         return ()

@@ -36,7 +36,7 @@ _BOTTOM = _CHIP_Y + _CHIP_H + 2
 
 
 def _mono(size: int = 9) -> QFont:
-    return QFont(theme.FONT_MONO.split(",")[0].strip('" '), size)
+    return QFont(theme.MONO_FAMILIES, size)
 
 
 def _px_font(px: int, *, mono: bool = False, bold: bool = False) -> QFont:
@@ -106,7 +106,6 @@ class HistogramChart(QWidget):
         self._lo = 0
         self._hi = 1
         self._levels = 256
-        self._range_data = False
         self._normalize = False
         self._drag: Optional[str] = None
         self._active = "lo"                     # 방향키가 옮길 손잡이
@@ -138,19 +137,16 @@ class HistogramChart(QWidget):
     def set_rows(self, rows: Sequence[tuple[int, str, str, np.ndarray]], levels: int,
                  selected: Optional[int]) -> None:
         """줄 쌓기 — [(번호, 이름, 색, 히스토그램)].  ``selected`` 는 밝게·크게 그린다."""
-        self._rows = [(int(i), n, c, np.asarray(h)) for i, n, c, h in rows]
-        self._sel_row = selected
-        self._compare = False
-        self._series = []
-        self._levels = int(levels)
-        self._update_domain()
-        self.update()
+        self._set_stack(rows, levels, selected, compare=False)
 
     def set_compare(self, rows: Sequence[tuple[int, str, str, np.ndarray]], levels: int) -> None:
         """A · B 비교 — 줄마다 이름 견본 · 자기 구역 비율 · 자기 분포 선, 축과 임계선은 하나."""
+        self._set_stack(rows, levels, None, compare=True)
+
+    def _set_stack(self, rows, levels: int, selected: Optional[int], *, compare: bool) -> None:
         self._rows = [(int(i), n, c, np.asarray(h)) for i, n, c, h in rows]
-        self._sel_row = None
-        self._compare = True
+        self._sel_row = selected
+        self._compare = compare
         self._series = []
         self._levels = int(levels)
         self._update_domain()
@@ -194,34 +190,11 @@ class HistogramChart(QWidget):
     def hover_gl(self) -> Optional[int]:
         return self._hover_gl
 
-    def set_range_data(self, on: bool) -> None:
-        self._range_data = bool(on)
-        self._update_domain()
-        self.update()
-
-    def domain(self) -> tuple[int, int]:
-        return self._domain
-
     def _empty(self) -> bool:
         return not self._rows and not self._series      # 사진 전 — 값이 없다
 
-    def _hists(self) -> list[np.ndarray]:
-        return [r[3] for r in self._rows] if self._rows else [h for _n, _c, h in self._series]
-
     def _update_domain(self) -> None:
-        top = self._levels - 1
-        hs = self._hists()
-        if not self._range_data or not hs:
-            self._domain = (0, top)
-            return
-        nz = [np.flatnonzero(h) for h in hs if h.size and h.any()]
-        if not nz:
-            self._domain = (0, top)
-            return
-        a = min(int(v[0]) for v in nz)
-        b = max(int(v[-1]) for v in nz)
-        m = max(1, int((b - a) * 0.05))
-        self._domain = (max(0, a - m), min(top, b + m))
+        self._domain = (0, self._levels - 1)
 
     # -- 좌표 ------------------------------------------------------------
     def _gl_x(self, gl: float) -> float:

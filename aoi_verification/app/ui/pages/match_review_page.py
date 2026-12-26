@@ -13,13 +13,11 @@
 
 from __future__ import annotations
 
-import weakref
-from concurrent.futures import wait
 from pathlib import Path
 
-from PyQt6.QtCore import (QEvent, QObject, QPoint, QRect, QRectF, Qt, QTimer,
+from PyQt6.QtCore import (QEvent, QPoint, QRect, QRectF, Qt, QTimer,
                           pyqtSignal)
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PyQt6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout,
                              QLabel, QScrollArea, QSizePolicy,
                              QVBoxLayout, QWidget)
@@ -29,15 +27,14 @@ from .. import motion
 from .. import theme
 from ..deferred import call_later
 from ..score_fmt import fmt_score
-from ..thread_pools import alive, thread_pool
 from ...models.result import MatchResult, MissEntry
 from ...models.slot import ImageItem, wafer_title
-from ...utils import image_io
 from ..widgets.neon_button import NeonButton
 from ..widgets.app_logo import build_logo_label
 from ..widgets.loading_overlay import LoadingOverlay
 from ..widgets.no_wheel_slider import SizeRow
-from ..widgets import photo_menu
+from ..widgets import photo_menu, photo_tile
+from ..widgets.photo_tile import PhotoClicks, PhotoLabel
 from ..widgets import sheet_host as sheets
 from ... import config as _config
 from ...coords import number_risk as _number_risk
@@ -150,84 +147,16 @@ def tally(matches, unmatched_keys, coord_mode: bool) -> tuple[int, int, int]:
     return ok, over, none
 
 
-class _ThumbLoader(QObject):
-    """중간 크기 캐시 파일 만들기(디코드 · 축소 · 저장)를 **UI 스레드 밖**에서 한다(10안).
-
-    ★ 예전엔 첫 paint 가 그 일을 UI 스레드에서 했다.  검토 화면에 처음 들어갈 때
-      전환 스냅샷이 썸네일을 그리는 순간 이 일이 한꺼번에 걸려, 전환이 약 0.25초
-      (검토 300행이면 0.5초) 멈췄다가 툭 나타났다(실측).  파일을 만드는 일만 일꾼
-      스레드가 하고, ``QPixmap`` 은 Qt 규칙대로 UI 스레드에서 만든다(``_LazyThumb._load``).
-    ★ 썸네일이 그사이 사라질 수 있으므로 약한 참조로 기다린다 — 죽은 위젯을 만지지 않는다.
-    """
-
-    ready = pyqtSignal(str)
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._pool = thread_pool(2, "review-thumb")      # 앱을 닫으면 줄 선 작업은 버린다
-        self._waiting: dict[str, list] = {}
-        # 일꾼 스레드에서 emit → 받는 쪽(이 객체)은 UI 스레드 소속이라 큐 연결이 된다.
-        self.ready.connect(self._deliver)
-
-    def request(self, thumb: "_LazyThumb") -> None:
-        key = str(thumb._path)
-        waiting = self._waiting.setdefault(key, [])
-        waiting.append(weakref.ref(thumb))
-        if len(waiting) == 1:                    # 같은 사진은 한 번만 만든다
-            self._pool.submit(self._work, key)
-
-    def _work(self, key: str) -> None:
-        try:
-            image_io.get_mid_path(Path(key))
-        except Exception:
-            pass                                 # 실패는 _load 의 폴백 그림이 맡는다
-        self.ready.emit(key)
-
-    def _deliver(self, key: str) -> None:
-        for ref in self._waiting.pop(key, []):
-            thumb = ref()
-            if thumb is None:
-                continue
-            try:
-                thumb._load()
-            except RuntimeError:
-                pass                             # 위젯이 이미 사라졌다
-
-
-def _ensure_mid(path: Path) -> None:
-    """일꾼 스레드용 — 중간 크기 캐시 파일만 만든다(실패는 `_load` 의 폴백 그림이 맡는다)."""
-    try:
-        image_io.get_mid_path(Path(path))
-    except Exception:
-        pass
-
-
-_thumb_loader: _ThumbLoader | None = None
-
-
-def _get_thumb_loader() -> _ThumbLoader:
-    global _thumb_loader
-    if _thumb_loader is None or not alive(_thumb_loader._pool):
-        _thumb_loader = _ThumbLoader()
-    return _thumb_loader
-
-
-class _LazyThumb(QLabel):
-    """첫 paint 시점에 썸네일을 지연 디코드하고, 우클릭 ‘크게보기’ 를 지원 (#6-4/#13)."""
+class _LazyThumb(PhotoLabel):
+    """검토 화면의 사진 칸 — 늘 중간 이미지(또렷하게), 우클릭 ‘크게보기’ 지원 (#6-4/#13)."""
 
     def __init__(self, path: Path, *, size: int = _THUMB_PX,
                  subtle: bool = False, enable_context_menu: bool = True,
                  on_view=None, parent=None) -> None:
-        super().__init__(parent)
-        self._path = Path(path)
-        self._size = int(size)
-        self._image_loaded = False
+        # 읽기 전 바탕은 패널보다 살짝 밝은 elev.
+        super().__init__(path, size, parent=parent, mid=True, fill=theme.ELEV)
         # 우클릭 ‘크게보기’ 동작 — 콜백이 주어지면 단일 확대 대신 좌우 비교를 연다 (#5).
         self._on_view = on_view
-        # 슬라이더 리사이즈를 재디코드 없이 처리하기 위한 원본(최대크기) 픽스맵.
-        self._source_pix: QPixmap | None = None
-        self.setFixedSize(self._size, self._size)
-        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         # 프레임을 패널보다 밝은 thumb_frame 으로 — 어두운 다이가 어두운 패널에
         # 묻히지 않게 경계를 분명히(C1). 차순위는 점선으로 '후보' 성격 유지.
         # ★ 인스턴스별 setStyleSheet 를 쓰지 않는다(#렉).  한 화면에 썸네일이 수백 개
@@ -236,10 +165,6 @@ class _LazyThumb(QLabel):
         #   같은 그림을 그리면서 비용은 1회다.  덤으로 색이 생성 시점에 박히지 않는다.
         self.setProperty("role", "thumbFrame")
         self.setProperty("subtle", "true" if subtle else "false")
-        # placeholder — 첫 paint 후 실제 이미지로 교체(패널보다 살짝 밝은 elev 바탕).
-        ph = QPixmap(self._size, self._size)
-        ph.fill(QColor(theme.ELEV))
-        self.setPixmap(ph)
         # 우클릭 컨텍스트 메뉴 (크게보기). 차순위 타일 내부 썸네일은 상위
         # _RunnerUpTile 이 좌우 비교 뷰어를 직접 열도록 비활성화한다 (#4).
         # 왼쪽 클릭도 같은 '크게 보기'(현택님: 사진 클릭하면 크게) — 차순위 타일 안의
@@ -250,47 +175,19 @@ class _LazyThumb(QLabel):
             self.customContextMenuRequested.connect(self._on_context_menu)
             self.setCursor(Qt.CursorShape.PointingHandCursor)
 
-    def paintEvent(self, event):  # noqa: N802
-        super().paintEvent(event)
-        if not self._image_loaded:
-            self._image_loaded = True
-            _get_thumb_loader().request(self)
-
-    def _load(self) -> None:
-        try:
-            # mid 캐시(~800px)를 소스로 → 인라인 표시도 선명(고화질, #4). 슬라이더
-            # 변경 시엔 재디코드 없이 이 보관 픽스맵을 재스케일.
-            self._source_pix = image_io.load_thumb_qpixmap(
-                self._path, _SIZE_MAX_PX, kind="mid")
-            self._apply_scaled()
-        except Exception:
-            pass
-
-    def _apply_scaled(self) -> None:
-        if self._source_pix is None or self._source_pix.isNull():
-            return
-        self.setPixmap(self._source_pix.scaled(
-            self._size, self._size,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        ))
-
     def set_size(self, size: int) -> None:
-        """슬라이더로 크기를 바꿀 때 호출 (#2) — 재디코드 없이 보관 픽스맵 재스케일.
-        아직 로드 전이면 다음 paint 에서 새 크기 기준으로 로드된다."""
-        self._size = int(size)
-        self.setFixedSize(self._size, self._size)
-        self._apply_scaled()
+        """슬라이더로 크기를 바꿀 때 호출 (#2)."""
+        self.set_side(int(size))
 
     def _on_context_menu(self, pos) -> None:
-        if photo_menu.ask(self, self.mapToGlobal(pos), self._path):
+        if photo_menu.ask(self, self.mapToGlobal(pos), self.path):
             self._view_large()
 
     def _view_large(self) -> None:
         if self._on_view is not None:
             self._on_view()
         else:
-            _open_fullscreen(self._path, self.window())
+            _open_fullscreen(self.path, self.window())
 
     def mousePressEvent(self, event):  # noqa: N802
         if self._click_to_view and event.button() == Qt.MouseButton.LeftButton:
@@ -327,7 +224,7 @@ class _PairCrossOut(QWidget):
         p.drawLine(m, self.height() - m, self.width() - m, m)
 
 
-class _RunnerUpTile(QFrame):
+class _RunnerUpTile(PhotoClicks, QFrame):
     """클릭 가능한 차순위 후보 썸네일.  클릭 시 swap_requested(item, score).
 
     우클릭 '크게 보기' 가 좌우(기준·후보) 비교 뷰어를 연다 (#4) — view_requested.
@@ -342,10 +239,8 @@ class _RunnerUpTile(QFrame):
         super().__init__(parent)
         self.item = item
         self.score = float(score)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.init_clicks()
         self.setToolTip(i18n.KO.RUNNERUP_TOOLTIP)
-        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.customContextMenuRequested.connect(self._on_context_menu)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(2)
@@ -374,23 +269,12 @@ class _RunnerUpTile(QFrame):
         """슬라이더 변경 시 썸네일을 그 자리에서 재스케일 (#2)."""
         self._img.set_size(size)
 
-    def mousePressEvent(self, event):  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.swap_requested.emit(self.item, self.score)
-        super().mousePressEvent(event)
+    # 더블클릭의 첫 누름은 이미 교체를 했다 — 교체한 뒤 크게 보는 것은 괜찮다(현택님 2026-11-24).
+    def on_click(self) -> None:
+        self.swap_requested.emit(self.item, self.score)
 
-    def mouseDoubleClickEvent(self, event):  # noqa: N802
-        # 더블클릭 = 크게 보기(현택님 2026-11-24 결정으로 바꿈 — 예전엔 오발 때문에 뺐다).
-        # 첫 번째 누름은 이미 교체를 했다 — 교체한 뒤 크게 보는 것은 괜찮다(같은 결정).
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.view_requested.emit(self.item)
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
-
-    def _on_context_menu(self, pos) -> None:
-        if photo_menu.ask(self, self.mapToGlobal(pos), self.item.path):
-            self.view_requested.emit(self.item)
+    def on_view(self) -> None:
+        self.view_requested.emit(self.item)
 
 
 class _MatchRow(QFrame):
@@ -416,6 +300,7 @@ class _MatchRow(QFrame):
                  no_coord: bool = False,
                  slot_no: str | None = None) -> None:
         super().__init__(parent)
+        self._refit_queued = False
         self.match = match
         self._slot_no = slot_no
         # 세션의 주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진 — 좌표 세션이면 좌표가 없어
@@ -507,7 +392,8 @@ class _MatchRow(QFrame):
         # ref 이미지 — 우클릭 ‘크게보기’ 는 단일 확대 대신 좌우 비교로 (#5).
         self._ref_img = self._make_thumb(match.ref_path, size=self._thumb_px,
                                          on_view=lambda: self._open_compare(0))
-        top.addWidget(self._ref_img)
+        # 검증 쪽은 사진 밑에 점수가 있어, 가운데로 맞추면 기준 사진만 9px 내려앉았다.
+        top.addWidget(self._ref_img, 0, Qt.AlignmentFlag.AlignTop)
         if not show_ref:
             # 같은 기준 사진의 두 번째 장비 줄부터는 기준 사진·슬롯명을 다시 그리지 않는다
             # — 자리는 남겨 열이 어긋나지 않게 한다(사용자 제안 '기준 1장에 장비별 후보').
@@ -520,11 +406,11 @@ class _MatchRow(QFrame):
         # 화살표 — ★ 폭을 **상수로 못 박는다**.  sizeHint 에 맡기면 서체·DPI 에 따라
         #   흔들리고, 상단 헤더는 그 값을 알 방법이 없어 '기준/검증' 라벨 정렬이 어긋난다.
         #   행과 헤더가 같은 `_ARROW_W` 를 쓰게 해 정렬이 우연이 아니게 한다.
-        arrow = QLabel("→", self)
+        self._arrow = arrow = QLabel("→", self)
         arrow.setProperty("role", "mutedArrow")
         arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        arrow.setFixedWidth(_ARROW_W)
-        top.addWidget(arrow)
+        arrow.setFixedSize(_ARROW_W, self._thumb_px)
+        top.addWidget(arrow, 0, Qt.AlignmentFlag.AlignTop)
 
         # 1위 매치 이미지 + **사진 바로 밑 점수**.  차순위 타일(_RunnerUpTile)은
         # 처음부터 사진 밑에 점수를 달았는데 1위만 우측 metric 컬럼에 있어, 같은
@@ -546,6 +432,8 @@ class _MatchRow(QFrame):
         self._val_score_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _val_col.addWidget(self._val_score_label)
         self._style_val_score(match.score)
+        if self._coord_mode:        # 거리는 오른쪽 거리 열에 있다 — 두 번 적지 않고 줄을 낮춘다
+            self._val_score_label.hide()
         top.addWidget(self._val_host)
 
         # ── 첫 줄 차순위 후보 — 1위 매치 바로 옆(인라인)에 붙는다 (#3). ──
@@ -595,17 +483,6 @@ class _MatchRow(QFrame):
         top.addWidget(self.btn_toggle)
 
         outer.addLayout(top)
-        # '매치 없음' 으로 표시한 줄에만 보이는 안내 한 줄 — 화면 낱말과 엑셀 낱말('미매칭')을
-        # 잇고, 후보가 그대로 살아 있다는 것을 말한다(안 A).
-        self._no_match_note = QLabel(i18n.KO.REVIEW_NO_MATCH_NOTE, self)
-        self._no_match_note.setProperty("role", "noMatchNote")
-        self._no_match_note.hide()
-        # 기준 사진 열 아래부터 — 슬롯 열(+간격)만큼 띄운다.
-        note_line = QHBoxLayout()
-        note_line.setContentsMargins(0, 0, 0, 0)
-        note_line.addSpacing(_SLOT_W + 12)
-        note_line.addWidget(self._no_match_note, 1)
-        outer.addLayout(note_line)
         self._apply_state()
 
         # ── 차순위 후보 영역 — 첫 줄은 위 인라인, 추가 줄은 아래 그리드 (#3/#5). ──
@@ -725,14 +602,21 @@ class _MatchRow(QFrame):
         """
         name = self.match.slot
         head, tail = name[:_SLOT_HEAD_CHARS], name[_SLOT_HEAD_CHARS:]
+        avail = max(40, (self._slot_label.width() or _SLOT_W) - 4)
+        fm = QFontMetrics(self._slot_label.font())
         if tail:
-            avail = max(40, (self._slot_label.width() or _SLOT_W) - 4)
-            fm = QFontMetrics(self._slot_label.font())
             tail = fm.elidedText(tail, Qt.TextElideMode.ElideMiddle, avail)
-        text = f"{head}\n{tail}" if tail else head
+        lines = [head, tail] if tail else [head]
         if self._slot_no and str(self._slot_no).strip():      # 이름 아래 한 줄 — `이름 · 슬롯 #N` 을 세 줄로 푼 모양
-            text += "\n" + i18n.KO.WAFER_SLOT_NO_FMT.format(no=str(self._slot_no).strip())
-        self._slot_label.setText(text)
+            lines.append("")
+            # 장비마다 번호가 달라 열 폭을 넘으면 줄을 바꾼다 — 그냥 두면 끝이 잘려 12 가 1 로 읽힌다.
+            for word in i18n.KO.WAFER_SLOT_NO_FMT.format(no=str(self._slot_no).strip()).split(" "):
+                longer = f"{lines[-1]} {word}".strip()
+                if fm.horizontalAdvance(longer) <= avail:
+                    lines[-1] = longer
+                else:
+                    lines.append(word)
+        self._slot_label.setText("\n".join(lines))
 
     def _grid_cols(self) -> int:
         """아래 추가 줄 후보 열 수 — 가용 폭에 맞게(가로 스크롤 방지, #3)."""
@@ -743,6 +627,14 @@ class _MatchRow(QFrame):
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
         self._elide_slot()
+        # ★ 여기서 바로 다시 놓지 마라 — 후보 칸을 보이는 순간 Qt 가 목록 전체를 그 자리에서 다시 놓아, 다음 줄의
+        #   resizeEvent 가 이 안에서 또 불린다.  줄 수만큼 겹쳐, 창 크기를 바꾸면 앱이 꺼졌다(600쌍에서 재현).
+        if not self._refit_queued:
+            self._refit_queued = True
+            QTimer.singleShot(0, self._refit_to_width)
+
+    def _refit_to_width(self) -> None:
+        self._refit_queued = False
         # 폭이 줄어 클램프 결과가 달라지면 이미지 크기를 다시 맞춘다 — 좁은 창에서도
         # 두 이미지가 행에 들어가 '매치 없음' 버튼이 잘리지 않게 (#2/#3).
         new_applied = max(_SIZE_MIN_PX,
@@ -842,6 +734,7 @@ class _MatchRow(QFrame):
         self._thumb_px = applied
         self._runnerup_px = max(40, int(applied * 0.8))
         self._ref_img.set_size(applied)
+        self._arrow.setFixedHeight(applied)
         self._val_img.set_size(applied)
         self._slash.setGeometry(self._val_img.rect())
         # 사진 밑 점수를 담은 컨테이너도 같은 폭이어야 헤더 정렬이 유지된다.
@@ -1012,16 +905,13 @@ class _MatchRow(QFrame):
         r = theme.PROFILE.row_radius
         p.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), r, r)
 
-    def set_unmatched(self, unmatched: bool, *, animate: bool = False) -> None:
+    def set_unmatched(self, unmatched: bool) -> None:
         """'매치 없음' 표시를 켜고 끈다(안 A, 사용자 결정 2026-11-11).
 
-        켜면 검증 사진에 사선, 거리에 취소선, 줄 아래 안내 한 줄.  **후보는 그대로 둔다** —
+        켜면 검증 사진에 사선, 거리에 취소선.  **후보는 그대로 둔다** —
         후보를 누르면 그 사진으로 바뀌고 표시가 풀린다(`MatchReviewPage._on_swap`).
-        ``animate`` — 사용자가 방금 누른 경우에만 줄 높이 변화를 보여 준다(08안).
         """
-        from .. import motion
         self._is_unmatched = unmatched
-        h0 = self.height()
         if unmatched:
             # 되돌리기(↩) 상태 — reject 의도 해제(호버에서 위험색 안 뜨게).
             self.btn_toggle.setText(i18n.KO.BTN_RESTORE_COMPACT)
@@ -1033,25 +923,10 @@ class _MatchRow(QFrame):
             self.btn_toggle.setProperty("intent", "reject")
         self._slash.setGeometry(self._val_img.rect())
         self._slash.setVisible(unmatched)
-        # 되돌릴 때 글이 툭 사라지지 않게 옛 모습의 사본을 짧게 흐린다(120ms 가속, 모션 후보 12).
-        note_was = (motion.grab_in_place(self._no_match_note)
-                    if animate and not unmatched and motion.enabled() and self.isVisible()
-                    and self._no_match_note.isVisible() else None)
-        self._no_match_note.setVisible(unmatched)
-        if note_was is not None:
-            motion.crossfade_over(self._no_match_note, note_was, duration=motion.DUR_FADE_OUT,
-                                  easing=motion.EASE_EXIT)
         self.btn_toggle.style().unpolish(self.btn_toggle)
         self.btn_toggle.style().polish(self.btn_toggle)
         # 줄 면·칩·거리 취소선은 상태 프로퍼티로 일괄 적용 (#1).
         self._apply_state()
-        if animate and motion.enabled() and self.isVisible():
-            self.layout().activate()
-            motion.animate_height(self, h0, self.sizeHint().height(),
-                                  duration=motion.DUR_ROW_RESIZE)
-            if unmatched:
-                motion.fade_in(self._no_match_note, delay_ms=60,
-                               duration=motion.DUR_TILE_IN)
 
 
 class _TallyChip(QLabel):
@@ -1130,7 +1005,7 @@ class MatchReviewPage(QWidget):
         #   '지금 어느 단계인지' 를 화면이 말해 주지 않았다(다른 페이지는 전부 표제가 있다).
         head = QHBoxLayout()
         head.setSpacing(16)
-        head.addWidget(build_logo_label(self, inline=True))
+        head.addWidget(build_logo_label(self))
         self.title = QLabel(i18n.KO.MATCH_REVIEW_TITLE, self)
         self.title.setProperty("role", "title")
         head.addWidget(self.title)
@@ -1371,7 +1246,6 @@ class MatchReviewPage(QWidget):
         # (슬롯, 기준) — 다중 검증 장비의 합친 검토는 (장비 번호, 슬롯, 기준)(`multi_val_flow`).
         given = frozenset((t[0], t[1], Path(t[2])) if len(t) == 3 else (t[0], Path(t[1]))
                           for t in coord_classical_refs)
-        listed = {(m.slot, Path(m.ref_path)) for m in self._matches}
         n_no_coord = len({(m.slot, Path(m.ref_path)) for m in self._matches
                           if _classical_hit(given, m)})
         side = i18n.KO.COL_VAL if self._reverse else i18n.KO.COL_REF     # 왼쪽 열(교차 2차는 검증)
@@ -1503,10 +1377,9 @@ class MatchReviewPage(QWidget):
 
         화면 전환 스냅샷(`prepare_snapshot`)은 그 뒤에 오므로, 그때는 대개 파일이 이미
         있어 UI 스레드는 읽기만 한다."""
-        pool = _get_thumb_loader()._pool
         for row in self._rows[:self._ENTRANCE_ROWS]:
             for th in row.findChildren(_LazyThumb):
-                pool.submit(_ensure_mid, th._path)
+                photo_tile.loads().warm(th.path, "mid")
 
     def prepare_snapshot(self) -> None:
         """화면 전환이 이 페이지를 찍기 **직전**에 창이 부른다(F1A — 행이 두 번 나타나던 결함).
@@ -1525,6 +1398,9 @@ class MatchReviewPage(QWidget):
             if self._scroll_host.layout() is not None:
                 self._scroll_host.layout().activate()
             self._scroll.widget().adjustSize()
+            for row in self._rows[:self._ENTRANCE_ROWS]:
+                if getattr(row, "_refit_queued", False):    # 폭 맞추기도 찍기 전에 끝낸다 — 아니면 옛 배치가 찍힌다
+                    row._refit_to_width()
         vp = self._scroll.viewport()
         vis = QRect(0, 0, vp.width(), vp.height())
         thumbs = []
@@ -1533,15 +1409,8 @@ class MatchReviewPage(QWidget):
                 continue
             if not QRect(row.mapTo(vp, QPoint(0, 0)), row.size()).intersects(vis):
                 continue
-            thumbs += [t for t in row.findChildren(_LazyThumb) if not t._image_loaded]
-        if thumbs:
-            pool = _get_thumb_loader()._pool
-            futs = {pool.submit(_ensure_mid, t._path): t for t in thumbs}
-            done, _ = wait(futs, timeout=self._SNAPSHOT_THUMB_WAIT_S)
-            for f in done:
-                th = futs[f]
-                th._image_loaded = True
-                th._load()
+            thumbs += row.findChildren(_LazyThumb)
+        photo_tile.wait_for(thumbs, self._SNAPSHOT_THUMB_WAIT_S)
         if getattr(self, "_entrance_pending", False) and not self._pending_rows:
             self._entrance_pending = False      # 전환이 곧 진입 모션 — 한 번만 등장
 
@@ -1778,6 +1647,9 @@ class MatchReviewPage(QWidget):
             new_row.swap_requested.connect(self._on_swap)
             new_row.more_clicked.connect(self._on_row_more)
             new_row.less_clicked.connect(self._on_row_less)
+            if old_row._visible_lines > 1:      # 펼쳐 고른 줄은 펼친 채 — 접히면 아래 줄이 튄다
+                new_row._visible_lines = old_row._visible_lines
+                new_row._layout_runner_tiles()
             if layout_idx >= 0:
                 self._list_layout.insertWidget(layout_idx, new_row)
             else:
@@ -1788,13 +1660,12 @@ class MatchReviewPage(QWidget):
             if self._current_row is old_row:
                 self._current_row = None
                 self._set_current(new_row)
-            # ★ 22안-B — 교체 직후 **행 전체가 한 번 펄스**한다.  교체는 행을 통째로
-            #   다시 만들기 때문에 새 행의 `_prev_state` 가 None 이고, 그래서
-            #   `_apply_state` 의 상태 전환 펄스가 **터지지 않는다** — 눌렀는데
-            #   스냅으로 바뀌어 무엇이 달라졌는지 눈이 다시 찾아야 했다.
-            #   시안이 고른 안은 '기존 헬퍼 그대로' 라 신규 코드가 0 이다.
+            # 교체는 행을 새로 만들어 상태 전환 펄스가 안 터진다 — 무엇이 바뀌었는지 파란 테두리로 한 번 알린다
+            # ('매치 없음' 과 같은 붉은색은 쓰지 않는다).  테두리는 지금 크기로 그려지니 자리를 먼저 잡는다.
             from .. import motion
-            motion.pulse(new_row)
+            new_row.setVisible(True)
+            motion.settle_layout()
+            motion.flash_outline(new_row, theme.ACCENT)
         self._update_summary()
 
     def _lookup_runners_up(self, match: MatchResult, score_cache, val_pool) -> list:
@@ -1849,17 +1720,17 @@ class MatchReviewPage(QWidget):
         row = self._rows_by_key.get(key)
         if row is not None:
             # 행은 제자리에 두고 빨간 테두리 강조만 토글한다 (#1).
-            row.set_unmatched(now_unmatched, animate=True)
+            motion.swap_over(row, lambda: row.set_unmatched(now_unmatched))
         self._update_summary()
 
     def _update_summary(self) -> None:
-        """상단 통계 칩 갱신 — 유지·일치는 항상, 예외(초과/매치 없음/실패)는
+        """상단 통계 칩 갱신 — 일치는 항상, 유지는 일치와 다를 때만, 예외(초과/매치 없음/실패)는
         0 이 아닐 때만 노출해 시선을 예외로 모은다."""
         ok, over, none = tally(self._matches, self._unmatched_keys,
                                self._coord_mode)
         kept = len(self._matches) - len(self._unmatched_keys)
         self._set_chips([
-            ("kept", i18n.KO.TALLY_KEPT_FMT, kept, theme.INK, True),
+            ("kept", i18n.KO.TALLY_KEPT_FMT, kept, theme.INK, kept != ok),   # 매치와 같으면 같은 숫자 두 번
             ("ok", i18n.KO.TALLY_OK_FMT, ok, theme.PASS, True),
             ("over", i18n.KO.TALLY_OVER_FMT, over, theme.DANGER, over > 0),
             ("none", i18n.KO.TALLY_NO_MATCH_FMT, none, theme.INK2, none > 0),

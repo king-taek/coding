@@ -12,9 +12,7 @@
 확정돼 **엑셀에 사실이 아닌 미탐이 남는다.**  사용자는 자기가 무엇을 바꿨는지도
 모른다 — 이 저장소가 가장 비싸게 치는 오류다.
 
-**누를 이유가 없다.**  `AutomationLevel.AUTO_MODES` 는 `{USER_SELECT, AUTO_ALL}`
-이라 `is_auto()` 가 모든 자동화 수준에서 True 이고, 2단계 매칭은 언제나 자동이다
-(수동 스트리밍 경로는 도달하지 않는다).  그래서 오버레이를 다시 띄우는 대신
+**누를 이유가 없다.**  2단계 매칭은 자동화 수준과 상관없이 언제나 자동이다.  그래서 오버레이를 다시 띄우는 대신
 **누를 수 있는 것 자체를 없앴다** — 더 확실한 방어다.
 
 여기서 세우는 계약: 이 화면에 '매칭 없음' 을 확정하는 **사람 경로가 없다.**
@@ -29,17 +27,6 @@ from PyQt6.QtGui import QShortcut                                  # noqa: E402
 from PyQt6.QtWidgets import QPushButton                            # noqa: E402
 
 from aoi_verification.app.ui.pages.match_page import MatchPage     # noqa: E402
-from aoi_verification.app.utils.prefs import AutomationLevel       # noqa: E402
-
-
-def test_every_automation_level_is_automatic() -> None:
-    """이 제거의 전제 — 수동 모드가 되살아나면 이 테스트가 먼저 깨진다."""
-    assert AutomationLevel.AUTO_MODES == frozenset(
-        {AutomationLevel.USER_SELECT, AutomationLevel.AUTO_ALL})
-    for level in (AutomationLevel.USER_SELECT, AutomationLevel.AUTO_ALL):
-        assert AutomationLevel.is_auto(level), (
-            f"{level} 이 더 이상 자동이 아니다 — 수동 모드가 생겼다면 "
-            "[매칭 없음] 버튼과 N 단축키를 그 모드에서만 되살려야 한다")
 
 
 def test_no_match_button_is_gone(styled_qapp):
@@ -63,14 +50,6 @@ def test_the_n_shortcut_is_gone(styled_qapp):
     page.deleteLater()
 
 
-def test_undo_shortcut_is_kept(styled_qapp):
-    """대조군 — 되돌리기(Ctrl+Z)는 그대로 둔다(사용자가 지시한 범위가 아니다)."""
-    page = MatchPage()
-    keys = [s.key().toString() for s in page.findChildren(QShortcut)]
-    assert "Ctrl+Z" in keys, f"되돌리기 단축키까지 지웠다: {keys}"
-    page.deleteLater()
-
-
 def test_the_program_path_still_confirms_no_match(styled_qapp, tmp_path):
     """자동 경로는 그대로 — 후보가 없는 기준 사진은 여전히 미탐으로 확정된다."""
     from aoi_verification.app.models.slot import ImageItem
@@ -82,15 +61,13 @@ def test_the_program_path_still_confirms_no_match(styled_qapp, tmp_path):
         p.write_bytes(b"")
         items.append(ImageItem(slot="S1", path=p, side="ref"))
     page.load_state(queue=items, val_pool_by_slot={"S1": []},
-                    threshold=0.5, auto_mode=True)
+                    threshold=0.5)
     styled_qapp.processEvents()
 
     # `_confirm_no_match` 의 계약: `_current` 는 큐의 머리다(`queue.pop(0)` 를 한다).
     page._state.queue[:] = list(items)
     page._current = items[0]
-    # 프로그램 경로는 `user=False` 를 **명시한다** — 기본값(`user=True`)은
-    # '모르면 사람이 누른 것으로 본다' 는 안전한 쪽에 남겨 둔다.
-    page._confirm_no_match(user=False)
+    page._confirm_no_match()
     assert items[0] in page._state.no_match["S1"], (
         "프로그램 경로까지 막혔다 — 후보 0개인 기준 사진을 미탐으로 확정하지 못한다")
     page.deleteLater()

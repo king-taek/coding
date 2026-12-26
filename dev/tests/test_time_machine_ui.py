@@ -564,6 +564,18 @@ def test_photo_opens_large_on_double_click_like_the_rest_of_the_app(styled_qapp,
         dlg.close()
 
 
+def test_cards_are_not_rebuilt_right_after_loading(styled_qapp, tmp_path):
+    """읽는 동안 창 폭이 바뀌어 예약된 '다시 맞추기' 는 그 사이 새로 그리면 버린다 — 같은 칸을 한 번 더 만들었다."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    dlg = TimeMachineDialog()
+    dlg.open_path(_lot(tmp_path))
+    assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
+    dlg._relayout_timer.start()
+    dlg._render()
+    assert not dlg._relayout_timer.isActive()
+    dlg.close()
+
+
 def test_wafers_flow_in_one_strip_and_basket_crosses_them(styled_qapp, tmp_path, monkeypatch):
     """웨이퍼를 고르지 않는다(사용자 고름 2026-12-17 '1A') — 아래 줄에 웨이퍼가 이어 붙고 ← → 로 넘어가며,
     넘어가도 담은 Defect 는 그대로 · 엑셀은 웨이퍼마다 제 줄."""
@@ -754,11 +766,11 @@ def test_step_row_right_click_does_nothing(styled_qapp, tmp_path, monkeypatch):
         dlg.close()
 
 
-def test_top_button_reads_output(styled_qapp):
+def test_top_button_reads_save_excel(styled_qapp):
     from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
     dlg = TimeMachineDialog()
     try:
-        assert dlg.excel_btn.text() == "출력"
+        assert dlg.excel_btn.text() == "엑셀로 저장"
     finally:
         dlg.close()
 
@@ -1244,3 +1256,61 @@ def test_cancelling_the_add_scan_restarts_the_background_read(styled_qapp, tmp_p
         assert started == [1]
     finally:
         dlg.close()
+
+
+@pytest.mark.parametrize("warn", ["no_table", "no_grid"])
+def test_uncertain_number_is_marked_on_the_tile_and_in_excel(styled_qapp, tmp_path, monkeypatch, warn):
+    from aoi_verification.app.coords.models import DefectCoord
+    from aoi_verification.app.coords.single_info import number_warn_line
+    from aoi_verification.app.models import time_machine as TM
+    from aoi_verification.app.ui.widgets import time_machine_dialog as tm_dialog
+    monkeypatch.setattr(TM, "_resolve_batch", lambda paths, progress=None: {
+        p: DefectCoord(3, 5, 10.0, 10.0, "camtek_ini", number_warn=warn) for p in paths})
+    dlg = _open(styled_qapp, _lot(tmp_path))
+    try:
+        base = dlg._result.steps[0]
+        text = dlg.tile_status(base, base.candidates[0], "base")
+        assert text.startswith("기준 ⚠")
+        assert ("(3, 5)" in text) == (warn != "no_grid")       # 격자를 못 읽은 번호는 다른 화면처럼 보이지 않는다
+        why = number_warn_line(warn)
+        assert why and any(why in p.toolTip() for p in dlg.findChildren(tm_dialog._Pic))
+        dlg.toggle_take()
+        row = dlg.build_sheet().rows[0]
+        assert row.warn == why and (row.col is None) == (warn == "no_grid")
+    finally:
+        dlg.close()
+
+
+def test_tiles_fill_width_until_size_is_touched(styled_qapp, tmp_path):
+    """크기를 손대지 않았으면 칸이 창 폭을 채우고(가로 스크롤 없음), 막대를 움직이면 그 값을 지킨다."""
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TILE_W, TimeMachineDialog
+    dlg = TimeMachineDialog()
+    dlg.resize(1700, 900)
+    dlg.show()
+    try:
+        dlg.open_path(_lot(tmp_path, n_defects=2))
+        assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
+        assert _wait(styled_qapp, lambda: dlg.tile_w() == dlg._fit_w(dlg._tile_count()))
+        assert dlg.tile_w() > TILE_W and dlg.size_row.slider.value() == dlg.tile_w()
+        assert dlg.cards_scroll.horizontalScrollBar().maximum() == 0
+        dlg.size_row.slider.setValue(200)
+        dlg.resize(1400, 900)
+        assert _wait(styled_qapp, lambda: dlg.tile_w() == 200)
+    finally:
+        dlg.close()
+
+
+def test_film_slide_finishes_within_220ms(styled_qapp, monkeypatch):
+    """아래 사진 줄 넘김은 220ms 를 넘기지 않는다(기본 스크롤은 240ms 라 245ms 로 재였다)."""
+    from types import SimpleNamespace
+
+    from PyQt6.QtWidgets import QScrollBar
+    from aoi_verification.app.ui import motion
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    bar, asked = QScrollBar(), []
+    bar.setRange(0, 100)
+    bar.setValue(50)
+    monkeypatch.setattr(motion, "animate_scroll", lambda b, t, duration=motion.DUR_BASE: asked.append(motion.dur(duration)))
+    me = SimpleNamespace(film=SimpleNamespace(horizontalScrollBar=lambda: bar), _film_moved=0.0)
+    TimeMachineDialog._slide_film(me, 0)
+    assert asked and asked[0] <= 220 - 16          # 첫 프레임 몫(16ms)을 남긴다

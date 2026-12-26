@@ -1,4 +1,4 @@
-"""SlotFeatureCache — RAM 캐시 / 활성 슬롯 / lookahead 정리."""
+"""SlotFeatureCache — RAM 캐시 / 활성 슬롯 정리."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ def _items(slot: str, n: int) -> List[ImageItem]:
 
 def test_empty_cache_state(isolated_cache):
     c = SlotFeatureCache()
-    assert c.active_slot() is None
     assert c.has("S1") is False
     assert c.size() == 0
     assert c.get_features("S1") is None
@@ -68,27 +67,12 @@ def test_set_active_drops_other_slots(isolated_cache, monkeypatch):
     from aoi_verification.app.similarity import pipeline
     monkeypatch.setattr(pipeline, "extract", lambda p, **_kw: object())
 
-    c = SlotFeatureCache(keep_lookahead=False)
+    c = SlotFeatureCache()
     c.build("S1", _items("S1", 2))
     c.build("S2", _items("S2", 2))
-    assert sorted(c.known_slots()) == ["S1", "S2"]
+    assert c.has("S1") and c.has("S2")
     c.set_active("S2")
-    assert c.known_slots() == ["S2"]
-    assert c.active_slot() == "S2"
-
-
-def test_lookahead_kept_when_enabled(isolated_cache, monkeypatch):
-    from aoi_verification.app.similarity import pipeline
-    monkeypatch.setattr(pipeline, "extract", lambda p, **_kw: object())
-
-    c = SlotFeatureCache(keep_lookahead=True)
-    c.build("A", _items("A", 1))
-    c.build("B", _items("B", 1))
-    c.set_lookahead("B")
-    c.build("C", _items("C", 1))
-    c.set_active("C")
-    # active=C + lookahead=B 유지, A 제거.
-    assert sorted(c.known_slots()) == ["B", "C"]
+    assert not c.has("S1") and c.has("S2")
 
 
 def test_clear_resets_everything(isolated_cache, monkeypatch):
@@ -100,8 +84,7 @@ def test_clear_resets_everything(isolated_cache, monkeypatch):
     assert c.size() == 2
     c.clear()
     assert c.size() == 0
-    assert c.active_slot() is None
-    assert c.known_slots() == []
+    assert not c.has("S1")
 
 
 def test_release_drops_single_slot(isolated_cache, monkeypatch):
@@ -109,16 +92,14 @@ def test_release_drops_single_slot(isolated_cache, monkeypatch):
     from aoi_verification.app.similarity import pipeline
     monkeypatch.setattr(pipeline, "extract", lambda p, **_kw: object())
 
-    c = SlotFeatureCache(keep_lookahead=False)
+    c = SlotFeatureCache()
     c.build("S1", _items("S1", 2))
     c.build("S2", _items("S2", 2))
     c.set_active("S2")
-    c.set_lookahead("S2")
     c.release("S2")
     assert c.has("S2") is False
-    assert c.active_slot() is None
     # S1 은 set_active 의 자동 정리로 이미 사라졌어야.
-    assert c.known_slots() == []
+    assert not c.has("S1")
 
 
 def test_streaming_precompute_releases_and_signals(isolated_cache, monkeypatch):
@@ -134,7 +115,7 @@ def test_streaming_precompute_releases_and_signals(isolated_cache, monkeypatch):
     monkeypatch.setattr(pipeline, "extract", lambda p, **_kw: object())
     monkeypatch.setattr(pipeline, "score", lambda a, b, **_kw: 0.5)
 
-    cache = SlotFeatureCache(keep_lookahead=False)
+    cache = SlotFeatureCache()
     scores = SlotScoreCache()
     tasks = [
         ("S1", _items("S1", 2), _items("S1", 2)),
@@ -154,7 +135,7 @@ def test_streaming_precompute_releases_and_signals(isolated_cache, monkeypatch):
 
     assert finished_slots == [("S1", 1, 3), ("S2", 2, 3), ("S3", 3, 3)]
     # 슬롯 features 는 모두 해제, 점수 12 개 (3 slot × 2 ref × 2 val) 보존.
-    assert cache.known_slots() == []
+    assert cache.size() == 0
     assert scores.size() == 12
 
 
@@ -170,7 +151,7 @@ def test_worker_signal_disconnect_blocks_late_emit(isolated_cache, monkeypatch):
     monkeypatch.setattr(pipeline, "extract", lambda p, **_kw: object())
     monkeypatch.setattr(pipeline, "score", lambda a, b, **_kw: 0.5)
 
-    cache = SlotFeatureCache(keep_lookahead=False)
+    cache = SlotFeatureCache()
     scores = SlotScoreCache()
     worker = SlotPrecomputeWorker(
         [("S1", _items("S1", 1), _items("S1", 1))],

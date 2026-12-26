@@ -28,6 +28,7 @@ class _Overlay:
 
 
 class _Sig(QObject):
+    progress = pyqtSignal(int, int, str)       # 진짜 저장 일꾼에 있는 신호
     done = pyqtSignal(str)
     failed = pyqtSignal(str)
 
@@ -113,15 +114,14 @@ def test_extract_export_cancel_stops_worker_and_ignores_late_result(styled_qapp)
     assert got == []                       # 늦은 완료가 화면을 되살리지 않는다
 
 
-def test_cancel_stops_ocr_and_openvino_workers(styled_qapp):
-    for attr in ("_ocr_worker", "_openvino_worker"):
-        w = _Exp()
-        win = MW.MainWindow.__new__(MW.MainWindow)
-        win._stage = ""
-        win._extract_exporter = win._ocr_worker = win._openvino_worker = None
-        setattr(win, attr, w)
-        MW.MainWindow._on_loading_cancel(win)
-        assert w.stopped == 1, attr
+def test_cancel_stops_ocr_worker(styled_qapp):
+    w = _Exp()
+    win = MW.MainWindow.__new__(MW.MainWindow)
+    win._stage = ""
+    win._extract_exporter = None
+    win._ocr_worker = w
+    MW.MainWindow._on_loading_cancel(win)
+    assert w.stopped == 1
 
 
 def test_exporter_reports_file_write_before_saving(tmp_path):

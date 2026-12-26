@@ -49,7 +49,6 @@ class Row:
     wafer: str
     base_photo: Path
     tm_state: str
-    n_pool: int                                  # 비교한 사진 수(짝 웨이퍼의 결함 사진)
     tm_photo: Optional[Path] = None              # 타임머신의 첫째 후보(가장 가까운 것)
     tm_dist: Optional[float] = None              # µm
     tm_sim: Optional[float] = None
@@ -249,7 +248,7 @@ def _one_photo(rep: Report, lot: Path, sess: TM.Session, photo: Path,
         tm_sim = scores.get(first.path) if first is not None else None
         rep.rows.append(Row(
             lot=lot.name, base_step=sess.base_unit.label, target_step=st.name,
-            wafer=TM.wafer_label(sess.base_wafer), base_photo=photo, tm_state=state, n_pool=len(pool),
+            wafer=TM.wafer_label(sess.base_wafer), base_photo=photo, tm_state=state,
             tm_photo=first.path if first else None, tm_dist=first.dist if first else None, tm_sim=tm_sim,
             best_photo=best, best_sim=scores[best], best_dist=dist(best),
             flag=judge(state, tm_sim, scores[best], high, low),

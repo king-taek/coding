@@ -593,6 +593,8 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
   바운드 메서드를 넘기거나 `ui/deferred.call_later(owner, ms, fn)` 을 쓴다.  가드:
   `dev/tests/test_deferred_call.py`.  테스트의 `deleteLater()` 는 `processEvents()` 로
   처리되지 않으므로 conftest 의 `_flush_deferred_deletes` 가 테스트마다 처리한다 — 빼지 마라.
+- **GC 는 화면 스레드에서만 돈다**(`ui/teardown.collect_on_gui_thread`, `main.py` 가 켠다) — `gc.enable()` 로 되돌리지 마라.
+  사진 읽는 일꾼이 닫힌 창을 치우면 빈 람다를 타이머가 불러 프로세스가 꺼진다(실측 core dump, 2026-12-26).
 - **`eventFilter` 에는 `@tolerate_teardown`(`ui/teardown.py`)을 붙인다.** GC 가 순환을 치울 때
   파이썬 속성을 먼저 비우고 C++ 창을 지우는데, `~QWidget` 이 그 사이 이벤트를 필터에 통과시켜
   `AttributeError` → abort 가 났다(실측 core dump, 앱에서는 종료 경로). 가드:

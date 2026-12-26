@@ -26,7 +26,6 @@ from .result import MatchResult, MissEntry
 
 # `FinalResult.mode`·`SetupInput.mode` 값.
 CROSS_MODE = "cross"
-SINGLE_MODE = "single"
 
 
 def swap(m: MatchResult) -> MatchResult:

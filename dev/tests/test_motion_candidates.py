@@ -261,29 +261,6 @@ def test_07_empty_screen_fades_into_content(styled_qapp, motion_on):
         host.deleteLater()
 
 
-def test_08_expand_view_grows_from_the_tile_and_fades_back(styled_qapp, motion_on, calls):
-    from aoi_verification.app.ui.pages import match_page as mp
-    page = mp.MatchPage()
-    page.resize(1280, 800)
-    page.show()
-    _spin(styled_qapp, 30)
-    try:
-        page._right_stack.setCurrentIndex(1)
-        _spin(styled_qapp, 20)
-        page._grow_expand_view(QRect(40, 60, 120, 90))
-        assert page._expand_view.graphicsEffect() is not None
-        _spin(styled_qapp, motion.DUR_MORPH + 150)
-        assert page._expand_view.graphicsEffect() is None
-        page._grow_expand_view(None)                          # 자리를 모르면 움직이지 않는다
-        assert page._expand_view.graphicsEffect() is None
-        page._exit_expand_view()
-        assert page._right_stack.currentIndex() == 0
-        assert [(w is page._right_stack, k.get("duration")) for w, k in calls["swap"]] == \
-            [(True, motion.DUR_SHEET_CLOSE)]
-    finally:
-        page.deleteLater()
-
-
 def test_09_zone_view_switch_swaps_over(styled_qapp, calls):
     from aoi_verification.app.ui.widgets.zone_origin_dialog import ZoneOriginDialog
     dlg = ZoneOriginDialog()

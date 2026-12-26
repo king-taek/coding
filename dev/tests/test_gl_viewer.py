@@ -402,9 +402,11 @@ def test_open_failure_shows_message_not_crash(styled_qapp, tmp_path):
     for _ in range(100):
         QTest.qWait(20)
         _pump(1)
-        if d.toast.text():
+        if d.notice.label.text():
             break
-    assert "열지 못했어요" in d.toast.text() and d._gl is None
+    # 다른 도구처럼 경고 띠에 — ✓ 가 그려지는 머리줄 알림에는 적지 않는다
+    assert "열지 못했습니다" in d.notice.label.text() and d._gl is None
+    assert d.notice.isVisible() and not d.toast.text()
     d.close()
 
 
@@ -538,7 +540,7 @@ def test_compare_toggle_closes_and_new_a_with_other_size_closes_compare(dlg):
     dlg.show_compare(_b_view(dlg._gl.data.copy()))
     dlg.show_view(loader.ViewLoad(loader.GlImage(np.zeros((10, 10), np.uint16), 16, False, "n", [])))
     assert dlg._gl_b is None and not dlg.pane_b.isVisible()
-    assert "닫았어요" in dlg.toast.text()
+    assert "닫았습니다" in dlg.toast.text()
 
 
 def test_new_a_with_other_bits_closes_compare(dlg):
@@ -548,7 +550,7 @@ def test_new_a_with_other_bits_closes_compare(dlg):
     assert dlg._gl_b is not None
     dlg.show_view(loader.ViewLoad(loader.GlImage(np.zeros((H, W), np.uint8), 8, False, "a8", [])))
     assert dlg._gl_b is None and not dlg.pane_b.isVisible()
-    assert "닫았어요" in dlg.toast.text() and "8 bit" in dlg.toast.text()
+    assert "닫았습니다" in dlg.toast.text() and "8 bit" in dlg.toast.text()
 
 
 def test_compare_saves_both_in_xlsx_and_png(dlg, tmp_path):
@@ -1015,6 +1017,13 @@ def test_long_notes_do_not_widen_the_viewer(styled_qapp):
     d.close()
 
 
+@pytest.fixture(autouse=True)
+def _no_saved_popup(monkeypatch):
+    """저장 뒤 '저장 완료' 창은 눌러야 닫힌다 — 창 자체는 ``test_tool_open_save`` 가 본다."""
+    from aoi_verification.app.ui.widgets import sheet_host
+    monkeypatch.setattr(sheet_host, "ask_open_saved", lambda *a: None)
+
+
 def test_default_save_name_follows_tool_rule(dlg, tmp_path, monkeypatch):
     """기본 저장 이름은 다른 도구와 같은 규칙 ``GL_<사진이름>_<YYYYMMDD_HHMM>`` 이고,
     폴더도 같은 결과 폴더다(사진의 NAS 폴더가 아니라)."""
@@ -1033,7 +1042,6 @@ def test_picked_saves_run_off_the_ui_thread_with_the_same_bytes(dlg, tmp_path, s
     직접 부른 `save_png` 과 바이트가 같다.  실패는 예전처럼 안내한다."""
     import threading
     import time
-
     _add_rect(dlg, x=10, y=10, w=20, h=10)
     dlg.save_png(tmp_path / "sync.png", with_rois=True)
     threads = []

@@ -155,6 +155,10 @@ def _mix(hex_a: str, hex_b: str, t: float) -> str:
 FONT_BODY = Fonts.BODY
 FONT_TITLE = Fonts.TITLE
 FONT_MONO = Fonts.MONO
+#: 같은 목록을 QFont 에 줄 꼴 · 리치텍스트 ``style="…"`` 에 넣을 꼴.  첫 이름만 떼어 쓰면 그 글꼴이
+#: 없는 PC 에서 직접 그린 숫자만 본문 서체로 바뀐다(QSS 로 그린 숫자와 갈렸다).
+MONO_FAMILIES = [s.strip().strip('"') for s in FONT_MONO.split(",")]
+MONO_HTML = FONT_MONO.replace('"', "'")
 
 # 저장소에 동봉된 폰트 파일 — Regular/Bold **두 굵기**를 등록한다.
 # ★ 굵기를 하나만 등록하면 Qt 가 굵은 글씨를 **합성**한다(획을 부풀린다).  한글에서
@@ -195,6 +199,10 @@ def load_app_fonts() -> list[str]:
     return families
 
 PROFILE = Profile()
+
+#: 바탕을 안 칠하는 스크롤 영역.  뷰포트를 objectName 으로 스코프해 자식에 새지 않게 한다.
+CLEAR_SCROLL_QSS = ("QScrollArea { background: transparent; border: none; }"
+                    "QScrollArea > QWidget#qt_scrollarea_viewport { background: transparent; }")
 
 # 인라인 f-string 스타일이 쓰는 색 상수 — 모듈 로드 시 `_init_colors()` 가 채운다.
 BG = PANEL = ELEV = LINE = LINE2 = LINE_STRONG = VIEWER_BG = ""
@@ -237,7 +245,7 @@ def _derive_tokens() -> dict:
         "pad_input": "7px 12px",
         "pad_input_focus": f"{7 - comp}px {12 - comp}px",
         "focus_w": f"{ring}px",
-        "check_sz": f"{p.check_sz}px", "radio_sz": f"{p.check_sz - 2}px",
+        "check_sz": f"{p.check_sz}px",
         # 클릭 타깃 — 밀집 컨트롤도 WCAG 2.5.8(AA, 24px)을 넘게.
         "target_min": f"{p.target_min}px",
         "input_h": f"{p.input_h}px",

@@ -39,6 +39,11 @@ def _touch_jpeg(p: Path) -> Path:
 
 
 # ── 폴더 판별 ────────────────────────────────────────────────────────────────
+def _name(win, inp):
+    from aoi_verification.app.ui.widgets.save_name_dialog import compose_title
+    return compose_title(win._title_fields(inp))
+
+
 def test_lot_folder_gives_one_slot_per_subfolder(tmp_path):
     for slot, names in {"S1": ["b.jpg", "a.jpg"], "S2": ["c.jpg"]}.items():
         for n in names:
@@ -174,7 +179,7 @@ def test_wafer_map_has_no_match_state_for_extraction(monkeypatch, tmp_path):
     from aoi_verification.app.coords import wafer_map as wm
     photo = _touch_jpeg(tmp_path / "S1" / "a.jpg")
     seen = []
-    monkeypatch.setattr(wm, "build_map", lambda coords, matched=None:
+    monkeypatch.setattr(wm, "build_map", lambda coords, matched=None, missing=None:
                         seen.append(matched) or wm.MapData(None, (), ()))
     wm.slot_maps(extract_result("3", {"S1": [photo]}), "S1")
     assert seen == [None, None]
@@ -336,9 +341,9 @@ def test_file_name_follows_result_rule_with_extract(qapp, tmp_path):
         "SetupPath=c:\\job\\TB500_RDL4 - Multi\\Setup1\\\n", encoding="utf-8")
     inp = SetupInput(mode="single", ref_root=lot, val_root=lot, ref_machine="17",
                      val_machine="", threshold=0.7, extract=True)
-    assert mw.MainWindow._suggest_result_name(inp) == "17 TB500_RDL4 Defect 추출.xlsx"
+    assert _name(mw.MainWindow, inp) == "17 TB500_RDL4 Defect 추출.xlsx"
     inp.ref_root = inp.val_root = tmp_path / "없음"
-    assert mw.MainWindow._suggest_result_name(inp) == "AOI 17 Defect 추출.xlsx"
+    assert _name(mw.MainWindow, inp) == "AOI 17 Defect 추출.xlsx"
 
 
 def _pump_until(cond, timeout_s=30.0):
@@ -1149,3 +1154,21 @@ def test_extract_cancel_after_skipped_select_asks_before_dropping_scan(qapp, tmp
         assert len(runs) == 2 and started == ["single"] and news == []
     finally:
         win.close()
+
+
+def test_second_lot_row_strips_quotes_on_paste(qapp, tmp_path):
+    """탐색기 '경로로 복사' 의 따옴표를 LOT 둘째 줄에서도 벗긴다(첫 줄과 같게)."""
+    pytest.importorskip("PyQt6.QtWidgets")
+    from PyQt6.QtWidgets import QApplication
+    from aoi_verification.app.ui.pages import setup_page as sp
+
+    page = sp.SetupPage()
+    try:
+        page.set_extract_mode(True)
+        page._add_lot_row()
+        edit = page._lot_rows[1]["edit"]
+        QApplication.clipboard().setText(f'"{tmp_path}"')
+        edit.paste()
+        assert edit.text() == str(tmp_path)
+    finally:
+        page.deleteLater()

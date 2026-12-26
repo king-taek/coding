@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPixmap
-from PyQt6.QtWidgets import (QApplication, QLabel, QProgressBar, QVBoxLayout,
+from PyQt6.QtWidgets import (QApplication, QLabel, QProgressBar,
                              QWidget)
 
 from ... import i18n

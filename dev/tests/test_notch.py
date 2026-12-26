@@ -392,7 +392,7 @@ def test_main_window_runs_notch_auto_before_matching(styled_qapp, monkeypatch, t
     slot = SimpleNamespace(ref_dir=tmp_path / "r" / "s", val_dir=tmp_path / "v" / "s",
                            ref_images=[], val_images=[])
     host = Host()
-    host.after, host._notch_dirs, host._calib_next = [], (), ([], {}, False)
+    host.after, host._notch_dirs, host._calib_next = [], (), ([], {})
     host._scan = SimpleNamespace(common_slot_names=["s"], slots={"s": slot})
     host._input = SimpleNamespace(ref_machine="A", val_machine="B", coord_tolerance=200.0,
                                   ref_root=tmp_path / "r", val_root=tmp_path / "v")

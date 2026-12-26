@@ -32,7 +32,7 @@ from .. import i18n
 from . import abs_coord, camtek_ini, geometry, surface_flt
 from ..models import lot_info
 from . import resolve as _resolve_coord
-from .models import (KIND_HEIGHT, NUMBER_WARN_KLA_GUESS, NUMBER_WARN_NO_TABLE, NUMBER_WARN_PITCH_UNCHECKED,
+from .models import (KIND_HEIGHT, NUMBER_WARN_KLA_GUESS, NUMBER_WARN_NO_GRID, NUMBER_WARN_NO_TABLE, NUMBER_WARN_PITCH_UNCHECKED,
                      NUMBER_WARN_SHIFT_DOUBT, NUMBER_WARN_SHIFT_UNKNOWN, NUMBER_WARN_TABLE_EDGE)
 
 __all__ = ["Measure", "InfoRow", "InfoGroup", "measures", "geometry_lines",
@@ -85,6 +85,11 @@ def _m(label: str, value: str, cluster: str = "", line: str = "") -> Measure:
 # ---------------------------------------------------------------------------
 # 계측 항목 — 두 화면의 공통 원천
 # ---------------------------------------------------------------------------
+def fmt_value(v, dec: int = 2) -> str:
+    """화면 · 복사 글의 Defect 값 — Defect 정보 · 어느 Zone · Overkill 이 같이 쓴다(엑셀 줄은 따로)."""
+    return "—" if v is None else f"{v:,.{dec}f}"
+
+
 def geometry_measures(image_path: Path) -> tuple[str, list[Measure]]:
     """(status, 계측 목록).
 
@@ -132,23 +137,25 @@ def _geometry_measures_of(g) -> tuple[str, list[Measure]]:
         if g.kind == KIND_HEIGHT:
             return "ok", head + [
                 _m(i18n.KO.DEFECT_HEIGHT_LABEL,
-                   i18n.KO.DEFECT_HEIGHT_VALUE_FMT.format(v=g.height_um),
+                   i18n.KO.DEFECT_HEIGHT_VALUE_FMT.format(v=fmt_value(g.height_um)),
                    CLUSTER_SIZE, i18n.KO.DEFECT_HEIGHT_FMT.format(v=g.height_um)),
             ]
         # contrast 는 일부 자재(예: PI)만 측정 — 0 은 '측정 안 함'이라 0.00 대신 '—'.
         contrast_val = (i18n.KO.DEFECT_CONTRAST_NONE_VALUE if g.contrast == 0
-                        else i18n.KO.DEFECT_CONTRAST_VALUE_FMT.format(v=g.contrast))
+                        else i18n.KO.DEFECT_CONTRAST_VALUE_FMT.format(v=fmt_value(g.contrast)))
         return "ok", head + [
             _m(i18n.KO.DEFECT_AREA_LABEL,
-               i18n.KO.DEFECT_AREA_VALUE_FMT.format(v=g.area_um2), CLUSTER_SIZE,
+               i18n.KO.DEFECT_AREA_VALUE_FMT.format(v=fmt_value(g.area_um2)), CLUSTER_SIZE,
                i18n.KO.DEFECT_AREA_FMT.format(v=g.area_um2)),
             _m(i18n.KO.DEFECT_WIDTH_LABEL,
-               i18n.KO.DEFECT_WIDTH_VALUE_FMT.format(v=g.width_um), CLUSTER_SIZE,
+               i18n.KO.DEFECT_WIDTH_VALUE_FMT.format(v=fmt_value(g.width_um)), CLUSTER_SIZE,
                i18n.KO.DEFECT_WIDTH_FMT.format(v=g.width_um)),
             _m(i18n.KO.DEFECT_LENGTH_LABEL,
-               i18n.KO.DEFECT_LENGTH_VALUE_FMT.format(v=g.length_um), CLUSTER_SIZE,
+               i18n.KO.DEFECT_LENGTH_VALUE_FMT.format(v=fmt_value(g.length_um)), CLUSTER_SIZE,
                i18n.KO.DEFECT_LENGTH_FMT.format(v=g.length_um)),
-            _m(i18n.KO.DEFECT_CONTRAST_LABEL, contrast_val, CLUSTER_SIZE),
+            _m(i18n.KO.DEFECT_CONTRAST_LABEL, contrast_val, CLUSTER_SIZE,
+               i18n.KO.DEFECT_CONTRAST_FMT.format(v=i18n.KO.DEFECT_CONTRAST_NONE_VALUE if g.contrast == 0
+                                                  else f"{g.contrast:.2f}")),
         ]
     except Exception:
         return "no_data", []
@@ -163,6 +170,14 @@ _NUMBER_WARN_TEXT = {
     NUMBER_WARN_SHIFT_DOUBT: "DEFECT_NUMBER_WARN_SHIFT_DOUBT",
     NUMBER_WARN_PITCH_UNCHECKED: "DEFECT_NUMBER_WARN_PITCH_UNCHECKED",
 }
+
+
+def number_warn_line(code: str) -> str:
+    """``DefectCoord.number_warn`` → 다른 화면과 같은 ⚠ 한 줄(경고 없으면 빈 문자열) — 타임머신이 쓴다."""
+    if code == NUMBER_WARN_NO_GRID:
+        return i18n.KO.DEFECT_COL_UNKNOWN_FMT
+    name = _NUMBER_WARN_TEXT.get(code)
+    return i18n.KO.DEFECT_NUMBER_WARN_FMT.format(text=getattr(i18n.KO, name)) if name else ""
 
 
 def coord_measures(image_path: Path) -> list[Measure]:
@@ -310,8 +325,8 @@ def describe(image_path: Path) -> list[InfoGroup]:
     ]
     groups.append(InfoGroup(i18n.KO.IMAGE_INFO_GROUP_FILE, tuple(file_rows)))
 
-    defect_rows = [InfoRow(m.label, m.value, mono=True, cluster=m.cluster)
-                   for m in coord_measures(p)]
+    defect_rows = [InfoRow(m.label, m.value, mono=m.label != i18n.KO.DEFECT_NUMBER_WARN_LABEL,
+                           cluster=m.cluster) for m in coord_measures(p)]
     xy = _safe(lambda: abs_coord.absolute_xy(p))
     if xy is not None:
         defect_rows.append(InfoRow(

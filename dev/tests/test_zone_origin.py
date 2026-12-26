@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from aoi_verification.app import i18n
 from aoi_verification.app.threshold import browse as B
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -452,7 +453,7 @@ def test_dialog_coord_filter_and_detail(dlg):
     assert dlg.coord_edits["col"].text() == str(it.col) and dlg.coord_warn is None
     from PyQt6.QtWidgets import QLabel
     texts = [lab.text() for lab in dlg.kv_host.findChildren(QLabel)]
-    for key, val in (("LOT", "FLU-1122N"), ("Wafer", "GX57527979"), ("슬롯#", "1"),
+    for key, val in (("LOT", "FLU-1122N"), ("웨이퍼", "GX57527979"), ("슬롯", "1"),
                      ("col / row", f"{dlg.current().col} / {dlg.current().row}")):
         assert texts[texts.index(key) + 1] == val
 
@@ -593,6 +594,36 @@ def test_default_order_follows_slot_not_load_order(dlg2):
     group = [i for i in dlg2._passed if i.first_name == first_group]
     slots = [dlg2.wafer_of(i.wafer).slot for i in group]
     assert slots == sorted(slots, key=int)
+
+
+def test_unknown_slot_wafers_keep_folder_order(styled_qapp, sample, tmp_path):
+    """슬롯 번호를 모르면 폴더 이름 순 — 여러 장을 동시에 읽어서 같은 LOT 을 열 때마다 차례가 바뀌었다."""
+    from dataclasses import replace
+    from aoi_verification.app.ui.widgets.zone_origin_dialog import ZoneOriginDialog
+    folders = [tmp_path / f"W{i}" for i in (1, 2, 3)]
+    for loaded in (folders, folders[::-1]):
+        d = ZoneOriginDialog()
+        d.set_wafers([tmp_path], {tmp_path: [replace(sample, folder=f, wafer_id=f.name, slot="") for f in loaded]})
+        assert [d.wafer_of(n).wafer_id for n in d._order["wafer"]] == ["W1", "W2", "W3"]
+        d.close()
+        d.deleteLater()
+
+
+def test_side_toggles_leave_the_photos_alone(styled_qapp, sample, tmp_path):
+    """LOT 펼치기 · 파라미터 열기는 왼쪽 칸만 다시 그린다 — 사진 줄까지 새로 만들어 한 순간 겹쳐 보였다."""
+    from aoi_verification.app.ui.widgets.zone_origin_dialog import ZoneOriginDialog
+    d = ZoneOriginDialog()
+    d.set_wafers([tmp_path], {tmp_path: [sample]})
+    tiles = dict(d._tiles)
+    assert tiles
+    lot = d._order["lot"][0]
+    was = d.lot_open(lot)
+    d.toggle_lot(lot)
+    d.toggle_params()
+    assert d.lot_open(lot) is not was and d.min_edits
+    assert d._tiles == tiles
+    d.close()
+    d.deleteLater()
 
 
 def test_broken_xy_does_not_fail_whole_wafer(monkeypatch, sample):
@@ -968,3 +999,45 @@ def test_photo_less_defect_opens_info_and_large_from_its_scan(dlg, monkeypatch):
     assert opened == [(SAMPLE / "1.2.t.1.jpeg", it.index)]
     dlg.enlarge_btn.click()
     assert big == [1]
+
+
+def test_dialog_wafer_already_inside_lot_is_not_added_again(dlg, tmp_path, monkeypatch):
+    """LOT 을 담은 뒤 그 안의 웨이퍼를 또 담으면 머리줄이 부풀었다 — '이미 있습니다' 로 알리고 더하지 않는다."""
+    lot, wafer = tmp_path / "LOT", tmp_path / "LOT" / "W1"
+    w = next(iter(dlg._data.values()))
+    dlg._roots, dlg._expand, dlg._data = [lot], {lot: [wafer]}, {wafer: w}
+    loads = []
+    monkeypatch.setattr(dlg, "_start_load", lambda: loads.append(1))
+    dlg._render_head()
+    before = dlg.loaded_label.text()
+    dlg.add_folders([wafer])
+    assert dlg._roots == [lot] and not loads
+    assert dlg.notice_label.text() == i18n.KO.OVERKILL_NOTICE_DUP.format(name="W1")
+    # 거꾸로(웨이퍼를 먼저 담고 LOT) 겹쳐도 웨이퍼 · 사진 수는 한 번만 센다.
+    dlg._roots, dlg._expand = [wafer, lot], {wafer: [wafer], lot: [wafer]}
+    dlg._render_head()
+    n = sum(1 for it in w.items if not it.good)
+    assert dlg.loaded_label.text() == i18n.KO.ZO_LOADED_FMT.format(f=2, w=1, n=f"{n:,}")
+    assert before == i18n.KO.ZO_LOADED_FMT.format(f=1, w=1, n=f"{n:,}")
+
+
+def test_tiles_are_shown_before_the_first_paint(dlg, monkeypatch):
+    """조건 줄을 끄면 사진이 통째로 다시 깔린다 — 돌아온 그 자리에서 줄과 칸이 다 보여야 한다.  show 가 다음
+    이벤트로 밀리면 빈 높이로 재배치된 첫 프레임에 사진이 납작하게 겹쳐 칠해졌다."""
+    from aoi_verification.app.ui import motion
+    monkeypatch.setattr(motion, "enabled", lambda: True)
+    dlg.show()
+    name = next(iter(dlg._sel["wafer"] or [dlg.items()[0].wafer]))
+    dlg.toggle("wafer", name)
+    dlg.toggle("wafer", name)
+    rows = [w for w in (dlg.grid.itemAt(i).widget() for i in range(dlg.grid.count())) if w is not None]
+    assert rows and all(w.isVisible() for w in rows)
+    assert dlg._tiles and all(t.isVisible() for t in dlg._tiles.values())
+    assert dlg.grid_host.height() >= dlg.grid_host.sizeHint().height()
+
+
+def test_table_and_side_show_the_same_digits():
+    """표의 Area · Contrast 가 3,527.4 · 76.5 인데 옆 칸은 3,527.44 · 76.53 이었다 — 값 열은 모두 둘째 자리."""
+    from aoi_verification.app.ui.widgets.zone_origin_dialog import TABLE_COLS
+    assert {k: d for k, _n, d in TABLE_COLS if d is not None} == dict.fromkeys(
+        ("area", "width", "length", "contrast", "height"), 2)

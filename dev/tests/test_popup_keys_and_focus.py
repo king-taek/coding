@@ -117,8 +117,8 @@ def test_unmatched_buttons_match_expand_view(styled_qapp):
     """이름은 크게 보기와 같고, [검토 종료]·'?' 도움말·사용법 문단은 없다."""
     dlg = _unmatched_dialog()
     try:
-        assert dlg.btn_prev.text() == i18n.KO.BTN_EXPAND_PREV == "◀ 이전"
-        assert dlg.btn_skip.text() == i18n.KO.BTN_EXPAND_NEXT == "다음 ▶"
+        assert dlg.btn_prev.text() == i18n.KO.BTN_UNMATCHED_PREV == "◀ 이전"
+        assert dlg.btn_skip.text() == i18n.KO.BTN_UNMATCHED_NEXT == "다음 ▶"
         # 고른 짝을 모두 확정하는 단추 — 고른 수를 달고, 고른 게 없으면 꺼진다(B5).
         assert dlg.btn_confirm.text() == "고른 짝 확정 (0)"
         assert not dlg.btn_confirm.isEnabled()
@@ -211,7 +211,7 @@ def test_main_window_notch_cancel_returns_to_setup(styled_qapp, monkeypatch, tmp
     me = SimpleNamespace(
         _input=SimpleNamespace(ref_machine="A", val_machine="B",
                                ref_root=tmp_path / "r", val_root=tmp_path / "v"),
-        _scan=object(), _calib_next=([], {}, False), _notch_dirs=(),
+        _scan=object(), _calib_next=([], {}), _notch_dirs=(),
         _notch_worker=worker, _notch_guess=("down", "down", None),
         _loading=SimpleNamespace(hide_overlay=lambda: None),
         _notch_needs_confirm=mw.MainWindow._notch_needs_confirm,
@@ -225,7 +225,7 @@ def test_main_window_notch_cancel_returns_to_setup(styled_qapp, monkeypatch, tmp
     assert calls == ["cancelled"] and me._calib_next is None
 
     calls.clear()
-    me._calib_next, me._notch_worker = ([], {}, False), worker
+    me._calib_next, me._notch_worker = ([], {}), worker
     code["v"] = QDialog.DialogCode.Accepted
     mw.MainWindow._on_notch_auto_done(me, res)
     assert calls == ["after"]
@@ -416,3 +416,36 @@ def test_save_name_has_no_body_title_or_explanations(styled_qapp, tmp_path):
         assert muted == [i18n.KO.SAVE_NAME_FOLDER_FMT.format(path=str(tmp_path))]
     finally:
         dlg.deleteLater()
+
+
+def test_none_chosen_sheet_is_the_same_in_matching_and_extract(styled_qapp, monkeypatch, tmp_path):
+    """'아무것도 안 고름' 창 — 두 흐름 모두 파란 단추·Esc = [계속 고르기], 왼쪽 = [설정으로]."""
+    from types import SimpleNamespace
+    from aoi_verification.app.ui import main_window as mw
+
+    seen = []
+
+    def _ask(parent, title, text, buttons=None, default=None, **kw):
+        seen.append((default, kw["labels"], kw["escape"]))
+        return default
+
+    monkeypatch.setattr(mw.sheets, "ask", _ask)
+    undone = []
+    page = SimpleNamespace(
+        get_state=lambda: SimpleNamespace(targets={}, excluded={}, history=[]),
+        undo_last=lambda: undone.append(1))
+    win = SimpleNamespace(_phase=mw.PHASE_A_SELECT, _is_extract=lambda: False,
+                          _collect_panel=lambda d: dict(d), _select_page=page)
+    mw.MainWindow._on_select_finished(win)
+    mw.MainWindow._on_extract_select_finished(win)
+    yes, no = _SB.Yes, _SB.No
+    want = (yes, {yes: i18n.KO.BTN_KEEP_SELECTING, no: i18n.KO.BTN_BACK_TO_SETUP}, yes)
+    assert seen == [want, want] and undone == [1, 1]
+
+
+def test_escape_button_can_be_named(host):
+    sheet = sheet_host._MessageSheet(None, "t", "b", _SB.Yes | _SB.No, _SB.Yes, "question", None, _SB.Yes)
+    QTest.keyClick(sheet, Qt.Key.Key_Return)
+    assert sheet.answer() == _SB.NoButton
+    QTest.keyClick(sheet, Qt.Key.Key_Escape)
+    assert sheet.answer() == _SB.Yes

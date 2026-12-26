@@ -73,12 +73,7 @@ def session_path() -> Path:
 
 def save(state: SessionState) -> None:
     state.updated_at = time.time()
-    tmp = session_path().with_suffix(".tmp")
-    tmp.write_text(
-        json.dumps(state.to_dict(), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    tmp.replace(session_path())
+    paths.write_json(session_path(), state.to_dict())
 
 
 def load() -> SessionState | None:

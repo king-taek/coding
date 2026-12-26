@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from aoi_verification.app.coords import recipe_name
 from aoi_verification.app.threshold import rules as R
 
 
@@ -46,3 +49,11 @@ def test_zone_label_shows_name_for_single_recipe(tmp_path):
     names = R.read_recipe_names(tmp_path)
     assert names.get(1) == "PI_Bubble"
     assert zone_label("Zones", None, 1, names, True)[1] == "PI_Bubble"
+
+
+def test_defect_info_and_zone_show_the_same_recipe_name():
+    """같은 사진인데 Defect 정보는 '0', 어느 Zone 은 'FS' 였다 — 이름을 찾는 코드가 두 벌이었다(2026-12-26)."""
+    folder = Path(__file__).resolve().parents[1] / "Threshold 확인" / "T254 FS UBM" / "27125535EWA5"
+    assert not (folder / "RecipesInfo.ini").exists() and not (folder / "Recipe.ini").exists()
+    assert recipe_name.name_for(folder, 0) == R.read_recipe_names(folder)[1] == "FS"
+    assert recipe_name.name_for(folder, 2) is None          # 다른 번호까지 그 이름으로 부르지 않는다

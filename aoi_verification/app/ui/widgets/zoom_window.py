@@ -31,6 +31,7 @@ from .option_group import columns_for_width
 from .side_by_side_viewer import (_SCALE_MAX, _SCALE_MIN, _ZOOM_STEP, fit_scale,
                                   offset_keeping, photo_point)
 from . import photo_menu
+from .photo_tile import PhotoClicks, PhotoLabel
 
 _BOX_PX = 3     # Scan 범위 박스 선 두께(화면 픽셀) — 고른 Defect.  다른 Defect 는 1 가늘다
 _SAME_BOX_PX = 2  # 고른 상자와 이만큼 안쪽으로 겹치면 같은 Defect 로 보고 다른 Defect 로 또 그리지 않는다
@@ -43,7 +44,7 @@ SOURCE_CANDIDATES = "candidate" # 후보 (Left)
 
 
 # ---------------------------------------------------------------------------
-class _MidTile(QFrame):
+class _MidTile(PhotoClicks, QFrame):
     """800px 중간 이미지 + 파일명 + 선택 상태.
 
     ★ 선택 강조는 **QSS 동적 프로퍼티**(`role="card-soft"` + `picked`)로 한다 —
@@ -63,7 +64,6 @@ class _MidTile(QFrame):
                  parent=None) -> None:
         super().__init__(parent)
         self.item = item
-        self._dim = dim
         self._selected = False
         self.setFixedSize(self.TILE_W, self.TILE_H + 30)
         self.setProperty("role", "card-soft")
@@ -73,13 +73,9 @@ class _MidTile(QFrame):
         lay.setContentsMargins(6, 6, 6, 6)
         lay.setSpacing(4)
 
-        self._img_label = QLabel(self)
-        self._img_label.setFixedSize(self.TILE_W - 12, self.TILE_H - 18)
-        self._img_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        # ★ 여기서 바로 읽지 않는다.  생성자에서 mid 를 디코드하면 슬롯 사진 수만큼
-        #   창이 굳은 뒤에야 열렸다(120장 1.0초 실측, 썸네일 사전생성을 건너뛴 세션이면
-        #   원본 디코드가 겹쳐 훨씬 길다).  화면에 처음 그려질 때 채운다.
-        self._image_loaded = False
+        # 화면에 그려질 때 읽는다 — 만들 때 읽으면 사진 수만큼 창이 굳은 뒤에야 열렸다(120장 1.0초 실측).
+        self._img_label = PhotoLabel(item.path, self.TILE_W - 12, self.TILE_H - 18, self,
+                                     side=self.TILE_W - 12, mid=True, dim=dim)
         lay.addWidget(self._img_label)
 
         cap = QLabel(item.filename, self)
@@ -90,64 +86,20 @@ class _MidTile(QFrame):
         # 확대 경로가 우클릭 메뉴뿐이라 타일만 보고는 알 수 없다 — 벌크 선택 타일과
         # 같은 툴팁으로 그 경로를 가르친다(안 보이는 유일 경로는 없는 기능과 같다).
         self.setToolTip(f"{i18n.KO.BULK_TILE_ZOOM_TOOLTIP}\n{item.filename}")
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.customContextMenuRequested.connect(self._on_context_menu)
-
-    def paintEvent(self, event):  # noqa: N802
-        # 화면에 처음 나타날 때 한 번만 읽는다(지연 로드).
-        if not self._image_loaded:
-            self._image_loaded = True
-            # ★ **부모 있는** 타이머로 미룬다 — 정적 `QTimer.singleShot` 은 타일이
-            #   그 한 틱 사이에 파괴돼도 계속 살아 있어 죽은 위젯의 슬롯을 부른다
-            #   (창을 열자마자 닫으면 실제로 그렇게 된다).  부모가 있으면 함께 죽는다.
-            t = QTimer(self)
-            t.setSingleShot(True)
-            t.timeout.connect(self._load_pix)
-            t.start(0)
-        super().paintEvent(event)
-
-    def _load_pix(self) -> None:
-        # ★ 공유 RAM 캐시를 쓴다(image_io.cached_tile_pixmap) — dim 처리까지 내장이라
-        #   예전의 수동 QPainter 페이드가 필요 없고, 창을 다시 열 때 재디코드도 없다.
-        #   같은 헬퍼를 썸네일 그리드(thumb_grid._ThumbTile)도 쓴다.
-        try:
-            pix = image_io.cached_tile_pixmap(
-                self.item.path, self.TILE_W - 12,
-                prefer_mid=True, dim=self._dim,
-            )
-        except Exception:
-            pix = QPixmap(self.TILE_W, self.TILE_H)
-            pix.fill(QColor(theme.PANEL))
-        if pix.isNull():
-            pix = QPixmap(self.TILE_W, self.TILE_H)
-            pix.fill(QColor(theme.PANEL))
-        self._img_label.setPixmap(pix)
+        self.init_clicks()
 
     def set_selected(self, on: bool) -> None:
         self._selected = on
         theme.set_picked(self, on)                  # 고른 모양은 QSS 한 규칙(E1a · C8)
         self.toggled.emit(self.item, on)
 
-    def mousePressEvent(self, e):  # noqa: N802
-        if e.button() == Qt.MouseButton.LeftButton:
-            self.set_selected(not self._selected)
-            self.clicked.emit(self.item)
-        super().mousePressEvent(e)
+    # 더블클릭의 첫 누름이 이미 선택을 토글했다 — 그대로 둔다(현택님 2026-11-24).
+    def on_click(self) -> None:
+        self.set_selected(not self._selected)
+        self.clicked.emit(self.item)
 
-    def mouseDoubleClickEvent(self, e):  # noqa: N802
-        # 더블클릭 = 크게 보기(현택님 2026-11-24).  첫 누름이 이미 선택을 토글했다 — 그대로 둔다
-        # (super 를 부르면 기본 구현이 누름을 한 번 더 만들어 선택이 되돌아간다).
-        if e.button() == Qt.MouseButton.LeftButton:
-            self.view_requested.emit(self.item)
-            e.accept()
-            return
-        super().mouseDoubleClickEvent(e)
-
-    def _on_context_menu(self, pos) -> None:
-        """우클릭 — 모든 사진과 같은 메뉴(``photo_menu``)."""
-        if photo_menu.ask(self, self.mapToGlobal(pos), self.item.path):
-            self.view_requested.emit(self.item)
+    def on_view(self) -> None:
+        self.view_requested.emit(self.item)
 
 
 # ---------------------------------------------------------------------------

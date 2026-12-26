@@ -55,7 +55,7 @@ from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtCore import QObject, Qt, QThread, pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame,
+from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame,
                              QApplication, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from ..folder_picker import SCAN_FOLDER, FolderPicker, start_for_scan_folder
@@ -69,8 +69,9 @@ from ...models.slot import _enum_slot_dirs, _list_images, _looks_like_lot, list_
 from ...utils import image_io
 from ..input_mode import QuietFocusButton
 from .. import theme
-from ..drop_overlay import drag_paths, drop_clear, dropped_paths
+from ..drop_overlay import DropTarget
 from ..deferred import call_later
+from ..detached import BgCall, start_detached
 from ..drop_paths import guess_kinds, install_paste, split_paths
 from . import sheet_host as sheets
 from . import photo_menu
@@ -78,7 +79,7 @@ from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
 from .tool_open_save import EmptyOpen, bind_open_key
 from .no_wheel_slider import NoWheelSlider
-from .wafer_map_view import DOT_R, DOT_R_MAX, DOT_R_MIN, WaferMapView, count_text
+from .wafer_map_view import DOT_R, DOT_R_MAX, DOT_R_MIN, WaferMapView, _colors, count_text
 from .window_controls import set_window_fullscreen
 from .check_box import CheckBox
 
@@ -158,25 +159,6 @@ class _MapBuild(QThread):
                 pass
 
 
-class _OwnerFind(QThread):
-    """점 하나의 Scan 을 찾는다 — 가까운 Scan 몇 장의 머리를 열어서(:func:`find_owner`) NAS 에서도 UI 가 멈추지 않게."""
-    found = pyqtSignal(object, object)
-
-    def __init__(self, key: Path) -> None:
-        super().__init__()                  # 창을 부모로 두지 않는다 — 창이 먼저 지워져도 도는 스레드가 살아야 한다
-        self._key = key
-        _LIVE_BUILDS.add(self)
-        self.finished.connect(lambda: _LIVE_BUILDS.discard(self))
-
-    def run(self) -> None:      # type: ignore[override]
-        try:
-            owner = find_owner(self._key)
-        except Exception:       # noqa: BLE001
-            _LOG.exception("점의 Scan 을 찾지 못함: %s", self._key)
-            owner = None
-        self.found.emit(self._key, owner)
-
-
 class _MapPanel(QWidget):
     """제목 + 맵 + 범례/카운트 한 벌."""
 
@@ -211,11 +193,9 @@ class _MapPanel(QWidget):
         self._chips.hide()
         row.addWidget(self._chips)
         self.legend = QLabel("", self)
-        self.legend.setProperty("role", "mono")
         self.legend.setWordWrap(True)
         row.addWidget(self.legend, stretch=1)
         self.count = QLabel("", self)
-        self.count.setProperty("role", "mono")
         self.count.setAlignment(Qt.AlignmentFlag.AlignRight
                                 | Qt.AlignmentFlag.AlignBottom)
         row.addWidget(self.count)
@@ -287,14 +267,17 @@ class _MapPanel(QWidget):
             return i18n.KO.WAFER_MAP_NO_FRAME if data.unplaced else ""
         parts = []
         pts = data.points
-        if not chips and any(p.matched is None for p in pts):
-            parts.append(_chip(theme.ACCENT, i18n.KO.WAFER_MAP_LEGEND_DEFECT,
-                               sum(p.matched is None for p in pts)))
-        if any(p.matched is not None for p in pts):
+        n_none = sum(p.matched is None for p in pts)
+        if data.judged:
             parts.append(_chip(theme.PASS, i18n.KO.WAFER_MAP_LEGEND_MATCHED,
                                sum(p.matched is True for p in pts)))
             parts.append(_chip(theme.DANGER, i18n.KO.WAFER_MAP_LEGEND_UNMATCHED,
                                sum(p.matched is False for p in pts)))
+            if n_none:
+                parts.append(_chip(_colors()["other"].name(),
+                                   i18n.KO.WAFER_MAP_LEGEND_OTHER, n_none))
+        elif not chips and n_none:
+            parts.append(_chip(theme.ACCENT, i18n.KO.WAFER_MAP_LEGEND_DEFECT, n_none))
         if data.unplaced:
             parts.append(i18n.KO.WAFER_MAP_UNPLACED_FMT.format(n=len(data.unplaced)))
         if data.frame.center_source == SOURCE_ASSUMED:
@@ -326,17 +309,26 @@ def _expand(paths: list[Path], whole_folder: bool = False):
     ``whole_folder`` 면 Scan 이 든 폴더의 Defect 전부(:func:`scan_image.folder_spots`)를 마저 넣는다 — Scan 만 든
     폴더의 맵이 저장된 Scan 밖 Defect 를 빠뜨리지 않게.  그런 Defect 는 열 Scan 이 없다.
     폴더에 Defect 가 있으면 Scan 마다 열지 않는다 — 열 Scan 은 :func:`find_owner` 가 점을 누를 때 찾는다."""
-    from ...coords import scan_image
+    from ...coords import ini_text, scan_image
     keys: list[Path] = []
     flt: dict = {}
     owner: dict = {}
     spots_by_folder: dict = {}
+    no_spots: set = set()               # 목록을 **읽었는데** 비어 있는 폴더(못 읽은 폴더는 아니다)
     if whole_folder:
         # 폴더의 Defect 는 Surface.flt · 정보파일에서 한 번에 읽는다(파일 몇 개).  Scan 사진마다 열어 Defect 를 찾지 않는다 —
         # NAS 에서 3,680장에 98초 걸렸다(사용자 실측 2026-12-13).  어느 Scan 에 든 점인지는 더블클릭할 때 찾는다(:func:`find_owner`).
         for folder in dict.fromkeys(p.parent for p in paths):
             try:
-                spots_by_folder[folder] = scan_image.folder_spots(folder)
+                for _ in range(2):              # 못 읽었으면 한 번 더 — '못 읽었다' 를 '비었다' 로 보지 않게
+                    before = ini_text.read_failures()
+                    spots = scan_image.folder_spots(folder)
+                    read_ok = ini_text.read_failures() == before
+                    if spots or read_ok:
+                        break
+                spots_by_folder[folder] = spots
+                if not spots and read_ok:
+                    no_spots.add(folder)
             except Exception:           # noqa: BLE001 — 못 읽으면 Scan 안 Defect 만(아래)
                 _LOG.exception("폴더 Defect 목록을 읽지 못함: %s", folder)
                 spots_by_folder[folder] = ()
@@ -344,6 +336,11 @@ def _expand(paths: list[Path], whole_folder: bool = False):
         if scan_image.is_scan_name(p.name):
             if whole_folder and spots_by_folder.get(p.parent):
                 continue                # 폴더 Defect 가 이미 있다 — 이 Scan 은 점이 아니다
+            if whole_folder and p.parent in no_spots:
+                # 폴더에 Defect 가 하나도 없으면 Scan 을 열어도 찾을 것이 없다(``defects_in`` 은 같은 목록을 쓴다).
+                # 결과는 같고(그 Scan 은 '좌표 없음'), Scan 수천 장을 지도 전에 열지 않는다.
+                keys.append(p)
+                continue
             found = scan_image.defects_in(p)
             if found.ok and found.hits:
                 for h in found.hits:
@@ -463,7 +460,7 @@ def classify_folder(folder: Path) -> tuple[str, dict[str, Path]]:
     return ("lot", slots) if slots else ("empty", {})
 
 
-class WaferMapDialog(QDialog):
+class WaferMapDialog(DropTarget, QDialog):
     #: '맵만 보기' 를 켜고 끌 때 — 화면으로 끼워 쓰는 쪽(설정 화면)이 메뉴를 감춘다.
     fullscreen_changed = pyqtSignal(bool)
 
@@ -504,7 +501,10 @@ class WaferMapDialog(QDialog):
 
     # ------------------------------------------------------------------
     def _build(self) -> None:
-        root = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        root = self._body_lay = QVBoxLayout()
         root.setContentsMargins(16, 16, 16, 16)
         root.setSpacing(theme.PROFILE.section_gap // 2)
 
@@ -544,11 +544,14 @@ class WaferMapDialog(QDialog):
             self.setAcceptDrops(True)
             install_paste(self, self._on_paths, self._on_no_path)
             self.folder_label = QLabel("", self)
-            self.folder_label.setProperty("role", "monoMuted")
+            self.folder_label.setProperty("role", "muted")
             top.addWidget(self.folder_label, stretch=1)
         top.addStretch(1)
         self._add_view_options(top)
-        root.addWidget(self._top_host)
+        for b in self._top_host.findChildren(NeonButton):
+            b.setProperty("grade", "panel")        # 머리줄 버튼은 모두 32 px
+        outer.addWidget(self._top_host)            # 다른 도구처럼 폭 가득
+        outer.addLayout(root, 1)
 
         # 실제와 다르게 그려졌을 수 있는 맵 — 칸이 틀렸을 수 있을 때만 뜬다(map_warnings).
         self.warn_banner = QLabel("", self)
@@ -731,7 +734,7 @@ class WaferMapDialog(QDialog):
         for panel in (self.left, self.right):
             panel.set_chrome_visible(not on)
         m = 0 if on else 16
-        self.layout().setContentsMargins(m, m, m, m)
+        self._body_lay.setContentsMargins(m, m, m, m)
         sheets.set_chrome_visible(self, not on)     # 시트 제목줄(+ ✕)
         self._sync_window_fullscreen(on)
         self.exit_btn.setVisible(on)
@@ -860,18 +863,19 @@ class WaferMapDialog(QDialog):
         th = _MapBuild(token, job)
         th.signals.progress.connect(self._on_progress)
 
-        def _done(t, left, right, extra):
-            if t != self._token:
-                return                      # 늦게 온 옛 결과 — 새 폴더의 맵을 덮지 않는다
-            self._loading.hide_overlay()
-            if extra is _BUILD_FAILED:
-                self._render_empty(i18n.KO.WAFER_MAP_BUILD_FAILED)
-                return
-            on_done(left, right, extra)
-
-        th.signals.done.connect(_done)
+        self._on_build_done = on_done
+        th.signals.done.connect(self._build_done)     # 묶인 메서드 — 창이 먼저 지워지면 끊긴다(지역 함수면 지워진 덮개를 만져 앱이 끝난다)
         self._build_thread = th
         th.start()
+
+    def _build_done(self, t, left, right, extra) -> None:
+        if t != self._token:
+            return                      # 늦게 온 옛 결과 — 새 폴더의 맵을 덮지 않는다
+        self._loading.hide_overlay()
+        if extra is _BUILD_FAILED:
+            self._render_empty(i18n.KO.WAFER_MAP_BUILD_FAILED)
+            return
+        self._on_build_done(left, right, extra)
 
     def _cancel_build(self) -> None:
         """[중지] — 결과를 버린다(토큰을 올려 늦게 온 결과를 가린다).  고른 대상과 다른 맵이 남지 않게 빈 화면으로."""
@@ -885,6 +889,17 @@ class WaferMapDialog(QDialog):
     def _on_progress(self, token: int, done: int, total: int, msg: str) -> None:
         if token == self._token:
             self._loading.set_progress(done, total, msg)
+
+    def dispose(self) -> None:
+        """닫은 시트를 지운다 — 안 지우면 열 때마다 맵(점 · 위젯)이 부모 화면에 쌓인다.
+
+        늦게 오는 계산 결과는 세대 번호로 버리고, Scan 을 찾는 중이면 대기 커서를 되돌린다."""
+        self._token += 1
+        if self._owner_thread is not None:
+            self._owner_thread.done.disconnect(self._on_owner_found)
+            self._owner_thread = None
+            QApplication.restoreOverrideCursor()
+        self.deleteLater()
 
     def is_building(self) -> bool:
         return self._build_thread is not None and self._build_thread.isRunning()
@@ -951,17 +966,6 @@ class WaferMapDialog(QDialog):
         else:
             self._show_maps((self._folder_title(), data), None)
 
-    # ------------------------------------------------------------------
-    # 사진 끌어놓기
-    # ------------------------------------------------------------------
-    def hideEvent(self, event):         # noqa: N802
-        drop_clear(self)                # 끌던 중에 숨겨져도 표시가 남지 않게
-        super().hideEvent(event)
-
-    def dragEnterEvent(self, event):    # noqa: N802
-        # 디스크를 만지지 않는다(NAS) — 로컬 경로가 있으면 받고, 분류는 놓을 때.
-        drag_paths(self, event, self._drop_judge)
-
     @staticmethod
     def _drop_judge(paths):
         kinds = guess_kinds(paths)
@@ -974,18 +978,8 @@ class WaferMapDialog(QDialog):
             text, ok = K.DROP_PILL_ONLY_FOLDER_PHOTO, False
         return text, ok
 
-    def dragMoveEvent(self, event):     # noqa: N802
-        self.dragEnterEvent(event)
-
-    def dragLeaveEvent(self, event):    # noqa: N802
-        drop_clear(self)
-        event.accept()
-
-    def dropEvent(self, event):         # noqa: N802
-        """사진(여러 장 가능) → 그 결함들만.  폴더 1개 → 폴더 맵."""
-        paths = dropped_paths(self, event)
-        if paths:
-            self._on_paths(paths)
+    def _dropped(self, paths_) -> None:
+        self._on_paths(paths_)
 
     def _on_paths(self, paths: list[str]) -> None:
         folders, images, _others = split_paths(
@@ -1184,11 +1178,13 @@ class WaferMapDialog(QDialog):
         elif self._owner_thread is None:
             # 열 Scan 을 아직 모른다 — 가까운 Scan 몇 장만 열어 찾는다(워커).  기다리는 동안 대기 커서.
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            self._owner_thread = _OwnerFind(key)
-            self._owner_thread.found.connect(self._on_owner_found)
-            self._owner_thread.start()
+            # 가까운 Scan 몇 장의 머리를 열어서(`find_owner`) — 일꾼이라 NAS 에서도 UI 가 멈추지 않는다.
+            self._owner_thread = BgCall(lambda: (key, find_owner(key)), failed=(key, None))
+            self._owner_thread.done.connect(self._on_owner_found)
+            start_detached(self._owner_thread, _LIVE_BUILDS)
 
-    def _on_owner_found(self, key, owner) -> None:
+    def _on_owner_found(self, _gen: int, res, _err: str) -> None:
+        key, owner = res
         t, self._owner_thread = self._owner_thread, None
         QApplication.restoreOverrideCursor()
         if t is not None:

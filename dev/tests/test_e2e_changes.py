@@ -108,7 +108,7 @@ def test_persist_scores_round_trip(qapp, isolated_cache, tmp_path):
     tasks = _build_tasks(tmp_path, {"S01": (2, 3), "S02": (3, 2)})
 
     first = SlotScoreCache()
-    w = SlotPrecomputeWorker(tasks, SlotFeatureCache(keep_lookahead=False),
+    w = SlotPrecomputeWorker(tasks, SlotFeatureCache(),
                              first, release_after_slot=True, cfg=cfg)
     fin = []
     w.signals.finished.connect(lambda: fin.append(True))
@@ -118,7 +118,7 @@ def test_persist_scores_round_trip(qapp, isolated_cache, tmp_path):
 
     # 두 번째 실행 — 디스크 캐시에서 로드(재계산 없이)해도 동일 결과.
     second = SlotScoreCache()
-    w2 = SlotPrecomputeWorker(tasks, SlotFeatureCache(keep_lookahead=False),
+    w2 = SlotPrecomputeWorker(tasks, SlotFeatureCache(),
                               second, release_after_slot=True, cfg=cfg)
     w2.run()
     assert _drain(second, tasks) == _drain(first, tasks)

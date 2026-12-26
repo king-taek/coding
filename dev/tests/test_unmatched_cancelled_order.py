@@ -217,7 +217,8 @@ def test_candidate_tile_name_is_first_six_chars_with_tooltip(qapp):
     assert short._cap.text() == "ab.jpg"
 
 
-def test_candidates_use_three_columns_when_wide(qapp):
+@pytest.mark.parametrize("width", [1264, 1728])
+def test_candidates_use_three_columns_when_wide(qapp, width):
     """W51 — 넓은 창에서 후보는 3열, 가로 스크롤 없음."""
     dlg = ur.UnmatchedReviewDialog(
         [_entry("A", "ref1")],
@@ -225,7 +226,7 @@ def test_candidates_use_three_columns_when_wide(qapp):
         coord_mode=False, tolerance=500.0)
     try:
         dlg._lookup_or_compute_score = lambda r, v, allow_compute=True: 0.5
-        dlg.resize(1264, 844)
+        dlg.resize(width, 844)
         dlg.show()
         qapp.processEvents()
         dlg._idx = 0
@@ -235,6 +236,28 @@ def test_candidates_use_three_columns_when_wide(qapp):
         cols = max(dlg._grid.getItemPosition(i)[1]
                    for i in range(dlg._grid.count())) + 1
         assert cols == 3
+        assert dlg._scroll.horizontalScrollBar().maximum() == 0
+    finally:
+        dlg.close()
+
+
+@pytest.mark.parametrize("width", range(1180, 1400, 12))
+def test_candidates_never_overflow_sideways(qapp, width):
+    """칸을 깐 뒤 세로 막대가 생겨도 가로로 넘치지 않는다 — 폭 1,280 에서 3 px 넘쳐 가로 막대가 나왔다."""
+    dlg = ur.UnmatchedReviewDialog(
+        [_entry("A", "ref1")],
+        {"A": [ImageItem("A", Path(f"/tmp/v{i}.png"), "val") for i in range(30)]},
+        coord_mode=False, tolerance=500.0)
+    try:
+        dlg._lookup_or_compute_score = lambda r, v, allow_compute=True: 0.5
+        dlg.resize(width, 700)
+        dlg.show()
+        qapp.processEvents()
+        dlg._idx = 0
+        dlg._render_current()
+        for _ in range(3):
+            qapp.processEvents()
+        assert dlg._scroll.verticalScrollBar().maximum() > 0
         assert dlg._scroll.horizontalScrollBar().maximum() == 0
     finally:
         dlg.close()

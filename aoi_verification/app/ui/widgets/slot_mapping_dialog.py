@@ -68,8 +68,6 @@ _METHOD_LABEL = {
 class SlotMapping:
     """슬롯 매핑 결과 — pairs[i] = (ref_only_slot, val_only_slot)."""
     pairs: list[tuple[str, str]]
-    ref_skip: list[str]
-    val_skip: list[str]
 
 
 def _pil_to_qpixmap(pil) -> Optional[QPixmap]:
@@ -112,13 +110,7 @@ class SlotMappingDialog(QDialog):
 
     @property
     def mapping(self) -> SlotMapping:
-        used_ref = {a for a, _ in self._pairs}
-        used_val = {b for _, b in self._pairs}
-        return SlotMapping(
-            pairs=list(self._pairs),
-            ref_skip=[s for s in self._ref_only if s not in used_ref],
-            val_skip=[s for s in self._val_only if s not in used_val],
-        )
+        return SlotMapping(pairs=list(self._pairs))
 
     # ------------------------------------------------------------------
     # 썸네일 / 라벨
@@ -269,11 +261,7 @@ class SlotMappingDialog(QDialog):
         root.addWidget(self._pairs_list, stretch=1)
 
         # 기능 UI 검토 A2 — 예전 [취소] 는 닫기만 하고 검증이 그대로 이어졌다(바로 앞 KLA 창의
-        # [취소] 는 멈춘다).  하는 일을 이름에 적고, 짝 없는 슬롯이 어떻게 남는지 한 줄 알린다.
-        left_note = QLabel(i18n.KO.SLOT_MAP_LEFT_NOTE, self)
-        left_note.setProperty("role", "muted")
-        left_note.setWordWrap(True)
-        root.addWidget(left_note)
+        # [취소] 는 멈춘다).  하는 일을 이름에 적는다.
         cancel = NeonButton(i18n.KO.SLOT_MAP_STOP, role="ghost")
         cancel.clicked.connect(self._on_stop)
         ok = NeonButton(i18n.KO.SLOT_MAP_PROCEED, role="primary")
@@ -319,21 +307,18 @@ class SlotMappingDialog(QDialog):
             btn.setEnabled(bool(self._ref_sel and self._val_sel))
 
     def _on_ref_clicked(self, item: QListWidgetItem) -> None:
-        name = item.data(Qt.ItemDataRole.UserRole)
-        if self._ref_sel == name:
-            self._ref_list.clearSelection()
-            self._ref_sel = None
-        else:
-            self._ref_sel = name
-        self._sync_pair_btn()
+        self._toggle_sel("_ref_sel", self._ref_list, item)
 
     def _on_val_clicked(self, item: QListWidgetItem) -> None:
+        self._toggle_sel("_val_sel", self._val_list, item)
+
+    def _toggle_sel(self, attr: str, lst, item: QListWidgetItem) -> None:
+        """고른 것을 다시 누르면 고름을 푼다."""
         name = item.data(Qt.ItemDataRole.UserRole)
-        if self._val_sel == name:
-            self._val_list.clearSelection()
-            self._val_sel = None
-        else:
-            self._val_sel = name
+        if getattr(self, attr) == name:
+            lst.clearSelection()
+            name = None
+        setattr(self, attr, name)
         self._sync_pair_btn()
 
     def _on_clear_sel(self) -> None:

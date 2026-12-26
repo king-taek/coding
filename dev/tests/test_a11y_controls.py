@@ -20,7 +20,7 @@ pytest.importorskip("PyQt6.QtWidgets")
 
 from PyQt6.QtCore import Qt                                    # noqa: E402
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QDoubleSpinBox,  # noqa: E402
-                             QLineEdit, QSlider, QToolButton, QWidget)
+                             QLineEdit, QSlider, QWidget)
 
 from aoi_verification.app.ui import theme                       # noqa: E402
 from aoi_verification.app.ui.widgets.neon_button import NeonButton  # noqa: E402
@@ -182,18 +182,12 @@ def test_control_meets_min_target(qapp, factory, label):
         w.deleteLater()
 
 
-def test_slider_and_help_button_targets(qapp):
+def test_slider_target(qapp):
     sl = QSlider(Qt.Orientation.Horizontal)
-    tb = QToolButton()
-    tb.setObjectName("helpToggle")
-    tb.setText("?")
     try:
         assert _sized(sl, qapp)[0] >= MIN_TARGET
-        h, w = _sized(tb, qapp)
-        assert h >= MIN_TARGET and w >= MIN_TARGET, f"? 버튼 {w}×{h}"
     finally:
         sl.deleteLater()
-        tb.deleteLater()
 
 
 # ── 2.4.7 포커스 가시성 — 선언이 아니라 **렌더된 픽셀**로 증명 ─────────────

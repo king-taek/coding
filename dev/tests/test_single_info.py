@@ -152,7 +152,7 @@ def test_contrast_zero_is_dash_not_number(tmp_path, monkeypatch):
     """contrast 0 = '측정 안 함' — 0.00 으로 오해되지 않게 '—' 로."""
     img = _camtek_folder(tmp_path, monkeypatch, contrast=0.0)
     assert single_info.geometry_lines(img)[4] == (
-        f"{i18n.KO.DEFECT_CONTRAST_LABEL} {i18n.KO.DEFECT_CONTRAST_NONE_VALUE}")
+        i18n.KO.DEFECT_CONTRAST_FMT.format(v=i18n.KO.DEFECT_CONTRAST_NONE_VALUE))
 
 
 def test_no_surface_flt_gives_unsupported_marker(tmp_path, monkeypatch):
@@ -247,7 +247,7 @@ def test_describe_defect_group_carries_measures_and_stamp(tmp_path, monkeypatch)
     assert i18n.KO.DEFECT_AREA_LABEL in labels
     assert i18n.KO.IMAGE_INFO_ROW_PIXEL in labels
     # 수치 행은 모노로 찍힌다(도면 컨셉의 계측 표기).
-    assert all(r.mono for r in defect.rows if r.label)
+    assert all(r.mono for r in defect.rows if r.label and r.label != i18n.KO.DEFECT_NUMBER_WARN_LABEL)
     # 측정정보가 있으면 판정 스탬프를 띄우지 않는다(수치 행이 대신한다).
     assert not any(r.stamp for r in defect.rows)
 
@@ -409,7 +409,7 @@ def test_screen_values_say_um_but_excel_lines_keep_the_old_unit(tmp_path, monkey
     """화면 값은 µm, 엑셀 D열 줄은 ㎛ 그대로(F11a) — `utils/excel_ref` 가 ㎛ 줄을 되읽는다."""
     img = _camtek_folder(tmp_path, monkeypatch)
     with_unit = [m for m in single_info.measures(img) if "µm" in m.value or "㎛" in m.value]
-    assert {m.label for m in with_unit} >= {"area", "x / y"}
+    assert {m.label for m in with_unit} >= {i18n.KO.DEFECT_AREA_LABEL, "x / y"}
     for m in with_unit:
         assert "㎛" not in m.value and "µm" in m.value, m
         assert "µm" not in m.line and "㎛" in m.line, m

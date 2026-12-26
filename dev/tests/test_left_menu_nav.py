@@ -142,6 +142,21 @@ def test_tool_page_is_kept_between_visits(qapp, no_sheets):
         page.close()
 
 
+def test_tool_to_tool_fades_but_entering_is_instant(qapp, no_sheets, monkeypatch):
+    """매칭 → 도구는 메뉴 서랍이 같이 움직여 바로 바꾸고, 도구 → 도구는 옛 화면을 얹어 흐린다(통째로 툭 바뀌었다)."""
+    page = _page(qapp)
+    swaps = []
+    monkeypatch.setattr(sp.motion, "swap_over", lambda w, change, **kw: (swaps.append(w), change()))
+    try:
+        page.show_page("wafer_map")
+        assert not swaps
+        page.show_page("image_info")
+        page.show_page("image_info")
+        assert swaps == [page._pages] and page.current_page() == "image_info"
+    finally:
+        page.close()
+
+
 def test_escape_does_not_close_embedded_tool(qapp, no_sheets):
     page = _page(qapp)
     try:

@@ -88,9 +88,8 @@ def _load_stylesheet(app) -> None:
 def _splash_logo(target_px: int):
     """스플래시 로고를 **필요한 크기로 디코드**해 돌려준다.
 
-    원본은 2397×1338(4.3MB) 이라 통째로 디코드하면 그 비용이 '사용자가 처음 보는
-    화면' 앞에 그대로 얹힌다.  ``QImageReader.setScaledSize`` 는 디코드 단계에서
-    줄이므로 전체 픽셀을 만들지 않는다."""
+    디코드 비용이 '사용자가 처음 보는 화면' 앞에 그대로 얹히므로 파일 자체를 보이는 폭의
+    2배(1120px)로 줄여 두었다 — 예전 2397×1338(4.3MB) 는 업데이트마다 받는 양의 40% 였다."""
     from PyQt6.QtCore import QSize
     from PyQt6.QtGui import QImageReader, QPixmap
     from aoi_verification.app.utils import paths
@@ -393,10 +392,11 @@ class _StartupChecks:
             if Path(sys.executable).stem.lower() == "pythonw":
                 from aoi_verification.app.utils import paths, shortcut
 
-                time.sleep(max(0.0, self._started + self._BAT_SETTLE - time.monotonic()))
-                app_root = paths._project_root()
-                shortcut.refresh_bats(paths.install_root(), app_root)
-                shortcut.ensure_shortcut(paths.install_root(), app_root)
+                root, app_root = paths.install_root(), paths._project_root()
+                if shortcut.stale_bats(root, app_root):     # 그대로면 기다릴 까닭이 없다(켤 때마다 2초였다)
+                    time.sleep(max(0.0, self._started + self._BAT_SETTLE - time.monotonic()))
+                    shortcut.refresh_bats(root, app_root)
+                shortcut.ensure_shortcut(root, app_root)
         except Exception:
             pass
 
@@ -617,6 +617,8 @@ def main() -> int:
     if app is None:
         app = QApplication(sys.argv)
         created_here = True
+        from aoi_verification.app.ui.teardown import collect_on_gui_thread
+        collect_on_gui_thread(app)
 
     # 기본 폰트 — 동봉 NanumSquare 등록 후 지정(스타일시트보다 먼저).
     _apply_app_font(app)

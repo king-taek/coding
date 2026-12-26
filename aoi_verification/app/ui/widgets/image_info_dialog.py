@@ -64,7 +64,7 @@ from ...models import lot_info
 from ...models.slot import wafer_title
 from ...utils import image_io as _io
 from .. import motion, theme
-from ..drop_overlay import drag_paths, drop_clear, dropped_paths
+from ..drop_overlay import DropTarget, dropped_paths
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker
 from ..deferred import call_later
@@ -399,14 +399,8 @@ class _ScanSheet:
         self._crop_pix: dict[int, QPixmap] = {}
         self.full_failed = False        # 원본 디코드가 끝났는데 못 읽음
         self.color_ok: dict[int, bool] = {}   # Defect 번호 → Color 사진 사용 가능 여부(없으면 아직 모름)
-        self._full_pix: QPixmap | None = None     # 메인 스레드에서 한 번만 만든다(넘길 때마다 바꾸지 않게)
         self.file_group = None
         self.gl_ok = False
-
-    def full_pix(self) -> QPixmap:
-        if self._full_pix is None:
-            self._full_pix = QPixmap.fromImage(self.full)
-        return self._full_pix
 
     def crop_pix(self, i: int) -> Optional[QPixmap]:
         """Defect ``i`` 의 Crop 픽스맵(없으면 None).  메인 스레드에서 한 번만 만든다.
@@ -599,7 +593,7 @@ class _ElidingValue(QLabel):
         self._apply()
 
 
-class ImageInfoDialog(QDialog):
+class ImageInfoDialog(DropTarget, QDialog):
     """사진 1장 → 결함 계측 시트.  파일 선택 버튼과 드래그&드롭 둘 다 받는다."""
 
     def __init__(self, parent=None, *, image_path: str = "", focus=None) -> None:
@@ -859,25 +853,10 @@ class ImageInfoDialog(QDialog):
                           i18n.KO.IMAGE_INFO_FILE_FILTER_FMT.format(patterns=patterns),
                           multi=True)       # 여러 장 고를 수 있다(넘겨 보기)
 
-    def hideEvent(self, event):         # noqa: N802
-        drop_clear(self)                # 끌던 중에 숨겨져도 표시가 남지 않게
-        super().hideEvent(event)
-
-    def dragEnterEvent(self, event):        # noqa: N802
-        # 이름만 본다(끄는 동안 디스크를 읽지 않는다) — 사진 파일이나 폴더면 받는다.
-        drag_paths(self, event, self._drop_judge)
-
     @staticmethod
     def _drop_judge(paths):
         ok = bool(guess_kinds(paths) & {"image", "folder"})
         return (i18n.KO.DROP_PILL_OPEN_IMAGE if ok else i18n.KO.DROP_PILL_ONLY_FOLDER_PHOTO), ok
-
-    def dragMoveEvent(self, event):         # noqa: N802
-        self.dragEnterEvent(event)
-
-    def dragLeaveEvent(self, event):        # noqa: N802
-        drop_clear(self)
-        event.accept()
 
     def dropEvent(self, event):             # noqa: N802
         paths = dropped_paths(self, event)
@@ -1142,7 +1121,11 @@ class ImageInfoDialog(QDialog):
             return
         self._groups = groups
         self._start_scan()
-        self._render()
+        # 사진을 넘길 때 미리보기가 툭 갈리지 않게 — 첫 사진(빈 칸)은 그대로.
+        if self.preview.pixmap().isNull():
+            self._render()
+        else:
+            motion.swap_over(self.preview, self._render, duration=motion.DUR_SWIPE_IN, own=True)
 
     # ------------------------------------------------------------------
     # 흑백 Scan 사진 — 안에 든 Defect 고르기

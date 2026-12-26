@@ -50,7 +50,6 @@ BTN_START_PREPARING = "준비 중"
 BTN_BROWSE = "폴더 선택…"
 BTN_VERIFY = "검증"
 BTN_EXCLUDE = "제외"
-MATCH_AUTO_NOTE = "매칭이 끝나면 매치 검토로 넘어갑니다"
 # 되돌리기 키는 앱 어디서나 Z(Ctrl+Z 도 받음, `ui/undo_keys.py`) — 라벨에도 같은 꼴로 적는다
 #   (현택님 결정 2026-11-24).  선별·매칭·Overkill·Zone 이 이 라벨을 함께 쓴다.
 BTN_UNDO = "되돌리기 (Z)"
@@ -62,7 +61,7 @@ BTN_INLINE_VERIFY_FMT = "선택 {n}장 검증"
 BTN_INLINE_EXCLUDE_FMT = "선택 {n}장 제외"
 
 # ── 다중 선택 다이얼로그 (Stage 1 선택 모드) ─────────────────────────────
-BULK_SELECT_TITLE_FMT = "{panel} — 다중 선택"
+BULK_SELECT_TITLE_FMT = "{panel} — 여러 장 고르기"
 BULK_SELECT_SUMMARY_FMT = "선택됨: {n}장"
 # ★ 페이지네이션 중에는 선택이 페이지를 넘어 유지되므로, 이 페이지에 보이는 것보다
 #   훨씬 많은 사진이 함께 처리될 수 있다.  실행 직전에 그 간극을 화면이 말한다.
@@ -198,18 +197,8 @@ CROSS_REVERSE_SUFFIX = " · 2차: 검증 → 기준"
 CROSS_FORWARD_SUFFIX = " · 1차: 기준 → 검증"
 
 # Stage 2 의 '매치 없음' 사진 팝업
-# ★ 이 팝업의 이름에서 '보류' 를 뺐다.  버튼은 오래 "보류된 사진 보기 (n)" 이었지만
-#   n = 보류(defer) + 매치 없음(no_match) 합계이고, **보류를 만드는 경로가 없다**
-#   (`match_page._skip_current` 의 프로덕션 호출부 0건 — 아래 SKIPPED_SECTION_DEFER_FMT
-#   주석 참조).  즉 내용물은 항상 '매치 없음' 뿐인데 이름은 비어 있는 절반만 불렀다.
 BTN_VIEW_SKIPPED_FMT = "매치 없음 사진 보기 ({n})"
 SKIPPED_DIALOG_TITLE = "매치 없음 사진"
-# ⚠ 아래 두 문구는 **지금 화면에 뜨지 않는다** — '잠시 보류' 절은 defer 가 1건 이상일
-#   때만 그려지는데 그 풀을 채우는 `_skip_current` 를 부르는 프로덕션 코드가 없다.
-#   기능(코드·테스트)은 그대로 두고 문구만 남긴다: 지우면 보류를 되살릴 때 다시
-#   만들어야 하고, 남겨 두어도 숨어 있어 해가 없다.  되살린다면 위 버튼 이름도
-#   함께 '보류' 를 되돌려야 한다.
-SKIPPED_SECTION_DEFER_FMT = "잠시 보류 ({n}장)"
 SKIPPED_SECTION_NO_MATCH_FMT = "매치 없음 확정 ({n}장)"
 SKIPPED_DIALOG_EMPTY = "매치 없음 사진이 없습니다."
 
@@ -224,9 +213,9 @@ UNMATCHED_SHEET_TITLE = BTN_REVIEW_UNMATCHED
 UNMATCHED_REVIEW_COORD_NOTE = "후보 순서는 좌표 거리가 아니라 사진 유사도입니다"
 UNMATCHED_REVIEW_NO_CANDIDATES = "이 슬롯에는 검증 장비 후보가 없습니다."
 UNMATCHED_REVIEW_DONE_FMT = "Defect {n}개의 신규 매치를 확정했습니다."
-UNMATCHED_REVIEW_EMPTY = "검토할 매치 실패 사진이 없습니다."
+UNMATCHED_REVIEW_EMPTY = "검토할 매치 없음 사진이 없습니다."
 UNMATCHED_CONFIRM_ON_CLOSE = "선택한 대로 매치를 확정할까요?"
-# [이전]·[다음] 이름은 크게 보기(BTN_EXPAND_*)와 같게 둔다 — 같은 동작이다.
+# [이전]·[다음] 이름은 크게 보기 창과 같게 둔다 — 같은 동작이다.
 # 고른 짝을 모두 확정한다(다른 사진에서 고른 것까지) — 그래서 고른 수를 단다.
 BTN_UNMATCHED_CONFIRM_FMT = "고른 짝 확정 ({n})"
 UNMATCHED_PICK_MOVED = "앞 사진의 선택을 옮겼습니다"
@@ -258,9 +247,8 @@ ZOOM_TITLE_CANDIDATES = "검증 후보 사진들 — {slot}"
 ZOOM_BTN_EXCLUDE = "검증에서 제외"
 ZOOM_BTN_TO_TARGET = "검증 대상으로 변경"
 ZOOM_BTN_TO_CENTER = "다시 결정"
-# ★ 같은 동작(이 후보를 매치로 확정)을 하는 버튼이 세 화면에 있다 — 확대 보기
-#   (BTN_CONFIRM_AS_MATCH) · 좌우 비교(BTN_MATCH_THIS) · 줌 윈도우(여기).  한때
-#   '매치' / '이 후보로 매치' / '이 사진으로 매칭' 세 이름이었다.  **한 이름으로 둔다.**
+# ★ 같은 동작(이 후보를 매치로 확정)을 하는 버튼이 두 화면에 있다 — 좌우 비교(BTN_MATCH_THIS) ·
+#   줌 윈도우(여기).  **한 이름으로 둔다.**
 ZOOM_BTN_PICK_MATCH = "이 후보로 매치"
 
 # ── 단축키 ────────────────────────────────────────────────────────────────
@@ -278,9 +266,7 @@ SLOT_JUMP_ITEM_FMT = "{slot} · {n}장"
 # 구형(유사도) 모드 — 명시적 스위치.  '펼치기 = 켜기' 였던 옛 동작을 없앴다.
 LEGACY_SWITCH_TITLE = "유사도 매치"
 LEGACY_MODE_HINT = "좌표가 없을 때"
-# 지금 어떤 파라미터가 유효한지 문장으로 알려준다(비활성 컨트롤의 이유).
-ENGINE_ACTIVE_LEGACY_FMT = "구형 {sub} 모드 사용 중 — 유사도 임계치가 판정 기준입니다."
-# 문장 안에 넣을 짧은 이름(타일 라벨의 괄호까지 넣으면 괄호가 겹친다).
+# 판정 기준 이름 안에 넣을 짧은 이름(타일 라벨의 괄호까지 넣으면 괄호가 겹친다).
 ENGINE_MODE_BASIC_SHORT = "기본"
 ENGINE_MODE_EFFICIENCY_SHORT = "고효율"
 # ── 상단 모드 배지 — "지금 무슨 모드야?"를 스크롤 없이 2초 안에 ───────────────────
@@ -293,13 +279,13 @@ MODE_BADGE_CAPTION = "판정 기준"
 #   배지·C안 요약이 **같은 함수**(`SetupPage.judgement_text`)에서 문장을 받는다.
 JUDGE_NAME_COORD = "좌표 매칭 · 허용 오차"
 JUDGE_VALUE_COORD_FMT = "{tol:.0f} µm"
-JUDGE_NAME_LEGACY_FMT = "구형 {sub} · 유사도 임계치"
+JUDGE_NAME_LEGACY_FMT = "유사도 매치 {sub} · 임계치"
 JUDGE_VALUE_LEGACY_FMT = "{th:.0f}%"
 COORD_NO_DATA_MSG = (
     "좌표 정보가 없습니다.\n\n"
     "이미지 파일명 또는 폴더에 좌표 데이터(Camtek LIVE / INI / KLA .001)가\n"
     "없어 좌표 매칭을 진행할 수 없습니다.\n\n"
-    "매칭 설정에서 ‘유사도 매치’ 을 켠 뒤 다시 시작하세요."
+    "매칭 설정에서 ‘유사도 매치’를 켠 뒤 다시 시작하세요."
 )
 SCORE_DIST_FMT = "{dist:.0f} µm"
 # ★ 낱말은 '허용 초과' 다 — 통계 타일(STAT_OVER_TOLERANCE)·판정 칩(CHIP_OVER)·
@@ -316,7 +302,7 @@ COORD_TOLERANCE_LABEL = "허용 오차"
 COORD_TOLERANCE_TOOLTIP = "같은 Defect 로 볼 최대 좌표 거리 (µm)"
 # 기준 폴더에서 읽어낸 die 크기 안내 — 허용 오차를 자재에 맞게 정하도록 돕는다.
 # 값을 대신 바꾸지는 않는다(기존 결과가 조용히 달라지면 안 된다).
-DIE_SIZE_DETECTED_FMT = "감지된 die: {x:,.0f} × {y:,.0f} µm  ({src})"
+DIE_SIZE_DETECTED_FMT = "감지된 die {x:,.0f} × {y:,.0f} µm"     # 어느 파일에서 읽었는지는 툴팁
 DIE_SIZE_SRC_KLA = "KLA .001 DiePitch"
 # 폴더를 훑는 동안 보여 줄 문구.  ★ 빈 줄로 두지 않는다 — 이 스캔은 자재에 따라
 # 1초를 넘고(슬롯 25 × 결함 3,000 실측 1.4초), 아무 표시도 없으면 '안내가 원래
@@ -344,13 +330,6 @@ MEMORY_PRESSURE_TOAST = "메모리 사용량이 높습니다 — 슬롯을 나�
 
 # ── Stage 2 더 크게 보기 ───────────────────────────────────────────────────
 EXPAND_VIEW_TOOLTIP = "크게 보기"
-# 확대 보기의 확정 버튼 — 좌우 비교(BTN_MATCH_THIS)·줌 윈도우(ZOOM_BTN_PICK_MATCH)와
-# **같은 동작이므로 같은 이름**을 쓴다(예전엔 여기만 '매치' 였다).
-BTN_CONFIRM_AS_MATCH = "이 후보로 매치"
-BTN_BACK_TO_GRID = "돌아가기"            # 확대 보기 — 화살표 제거 (#2)
-BTN_EXPAND_PREV = BTN_UNMATCHED_PREV   # 같은 낱말은 대표 키 하나로(S20)
-BTN_EXPAND_NEXT = BTN_UNMATCHED_NEXT   # 같은 낱말은 대표 키 하나로(S20)
-EXPAND_POSITION_FMT = "{cur} / {total}"
 
 # ── 양식 파일 / 저장 파일 명명 ─────────────────────────────────────────────
 # 결과 엑셀 제목 — "장비Layer_자재검증(장비기준)" (사용자 요청).
@@ -411,8 +390,6 @@ PHASE_COORD = "좌표 매칭 중"                # 좌표 기반 매칭 v2
 PHASE_COORD_PARSE = "좌표 읽는 중"         # 좌표 매칭 1단계
 # 수동 모드: 첫 슬롯만 기다리고 나머지는 백그라운드 (#streaming).
 # 선행 단계(특징 분석/임베딩) 동안에도 '유사도 계산' 으로 오인되지 않도록 중립 문구.
-LOAD_PRECOMPUTE_FIRST_SLOT = "첫 슬롯 준비 중"
-LOAD_PRECOMPUTE_WAIT_FMT = "{slot} 슬롯 계산 중"
 PRECOMPUTE_BG_STATUS_FMT = "백그라운드 유사도 계산: {idx} / {total} 슬롯 완료"
 PRECOMPUTE_BG_DONE = "유사도 계산 완료"
 
@@ -463,6 +440,7 @@ CLOSE_LOST_SELECT_FMT = "선별 결정 {n}장"
 CLOSE_LOST_MATCH = "매칭 진행"
 CLOSE_LOST_REVIEW = "검토 결과"
 CLOSE_LOST_RESULT = "저장 안 한 결과"
+CLOSE_LOST_CROSS_FIRST = "1차 검토 결과"
 CLOSE_CONFIRM_CLOSE = "닫기"
 CLOSE_CONFIRM_KEEP = "계속 작업"
 UPDATE_CONNECT_FAILED = "업데이트 서버에 연결하지 못했습니다. 인터넷·프록시를 확인하세요."
@@ -503,11 +481,12 @@ TMV_SAVE_TITLE = "타임머신 검증 엑셀 저장"
 TMV_NAME_FMT = "타임머신_유사도검증_{ts}.xlsx"
 TMV_DONE_FMT = "끝 — 비교 {n}쌍 · 놓침 의심 {missed} · 유사도 낮음 {low}"
 TMV_SAVED_FMT = "저장했습니다 — {path}"
-TMV_REVIEW_HEAD_FMT = "의심 {k} / {n}  ·  고른 것 {done}"
+TMV_REVIEW_HEAD_FMT = "의심 {k} / {n} · 고른 것 {done}"
 TMV_REVIEW_HINT = "→ 매치   ← 아님   ↑ 이전   ↓ 건너뛰기   Esc 끝내고 저장"
 TMV_ASK_MISSED = "타임머신은 짝을 못 찾았지만 가장 닮은 사진입니다 — 기준 사진과 같은 Defect 입니까?"
 TMV_ASK_LOWSIM = "타임머신이 짝으로 고른 사진입니다 — 기준 사진과 같은 Defect 입니까?"
-TMV_PAIR_FMT = "{lot}  ·  {base} → {target}  ·  웨이퍼 {wafer}  ·  유사도 {sim}  ·  좌표 거리 {dist} µm"
+TMV_PAIR_FMT = "{lot} · {base} → {target} · 웨이퍼 {wafer} · 유사도 {sim} · 좌표 거리 {dist} µm"
+TMV_DEV_DIR = "프로그램 개발중"          # 바탕 화면에 이 폴더가 있으면 저장 창을 거기서 연다
 TMV_BASE = "기준"
 TMV_CANDIDATE = "후보"
 TMV_NO_PHOTO = "사진을 읽지 못했습니다"
@@ -577,36 +556,12 @@ UPDATE_ERR_VERIFY_FMT = "업데이트 준비 검증 실패 — {reason}"
 UPDATE_ERR_LOCKED_FMT = ("보안 검사(백신 등)가 새 버전 폴더를 잡고 있어 마무리를 못 했습니다 — "
                          "잠시 후 다시 시도해 주세요. ({error})")
 
-# ── OpenVINO 설치 워커의 결과 사유 (learning/openvino_installer.py) ─────────
-# 설치 모듈이 돌려주는 사유(지금은 앱이 설치 안내를 띄우지 않는다 — P20).
-OPENVINO_ERR_PIP_START_FMT = "pip 실행 실패: {error}"
-OPENVINO_ERR_CANCELLED = "사용자가 취소함"
-OPENVINO_ERR_DURING_FMT = "설치 중 오류: {error}"
-OPENVINO_ERR_PIP_RC_FMT = "pip 종료 코드 {rc}"
-OPENVINO_INSTALL_OK = "설치 완료"
-
 # ── 첫 실행 부트스트랩 콘솔 (utils/bootstrap.py) ───────────────────────────
-# ★ 온라인/lite 배포의 **첫 실행 콘솔 창**에 그대로 찍히는 문구다 — 사용자가 읽는다.
-#   이 모듈은 의존성 설치 **전에** 도는데, ko.py 는 표준 라이브러리조차 import 하지
-#   않는 순수 상수 모듈이라 그 시점에도 안전하다(얼린 launcher 는 online.spec 의
-#   hiddenimports 로 함께 담긴다).  ※ 예외 원문을 덧붙이는 자리는 {error} 로 받는다.
+# ★ 첫 실행 **콘솔 창**에 그대로 찍히는 문구다 — 사용자가 읽는다.  이 모듈은 의존성 설치
+#   **전에** 도는데, ko.py 는 표준 라이브러리조차 import 하지 않는 순수 상수 모듈이라 안전하다.
 BOOT_DEPS_INSTALLING = "필요한 패키지를 설치합니다 — 처음 1회, 인터넷이 필요하고 몇 분 걸립니다."
 BOOT_DEPS_FAILED = "패키지 설치에 실패했습니다. 인터넷·프록시 설정을 확인한 뒤 다시 실행하세요."
 BOOT_DEPS_DONE = "설치가 끝났습니다."
-BOOT_PY_DOWNLOADING = "파이썬 런타임을 내려받는 중 (처음 1회, 수십 MB)"
-BOOT_PY_DOWNLOAD_FAILED_FMT = "파이썬 런타임 다운로드 실패: {error}"
-BOOT_PY_TOO_SMALL_FMT = (
-    "받은 파일이 너무 작습니다({n} bytes) — 회사 프록시가 차단 페이지를 돌려줬을 수 있습니다."
-)
-BOOT_PY_EXTRACTING = "파이썬 런타임을 푸는 중"
-BOOT_PY_EXTRACT_FAILED_FMT = "파이썬 런타임 압축 해제 실패: {error}"
-BOOT_PY_NOT_FOUND = "파이썬 런타임을 풀었지만 실행 파일을 찾지 못했습니다."
-BOOT_PY_UNAVAILABLE = "파이썬 런타임을 준비하지 못해 시작할 수 없습니다."
-BOOT_APP_DOWNLOADING = "앱을 내려받는 중"
-BOOT_APP_DOWNLOAD_FAILED = "앱 다운로드 실패 — 인터넷 연결을 확인하세요."
-BOOT_DEPS_INSTALLING_FIRST = "필요한 패키지를 설치하는 중 (처음 1회, 인터넷 필요)"
-BOOT_DEPS_FAILED_SHORT = "패키지 설치 실패 — 인터넷/프록시 설정을 확인하세요."
-BOOT_APP_STARTING = "앱을 시작합니다…"
 
 # ── 자동화 수준 (#3 올인원 모드) ───────────────────────────────────────────
 AUTOMATION_TITLE = "자동화 수준"
@@ -644,8 +599,6 @@ CHIP_NO_MATCH = "매치 없음"
 # ★ 기호 한 글자('×'·'↩')였다 — 줄 삭제인지 닫기인지 읽히지 않았다(사용자 지적 2026-11-11, 안 A).
 BTN_NO_MATCH_COMPACT = "✕ 매치 없음"
 BTN_RESTORE_COMPACT = "↩ 되돌리기"
-# 매치 없음으로 표시한 줄 아래 한 줄 — 후보가 그대로 살아 있다는 것만 짧게.
-REVIEW_NO_MATCH_NOTE = "후보를 누르면 그 사진으로 바뀝니다"
 REVIEW_EMPTY_HINT = "자동 매치된 항목이 없습니다"
 # 검토 리스트 컬럼 헤더 — ★ 이미지 세 종류를 **각자 자기 사진 위**에 놓기 위해
 # 하나였던 'COL_IMAGES = 기준 · 검증 · 후보' 를 셋으로 쪼갰다(한 라벨이면 어느 것도
@@ -666,7 +619,7 @@ COMPARE_VAL_CAPTION_FMT = "검증 — {name}"     # 교차검증 역방향
 # (사용자 결정) — 기준을 그대로 두고 후보만 파고들어 볼 수 있다.
 COMPARE_HINT = "← → 후보 · 휠 확대 · F 맞춤 · 드래그 이동 · 우클릭 메뉴"
 # 액션 버튼이 달려 열린 비교 뷰어 전용 — Enter 로 확정할 수 있다는 사실을 싣는다.
-# Stage 2 확대 보기(match_expand_view)가 이미 ←/→ + Enter + Esc 문법을 쓰므로,
+# 크게 보기 창이 이미 ←/→ + Enter + Esc 문법을 쓰므로,
 # 같은 목적의 이 화면만 키가 다르면 손이 마지막에만 마우스로 옮겨 간다.
 COMPARE_HINT_ACTION = "← → 후보 · Enter 선택 · 휠 확대 · F 맞춤 · 드래그 이동 · 우클릭 메뉴"
 # 단일 풀스크린 뷰어 — 화면에 사진 말고는 아무 표시가 없어 확대가 되는 줄 모른다.
@@ -674,11 +627,11 @@ VIEWER_HINT = "휠 확대 · F 맞춤 · 드래그 이동 · Ctrl+C 복사 · Es
 # Scan 범위 박스가 있는 뷰어 — 박스 밑 결함을 보려고 끄는 버튼.
 VIEWER_CROP = "크롭하기"
 VIEWER_CROP_CANCEL = "크롭 취소"
-VIEWER_CROP_TIP = "드래그한 구역을 원본 화질 그대로 복사합니다"
-VIEWER_CROP_HINT = "복사할 구역을 드래그하세요"
+VIEWER_CROP_TIP = "드래그한 곳을 원본 화질 그대로 복사"
+VIEWER_CROP_HINT = "복사할 곳을 드래그하세요"
 VIEWER_COPIED_FULL = "원본 복사됨"
 VIEWER_ORIG_WAIT = "원본을 불러오는 중"
-VIEWER_COPIED_CROP = "구역 복사됨 ({w}×{h}px)"
+VIEWER_COPIED_CROP = "복사됨 ({w}×{h}px)"
 VIEWER_BOX_OFF = "박스 끄기"
 VIEWER_BOX_ON = "박스 켜기"
 VIEWER_BOX_TIP = "Scan 범위 박스를 숨기거나 다시 보여줍니다 (B)"
@@ -720,10 +673,7 @@ JOURNEY_BACK_TO_SETUP_CROSS_BODY = (
     CROSS_FIRST_LOSS_LINE + "\n" + JOURNEY_BACK_TO_SETUP_BODY)
 # F2 — 매칭·검토에서 후보 선별로 돌아간다(스캔은 그대로).
 JOURNEY_BACK_TO_SELECT_TITLE = "후보 선별로 돌아갈까요?"
-JOURNEY_BACK_TO_SELECT_BODY = (
-    "매칭·검토 결과는 버리고, 고른 검증 대상·제외는 그대로 둔 채 선별 화면으로 갑니다.\n"
-    "마지막으로 고른 사진 한 장이 가운데에 다시 뜹니다 — [되돌리기] 로 더 고칠 수 있습니다.\n"
-    "다 고친 뒤 선별을 끝내면 매칭을 다시 합니다.")
+JOURNEY_BACK_TO_SELECT_BODY = "매칭 · 검토 결과는 버리고 고른 사진은 그대로 둡니다."
 BTN_BACK_TO_SELECT = "선별로 돌아가기"
 
 # ※ '모션 줄이기' 토글은 제거했다 — 모션은 항상 켜진다(사용자 결정).
@@ -751,17 +701,16 @@ WARN_SCAN_FAILED_FMT = (
     "{detail}"
 )
 WARN_NO_IMAGES = "선택된 슬롯에 이미지가 없습니다."
-SLOT_MAP_TITLE = "슬롯 수동 매핑"
+SLOT_MAP_TITLE = "Slot 매핑"
 SLOT_MAP_REF_LABEL = "기준 (남은 슬롯)"
 SLOT_MAP_VAL_LABEL = "검증 (남은 슬롯)"
 SLOT_MAP_ADD = "연결 ↔"
 SLOT_MAP_REMOVE = "선택 해제"
-SLOT_MAP_PAIRS_LABEL = "연결된 Slot"
+SLOT_MAP_PAIRS_LABEL = "연결된 슬롯"
 # 기능 UI 검토 A2 — 바로 앞 'KLA 장비는 어느 쪽?' 창의 [취소] 는 멈추는데 이 창의 [취소] 는
 #   그대로 진행했다.  버튼이 하는 일을 이름에 적는다.
 SLOT_MAP_STOP = "검증 중지"
 SLOT_MAP_PROCEED = "이대로 진행"
-SLOT_MAP_LEFT_NOTE = "짝짓지 않은 슬롯은 결과에 '슬롯 불일치' 로 남습니다."
 
 # ── 일부 슬롯만 진행 (Setup) ───────────────────────────────────────────────
 SLOT_SELECT_TITLE = "슬롯 선택"
@@ -783,7 +732,8 @@ SLOT_SELECT_NONE = BULK_DESELECT_ALL   # 여러 장 고르기와 같은 낱말(S
 #   빠지므로 검증이 실제로 도는 장수와 같다.  좌표 항목 수가 아니다.
 # ★ 폴더를 열거해야 알 수 있어 워커가 채운다.  채워지기 전에는 빈칸이 아니라
 #   '확인 중' 을 보여 준다(로딩바 계약과 같은 취지 — 모를 때도 멈춰 보이지 않게).
-SLOT_SELECT_TILE_COUNT_FMT = "기준 {ref} · 검증 {val}"
+SLOT_SELECT_TILE_COUNT_FMT = "기준 {ref}장 · 검증 {val}장"
+SLOT_SELECT_TILE_COUNT_NO_VAL_FMT = "기준 {ref}장 · 검증 {val}"    # 검증 칸이 '—' 면 '장' 을 붙이지 않는다
 SLOT_SELECT_TILE_COUNT_PENDING = "확인 중"
 SLOT_SELECT_TILE_COUNT_ONE_FMT = "사진 {n}장"
 SLOT_SELECT_TILE_COUNT_NONE = "—"      # 검증 폴더에 그 슬롯이 없다
@@ -856,12 +806,6 @@ KLA_SIDE_NONE = "KLA 아님"
 # ※ INFO_PHASE_TRANSITION_TITLE('단계 전환')·INFO_PHASE_A_TO_MATCH 는 제거했다 —
 #   U-14 로 '선택지 없는 안내 모달' 을 없앨 때 문구만 남아 참조가 0건이었다
 #   (`dev/tests/test_sheet_default_and_flow.py::test_phase_transition_modal_is_gone`).
-# ⚠ 아래 문구는 **지금 화면에 뜨지 않는다** — 호출부 두 곳이 모두 `if not self._auto_mode:`
-#   안이고, 자동화 수준 두 가지가 둘 다 `AutomationLevel.AUTO_MODES` 라 2단계는 언제나
-#   자동이다.  수동 스트리밍 경로가 되살아날 때를 대비해 문구·경로를 남기되, 화면에
-#   없는 영어 낱말('Skip')과 낱말 규약을 어긴 표기는 지금 고쳐 둔다.
-INFO_NO_MATCH_FOUND = "조건에 맞는 검증 후보가 없습니다. 자동으로 ‘매치 없음’ 으로 처리됩니다."
-INFO_NO_VAL_PHOTOS = "이 슬롯에 검증 사진이 없습니다. 자동으로 ‘매치 없음’ 으로 처리됩니다."
 INFO_ALREADY_MATCHED_SECTION = "이미 매치됨 (자동 제외)"
 
 # ── 저장/엑셀 ──────────────────────────────────────────────────────────────
@@ -890,6 +834,7 @@ SAVE_FILENAME_FMT = "AOI검증결과_{ref}_vs_{val}_{ts}.xlsx"
 SAVE_SUCCESS_TITLE = "저장 완료"
 SAVE_FAIL_TITLE = "저장 실패"
 SAVE_SUCCESS_FMT = "엑셀 저장 완료:\n{path}"
+SAVE_SUCCESS_OTHER_FMT = "저장 완료:\n{path}"       # 그림 · HTML
 SAVE_FAIL_FMT = "저장 실패 · {error}"
 # ★ 가장 흔한 실패는 결과 파일이 엑셀에서 열려 있는 경우다.  OS 원문만 보여 주면
 #   무엇을 해야 할지 알 수 없으므로 **다음 행동을 먼저** 말한다.
@@ -938,30 +883,31 @@ EXPORT_ORIGINAL_QUALITY_TOOLTIP = "파일이 커지고 저장이 느려집니다
 # `_LABEL`/`_VALUE_FMT`(제도 시트 표의 2열).  셋은 한 자리에서 같은 값으로 채워진다.
 # ⚠ 단위 글자가 다르다: 화면(`_VALUE_FMT`)은 µm, 엑셀 D열(`_FMT`)은 ㎛ 그대로 —
 #   `utils/excel_ref` 가 D열 좌표 줄을 ㎛ 로 되읽는다(옛 결과 파일 호환).
-DEFECT_RECIPE_ZONE_LABEL = "recipe / zone"
+DEFECT_RECIPE_ZONE_LABEL = "Recipe / Zone"
 DEFECT_RECIPE_ZONE_VALUE_FMT = "{recipe} / {zone}"
 DEFECT_RECIPE_ZONE_FMT = "recipe {recipe} / zone {zone}"
 DEFECT_RECIPE_NONE_VALUE = "—"  # Surface.flt 에 recipe 칸이 없는 구형 장비
 # 장비 Export 와 같은 Type('<검사>-<Zone>') · 종류 이름(EquipmentClassifications) · 분류 이름(Export Classify).
 DEFECT_TYPE_LABEL = "type"
 DEFECT_TYPE_VALUE_FMT = "{kind}-{zone}"
-DEFECT_TYPE_NAME_LABEL = "Defect"
-DEFECT_CLASS_LABEL = "classify"
+DEFECT_TYPE_NAME_LABEL = "검출 종류"
+DEFECT_CLASS_LABEL = "재분류"
 # Height.flt(3D) Defect 의 높이 — 장비 Export 의 Height 값.
-DEFECT_HEIGHT_LABEL = "height"
-DEFECT_HEIGHT_VALUE_FMT = "{v:.2f} µm"
+DEFECT_HEIGHT_LABEL = "Height"
+DEFECT_HEIGHT_VALUE_FMT = "{v} µm"
 DEFECT_HEIGHT_FMT = "height {v:.2f} ㎛"
-DEFECT_AREA_LABEL = "area"
-DEFECT_AREA_VALUE_FMT = "{v:.2f} µm²"
+DEFECT_AREA_LABEL = "Area"
+DEFECT_AREA_VALUE_FMT = "{v} µm²"
 DEFECT_AREA_FMT = "area {v:.2f} ㎛²"
-DEFECT_WIDTH_LABEL = "width"
-DEFECT_WIDTH_VALUE_FMT = "{v:.2f} µm"
+DEFECT_WIDTH_LABEL = "Width"
+DEFECT_WIDTH_VALUE_FMT = "{v} µm"
 DEFECT_WIDTH_FMT = "width {v:.2f} ㎛"
-DEFECT_LENGTH_LABEL = "length"
-DEFECT_LENGTH_VALUE_FMT = "{v:.2f} µm"
+DEFECT_LENGTH_LABEL = "Length"
+DEFECT_LENGTH_VALUE_FMT = "{v} µm"
 DEFECT_LENGTH_FMT = "length {v:.2f} ㎛"
-DEFECT_CONTRAST_LABEL = "contrast"
-DEFECT_CONTRAST_VALUE_FMT = "{v:.2f}"
+DEFECT_CONTRAST_LABEL = "Contrast"
+DEFECT_CONTRAST_VALUE_FMT = "{v}"
+DEFECT_CONTRAST_FMT = "contrast {v}"             # 엑셀 줄 — 화면 이름과 따로
 # contrast 는 일부 자재(예: PI)만 측정 — 0 은 ‘측정 안 함’이라 0.00 대신 ‘—’.
 DEFECT_CONTRAST_NONE_VALUE = "—"
 DEFECT_COLROW_LABEL = "col / row"
@@ -1016,7 +962,7 @@ IMAGE_INFO_GROUP_DEFECT = "Defect 계측"
 IMAGE_INFO_ROW_FILE = "파일명"
 IMAGE_INFO_ROW_FOLDER = "폴더"
 IMAGE_INFO_ROW_LOT = "LOT"
-IMAGE_INFO_ROW_WAFER_ID = "Wafer ID"
+IMAGE_INFO_ROW_WAFER_ID = "웨이퍼"
 IMAGE_INFO_ROW_SLOT = "슬롯"
 IMAGE_INFO_UNKNOWN = "—"              # LOT · Wafer ID · Slot# 를 장비 파일에서 못 읽었을 때
 IMAGE_INFO_ROW_ABS_XY = "절대 X / Y"
@@ -1137,7 +1083,7 @@ VIEWER_BTN_CLOSE = MSG_BTN_CLOSE
 VIEWER_NO_CANDIDATES = "후보 없음"
 
 # 매치 실패 검토
-UNMATCHED_FAIL_LIST_TITLE = "실패 목록"
+UNMATCHED_FAIL_LIST_TITLE = "매치 없음"
 UNMATCHED_CAND_COUNT_FMT = "후보 {n}장 (유사도 순)"
 # 후보가 300장 이상인 좌표 세션 — 유사도를 다시 계산하지 않고 좌표 매칭이 만든
 # 순서를 그대로 쓴다.  그때는 위 문구('유사도 순')와 백분율이 모두 거짓이 되므로
@@ -1186,7 +1132,7 @@ OVERKILL_RATIO_NONE_FMT = "빠지는 Defect 없음 · 남음 {n:,}"
 OVERKILL_ADD_FOLDER_TIP = "웨이퍼 폴더 또는 LOT 폴더"
 OVERKILL_MODE_MANUAL = "직접 조정"
 OVERKILL_MODE_AUTO = "자동 추천"
-OVERKILL_WAFERS = "웨이퍼 {n}"
+OVERKILL_WAFERS = "웨이퍼 {n}"       # 좁은 왼쪽 목록 — '장' 까지 붙이면 LOT 이름이 잘린다
 OVERKILL_CHIP_READING = "읽는 중 {i}/{n}"
 OVERKILL_CHIP_READING_NOCOUNT = "읽는 중"
 OVERKILL_CHIP_PARTIAL = "제외 {n}"
@@ -1233,10 +1179,10 @@ OVERKILL_FILTER_ONLY = "{name} 만 보는 중 · {n:,}"
 OVERKILL_UNDO = BTN_UNDO
 OVERKILL_NOTICE_REMOVED = "{name} 뺌"
 OVERKILL_NOTICE_PICKS_LOST = " · 꼭 잡기 {n}개도 빠짐"
-OVERKILL_NOTICE_ADDED = "{name} 를 더했습니다 · 웨이퍼 {w}장 · Defect {n:,}"
-OVERKILL_NOTICE_ADDED_MANY = "폴더 {k}개를 더했습니다 · 웨이퍼 {w}장 · Defect {n:,}"
+OVERKILL_NOTICE_ADDED = "{name} 를 더했습니다 · 웨이퍼 {w}장 · Defect {n:,}개"
+OVERKILL_NOTICE_ADDED_MANY = "폴더 {k}개를 더했습니다 · 웨이퍼 {w}장 · Defect {n:,}개"
 OVERKILL_NOTICE_EXCLUDED = "{name} 는 합치지 않았습니다 · {why}"
-OVERKILL_NOTICE_DUP = "{name} 는 이미 있습니다"
+OVERKILL_NOTICE_DUP = "이미 있습니다: {name}"
 OVERKILL_NOTICE_BASE_RESET = "기준 레시피가 바뀌어 값을 처음으로 되돌렸습니다"
 OVERKILL_NO_WAFER = "Surface.flt 가 든 웨이퍼 폴더가 없습니다."
 OVERKILL_ALERT_PHOTOS_ONLY = "⚠ 결과 파일 없이 사진만 있어 뺀 웨이퍼 {n}장: {names}"
@@ -1255,14 +1201,14 @@ OVERKILL_PICK_OPEN = "Defect 고르기"
 OVERKILL_DETAIL_CLOSE = MSG_BTN_CLOSE   # 같은 낱말은 대표 키 하나로(S20)
 OVERKILL_MARK_DEFECT = "Defect"         # 값 띠에서 바로 가르기(현택님 2026-11-24 안 D) — Z 로 되돌린다
 OVERKILL_MARK_OVERKILL = "Overkill"
-OVERKILL_PENDING_IN_AUTO_FMT = "고르는 중인 {n}개는 자동 추천에서 [적용] 할 수 있습니다"
+OVERKILL_PENDING_IN_AUTO_FMT = "고르는 중 {n}개 · 자동 추천에서 [적용]"
 OVERKILL_NOTICE_UNDO_CLEARED = "폴더가 바뀌어 되돌리기(Z) 기록을 비웠습니다"
 # 리뷰 결과(사람이 바꾼 분류) → 꼭 잡기 · Overkill 은 버튼 하나로 연다(현택님 2026-12-14) — 고르기만, [적용] 은 따로.
 OVERKILL_CLASSIFY_NONE_BTN = "리뷰 결과 없음"      # 사람이 바꾼 분류가 없을 때 그 버튼의 글자(꺼짐)
 OVERKILL_CLASSIFY_TITLE = "리뷰 결과 불러오기"
 OVERKILL_CLASSIFY_SKIP = "안 씀"
 OVERKILL_CLASSIFY_NONE = "바꾼 분류 없음"
-OVERKILL_CLASSIFY_APPLY_FMT = "고르기 · Defect {d} · Overkill {o}"
+OVERKILL_CLASSIFY_APPLY_FMT = "고르기 · Defect {d}개 · Overkill {o}개"
 OVERKILL_APPLY = "적용"                           # 고르는 중인 것을 반영 — 바뀐 게 없으면 꺼진다
 OVERKILL_APPLY_FMT = "적용 · {n}개 바뀜"
 OVERKILL_APPLY_CANCEL = BTN_CANCEL   # 고르는 중인 것을 버리고 적용된 상태로
@@ -1287,7 +1233,7 @@ THRESH_PREVIEW_NO_PIXEL = "픽셀 크기를 읽지 못해 µm 로 바꿀 수 없
 THRESH_PREVIEW_CHECK_OK = "✓ 검산 {ok:,} / {n:,}"
 THRESH_PREVIEW_CHECK_BAD = "⚠ 검산 {ok:,} / {n:,}"
 THRESH_PREVIEW_ZONE = "Zone"
-THRESH_PREVIEW_ZONE_COUNT = "Defect {n:,}"
+THRESH_PREVIEW_ZONE_COUNT = "Defect {n:,}개"
 THRESH_PREVIEW_RECIPE = "Recipe {n}"
 THRESH_PREVIEW_RECIPE_HEAD = "Recipe {n} · {name}"   # Overkill 튜닝 Zone 목록의 레시피 머리줄
 THRESH_PREVIEW_DROPPED = "새로 빠짐"
@@ -1375,11 +1321,12 @@ WAFER_MAP_SIDE_REF_FMT = "기준 · {machine}"
 WAFER_MAP_SIDE_VAL_FMT = "검증 · {machine}"
 WAFER_MAP_LEGEND_MATCHED = "매치"
 WAFER_MAP_LEGEND_UNMATCHED = "매치 없음"
+WAFER_MAP_LEGEND_OTHER = "그 밖"                  # 매칭하지 않은 사진 — 선별에서 뺐거나 짝 슬롯이 없는 것
 WAFER_MAP_LEGEND_DEFECT = "Defect"
 WAFER_MAP_LEGEND_GRAB = "Grab Defect"            # Color 사진(정보파일)이 있는 Defect 만
 WAFER_MAP_LEGEND_ALL = "All Defect"              # Surface.flt 의 Defect 전부(사진 없이 위치만 있는 것 포함)
 WAFER_MAP_CHIP_FMT = "{label} {n:,}개"
-WAFER_MAP_COUNT_FMT = "{n}장"
+WAFER_MAP_COUNT_FMT = "{n}개"
 WAFER_MAP_DEFECT_TOTAL_FMT = "Defect {n:,}개"
 WAFER_MAP_UNPLACED_FMT = "좌표 없음 {n}장"
 WAFER_MAP_CENTER_ASSUMED = "중심 가정(±½ die)"
@@ -1530,8 +1477,7 @@ EXTRACT_NONE_FOUND = "추출할 사진을 찾지 못했습니다.\n폴더를 다
 EXTRACT_NONE_CHOSEN_TITLE = "고른 사진이 없습니다"
 EXTRACT_NONE_CHOSEN_BODY = (
     "추출할 사진을 고르지 않았습니다.\n"
-    "\n"
-    "설정 화면으로 돌아갈까요?"
+    "한 장 이상 골라야 추출할 수 있습니다."
 )
 EXTRACT_SUMMARY_TITLE = "Defect 추출"
 EXTRACT_SUMMARY_FMT = "슬롯 {wafers}개 · Defect {n}개"
@@ -1567,7 +1513,7 @@ CENTER_CROP_FULL = "전체"
 COORD_CAL_TITLE = "좌표 보정 (KLA ↔ Camtek)"
 COORD_CAL_HINT_FMT = "왼쪽 {src} 사진 → 오른쪽 같은 Defect 의 {dst} 사진 (3쌍쯤)"
 COORD_CAL_SRC_HEAD_FMT = "{side} 사진 {n}장"
-COORD_CAL_SRC_MORE_FMT = "가까운 짝 후보가 있는 사진만 보여요 · 후보가 많은 {n}장은 생략"
+COORD_CAL_SRC_MORE_FMT = "가까운 짝 후보가 있는 사진만 보입니다 · 후보가 많은 {n}장은 생략"
 COORD_CAL_SIDE_REF_FMT = "기준({dev})"
 COORD_CAL_PICK_FIRST = "왼쪽에서 사진을 고르세요."
 COORD_CAL_CANDS_HEAD_FMT = "같은 Defect 의 {dst} 사진 · 숫자는 보정 전 거리"
@@ -1580,38 +1526,38 @@ COORD_CAL_PAIRS_NONE = (
 COORD_CAL_PAIR_ROW_FMT = "{i}.  {a}  ↔  {b}      가로 {dx:+.0f} · 세로 {dy:+.0f} µm"
 COORD_CAL_RESULT_FMT = "보정값  가로 {dx:+.0f} µm · 세로 {dy:+.0f} µm   ({n}쌍 · 쌍별 남은 오차 최대 {r:.0f} µm)"
 COORD_CAL_RESIDUAL_WARN_FMT = (
-    "남은 오차가 큰 쌍이 있어요(최대 {r:.0f} µm). 잘못 고른 쌍이면 지워 주세요.")
+    "남은 오차가 큰 쌍이 있습니다(최대 {r:.0f} µm). 잘못 고른 쌍은 지우세요.")
 KLA_INFO_BROKEN_FMT = (
-    "KLA 정보파일(.001)이 비어 있는 슬롯이 {n}개 있어요:\n{names}\n\n"
-    "파일 이름의 WaferID 와 슬롯 번호가 상대 장비와 맞는 {k}개는 짝을 지었어요.\n"
-    "이 슬롯들은 KLA Defect 좌표가 없어 좌표 매칭이 되지 않아요. KLA 결과 파일을 확인해 주세요.")
+    "KLA 정보파일(.001)이 비어 있는 슬롯이 {n}개 있습니다:\n{names}\n\n"
+    "파일 이름의 WaferID 와 슬롯 번호가 상대 장비와 맞는 {k}개는 짝을 지었습니다.\n"
+    "이 슬롯들은 KLA Defect 좌표가 없어 좌표 매칭이 안 됩니다. KLA 결과 파일을 확인하세요.")
 WAFER_ID_TYPO_FMT = (
-    "WaferID 가 조금 달라 오타로 보고 같은 웨이퍼로 짝지은 슬롯이 {n}개 있어요:\n{rows}\n\n"
-    "오타 쪽은 WaferID 끝 두 글자(체크 문자)가 맞지 않았어요. 다른 웨이퍼라면 결과를 확인해 주세요.")
+    "WaferID 가 조금 달라 오타로 보고 같은 웨이퍼로 짝지은 슬롯이 {n}개 있습니다:\n{rows}\n\n"
+    "오타 쪽은 WaferID 끝 두 글자(체크 문자)가 맞지 않았습니다. 다른 웨이퍼면 결과를 확인하세요.")
 WAFER_ID_TYPO_ROW_FMT = "  기준 {ref}  ↔  검증 {val}   ({d}글자 다름{slot})"
 WAFER_ID_TYPO_SLOT_FMT = ", 슬롯 #{no} 같음"
 COORD_CAL_AUTO_FMT = "자동 계산값  가로 {dx:+.0f} µm · 세로 {dy:+.0f} µm   (근거 {n}쌍)"
 COORD_CAL_AUTO_WEAK_FMT = (
-    "자동 계산은 근거가 부족해요(맞는 짝 {n} / {need}쌍). "
-    "같은 Defect 쌍을 직접 골라 주세요.")
+    "자동 계산은 근거가 부족합니다(맞는 짝 {n} / {need}쌍). "
+    "같은 Defect 쌍을 직접 고르세요.")
 COORD_CAL_AUTO_AMBIGUOUS_FMT = (
-    "자동 계산이 한 값으로 모이지 않아요(맞는 짝 {n}쌍 · 다른 후보 무리 {m}쌍). "
-    "같은 Defect 쌍을 직접 골라 주세요.")
+    "자동 계산이 한 값으로 모이지 않습니다(맞는 짝 {n}쌍 · 다른 후보 무리 {m}쌍). "
+    "같은 Defect 쌍을 직접 고르세요.")
 COORD_CAL_AUTO_DIFF_FMT = (
-    "고른 쌍의 보정값이 자동 계산값(가로 {ax:+.0f} · 세로 {ay:+.0f} µm)과 {d:.0f} µm 달라요. "
-    "같은 Defect 가 맞는지 확인해 주세요.")
+    "고른 쌍의 보정값이 자동 계산값(가로 {ax:+.0f} · 세로 {ay:+.0f} µm)과 {d:.0f} µm 다릅니다. "
+    "같은 Defect 가 맞는지 확인하세요.")
 COORD_CAL_AUTO_DIFF_WEAK_FMT = (
-    "고른 쌍의 보정값이 자동 추정값(근거 부족 · 가로 {ax:+.0f} · 세로 {ay:+.0f} µm)과 {d:.0f} µm 달라요. "
-    "같은 Defect 가 맞는지 확인해 주세요.")
+    "고른 쌍의 보정값이 자동 추정값(근거 부족 · 가로 {ax:+.0f} · 세로 {ay:+.0f} µm)과 {d:.0f} µm 다릅니다. "
+    "같은 Defect 가 맞는지 확인하세요.")
 COORD_CAL_FEW_PAIRS_FMT = (
-    "쌍이 {n}개뿐이라 잘못 고른 쌍을 가려낼 수 없어요 — {need}쌍 이상 골라 주세요(적용은 할 수 있어요).")
-COORD_CAL_UNDECIDED_TITLE = "좌표 보정을 정하지 못했어요"
+    "쌍이 {n}개뿐이라 잘못 고른 쌍을 가려낼 수 없습니다 — {need}쌍 이상 고르세요(적용은 할 수 있습니다).")
+COORD_CAL_UNDECIDED_TITLE = "좌표 보정을 정하지 못했습니다"
 COORD_CAL_UNDECIDED_FMT = (
     "KLA 와 Camtek 의 기준점 차이(보정값)를 정하지 못한 채 매칭합니다.\n"
     "{why}\n\n"
-    "두 장비의 차이가 허용 오차({tol:.0f} µm)보다 크면 대부분의 짝이 매치 실패로 나올 수 있어요. "
-    "결과가 이상하면 이 경고를 떠올려 주세요.")
-COORD_CAL_UNDECIDED_NO_CAND = "가까운 짝 후보가 있는 사진이 없었어요(차이가 아주 크거나, 같은 웨이퍼가 아닐 수 있어요)."
+    "두 장비의 차이가 허용 오차({tol:.0f} µm)보다 크면 대부분의 짝이 매치 실패로 나올 수 있습니다. "
+    "결과가 이상하면 이 경고를 떠올리세요.")
+COORD_CAL_UNDECIDED_NO_CAND = "가까운 짝 후보가 있는 사진이 없었습니다(차이가 아주 크거나, 같은 웨이퍼가 아닐 수 있습니다)."
 COORD_CAL_REMOVE = "지우기"
 COORD_CAL_SKIP = "보정 건너뛰기"
 COORD_CAL_APPLY = "보정 적용"
@@ -1658,13 +1604,12 @@ GL_SAVE_FAILED_FMT = "저장 실패 · {why}"
 # 저장할 파일이 엑셀에 열려 있을 때 — OS 원문 대신 할 일을 먼저 말한다(결과 화면과 같은 안내).
 GL_SAVE_LOCKED = "저장 실패 · 그 파일이 엑셀에서 열려 있으면 닫은 뒤 다시 저장해 주세요."
 GL_NO_IMAGE = "먼저 사진을 열어 주세요."
-GL_OPEN_FAILED_FMT = "사진을 열지 못했어요: {why}"
 GL_COMPARE = "두 사진 비교"
 GL_COMPARE_CLOSE = "사진 하나로 돌아가기"
 GL_CMP_PICK = "비교할 B 사진 고르기"
-GL_CMP_MISMATCH_FMT = ("두 사진은 크기와 비트가 같아야 ROI 를 겹칠 수 있어요. "
+GL_CMP_MISMATCH_FMT = ("두 사진은 크기와 비트가 같아야 ROI 를 겹칠 수 있습니다. "
                        "A {a} · B {b}")
-GL_CMP_CLOSED_FMT = "새 A 사진({a})이 B 와 크기나 비트가 달라 비교를 닫았어요."
+GL_CMP_CLOSED_FMT = "새 A 사진({a})이 B 와 크기나 비트가 달라 비교를 닫았습니다."
 
 GL_TOOL_MOVE = "이동"
 GL_TOOL_RECT = "사각형"
@@ -1678,7 +1623,7 @@ GL_DEFECT_GO_OFF_TIP = "컬러 Defect 사진을 열면 쓸 수 있습니다"
 
 GL_THR_LOW = "하한 이하 = 파랑"
 GL_THR_HIGH = "상한 이상 = 빨강"
-GL_THR_ORDER_NOTE = "하한은 상한보다 작아야 해서 상한 바로 아래에서 멈췄어요."
+GL_THR_ORDER_NOTE = "하한은 상한보다 작아야 해서 상한 바로 아래에서 멈췄습니다."
 GL_SCOPE_ALL = "사진 전체"
 GL_SCOPE_ROI = "ROI 안쪽만"
 GL_SCOPE_OFF = "끄기"
@@ -1687,8 +1632,8 @@ GL_THR_EDIT_TIP = "끌어 옮기기 · 값 칩 눌러 입력 · ←→ 1, Shift 
 GL_HIST = "GL 히스토그램"
 GL_HIST_ALL = "사진 전체"
 GL_HIST_BY_ROI = "ROI 별로 보기"
-GL_HIST_BY_ROI_NEED = "ROI 를 먼저 그리면 켤 수 있어요"
-GL_HIST_BY_ROI_CMP = "두 사진 비교 중에는 쓸 수 없어요"
+GL_HIST_BY_ROI_NEED = "ROI 를 먼저 그리면 켤 수 있습니다"
+GL_HIST_BY_ROI_CMP = "두 사진 비교 중에는 쓸 수 없습니다"
 GL_ZONE_LOW = "하한 이하"
 GL_ZONE_MID = "사이"
 GL_ZONE_HIGH = "상한 이상"
@@ -1764,12 +1709,12 @@ GL_COL_ABOVE_PCT = "상한 이상 %"
 
 # 끌어다 놓기 · 붙여넣기 (ui/drop_paths.py 를 쓰는 화면들의 짧은 안내)
 DROP_ONE_AT_A_TIME = "한 번에 하나씩 놓아 주세요"
-DROP_NO_PATH_IMAGE = "파일 위치가 없는 그림이에요 — 탐색기에서 파일을 복사해 붙여 넣어 주세요"
-DROP_NOT_FOUND = "찾을 수 없는 경로예요"
+DROP_NO_PATH_IMAGE = "파일 위치가 없는 그림입니다 — 탐색기에서 파일을 복사해 붙여 넣으세요"
+DROP_NOT_FOUND = "찾을 수 없는 경로입니다"
 DROP_WRONG_KIND_FOLDER = "폴더나 사진을 놓아 주세요"
 DROP_WRONG_KIND_IMAGE = "사진 파일을 놓아 주세요"
-DROP_SETUP_FULL = "기준·검증 칸이 모두 차 있어요 — 바꿀 칸 위에 놓아 주세요"
-DROP_NOTHING_TO_PASTE = "붙여 넣을 파일이 없어요 — 탐색기에서 파일을 복사해 주세요"
+DROP_SETUP_FULL = "기준·검증 칸이 모두 차 있습니다 — 바꿀 칸 위에 놓으세요"
+DROP_NOTHING_TO_PASTE = "붙여 넣을 파일이 없습니다 — 탐색기에서 파일을 복사하세요"
 # 끌어놓기 표시(알약) — 놓으면 무슨 일이 일어나는지 / 왜 못 받는지
 DROP_PILL_REF = "기준 폴더로"
 DROP_PILL_VAL = "검증 폴더로"
@@ -1779,15 +1724,15 @@ DROP_PILL_ADD_FOLDER = "폴더 추가"
 DROP_PILL_OPEN_IMAGE = "사진 열기"
 DROP_PILL_SHOW_ON_MAP = "맵에 표시"
 DROP_PILL_FOLDER_MAP = "폴더 맵 보기"
-DROP_PILL_ONLY_IMAGE = "사진만 받아요"
-DROP_PILL_ONLY_FOLDER_PHOTO = "폴더·사진만 받아요"
+DROP_PILL_ONLY_IMAGE = "사진만 받습니다"
+DROP_PILL_ONLY_FOLDER_PHOTO = "폴더·사진만 받습니다"
 
 # ── Overkill 튜닝 · Defect 고르기 팝업 — 왼쪽 Overkill · 오른쪽 Defect(후보 선별과 같은 짜임) ──
 OVERKILL_PICK_TITLE = "Defect 고르기"
 OVERKILL_PICK_ZONE_TIP = "Zone"
 OVERKILL_PICK_COUNTS_FMT = "전체 {total} · 남음 {left}"
 OVERKILL_PICK_VIEW_ZONE = "Zone별"
-OVERKILL_PICK_REVIEW_DEFECT_FMT = "리뷰 Defect {n}"        # 불러온 리뷰 결과만 모아 고친다(현택님 2026-12-22)
+OVERKILL_PICK_REVIEW_DEFECT_FMT = "리뷰 Defect {n}개"        # 불러온 리뷰 결과만 모아 고친다(현택님 2026-12-22)
 OVERKILL_PICK_REVIEW_OVERKILL_FMT = "리뷰 Overkill {n}"
 OVERKILL_PICK_REVIEW_POS_FMT = "{total}장 중 {i}번째"
 OVERKILL_PICK_REVIEW_CLASS_FMT = "리뷰 결과 {name}"
@@ -1798,15 +1743,15 @@ OVERKILL_PICK_BTN_OVERKILL = "← Overkill"
 OVERKILL_PICK_BTN_DEFECT = "Defect →"
 OVERKILL_PICK_BTN_UNDO = BTN_UNDO
 OVERKILL_PICK_BTN_CANCEL = BTN_CANCEL   # 같은 낱말은 대표 키 하나로(S20)
-OVERKILL_PICK_BTN_APPLY_FMT = "적용 · Defect {n}"
+OVERKILL_PICK_BTN_APPLY_FMT = "적용 · Defect {n}개"
 OVERKILL_PICK_ALL_PHOTOS = "전체 사진"
 OVERKILL_PICK_DONE = "다 골랐습니다"
 OVERKILL_PICK_LOADING = "불러오는 중"
 OVERKILL_PICK_EMPTY = "사진 없음"
 OVERKILL_PICK_RESULT_FMT = "적용하면 새로 빠짐 {drop} · Overkill로 고른 {n}개 중 {gone}개 빠짐"
 OVERKILL_PICK_MISSED_FMT = "놓침 {k}"
-OVERKILL_NOT_BY_FILTER = "검출 단계({name})가 잡은 Defect 예요 — ‘검출 단계 (Dark/Bright)’ 하한으로만 빠져요"
-OVERKILL_NOT_BY_FILTER_FIXED = "검출 단계({name})가 잡은 Defect 예요 — 이 종류의 하한은 앱에서 바꿀 수 없어서 기준을 바꿔도 빠지지 않아요"
+OVERKILL_NOT_BY_FILTER = "검출 단계({name})가 잡은 Defect 입니다 — ‘검출 단계 (Dark/Bright)’ 하한으로만 빠집니다"
+OVERKILL_NOT_BY_FILTER_FIXED = "검출 단계({name})가 잡은 Defect 입니다 — 이 종류의 하한은 앱에서 바꿀 수 없어 기준을 바꿔도 빠지지 않습니다"
 
 # ── 어느 Zone에서 왔니?(Defect 분류별 조회, 현택님 이름 2026-11-23) ──────────────────
 ZO_BUTTON = "어느 Zone에서 왔니?"
@@ -1867,8 +1812,8 @@ ZO_DETAIL_SCAN = "Scan image"     # 사진 정보 화면과 같은 칸 이름(S1
 ZO_DETAIL_SCAN_WAIT = "Scan 사진 불러오는 중"
 ZO_DETAIL_SCAN_NONE = "Scan 없음"
 ZO_ROW_LOT = "LOT"
-ZO_ROW_WAFER = "Wafer"
-ZO_ROW_SLOT = "슬롯#"
+ZO_ROW_WAFER = "웨이퍼"
+ZO_ROW_SLOT = "슬롯"
 ZO_ROW_COLROW = "col / row"
 ZO_ROW_NUMBER_WARN = "번호 확실하지 않음 · 장비 화면 확인"
 ZO_ROW_RECIPE = "Recipe"
@@ -1896,13 +1841,13 @@ ZO_COL_LENGTH = "Length µm"
 ZO_COL_CONTRAST = "Contrast"
 ZO_COL_HEIGHT = "Height µm"
 ZO_COL_PHOTO = "사진"
-ZO_LOADED_FMT = "불러온 폴더 {f} · 웨이퍼 {w} · {n}"
+ZO_LOADED_FMT = "불러온 폴더 {f} · 웨이퍼 {w}장 · Defect {n}개"
 ZO_SHOWN_FMT = "{shown}개 표시"
 ZO_NOTICE_REMOVED = "{name} 뺌"
 ZO_FACET_CAP = "잘림"
 ZO_TABLE_CAP_FMT = "표는 앞 {n}줄까지 보입니다 — 더 좁혀 고르거나 엑셀로 저장하세요"
 ZO_EXCEL_NONE = "저장할 사진이 없습니다 — 사진 있는 Defect 를 고르세요"
-ZO_EXCEL_BODY_FMT = "사진 있는 Defect {n}개 · 웨이퍼 {w}장을 Defect 추출과 같은 엑셀로 저장합니다."
+ZO_EXCEL_BODY_FMT = "사진 있는 Defect {n}개 · 웨이퍼 {w}장"
 ZO_EXCEL_NAME_FMT = "어느Zone_{lot}_{ts}.xlsx"
 ZO_SAVE_XLSX_TITLE = "어느 Zone 엑셀 저장"                 # OS 저장 창 제목(P5)
 ZO_UNIT = "개"
@@ -1921,7 +1866,6 @@ BTN_GO_BACK = "돌아가기"
 BTN_START_NEW = "새로 시작"
 BTN_BACK_TO_SETUP = "설정으로"
 BTN_KEEP_SELECTING = "계속 고르기"
-BTN_STAY_HERE = "선별 화면에 남기"
 BTN_EXCLUDE_REST = "남은 사진 제외"
 BTN_REUSE_REF = "그대로 쓰기"
 BTN_PICK_AGAIN = "새로 고르기"
@@ -1954,7 +1898,6 @@ TM_PICK_TITLE = "LOT 폴더 선택"
 TM_OPENING = "폴더를 살펴보는 중"
 TM_LOADING = "다른 공정에서 같은 자리를 찾는 중"
 TM_LOADING_STEP_FMT = "읽는 중 — {name}"
-TM_OPEN = "열기"
 TM_OPEN_TIP = "사진 · 폴더를 엽니다(끌어 놓아도 됩니다) — 지금 연 LOT 안이면 그 자리로 갑니다"
 TM_BASE_TIP = "기준 Step — 이 Step 웨이퍼의 Defect 를 하나씩 넘깁니다"
 TM_WAFER_TIP = "보고 있는 웨이퍼 — 웨이퍼는 아래 줄에 이어져 있어 ← → 로 넘어갑니다"
@@ -1965,6 +1908,8 @@ TM_SIZE_LABEL = "크기"
 TM_TAKE_TIP = "이 Defect 를 엑셀에 넣을 것으로 담습니다 (Space)"
 TM_TILE_TIP = "두 번 누르면 크게 · 오른쪽 버튼은 메뉴(Defect 정보 등) · ← → 로 Defect 를 옮깁니다"
 TM_TILE_BASE_FMT = "기준 ({c}, {r})"
+TM_TILE_BASE_NUM_FMT = "기준 {num}"       # num 앞에 ⚠ 가 붙거나 '확인 불가'
+TM_NUM_FMT = "({c}, {r})"
 TM_TILE_MATCH_FMT = "{d:.0f} µm"
 TM_TILE_MATCH_N_FMT = "{d:.0f} µm · 후보 {n}"
 TM_MORE_FMT = "+{n}"
@@ -2004,8 +1949,8 @@ TM_ASK_BASE_YES = "기준으로 보기"
 TM_BASKET_ASK_TITLE = "담은 Defect 가 있습니다"
 TM_BASKET_ASK_FMT = "담은 Defect {n}개는 다른 자재를 열면 사라집니다."
 TM_BASKET_DROP = "버리고 계속"
-TM_BASKET_SAVE = "먼저 출력"
-TM_CLOSE_BASKET_FMT = "담은 Defect {n}개를 아직 출력하지 않았습니다. 지금 닫으면 사라집니다."
+TM_BASKET_SAVE = "먼저 엑셀로 저장"
+TM_CLOSE_BASKET_FMT = "담은 Defect {n}개를 아직 엑셀로 저장하지 않았습니다. 지금 닫으면 사라집니다."
 TM_CLOSE_BASKET_QUIT = "그냥 닫기"
 TM_CLOSE_LOST_BASKET_FMT = "담은 Defect {n}개"
 TM_CAL_BANNER = "좌표 보정 실패. 수동 보정 진행해주세요."
@@ -2027,7 +1972,7 @@ TM_WARN_KLA_EMPTY_FMT = "정보파일 {name} 이 비어 좌표를 읽을 수 없
 TM_WARN_EMPTY_INFO_HERE = "정보파일이 빈 KLA 폴더가 있어 이름으로는 짝짓지 않았습니다"
 TM_WARN_PARTIAL_ID = "이름이 잘린 웨이퍼 폴더와 짝지었습니다"
 TM_NOTICE_CORRECTED_FMT = "{lot} 를 열었습니다 — 고른 폴더가 든 LOT 입니다"
-TM_NOTICE_SKIPPED_FMT = "Scan · 정렬 사진 {n}장 뺌 — Defect 사진이 아닙니다"
+TM_NOTICE_SKIPPED_FMT = "Scan · 정렬 · 전경 사진 {n}장 뺌 — Defect 사진이 아닙니다"
 TM_NOTICE_ADDED_FMT = "{n}개 칸을 더했습니다"
 TM_NOTICE_ADDED_NONE = "더할 새 칸이 없습니다 — 이미 있는 Step 입니다"
 TM_NOTICE_BASKET_NONE = "담은 Defect 가 없습니다 — 기준 사진의 ☆ 나 Space 로 먼저 담아 주세요"
@@ -2040,7 +1985,7 @@ TM_ABOVE_PICK = "폴더 다시 고르기"
 TM_NOTHING = "이 폴더에서 Defect 사진이 든 웨이퍼 폴더를 찾지 못했습니다"
 TM_NO_DEFECT = "이 웨이퍼에 Defect 사진이 없습니다"
 TM_FAILED_FMT = "찾기에 실패했습니다: {detail}"
-TM_BTN_EXCEL = "출력"
+TM_BTN_EXCEL = ZO_BTN_EXCEL   # 같은 낱말은 대표 키 하나로(S20)
 TM_BTN_EXCEL_TIP = "담은 Defect 를 Step 순서대로 한 시트에 사진으로 저장합니다"
 TM_SAVE_XLSX_TITLE = "Defect 타임머신 엑셀 저장"
 TM_EXCEL_NAME_FMT = "타임머신_{lot}_{ts}.xlsx"
@@ -2058,7 +2003,7 @@ TM_EXCEL_ST_NONE = "짝 없음"
 TM_EXCEL_ST_CAND = "후보(허용오차 밖)"
 TM_EXCEL_ST_UNPICKED = "후보(고르지 않음)"
 TM_EXCEL_ST_UNREAD = "읽지 않음"
-TM_FILL_FMT = "출력 전에 빠진 Step 읽는 중 — {name}"
+TM_FILL_FMT = "저장 전에 빠진 Step 읽는 중 — {name}"
 TM_EXCEL_WAIT_TITLE = "아직 읽는 Step 이 있습니다"
 TM_EXCEL_WAIT_FMT = "Step {n}개를 아직 읽고 있습니다. 지금 저장하면 그 칸은 '읽지 않음' 으로 적힙니다."
 TM_EXCEL_WAIT_AFTER = "다 읽은 뒤 저장"

@@ -150,14 +150,12 @@ class CoordScheduler(QThread):
                  *,
                  cfg=None,
                  threshold: float = 0.0,
-                 auto: bool = False,
                  results: Optional[dict] = None,
                  parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
         self._tasks = [(s, list(r), list(v)) for s, r, v in tasks]
         self._cfg = cfg
         self._threshold = float(threshold)
-        self._auto = bool(auto)
         self._results = results if results is not None else {}
         self._stop = threading.Event()
         self.signals = _CoordSignals()

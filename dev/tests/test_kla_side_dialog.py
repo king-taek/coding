@@ -101,6 +101,7 @@ def _scan_done_with(answer, detected=None, msgs=None):
         _kla_machine_side=lambda inp: None,
         _detect_kla_side=lambda s, then: then(detected),
         _ask_kla_side=lambda: calls.append("ask") or answer,
+        _loading=SimpleNamespace(hide_overlay=lambda: calls.append("hide")),    # 질문 창 뒤로 로딩 카드가 비치지 않게
         _cancel_scan=lambda: calls.append("cancel"),
         _resolve_and_merge_kla=lambda *a, **k: (calls.append("kla"),
                                                 (msgs if msgs is not None else []).append(k.get("message"))),
@@ -112,9 +113,9 @@ def _scan_done_with(answer, detected=None, msgs=None):
 
 
 @pytest.mark.parametrize("answer,want", [
-    (kd.CANCEL, ["ask", "cancel"]),
-    (None, ["ask", "next"]),
-    ("ref", ["ask", "kla"]),
+    (kd.CANCEL, ["hide", "ask", "cancel"]),
+    (None, ["hide", "ask", "next"]),
+    ("ref", ["hide", "ask", "kla"]),
 ])
 def test_main_window_cancel_stops_but_not_kla_goes_on(styled_qapp, answer, want):
     assert _scan_done_with(answer) == want
@@ -187,3 +188,25 @@ def test_main_window_asks_with_the_card_dialog(styled_qapp, monkeypatch):
     monkeypatch.setattr(mw.sheets, "run", fake_run)
     assert mw.MainWindow._ask_kla_side(None) == "val"
     assert seen == ["KlaSideDialog"]
+
+
+def test_all_camtek_folders_are_not_asked(styled_qapp, tmp_path):
+    """짝 없는 폴더가 모두 Camtek 정보파일을 가지면 KLA 일 수 없다 — 'KLA 아님' 길로."""
+    from aoi_verification.app.workers.kla_info_read import KlaInfoReadWorker
+
+    def run(*names):
+        jobs = []
+        for i, name in enumerate(names):
+            d = tmp_path / f"{len(list(tmp_path.iterdir()))}_{i}"
+            d.mkdir()
+            if name:
+                (d / name).write_text("", encoding="ascii")
+            jobs.append(("ref" if i else "val", d.name, d))
+        w = KlaInfoReadWorker(jobs)
+        w.run()
+        return w.all_camtek
+
+    assert run("ColorImageGrabingInfo.ini", "WaferInfo.ini")
+    assert not run("WaferInfo.ini", None)      # 하나라도 없으면 지금처럼 묻는다
+    assert not run()
+    assert _scan_done_with(kd.CANCEL, detected="camtek") == ["next"]

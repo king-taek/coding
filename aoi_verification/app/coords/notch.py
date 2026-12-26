@@ -32,11 +32,11 @@ import logging
 import math
 import re
 from dataclasses import dataclass, replace
-from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
 
 from . import kla_info, wafer_geometry as wg
+from .ini_text import cache_reads, note_read_failure
 from .models import DEFAULT_WAFER_DIAMETER, DefectCoord
 
 __all__ = ["DOWN", "UP", "LEFT", "RIGHT", "DIRECTIONS", "DEFAULT", "NotchError",
@@ -102,7 +102,8 @@ def detect(folder: Path) -> str:
             head = fh.read(kla_info._HEAD_BYTES).decode("utf-8", errors="replace")
         m = _KLA_MARK.search(head)
         return normalize(m.group(1)) if m else DEFAULT
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         return DEFAULT
 
 
@@ -146,7 +147,8 @@ def folder_frame(folder: Path, source: str) -> Optional[Frame]:
         return _frame_cached(Path(folder), source)
     except _NoFrame:
         pass
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.warning("notch 보정용 die 격자 기하를 읽지 못했다: %s", folder, exc_info=True)
     return None
 
@@ -155,7 +157,7 @@ class _NoFrame(Exception):
     """틀을 못 구함 — lru_cache 가 None 을 기억하지 않게 예외로 넘긴다."""
 
 
-@lru_cache(maxsize=1024)
+@cache_reads(1024)
 def _frame_cached(folder: Path, source: str) -> Frame:
     f = None
     if source == "kla":

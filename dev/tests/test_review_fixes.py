@@ -29,7 +29,7 @@ def test_mid_tile_can_actually_paint(styled_qapp, tmp_path):
     tile = Z._MidTile(item, parent=None)
     tile.resize(tile.TILE_W, tile.TILE_H)
     tile.grab()                       # paintEvent 를 실제로 태운다
-    assert tile._image_loaded, "첫 페인트에서 지연 로드가 걸리지 않았다"
+    assert tile._img_label._asked, "첫 페인트에서 지연 로드가 걸리지 않았다"
     tile.deleteLater()
 
 

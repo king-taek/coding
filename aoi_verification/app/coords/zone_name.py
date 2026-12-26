@@ -14,33 +14,16 @@ zone 이름은 **자재/제품(recipe)별로 다르다** — 실측: 같은 zone
 from __future__ import annotations
 
 import re
-from functools import lru_cache
+from functools import partial
 from pathlib import Path
 from typing import Optional
-from .ini_text import read_ini_text
+from .ini_text import cache_reads, scan_id_names
 
-_SECTION = re.compile(r"\[[^\]]*\]")
-_NAME = re.compile(r"(?im)^\s*ZoneName[ \t]*=[ \t]*(\S.*?)\s*$")
-_ID = re.compile(r"(?im)^\s*ZoneID[ \t]*=[ \t]*(\d+)")
 # 우선 탐색 파일(빠른 경로). 못 찾으면 폴더 안 모든 *.ini 로 확대.
 _PREFERRED = ("ProductInfo.ini", "RecipesInfo.ini", "Recipe2-ProductInfo.ini")
 
 
-def _scan(paths) -> dict:
-    """주어진 ini 파일들에서 (ZoneName, ZoneID) 쌍 → {id: name}."""
-    out: dict = {}
-    for p in paths:
-        try:
-            txt = read_ini_text(p) or ""
-        except OSError:
-            continue
-        # 각 zone 섹션에 ZoneName + ZoneID 가 함께 있다.
-        for body in _SECTION.split(txt):
-            nm = _NAME.search(body)
-            zid = _ID.search(body)
-            if nm and zid:
-                out.setdefault(int(zid.group(1)), nm.group(1).strip())
-    return out
+_scan = partial(scan_id_names, name_key="ZoneName", id_key="ZoneID")
 
 
 _ZONE_SUBDIRS = ("Zones", "Recipe2-Zones")
@@ -64,8 +47,10 @@ def _zone_dirs(folder: Path) -> list[str]:
     extra = []
     try:
         extra = sorted((d.name for d in folder.iterdir()
-                        if d.is_dir() and ZONE_DIR_RE.match(d.name)
-                        and d.name.lower() not in {x.lower() for x in _ZONE_SUBDIRS}),
+                        # 이름부터 본다 — `is_dir()` 은 파일 하나당 stat 이라 사진 수천 장 폴더(NAS)에서 분 단위였다.
+                        if ZONE_DIR_RE.match(d.name)
+                        and d.name.lower() not in {x.lower() for x in _ZONE_SUBDIRS}
+                        and d.is_dir()),
                        key=lambda n: int(ZONE_DIR_RE.match(n).group(1)))
     except OSError:
         pass
@@ -81,7 +66,7 @@ def _recipe_dir(recipe: int) -> str:
     return zone_dir(recipe)
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def zone_map(folder: Path) -> tuple:
     """{zone_id: zone_name} 을 (id, name) 튜플들로 반환(캐시용 hashable).  fail-safe.
 
@@ -109,7 +94,7 @@ def zone_map(folder: Path) -> tuple:
     return tuple(sorted(out.items()))
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def _recipe_zone_map(folder: Path, recipe: int) -> tuple:
     try:
         return tuple(sorted(_scan(sorted((folder / _recipe_dir(recipe)).glob("*.ini"))).items()))

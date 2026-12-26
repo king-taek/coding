@@ -43,4 +43,3 @@ def absolute_xy(image_path: Path) -> Optional[tuple[float, float]]:
         return dotted_xy(image_path.name)
     except Exception:
         return None
-    return None

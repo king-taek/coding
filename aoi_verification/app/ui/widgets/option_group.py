@@ -52,6 +52,14 @@ def columns_for_width(available_w: int, min_item_w: int, spacing: int) -> int:
     return max(1, (avail + gap) // (min_w + gap))
 
 
+def steady_width(area) -> int:
+    """스크롤 영역에서 칸 수를 셀 때 쓰는 폭 — 세로 스크롤바 자리는 늘 빼 둔다.
+
+    막대가 없을 때의 폭으로 세면 칸을 깐 뒤 막대가 생기며 좁아진 만큼 가로로 넘친다 — 깔린 칸이 폭을 버텨
+    다시 세지도 않는다."""
+    return area.maximumViewportSize().width() - area.verticalScrollBar().sizeHint().width()
+
+
 def reflow_into_grid(grid: QGridLayout, widgets: Sequence[QWidget],
                      available_w: int, min_item_w: int) -> int:
     """가로 스크롤이 나지 않는 열 수를 계산해 재배치하고 열 수를 반환.

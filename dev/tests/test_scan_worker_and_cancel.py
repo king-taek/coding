@@ -212,7 +212,7 @@ def _win_stub():
     win._scan_worker = None
     win._thumb_pool = None
     win._thumbs_handled = False
-    win._extract_exporter = win._ocr_worker = win._openvino_worker = None
+    win._extract_exporter = win._ocr_worker = None
     win._calib_next = None             # L3 — 매칭 직전 준비가 없는 상태
     win._scan = object()
     win._loading = _FakeOverlay()

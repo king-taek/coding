@@ -136,9 +136,12 @@ class _SheetFrame(QWidget):
 
     close_requested = pyqtSignal()
 
-    def __init__(self, parent: QWidget, title: str) -> None:
+    def __init__(self, parent: QWidget, title: str, *, compact: bool = False) -> None:
         super().__init__(parent)
         self.setProperty("role", "sheet")
+        # 창 전체를 쓰는 보기(크게 보기 등)는 예전 그대로 — 사진 자리를 아낀다.
+        self.setProperty("compact", compact)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)   # 둥근 면은 이 껍데기가 그린다
         v = QVBoxLayout(self)
         v.setContentsMargins(1, 1, 1, 1)     # 테두리 1px 만 남기고 내용은 꽉
         v.setSpacing(0)
@@ -146,7 +149,8 @@ class _SheetFrame(QWidget):
         bar = QWidget(self)
         bar.setProperty("role", "sheetBar")
         h = QHBoxLayout(bar)
-        h.setContentsMargins(14, 8, 8, 8)
+        # 작은 창은 메시지 창(`_MessageSheet`)과 같은 안쪽 여백 — 왼쪽 24 · 위 20.
+        h.setContentsMargins(*((14, 8, 8, 8) if compact else (24, 16, 16, 4)))
         h.setSpacing(8)
         lbl = QLabel(title, bar)
         lbl.setProperty("role", "sheetTitle")
@@ -160,7 +164,8 @@ class _SheetFrame(QWidget):
         self._close_btn = btn
 
         self._body = QVBoxLayout()
-        self._body.setContentsMargins(0, 0, 0, 0)
+        # 내용 창들의 안쪽 여백이 16 이라 8 을 더하면 제목과 같은 24 에서 시작한다.
+        self._body.setContentsMargins(*((0, 0, 0, 0) if compact else (8, 0, 8, 4)))
         v.addLayout(self._body, 1)
 
     def set_close_visible(self, visible: bool) -> None:
@@ -200,7 +205,7 @@ class _SheetFrame(QWidget):
         if not ch.isValid():
             return base
         bar_h = self.layout().itemAt(0).widget().sizeHint().height()
-        margins = self.layout().contentsMargins()
+        margins = self.layout().contentsMargins() + self._body.contentsMargins()
         return QSize(
             max(base.width(), ch.width() + margins.left() + margins.right()),
             max(base.height(),
@@ -405,7 +410,7 @@ class SheetHost(QWidget):
         prev_flags = widget.windowFlags()
         frame: Optional[_SheetFrame] = None
         if chrome:
-            frame = _SheetFrame(self, widget.windowTitle())
+            frame = _SheetFrame(self, widget.windowTitle(), compact=full_bleed)
             frame.set_content(widget)
             # 작은 팝업은 제목줄 ✕ 를 뺀다 — 아래 [취소] 와 닫는 길이 둘이 되지 않게
             # (현택님 2026-11-24, P3–P6 A안).  Esc 는 그대로 `reject` 다.
@@ -796,12 +801,36 @@ _BUTTON_ORDER = (_SB.Ok, _SB.Yes, _SB.No, _SB.Close, _SB.Cancel)
 _NEGATIVE = (_SB.No, _SB.Cancel, _SB.Close)
 
 
+def _scroll_body(sheet, v, text: str) -> QLabel:
+    """시트 본문 글 — 길면 본문만 스크롤해 [확인] 이 늘 아래에 보인다(긴 오타 목록이 잘리던 문제)."""
+    body = QLabel(text, sheet)
+    body.setProperty("role", "sheetBody")
+    body.setWordWrap(True)
+    body.setMinimumWidth(_MSG_MIN_W)
+    body.setMaximumWidth(_MSG_MAX_W)
+    scroll = QScrollArea(sheet)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setWidgetResizable(True)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    scroll.setWidget(body)
+    scroll.viewport().setAutoFillBackground(False)
+    body.setAutoFillBackground(False)
+    scroll.setStyleSheet(
+        "QScrollArea { background: transparent; border: none; }"
+        "QScrollArea > QWidget#qt_scrollarea_viewport,"
+        " QScrollArea > QWidget > QWidget { background: transparent; }")
+    sheet._scroll, sheet._body = scroll, body
+    v.addWidget(scroll, 1)
+    return body
+
+
 class _MessageSheet(QDialog):
     """앱 안 메시지 시트 — 제목 · 본문 · 표준 버튼.  선택 결과를 그대로 돌려준다."""
 
     def __init__(self, parent: Optional[QWidget], title: str, text: str,
-                 buttons, default, kind: str, labels=None) -> None:
+                 buttons, default, kind: str, labels=None, escape=None) -> None:
         super().__init__(parent)
+        self._escape = escape
         self.setProperty("role", "sheet")
         self.setObjectName("_messageSheet")
         self._answer = _SB.NoButton
@@ -816,27 +845,9 @@ class _MessageSheet(QDialog):
         head.setWordWrap(True)
         v.addWidget(head)
 
-        body = QLabel(text, self)
-        body.setProperty("role", "sheetBody")
-        body.setWordWrap(True)
+        body = _scroll_body(self, v, text)
         body.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse)
-        body.setMinimumWidth(_MSG_MIN_W)
-        body.setMaximumWidth(_MSG_MAX_W)
-        # 본문이 길면 본문만 스크롤 — [확인] 은 늘 아래에 보인다(긴 오타 목록이 잘리던 문제).
-        scroll = QScrollArea(self)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(body)
-        scroll.viewport().setAutoFillBackground(False)
-        body.setAutoFillBackground(False)
-        scroll.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
-            "QScrollArea > QWidget#qt_scrollarea_viewport,"
-            " QScrollArea > QWidget > QWidget { background: transparent; }")
-        self._scroll, self._body = scroll, body
-        v.addWidget(scroll, 1)
 
         self._buttons: dict = {}
         for sb in _BUTTON_ORDER:
@@ -899,7 +910,7 @@ class _MessageSheet(QDialog):
             event.accept()
             return
         if event.key() == Qt.Key.Key_Escape:
-            for sb in (_SB.Cancel, _SB.No, _SB.Close, _SB.Ok):
+            for sb in (self._escape, _SB.Cancel, _SB.No, _SB.Close, _SB.Ok):
                 if sb in self._buttons:
                     self._answer_with(sb)
                     return
@@ -910,7 +921,7 @@ class _MessageSheet(QDialog):
 
 def _message(parent: Optional[QWidget], title: str, text: str, *,
              buttons=_SB.Ok, default=_SB.NoButton, kind: str = "info",
-             labels=None):
+             labels=None, escape=None):
     """앱 안 메시지 시트를 띄우고 **누른 표준 버튼**을 돌려준다.
 
     호스트가 없으면 네이티브 ``QMessageBox`` 로 폴백한다(반환값 동일)."""
@@ -922,7 +933,7 @@ def _message(parent: Optional[QWidget], title: str, text: str, *,
         if default == _SB.NoButton:
             return fn(parent, title, text, buttons)
         return fn(parent, title, text, buttons, default)
-    sheet = _MessageSheet(None, title, text, buttons, default, kind, labels)
+    sheet = _MessageSheet(None, title, text, buttons, default, kind, labels, escape)
     try:
         host.run(sheet, chrome=False)
         return sheet.answer()
@@ -949,6 +960,19 @@ def save_failed(parent, err) -> bool:
                   default="retry") == "retry"
 
 
+def ask_open_saved(parent, path):
+    """'저장 완료' 창 — [파일 열기](기본) / [폴더 열기] / [닫기].  돌려주는 것은 열 경로(닫았으면 None)."""
+    # GL 그림 · Overkill HTML 에 '엑셀' 이라고 말하지 않는다.
+    fmt = i18n.KO.SAVE_SUCCESS_FMT if path.suffix.lower() == ".xlsx" else i18n.KO.SAVE_SUCCESS_OTHER_FMT
+    choice = choose(parent, i18n.KO.SAVE_SUCCESS_TITLE, fmt.format(path=path),
+                    [("open_file", i18n.KO.BTN_OPEN_SAVED_FILE, "primary"),
+                     ("open_dir", i18n.KO.BTN_OPEN_SAVED_FOLDER, "ghost"),
+                     ("close", i18n.KO.MSG_BTN_CLOSE, "ghost")], default="open_file")
+    if choice == "open_dir":
+        return path.parent
+    return path if choice == "open_file" else None
+
+
 def info(parent, title: str, text: str, buttons=_SB.Ok, default=_SB.NoButton):
     """``QMessageBox.information`` 대체."""
     return _message(parent, title, text, buttons=buttons, default=default,
@@ -968,19 +992,33 @@ def error(parent, title: str, text: str, buttons=_SB.Ok, default=_SB.NoButton):
 
 
 def ask(parent, title: str, text: str, buttons=_SB.Yes | _SB.No,
-        default=_SB.No, *, labels=None):
+        default=_SB.No, *, labels=None, escape=None):
     """``QMessageBox.question`` 대체 — 반환값은 ``QMessageBox.StandardButton``.
 
     ``labels`` — ``{표준 버튼: 문구}``.  '예/아니오' 대신 동작 이름을 버튼에 적을 때.
-    반환값은 그대로 표준 버튼이라 호출부 판정은 바뀌지 않는다."""
+    반환값은 그대로 표준 버튼이라 호출부 판정은 바뀌지 않는다.
+    ``escape`` — Esc 가 누를 버튼(없으면 취소 · 아니오 순)."""
     return _message(parent, title, text, buttons=buttons, default=default,
-                    kind="question", labels=labels)
+                    kind="question", labels=labels, escape=escape)
 
 
 # ---------------------------------------------------------------------------
 # 선택지가 3~4개인 질문 — 표준 버튼으로 표현되지 않는 팝업
 # ---------------------------------------------------------------------------
-class _ChoiceSheet(QDialog):
+class NoEnterDialog(QDialog):
+    """고르기 창 — Enter 는 아무것도 누르지 않고, Esc 는 고르지 않은 채 닫는다."""
+
+    def keyPressEvent(self, event):  # noqa: N802
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Escape:
+            self.reject()
+            return
+        super().keyPressEvent(event)
+
+
+class _ChoiceSheet(NoEnterDialog):
     """자유 선택지 시트 — ``QMessageBox.addButton`` 을 쓰던 두 곳을 위한 것.
 
     ``options`` 는 ``(key, label, role)`` 목록이고, 고른 ``key`` 를 돌려준다.
@@ -1010,25 +1048,7 @@ class _ChoiceSheet(QDialog):
             lead.setWordWrap(True)
             v.addWidget(lead)
 
-        body = QLabel(text, self)
-        body.setProperty("role", "sheetBody")
-        body.setWordWrap(True)
-        body.setMinimumWidth(_MSG_MIN_W)
-        body.setMaximumWidth(_MSG_MAX_W)
-        # 본문이 길면 본문만 스크롤 — [확인] 은 늘 아래에 보인다(긴 오타 목록이 잘리던 문제).
-        scroll = QScrollArea(self)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(body)
-        scroll.viewport().setAutoFillBackground(False)
-        body.setAutoFillBackground(False)
-        scroll.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
-            "QScrollArea > QWidget#qt_scrollarea_viewport,"
-            " QScrollArea > QWidget > QWidget { background: transparent; }")
-        self._scroll, self._body = scroll, body
-        v.addWidget(scroll, 1)
+        _scroll_body(self, v, text)
 
         self._buttons: dict = {}
         if self._tiles:
@@ -1120,15 +1140,6 @@ class _ChoiceSheet(QDialog):
 
     def picked(self):
         return self._picked
-
-    def keyPressEvent(self, event):  # noqa: N802
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            event.accept()                   # Enter 는 아무것도 누르지 않는다
-            return
-        if event.key() == Qt.Key.Key_Escape:
-            self.reject()                    # picked 는 None 으로 남는다
-            return
-        super().keyPressEvent(event)
 
 
 def choose(parent, title: str, text: str, options, *, default=None,

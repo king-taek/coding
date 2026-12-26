@@ -34,7 +34,6 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
-from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -43,9 +42,12 @@ from ..coords import calibration as _calib
 from ..coords import kla_info as _kla_info
 from ..coords import notch as _notch
 from ..coords import resolve_batch as _resolve_batch
+from ..coords import scan_start as _scan_start
+from ..coords.ini_text import cache_reads, note_read_failure
 from ..coords.models import DefectCoord, gate_cells
 from ..coords.scan_image import is_scan_name
 from ..coords.wafer_geometry import is_alignment_photo
+from .slot import is_overview_name
 
 _LOG = logging.getLogger("aoi.time_machine")
 
@@ -106,18 +108,9 @@ def _subdirs(d: Path) -> List[Path]:
 
 
 def is_defect_photo(name: str) -> bool:
-    """결함 사진인가 — 사진 확장자이고 Camtek Scan(``X.Y.t.jpeg``) · 정렬(``.wlup``) 사진이 아니다."""
-    return (_config.CONFIG.is_image(name) and not is_scan_name(name)
+    """결함 사진인가 — 사진 확장자이고 Camtek Scan(``X.Y.t.jpeg``) · 정렬(``.wlup``) · 웨이퍼 전경 사진이 아니다."""
+    return (_config.CONFIG.is_image(name) and not is_scan_name(name) and not is_overview_name(name)
             and not is_alignment_photo(Path(name).stem) and not is_alignment_photo(name))
-
-
-def has_photos(d: Path) -> bool:
-    """폴더에 사진(Scan · 정렬 사진 포함)이 직접 들어 있나 — 웨이퍼 폴더 판정용, 이름만 본다."""
-    try:
-        with os.scandir(d) as it:
-            return any(e.is_file() and _config.CONFIG.is_image(e.name) for e in it)
-    except OSError:
-        return False
 
 
 def _image_names(d: Path) -> List[str]:
@@ -128,12 +121,12 @@ def _image_names(d: Path) -> List[str]:
 
 
 def list_photos(d: Path) -> List[Path]:
-    """웨이퍼 폴더의 **결함** 사진(이름순) — Scan · 정렬 사진은 뺀다."""
+    """웨이퍼 폴더의 **결함** 사진(이름순) — Scan · 정렬 · 전경 사진은 뺀다."""
     return [Path(d) / n for n in _image_names(d) if is_defect_photo(n)]
 
 
 def skipped_photos(d: Path) -> int:
-    """웨이퍼 폴더에서 결함 사진이 아니라 뺀 사진(Scan · 정렬) 수."""
+    """웨이퍼 폴더에서 결함 사진이 아니라 뺀 사진(Scan · 정렬 · 전경) 수."""
     return sum(1 for n in _image_names(d) if not is_defect_photo(n))
 
 
@@ -234,27 +227,6 @@ def _looks_like_lot(folder: Path) -> bool:
         if any(is_step_name(x.name) and steps_under(x) for x in _subdirs(s)):
             return False          # Step 처럼 보인 것이 사실 LOT — 이 폴더는 디바이스다
     return any(wafers_under(s) for s in steps)
-
-
-def folder_kind(folder: Path) -> str:
-    """``wafer`` (사진이 직접 있음) · ``lot`` · ``above`` (LOT 보다 위) · ``step`` · ``scanresult`` · ``""``."""
-    folder = Path(folder)
-    if has_photos(folder) and wafers_under(folder) == [folder]:     # 캡처만 낀 Step 폴더는 웨이퍼가 아니다
-        return "wafer"
-    if scanresult_root(folder) is not None:
-        return "scanresult" if wafers_under(folder, _SCAN_DEPTH) else ""
-    lot = lot_of(folder)
-    if lot == folder:
-        return "lot"
-    if lot is not None:
-        return "step" if wafers_under(folder) else ""
-    if lots_below(folder):
-        return "above"
-    if _looks_like_lot(folder):
-        return "lot"
-    if wafers_under(folder):
-        return "step"
-    return ""
 
 
 # ---------------------------------------------------------------------------
@@ -520,7 +492,7 @@ def wafer_ids(wafer_dir: Path) -> List[str]:
     return [i for i in ids if i.strip()]
 
 
-@lru_cache(maxsize=None)      # NAS 를 덜 읽는다 — 새 LOT 를 열면 비운다(coords.clear_caches)
+@cache_reads(4096)      # NAS 를 덜 읽는다 — 새 LOT 를 열면 비운다(coords.clear_caches)
 def empty_info_file(wafer_dir: Path) -> Optional[Path]:
     """정보파일(``.001``)이 비어 헤더를 못 읽는 KLA 폴더면 그 파일 — 아니면 None.
 
@@ -532,12 +504,13 @@ def empty_info_file(wafer_dir: Path) -> Optional[Path]:
         for p in _kla_info._info_candidates(Path(wafer_dir)):
             if p.suffix.lower() == ".001" and p.stat().st_size < _EMPTY_INFO_BYTES:
                 return p
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         return None
     return None
 
 
-@lru_cache(maxsize=None)      # 화면이 그릴 때마다 읽지 않게 — 일꾼이 먼저 불러 둔다
+@cache_reads(4096)      # 화면이 그릴 때마다 읽지 않게 — 일꾼이 먼저 불러 둔다
 def wafer_label(wafer_dir: Path) -> str:
     """화면에 보일 웨이퍼 이름 — KLA 폴더(이름이 시각)면 헤더 WaferID, 빈 정보파일이면 그 이름에 남은 ID(참고)."""
     try:
@@ -580,6 +553,7 @@ class Candidate:
     source: str = ""
     col_shift: int = 0          # 장비 화면 번호 시프트 — 짝 찾기 · 칸은 col/row, 표시만 screen_*
     row_shift: int = 0
+    number_warn: str = ""       # 번호가 틀렸을 수 있는 이유(``DefectCoord.number_warn``)
 
     @property
     def screen_col(self) -> int:
@@ -607,7 +581,8 @@ def select_candidates(target: DefectCoord,
             d = math.hypot(target.x - c.x, target.y - c.y)
             if d <= tol3:
                 seen.add(p)
-                found.append(Candidate(p, d, c.col, c.row, c.x, c.y, c.source, c.col_shift, c.row_shift))
+                found.append(Candidate(p, d, c.col, c.row, c.x, c.y, c.source, c.col_shift, c.row_shift,
+                                       c.number_warn))
     found.sort(key=lambda c: (c.dist, c.path.name))
     cd = _confident_dist(tol)
     exact = bool(found) and found[0].dist <= cd and (len(found) == 1 or found[1].dist > cd)
@@ -672,7 +647,7 @@ class Session:
     units: List[Unit]                                 # 기준 포함, 보일 순서
     tol: float
     photos: List[Path]                                # 기준 웨이퍼의 결함 사진
-    n_skipped: int                                    # 뺀 Scan · 정렬 사진 수
+    n_skipped: int                                    # 뺀 Scan · 정렬 · 전경 사진 수
     ids: List[str]
     base_coords: Dict[Path, Optional[DefectCoord]]
     tables: Dict[Tuple[str, Tuple[str, ...]], _UnitTable]
@@ -842,9 +817,15 @@ def _prepare_unit(u: Unit, base_photos: Sequence[Path], own_wafers: Sequence[Pat
     else:
         tab.target_coords = {p: c for p, c in bcoords.items() if c is not None}
         use = _calib.apply_offset(step_coords, offset)
+    # 두 Scanresult 스캔의 번호 출발점 차이 — 매칭과 같은 함수로 **칸 열쇠에만** 맞춘다.  후보가 들고 가는 좌표는
+    # 원래 것이라 화면 · 엑셀의 col/row 는 바뀌지 않는다(사용자 결정 2026-11-15 '번호는 그대로, 매칭만 맞춤').
+    keyed, _ = _scan_start.apply_start_shift(
+        {**bcoords, **use},
+        [(d.name, [_CalPhoto(p) for p in bcoords], [_CalPhoto(p) for p in photos[d]]) for d in matched])
     for p, c in use.items():
         if c is not None:
-            tab.cells.setdefault((c.col, c.row), []).append((p, c))
+            k = keyed[p]
+            tab.cells.setdefault((k.col, k.row), []).append((p, c))
     tol = tol if tol > 0 else _config.DEFAULT_COORD_TOLERANCE
     tab.hits = {p for p, t in tab.target_coords.items() if select_candidates(t, tab.cells, tol)[0]}
     return tab
@@ -936,7 +917,8 @@ def locate(sess: Session, photo: Path) -> SearchResult:
             steps.append(StepResult(
                 step_dir=u.step_dir, name=u.label, number=u.number, is_target=True, tool=sess.tool,
                 wafer_dirs=[sess.base_wafer],
-                candidates=[Candidate(photo, 0.0, tc.col, tc.row, tc.x, tc.y, tc.source, tc.col_shift, tc.row_shift)]
+                candidates=[Candidate(photo, 0.0, tc.col, tc.row, tc.x, tc.y, tc.source, tc.col_shift, tc.row_shift,
+                                      tc.number_warn)]
                 if tc is not None else [],
                 near_exact=tc is not None, n_photos=len(sess.photos), warnings=warn, unit=u,
                 info_file=sess.info_file))

@@ -48,7 +48,7 @@ from .. import theme
 from ..detached import start_detached
 from .neon_button import NeonButton
 from . import popup_layout
-from .option_group import reflow_into_grid
+from .option_group import reflow_into_grid, _grid_cols
 
 # 타일 최소 폭 — 실제 폭은 열 수 계산이 늘려 준다.  슬롯명은 'PI_Opening_A1' 처럼
 # 길 수 있어 가운데 생략(…)으로 줄이고 전체 이름은 툴팁에 둔다.
@@ -343,16 +343,9 @@ class SlotSelectDialog(QDialog):
         # 음수는 '검증 폴더에 그 슬롯이 없다' — 0 장과 구분해서 보여 준다.
         val_txt = (i18n.KO.SLOT_SELECT_TILE_COUNT_NONE if val_n < 0
                    else f"{val_n:,}")
-        tile.set_count_text(i18n.KO.SLOT_SELECT_TILE_COUNT_FMT.format(
-            ref=f"{ref_n:,}", val=val_txt))
-
-    def set_counts(self, counts: dict) -> None:
-        """개수를 직접 주입한다(테스트·미리 센 값이 있는 호출부용).
-
-        값은 ``{슬롯명: (기준_장수, 검증_장수)}`` — 검증 장수가 음수면 '없음'."""
-        for slot, pair in counts.items():
-            self._counts[slot] = (int(pair[0]), int(pair[1]))
-            self._apply_count(slot)
+        fmt = (i18n.KO.SLOT_SELECT_TILE_COUNT_NO_VAL_FMT if val_n < 0
+               else i18n.KO.SLOT_SELECT_TILE_COUNT_FMT)
+        tile.set_count_text(fmt.format(ref=f"{ref_n:,}", val=val_txt))
 
     def closeEvent(self, event):  # noqa: N802
         """창이 닫히면 세는 일도 멈춘다 — 답이 갈 곳이 없다.
@@ -432,10 +425,7 @@ class SlotSelectDialog(QDialog):
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         # 맨 QScrollArea/뷰포트는 전역 배경을 물려받아 면이 어긋난다 — 투명으로 못 박고
         # 자식에 새지 않게 objectName 으로 스코프한다(셋업 화면과 같은 함정).
-        self._scroll.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
-            "QScrollArea > QWidget#qt_scrollarea_viewport { background: transparent; }"
-        )
+        self._scroll.setStyleSheet(theme.CLEAR_SCROLL_QSS)
         host = QWidget(self._scroll)
         host.setProperty("role", "rowHost")
         self._grid = QGridLayout(host)
@@ -520,6 +510,8 @@ class SlotSelectDialog(QDialog):
             want_h = min(want_h, int(g.height() * self._WANT_H_RATIO))
             want_w = min(want_w, int(g.width() * 0.95))
             want_h = min(want_h, int(g.height() * 0.95))
+        # 슬롯이 적으면 그만큼만 — 4개일 때 타일 한 줄 아래로 470 px 이 비었다.
+        want_h = min(want_h, self._needed_h())
         self._want_w = int(want_w)
         self._want_h = int(want_h)
         # ★ 최소값은 목표까지 올리지 **않는다**.  시트 호스트는
@@ -528,6 +520,14 @@ class SlotSelectDialog(QDialog):
         #   열 수가 폭을 못 따라간다(가로 스크롤).  '2열 + 바닥 버튼' 선까지만.
         self.setMinimumSize(min(380, self._want_w), min(340, self._want_h))
         self.resize(self._want_w, self._want_h)
+
+    def _needed_h(self) -> int:
+        """타일을 다 펼쳐 놓는 데 드는 높이(``_WANT_COLS`` 열 기준)."""
+        rows = -(-len(self._tiles) // self._WANT_COLS) or 1
+        tile_h = max((t.sizeHint().height() for t in self._tiles.values()), default=0)
+        tiles = rows * tile_h + (rows - 1) * _GRID_SPACING
+        return (self.layout().sizeHint().height()
+                - self._scroll.sizeHint().height() + tiles + 4)
 
     def sizeHint(self) -> QSize:  # noqa: N802
         """시트 호스트가 **실제로 읽는** 크기.  `_size_to_content` 결과를 돌려준다."""
@@ -597,11 +597,7 @@ class SlotSelectDialog(QDialog):
 
     def _grid_cols(self) -> int:
         """현재 열 수 — 레이아웃 검증(가로 스크롤 없음)용."""
-        cols = 0
-        for i in range(self._grid.count()):
-            _r, c, _rs, _cs = self._grid.getItemPosition(i)
-            cols = max(cols, c + 1)
-        return cols
+        return _grid_cols(self._grid)
 
     # ── 선택 상태 ─────────────────────────────────────────────────────
     def _on_tile_clicked(self) -> None:

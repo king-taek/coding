@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel,
+from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QLabel,
                               QVBoxLayout, QWidget)
 
 from ... import i18n
@@ -15,6 +15,7 @@ from .. import motion
 from .. import theme
 from ...models.result import FinalResult
 from ...workers.exporter import ExcelExporter
+from ..detached import stop_export
 from ..folder_picker import SavePicker
 from ..widgets.app_logo import build_logo_label
 from ..widgets.loading_overlay import LoadingOverlay
@@ -107,7 +108,7 @@ class ResultPage(QWidget):
         # 로고는 표제 줄 왼쪽 끝 — 설정 화면과 같은 머리말.
         head = QHBoxLayout()
         head.setSpacing(16)
-        head.addWidget(build_logo_label(self, inline=True))
+        head.addWidget(build_logo_label(self))
         self.title = QLabel(i18n.KO.RESULT_TITLE, self)
         self.title.setProperty("role", "title")
         head.addWidget(self.title)
@@ -205,7 +206,7 @@ class ResultPage(QWidget):
         #   덮어쓰기가 놀람이 아니라 예고가 된다.
         target_row = QHBoxLayout()
         self.save_target_label = QLabel("", self)
-        self.save_target_label.setProperty("role", "monoMuted")
+        self.save_target_label.setProperty("role", "muted")
         target_row.addWidget(self.save_target_label)
         # '저장 완료 HH:MM' — 목적지 바로 옆.  예전엔 같은 경로를 요약 카드에도 한 번 더
         # 적었다(한 화면에 같은 경로가 두 번).  같은 줄 안이라 숨겨도 높이는 그대로다 —
@@ -264,7 +265,6 @@ class ResultPage(QWidget):
     def show_result(self, result: FinalResult,
                     template_path: Path | None = None,
                     target_path: Path | None = None,
-                    auto_mode: bool = False,
                     val_pool: dict | None = None,
                     score_cache=None,
                     fast_results: dict | None = None,
@@ -299,9 +299,6 @@ class ResultPage(QWidget):
         self._coord_classical_refs = frozenset(coord_classical_refs or ())
         self._coord_mode = bool(coord_mode)
         self._tolerance = float(tolerance) if tolerance > 0 else _DFLT_TOL
-        # 검토 후 다시 그려도 ‘자동 매치 결과 검토 권장’ 라벨이 살아 있도록
-        # 마지막 auto_mode 값을 기억해 재렌더링에서 재사용한다.
-        self._auto_mode = bool(auto_mode)
         # 기존 요약 비우기 — ★ **중첩 레이아웃 안까지** 훑어야 한다.  통계 타일은
         #   `addLayout` 으로 들어간 QHBoxLayout 안에 있어서 `item.widget()` 이 None 이고,
         #   예전에는 그래서 지워지지 않았다.  타일은 카드를 부모로 두므로 레이아웃에서
@@ -370,6 +367,7 @@ class ResultPage(QWidget):
         from ..widgets.wafer_map_dialog import WaferMapDialog
         dlg = WaferMapDialog(self, result=self._result)
         sheets.run(dlg, full_bleed=True)
+        dlg.dispose()
 
     # ------------------------------------------------------------------
     def _on_review_unmatched(self) -> None:
@@ -653,14 +651,7 @@ class ResultPage(QWidget):
     def _on_export_cancel(self) -> None:
         """덮개 [중지] — 워커의 멈춤 장치(`stop`)를 건다.  워커는 임시 파일(.part)에만 쓰고
         멈추면 그것을 지우므로 반쯤 쓴 결과 파일이 남지 않는다(이전 파일도 그대로)."""
-        exp = self._exporter
-        if exp is not None and exp.isRunning():
-            for sig in (exp.signals.done, exp.signals.failed):
-                try:
-                    sig.disconnect()
-                except TypeError:
-                    pass
-            exp.stop()
+        stop_export(self._exporter)
         self._loading.hide_overlay()
 
     def _on_export_done(self, path: str) -> None:
@@ -702,18 +693,9 @@ class ResultPage(QWidget):
         path = getattr(self, "_pending_saved_path", None)
         if path is None:
             return
-        choice = sheets.choose(
-            self, i18n.KO.SAVE_SUCCESS_TITLE,
-            i18n.KO.SAVE_SUCCESS_FMT.format(path=path),
-            [("open_file", i18n.KO.BTN_OPEN_SAVED_FILE, "primary"),
-             ("open_dir", i18n.KO.BTN_OPEN_SAVED_FOLDER, "ghost"),
-             ("close", i18n.KO.MSG_BTN_CLOSE, "ghost")],
-            default="open_file",
-        )
-        if choice == "open_file":
-            self._open_in_os(path)
-        elif choice == "open_dir":
-            self._open_in_os(path.parent)
+        target = sheets.ask_open_saved(self, path)
+        if target is not None:
+            self._open_in_os(target)
 
     @staticmethod
     def _open_in_os(target: Path) -> None:

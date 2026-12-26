@@ -74,6 +74,11 @@ class ScanResult:
 _NON_DEFECT_PREFIXES = ("cognexinsight",)
 
 
+def is_overview_name(name: str) -> bool:
+    """웨이퍼 전경(매크로) 카메라 사진인가 — 좌표가 없어 결함 사진으로 치지 않는다."""
+    return name.lower().startswith(_NON_DEFECT_PREFIXES)
+
+
 def is_ignored_name(name: str) -> bool:
     """무시 대상 파일명인가 (썸네일 생성·매칭·엑셀 등 모든 단계에서 처음부터 배제).
 
@@ -90,8 +95,7 @@ def is_ignored_name(name: str) -> bool:
     결정했다.  다시 바꾸려면 여기 한 곳만 고치면 된다 — 열거가 유일한 소스라
     썸네일·매칭·엑셀·슬롯별 장수(`count_images`)가 전부 따라온다.
     """
-    return (name.lower().startswith(_NON_DEFECT_PREFIXES)
-            or has_t_token(name))
+    return is_overview_name(name) or has_t_token(name)
 
 
 def has_t_token(name: str) -> bool:

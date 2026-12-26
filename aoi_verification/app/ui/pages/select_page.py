@@ -24,10 +24,10 @@ from typing import Optional
 
 from PyQt6.QtCore import (QByteArray, QEvent, QPoint, QPropertyAnimation, QRect,
                           Qt, pyqtSignal)
-from PyQt6.QtGui import QFontMetrics, QKeySequence, QShortcut
+from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QComboBox, QFrame, QGraphicsOpacityEffect, QHBoxLayout,
                              QLabel, QProgressBar, QScrollArea, QSizePolicy,
-                             QSlider, QSplitter, QVBoxLayout, QWidget)
+                             QSplitter, QVBoxLayout, QWidget)
 
 from ... import config, i18n
 from .. import theme
@@ -187,6 +187,7 @@ class _SidePanel(QFrame):
             item = self._host_layout.takeAt(0)
             w = item.widget()
             if w is not None:
+                w.hide()           # 지워지기 전에 칠해지면 새 묶음과 겹친다
                 w.deleteLater()
 
         for slot in sorted(self._cached.keys()):
@@ -211,6 +212,7 @@ class _SidePanel(QFrame):
             sec.inline_changed.connect(self._refresh_inline_buttons)
             self._sections[slot] = sec
             self._host_layout.addWidget(sec)
+            sec.show()             # 다음 이벤트를 기다리면 [되돌리기] 첫 프레임에 목록이 납작하다
         self._host_layout.addStretch(1)
         self._refresh_inline_buttons()
 
@@ -366,7 +368,6 @@ class SelectPage(ProgressRowMixin, QWidget):
     """Stage 1 메인 위젯."""
 
     # 외부로 전달되는 시그널
-    decision_made = pyqtSignal(str, object)            # ("verify"|"exclude", ImageItem)
     finished = pyqtSignal()                             # 큐가 모두 비었을 때
     state_changed = pyqtSignal()                        # 자동 저장 트리거
     # ★ Stage 2 의 [← 설정으로] 와 대칭.  이게 없어서 폴더를 잘못 고르고 들어오면
@@ -403,7 +404,7 @@ class SelectPage(ProgressRowMixin, QWidget):
         # 상단 바 -------------------------------------------------------
         # 로고는 표제 줄 왼쪽 끝 — 설정 화면과 같은 머리말(밴드 한 줄을 본문에 돌려준다).
         top = QHBoxLayout()
-        top.addWidget(build_logo_label(self, inline=True))
+        top.addWidget(build_logo_label(self))
         top.addSpacing(16)
         self.title = QLabel(i18n.KO.STAGE1_TITLE, self)
         self.title.setProperty("role", "title")
@@ -528,6 +529,7 @@ class SelectPage(ProgressRowMixin, QWidget):
 
         # 이미지 (스크롤 영역) -----------------------------------------
         self.center_img = ScalableImage(center_card)
+        self.center_img.set_target_size(self.size_slider.value())      # 막대에 적힌 크기로 연다
         self.center_img.installEventFilter(self)   # 사진이 그려졌는지 = 입력 잠금 해제 · 누르면 크게
         self.center_img.setCursor(Qt.CursorShape.PointingHandCursor)
         self.center_img.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -537,6 +539,7 @@ class SelectPage(ProgressRowMixin, QWidget):
         self._img_scroll.setWidgetResizable(False)
         self._img_scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._img_scroll.setWidget(self.center_img)
+        self.center_img.fit_until_moved(self._img_scroll, self.size_slider)
         # 색은 QSS 가 준다 — 인스턴스 스타일시트로 굽지 않는다.
         self._img_scroll.setProperty("role", "imageViewport")
         self._img_scroll.setMinimumHeight(300)
@@ -899,7 +902,9 @@ class SelectPage(ProgressRowMixin, QWidget):
     def _refresh_end_selection_button(self) -> None:
         """큐에 미결정 사진이 남아 있으면 활성, 비면 비활성."""
         n_remaining = len(self._state.queue) if self._state else 0
-        self.btn_end_selection.setEnabled(n_remaining > 0)
+        # 추출은 저장을 취소하면 0장인 채 남는다 — 저장으로 다시 가는 길이 이 단추다.
+        self.btn_end_selection.setEnabled(
+            n_remaining > 0 or (self._extract and self._state is not None))
 
     def _refresh_excluded_button(self) -> None:
         if self._state is None:
@@ -922,6 +927,8 @@ class SelectPage(ProgressRowMixin, QWidget):
             self.center_img.clear_image()
             self.slot_label.setText("")
             self._clear_progress()
+            if self._extract:       # 저장을 취소하면 이 화면에 남는다 — 낡은 목록을 두지 않는다
+                self._refresh_all()
             self.finished.emit()
             return
         self._current = self._state.queue[0]
@@ -1108,7 +1115,6 @@ class SelectPage(ProgressRowMixin, QWidget):
         target_pool = self._state.targets if action == "verify" else self._state.excluded
         target_pool[item.slot].append(item)
         self._state.history.append((action, item))
-        self.decision_made.emit(action, item)
         self.state_changed.emit()
         # ★ 다음 사진은 **즉시** 보인다(사용자 결정 2026-10-25, '짧은 잔상' 안).  예전
         #   26안은 앞 사진이 180ms 밀려난 뒤 다음 사진이 120ms 떠올랐는데, 그 300ms 동안
@@ -1267,7 +1273,9 @@ class SelectPage(ProgressRowMixin, QWidget):
             self._state.queue.remove(item)
         self._state.queue.insert(0, item)
         self.state_changed.emit()
-        self._advance_to_next()
+        from .. import motion
+        # 고를 때처럼 사진이 툭 갈리지 않게 — 옛 사진의 사본이 옅어진다.
+        motion.swap_over(self._img_scroll, self._advance_to_next, duration=motion.DUR_SWIPE_IN)
 
     # ------------------------------------------------------------------
     # Batch actions from panels
@@ -1313,11 +1321,9 @@ class SelectPage(ProgressRowMixin, QWidget):
                 if action_id == "batch_verify":
                     self._state.targets[it.slot].append(it)
                     self._state.history.append(("verify", it))
-                    self.decision_made.emit("verify", it)
                 elif action_id == "batch_exclude":
                     self._state.excluded[it.slot].append(it)
                     self._state.history.append(("exclude", it))
-                    self.decision_made.emit("exclude", it)
         self.state_changed.emit()
         self._advance_to_next()
 
@@ -1402,6 +1408,8 @@ class SelectPage(ProgressRowMixin, QWidget):
             return
         n_remaining = len(self._state.queue)
         if n_remaining == 0:
+            if self._extract:
+                self.finished.emit()
             return
         from PyQt6.QtWidgets import QMessageBox
         ret = sheets.ask(
@@ -1422,7 +1430,6 @@ class SelectPage(ProgressRowMixin, QWidget):
         for it in list(self._state.queue):
             self._state.excluded[it.slot].append(it)
             self._state.history.append(("exclude", it))
-            self.decision_made.emit("exclude", it)
         self._state.queue.clear()
         # 현재 결정 중인 사진은 _advance_to_next 에서 자연스럽게 None 으로
         # 떨어지면서 finished 시그널이 emit 된다.

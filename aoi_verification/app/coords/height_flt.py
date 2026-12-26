@@ -20,10 +20,10 @@ from __future__ import annotations
 import logging
 import struct
 from collections import namedtuple
-from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from .ini_text import cache_reads, is_file, note_read_failure
 from .surface_flt import sidecar_table
 
 __all__ = ["HeightRecord", "load_folder", "has_flt", "nearest", "HEIGHT_PHOTO_TYPE"]
@@ -47,7 +47,7 @@ HeightRecord = namedtuple("HeightRecord", ["x", "y", "zone", "height", "recipe",
 def _find(folder: Path) -> Optional[Path]:
     for name in _FLT_NAMES:
         p = folder / name
-        if p.exists():
+        if is_file(p):
             return p
     return None
 
@@ -82,7 +82,7 @@ def _layout(flt: Path) -> Optional[tuple[int, dict]]:
     return size, fields
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def load_folder(folder: Path) -> tuple[HeightRecord, ...]:
     """폴더의 Height.flt → 레코드 튜플.  없거나 사이드카가 없거나 손상이면 빈 튜플."""
     try:
@@ -102,7 +102,8 @@ def load_folder(folder: Path) -> tuple[HeightRecord, ...]:
                 vals[k] = struct.unpack_from("<" + f, data, base + o)[0]
             out.append(HeightRecord(**vals))
         return tuple(out)
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         _LOG.warning("Height.flt 파싱 실패 — Height 정보 없음으로 처리: %s", folder, exc_info=True)
         return ()
 

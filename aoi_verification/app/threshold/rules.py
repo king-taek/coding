@@ -19,14 +19,14 @@ import math
 import os
 import re
 from dataclasses import dataclass, field
-from functools import lru_cache
 from pathlib import Path
 
 import logging
 
-from ..coords.ini_text import read_ini_text
+from ..coords.ini_text import cache_reads, read_ini_text
 from ..coords.zone_name import ZONE_DIR_RE as _RECIPE_DIR, zone_dir as _zone_dir
 from ..coords.pixel_size import recipe_pixel_pair, scan_pixel_size_xy, scan_pixel_size_xy_recipe
+from ..coords.recipe_name import single_recipe_name
 
 _LOG = logging.getLogger("aoi.threshold")
 
@@ -173,7 +173,7 @@ def _parse_zone(text: str) -> Zone | None:
                 {c: tuple(fs) for c, fs in bundles.items()}, _parse_detect(text, heads))
 
 
-@lru_cache(maxsize=64)
+@cache_reads(64)
 def read_zones(folder: Path) -> dict:
     r"""``{(Zone 폴더 이름, ZoneID): Zone}`` — ``Zones\`` 와 ``RecipeN-Zones\`` 전부."""
     out: dict = {}
@@ -199,7 +199,7 @@ def read_zones(folder: Path) -> dict:
     return out
 
 
-@lru_cache(maxsize=64)
+@cache_reads(64)
 def read_classes(folder: Path) -> dict:
     """``ManReClassify.ini [General]`` 의 ``번호=이름,종류,…`` → ``{번호: ClassInfo}``.  없으면 빈 dict."""
     text = read_ini_text(folder / "ManReClassify.ini") or ""
@@ -298,7 +298,6 @@ def read_detect_values(folder: Path, zone_dir: str, zone_id: int) -> list:
     return []
 
 
-_GENERAL_RECIPE_NAME = re.compile(r"(?im)^\s*Recipe\s+Name[ \t]*=[ \t]*(\S.*?)\s*$")   # coords.recipe_name._GENERAL_NAME 과 같은 식
 _SETUP_PATH = re.compile(r"(?im)^\s*SetupPath\s*=[ \t]*(.*?)\s*$")
 
 
@@ -431,20 +430,15 @@ def same_recipe(a: tuple, b: tuple) -> bool:
     return all(na[k] == nb[k] for k in na.keys() & nb.keys())
 
 
-@lru_cache(maxsize=64)
+@cache_reads(64)
 def read_recipe_names(folder: Path) -> dict:
     r"""레시피 이름 → ``{N: 이름}``.  ``RecipesInfo.ini [Recipe-N] Name=`` 이 1순위(다중 레시피 스캔에만 있다).
-    없으면(레시피 하나뿐인 폴더) ``{1: 이름}`` — ``Recipe.ini [General] Recipe Name=``, 그것도 없으면
-    ``Params_WaferInfo.ini SetupPath`` 의 마지막 폴더 이름.  Zones 폴더가 레시피 1 이라 번호는 1.  모두 없으면 빈 dict."""
+    없으면(레시피 하나뿐인 폴더) ``{1: 이름}`` — ``coords.recipe_name.single_recipe_name``.  Zones 폴더가 레시피 1 이라
+    번호는 1.  모두 없으면 빈 dict."""
     names = read_recipe_values(folder, "Name")
     if names:
         return names
-    m = _GENERAL_RECIPE_NAME.search(read_ini_text(Path(folder) / "Recipe.ini") or "")
-    name = m.group(1).strip() if m else ""
-    if not name:
-        m = _SETUP_PATH.search(read_ini_text(Path(folder) / "Params_WaferInfo.ini") or "")
-        parts = [t for t in re.split(r"[\\/]", m.group(1)) if t.strip()] if m else []
-        name = parts[-1].strip() if parts else ""
+    name = single_recipe_name(Path(folder))
     return {1: name} if name else {}
 
 
@@ -467,7 +461,7 @@ def read_recipe_values(folder: Path, key: str) -> dict:
 _RT_LINE = re.compile(r"(?m)^\s*(-?\d+)\s*=\s*([^;\r\n]*);\s*(RT2D_[A-Z_]+)")
 
 
-@lru_cache(maxsize=64)
+@cache_reads(64)
 def surface_result_types(folder: Path) -> dict:
     r"""``EquipmentClassifications.ini [SURFACE]`` → ``{비트 값: (이름, 'RT2D_…')}``.  없으면 빈 dict.
 

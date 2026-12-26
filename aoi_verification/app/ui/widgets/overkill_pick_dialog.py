@@ -28,6 +28,7 @@ from .. import motion, theme
 from ..deferred import call_later
 from . import photo_menu
 from .neon_button import NeonButton, chip_button
+from .photo_tile import fit as _fit
 
 _OVER, _DEF = "over", "def"
 _THUMB = 240           # 미리 불러 두는 '썸네일 화질' — 띠·패널 타일과 큰 사진의 즉시 표시를 이 한 장으로 한다
@@ -41,14 +42,6 @@ _BIG = 800             # 가운데 큰 사진 요청 크기(= 디스크 중간 �
 _PRELOAD_MAX = 1500    # 열 때 한 번에 미리 불러 둘 사진 수(지금 사진에서 가까운 순) — 움직일 때마다 앞쪽을 더 채운다
 _PREFETCH_BIG = 6      # 지금 사진 뒤로 큰 그림을 미리 읽어 둘 장 수
 _PREVIEW_MS = 150      # 결과 미리보기(전체 Defect 훑기) 계산을 결정이 멎은 뒤로 미루는 시간
-
-
-def _fit(pm: QPixmap, w: int, h: int, dpr: float) -> QPixmap:
-    """w×h(논리 px) 안에 비율 유지로 맞춘다."""
-    out = pm.scaled(int(w * dpr), int(h * dpr), Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation)
-    out.setDevicePixelRatio(dpr)
-    return out
 
 
 class _Tile(QFrame):

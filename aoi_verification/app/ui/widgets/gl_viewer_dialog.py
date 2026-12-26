@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
-from PyQt6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QUrl
+from PyQt6.QtGui import QColor, QDesktopServices, QFont, QIcon, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (QComboBox, QDialog,
                              QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
                              QPushButton, QSpinBox, QSplitter, QToolButton, QVBoxLayout,
@@ -33,7 +33,7 @@ from ...gl.export import build_workbook, save_workbook
 from .. import motion, theme
 from ..deferred import call_later
 from ..detached import BgCall, start_detached
-from ..drop_overlay import drag_paths, drop_clear, dropped_paths
+from ..drop_overlay import DropTarget
 from ..drop_paths import guess_kinds, install_paste
 from ..folder_picker import FilePicker, SavePicker
 from . import sheet_host as sheets
@@ -41,6 +41,7 @@ from . import menus
 from .gl_canvas import TOOLS, GlCanvas
 from .gl_charts import ALL_ROW, HistogramChart
 from .loading_overlay import LoadingOverlay
+from .notice_bar import NoticeBar
 from .neon_button import NeonButton, chip_button
 from . import popup_layout
 from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
@@ -122,8 +123,7 @@ def _cmp_exts() -> set:
 
 def _save_fail_text(exc: Exception) -> str:
     """저장 실패 토스트 — 엑셀에 열려 있어 막힌 경우는 원문 대신 할 일을 말한다(결과 화면 `_on_export_failed` 와 같은 판정)."""
-    msg = str(exc)
-    if isinstance(exc, PermissionError) or "permission" in msg.lower() or "errno 13" in msg.lower():
+    if sheets.is_locked_error(exc):
         return _KO.GL_SAVE_LOCKED
     return _KO.GL_SAVE_FAILED_FMT.format(why=exc)
 
@@ -192,7 +192,7 @@ class _RawDialog(QDialog):
                 "header": self.header.value()}
 
 
-class GlViewerDialog(QDialog):
+class GlViewerDialog(DropTarget, QDialog):
     """GL 뷰어 창.  ``image_path`` 를 주면 바로 연다."""
 
     def __init__(self, parent=None, *, image_path: str = "") -> None:
@@ -253,6 +253,9 @@ class GlViewerDialog(QDialog):
         body.setSpacing(0)
         body.addWidget(self._build_left(), 1)
         body.addWidget(self._build_right())
+        self.notice = NoticeBar(self, on_undo=lambda: None, ms=6000)   # 못 연 것 — 다른 도구와 같은 경고 띠
+        self.notice.undo_btn.hide()
+        root.addWidget(self.notice)
         root.addLayout(body, 1)
         root.addWidget(self._build_status())
         self._empty_open = EmptyOpen(self, _KO.GL_OPEN, self._on_pick, _KO.EMPTY_DROP_HINT,
@@ -661,8 +664,9 @@ class GlViewerDialog(QDialog):
             return
         self._loading.hide_overlay()
         if err or result is None:
-            self._toast(_KO.GL_OPEN_FAILED_FMT.format(why=err), error=True)
+            self._open_failed(err)
             return
+        self.notice.hide()
         self.show_view(result)
 
     def show_view(self, v: loader.ViewLoad) -> None:
@@ -687,8 +691,10 @@ class GlViewerDialog(QDialog):
         self._lo, self._hi = analysis.auto_thresholds(self._full_hist)
         self._sync_spins()
         rgb = self._make_rgb()
-        self.canvas.set_image(self._gl.data, rgb)
-        self.canvas.set_thresholds(self._lo, self._hi)
+        # 다음 사진이 툭 갈리지 않게(빈 화면에서는 캔버스가 숨어 있어 바로 올라간다).
+        motion.swap_over(self.canvas, lambda: (self.canvas.set_image(self._gl.data, rgb),
+                                               self.canvas.set_thresholds(self._lo, self._hi)),
+                         duration=motion.DUR_SWIPE_IN)
         name = Path(v.source_path or self._gl.path).name
         self.file_label.setText(f"{name} · {self._gl.shape[1]}×{self._gl.shape[0]} · {self._bits} bit")
         notes = []
@@ -752,8 +758,9 @@ class GlViewerDialog(QDialog):
             return
         self._loading.hide_overlay()
         if err or result is None:
-            self._toast(_KO.GL_OPEN_FAILED_FMT.format(why=err), error=True)
+            self._open_failed(err)
             return
+        self.notice.hide()
         self.show_compare(result)
 
     def show_compare(self, v: loader.ViewLoad) -> None:
@@ -772,8 +779,8 @@ class GlViewerDialog(QDialog):
         self.pane_b.setVisible(True)
         self.cap_a.setText(self._cap_html("A", _CMP_A, Path(self._view.source_path or self._gl.path).name))
         self.cap_b.setText(self._cap_html("B", _CMP_B, Path(v.source_path or b.path).name))
-        self.cap_a.setVisible(True)
-        self.cap_b.setVisible(True)
+        motion.reveal(self.cap_a, True)
+        motion.reveal(self.cap_b, True)
         self.tag_a.setVisible(True)
         self.tag_b.setVisible(True)
         self.compare_btn.setText(_KO.GL_COMPARE_CLOSE)
@@ -786,8 +793,8 @@ class GlViewerDialog(QDialog):
         self._gl_b = self._view_b = self._full_hist_b = None
         if not self._slide_compare(False):
             self.pane_b.setVisible(False)
-        self.cap_a.setVisible(False)
-        self.cap_b.setVisible(False)
+        motion.reveal(self.cap_a, False)
+        motion.reveal(self.cap_b, False)
         self.tag_a.setVisible(False)
         self.tag_b.setVisible(False)
         self.compare_btn.setText(_KO.GL_COMPARE)
@@ -854,31 +861,14 @@ class GlViewerDialog(QDialog):
         if self._view and self._view.target_box:
             self._zoom_to_target()
 
-    # -- 끌어놓기 --------------------------------------------------------
-    def hideEvent(self, event):         # noqa: N802
-        drop_clear(self)                # 끌던 중에 숨겨져도 표시가 남지 않게
-        super().hideEvent(event)
-
-    def dragEnterEvent(self, e):  # noqa: N802
-        drag_paths(self, e, self._drop_judge)
-
     @staticmethod
     def _drop_judge(paths):
         # 파일 열기 창이 여는 형식(TIFF · RAW 포함)은 끌어놓기도 받는다 — 예전엔 앱 기본 사진만 보고 거절했다.
         ok = "image" in guess_kinds(paths, is_image=_is_view_image)
         return (_KO.DROP_PILL_OPEN_IMAGE if ok else _KO.DROP_PILL_ONLY_IMAGE), ok
 
-    def dragMoveEvent(self, e):  # noqa: N802
-        self.dragEnterEvent(e)
-
-    def dragLeaveEvent(self, e):  # noqa: N802
-        drop_clear(self)
-        e.accept()
-
-    def dropEvent(self, e):  # noqa: N802
-        paths = dropped_paths(self, e)
-        if paths:
-            self._open_first_file(paths)
+    def _dropped(self, paths) -> None:
+        self._open_first_file(paths)
 
     def _open_first_file(self, paths) -> None:
         """경로 중 첫 사진 파일을 연다.  (A 가 백그라운드로 읽히는 중이라 B 는 같이 열지 않는다.)"""
@@ -1067,6 +1057,11 @@ class GlViewerDialog(QDialog):
         self.zoom_status.setText(_KO.GL_STATUS_ZOOM_FMT.format(zoom=zoom))
         self.zoom_label.setText(f"{zoom}%")
 
+    def _open_failed(self, why: str) -> None:
+        _LOG.warning("GL 사진 열기 실패: %s", why)      # 영어 원문은 화면이 아니라 로그에
+        self.notice.show_notice(_KO.PHOTO_OPEN_FAILED, kind="warn")
+        self.notice.raise_()                            # 빈 화면의 흐린 덮개 위에 — 밑에 깔리면 안 보인다
+
     def _toast(self, text: str, *, error: bool = False) -> None:
         # 라벨이 타이머를 하나만 쓴다 — 새 알림이 오면 다시 시작해 앞 예약이 뒤 오류를 지우지 않는다.
         motion.flash_text(self.toast, text, hold_ms=6000 if error else 4000)
@@ -1094,12 +1089,16 @@ class GlViewerDialog(QDialog):
                                "Excel (*.xlsx)", "xlsx")
 
     def _on_xlsx_picked(self, path: str) -> None:
+        self._save_picked(path, self._xlsx_job, "xlsx")
+
+    def _save_picked(self, path: str, make_job: Callable[[Path], Callable[[], None]], kind: str) -> None:
+        """고른 경로로 저장 — 준비(``make_job``)는 여기서, 쓰기는 뒤에서."""
         if not path or self._gl is None:
             return
         try:
-            job = self._xlsx_job(Path(path))
+            job = make_job(Path(path))
         except Exception as exc:
-            _LOG.exception("GL 엑셀 저장 실패")
+            _LOG.exception("GL %s 저장 실패", kind)
             self._toast(_save_fail_text(exc), error=True)
             return
         self._save_in_background(job, path)
@@ -1129,6 +1128,16 @@ class GlViewerDialog(QDialog):
             self._toast(_save_fail_text(exc), error=True)
             return
         self.saved_line.show_saved(path)
+        call_later(self, 0, self._offer_open)        # 일꾼 시그널 안에서 창을 열지 않는다
+
+    def _offer_open(self) -> None:
+        """'저장 완료' 창 — 다른 도구와 같다.  저장 중에 창을 닫았거나 다른 화면으로 갔으면 띄우지 않는다."""
+        path = self.saved_line.saved_path()
+        if path is None or not self.isVisible():
+            return
+        target = sheets.ask_open_saved(self, path)
+        if target is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
     def save_xlsx(self, path: Path) -> None:
         """통계·히스토그램을 엑셀 한 장으로 저장한다(헤드리스 호출 가능)."""
@@ -1177,15 +1186,8 @@ class GlViewerDialog(QDialog):
                               "PNG (*.png)", "png")
 
     def _on_png_picked(self, path: str) -> None:
-        if not path or self._gl is None:
-            return
-        try:
-            job = self._png_job(Path(path), with_rois=self.png_rois.isChecked())
-        except Exception as exc:
-            _LOG.exception("GL PNG 저장 실패")
-            self._toast(_save_fail_text(exc), error=True)
-            return
-        self._save_in_background(job, path)
+        self._save_picked(path, lambda p: self._png_job(p, with_rois=self.png_rois.isChecked()),
+                          "PNG")
 
     def render_overlay(self, with_rois: bool, gl: Optional[loader.GlImage] = None) -> QImage:
         """색 칠한 사진을 **원본 해상도**로 그린다(선·이름은 선택)."""
@@ -1195,7 +1197,7 @@ class GlViewerDialog(QDialog):
         if with_rois:
             p = QPainter(img)
             lw = max(1, round(min(w, h) / 500))
-            font = QFont(theme.FONT_MONO.split(",")[0].strip('" '), max(8, lw * 6))
+            font = QFont(theme.MONO_FAMILIES, max(8, lw * 6))
             p.setFont(font)
             for r in self.canvas.rois.rois:
                 pen = QPen(QColor(r.color), lw)

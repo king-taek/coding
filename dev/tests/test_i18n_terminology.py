@@ -56,12 +56,10 @@ def test_over_tolerance_has_one_word() -> None:
 
 
 def test_one_action_has_one_button_name() -> None:
-    """같은 동작(이 후보를 매치로 확정)을 세 화면이 **한 이름**으로 부른다.
+    """같은 동작(이 후보를 매치로 확정)을 두 화면이 **한 이름**으로 부른다.
 
-    확대 보기 '매치' / 좌우 비교 '이 후보로 매치' / 줌 윈도우 '이 사진으로 매칭' 이
-    갈려 있었다.  이름을 코드에서 읽어 대조한다(문자열을 손으로 굳히지 않는다)."""
-    names = {i18n.KO.BTN_CONFIRM_AS_MATCH,
-             i18n.KO.BTN_MATCH_THIS,
+    좌우 비교 '이 후보로 매치' / 줌 윈도우 '이 사진으로 매칭' 처럼 갈려 있었다.  이름을 코드에서 읽어 대조한다(문자열을 손으로 굳히지 않는다)."""
+    names = {i18n.KO.BTN_MATCH_THIS,
              i18n.KO.ZOOM_BTN_PICK_MATCH}
     # 매치 없음 검토의 위 단추는 **고른 짝을 모두** 확정하는 다른 동작이라 이름이 다르다
     # (기능 UI 검토 B5 — 같은 이름이 '이 후보 하나' 로 읽혔다).

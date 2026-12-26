@@ -47,7 +47,7 @@ def test_kla_side_check_runs_off_the_ui_thread(styled_qapp):
     host = Host()
     host.started, host._bg_check = [], None
     host._input = SimpleNamespace(engine_mode=EngineMode.COORDINATE)
-    host._scan, host._calib_next = object(), ([], {}, False)
+    host._scan, host._calib_next = object(), ([], {})
     host._loading = _loading(calls)
     host._after_notch()
     assert ("progress", 0, 0) in calls                  # busy 덮개 — 0 에 멈추지 않는다
@@ -73,7 +73,7 @@ def test_late_kla_side_after_a_new_session_is_ignored(styled_qapp):
     host = Host()
     host.started, host._bg_check = [], None
     host._input = SimpleNamespace(engine_mode=EngineMode.COORDINATE)
-    host._scan, host._calib_next = object(), ([], {}, False)
+    host._scan, host._calib_next = object(), ([], {})
     host._loading = _loading([])
     host._after_notch()
     worker = host._bg_check
@@ -123,7 +123,7 @@ def test_without_a_scan_the_kla_side_still_goes_to_stage2(styled_qapp):
     host = Host()
     host.started, host._bg_check = [], None
     host._input = SimpleNamespace(engine_mode=EngineMode.COORDINATE)
-    host._scan, host._calib_next = None, ([], {}, False)
+    host._scan, host._calib_next = None, ([], {})
     host._loading = _loading([])
     host._after_notch()
     _pump(styled_qapp, lambda: host.started)

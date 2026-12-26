@@ -19,14 +19,13 @@ from __future__ import annotations
 import logging
 import math
 import re
-from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
 from . import excel_ref
 from .models import NUMBER_WARN_KLA_GUESS, DefectCoord
 from .wafer_geometry import KLA_CENTER_SOURCE, kla_geometry
-from .ini_text import decode_ini_bytes, read_ini_text
+from .ini_text import decode_ini_bytes, is_file, read_ini_text, cache_reads, note_read_failure
 
 _LOG = logging.getLogger("aoi.coords")
 
@@ -84,9 +83,10 @@ def _find_info_file(folder: Path) -> Optional[Path]:
             p for p in folder.iterdir()
             if p.suffix.lower() not in _NON_INFO_SUFFIXES
             and not p.name.startswith('.')
-            and p.is_file()
+            and is_file(p)
         ]
-    except OSError:
+    except OSError as e:
+        note_read_failure(e)
         return None
     if len(candidates) == 1:
         return candidates[0]
@@ -103,14 +103,15 @@ def _info_candidates(folder: Path) -> list[Path]:
         files = [p for p in folder.iterdir()
                  if p.suffix.lower() not in _NON_INFO_SUFFIXES
                  and not p.name.startswith('.')
-                 and p.is_file()]      # ★ stat 은 맨 뒤 — `_find_info_file` 주석 참조
-    except OSError:
+                 and is_file(p)]      # ★ stat 은 맨 뒤 — `_find_info_file` 주석 참조
+    except OSError as e:
+        note_read_failure(e)
         return []
     files.sort(key=lambda p: (p.suffix.lower() != '.001', p.name.lower()))
     return files
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def read_header_ids(folder: Path) -> tuple[Optional[str], Optional[str]]:
     """정보파일 헤더의 ``(WaferID, Slot)`` — **같은 파일**에서 함께 읽는다.
 
@@ -126,7 +127,8 @@ def read_header_ids(folder: Path) -> tuple[Optional[str], Optional[str]]:
         try:
             with p.open("rb") as fh:
                 head = fh.read(_HEAD_BYTES)
-        except OSError:
+        except OSError as e:
+            note_read_failure(e)
             continue
         text = decode_ini_bytes(head)
         m = _WAFER_ID_PAT.search(text)
@@ -154,7 +156,8 @@ def read_device_step(folder: Path) -> tuple[Optional[str], Optional[str]]:
         try:
             with p.open("rb") as fh:
                 text = decode_ini_bytes(fh.read(_HEAD_BYTES))
-        except OSError:
+        except OSError as e:
+            note_read_failure(e)
             continue
         dm = _DEVICE_PAT.search(text)
         if not dm:
@@ -210,7 +213,8 @@ def read_lot_id(folder: Path) -> Optional[str]:
         try:
             with p.open("rb") as fh:
                 text = decode_ini_bytes(fh.read(_HEAD_BYTES))
-        except OSError:
+        except OSError as e:
+            note_read_failure(e)
             continue
         m = _LOT_PAT.search(text)
         if m and m.group(1).strip():
@@ -237,7 +241,8 @@ def peek_die_pitch(folder: Path) -> Optional[tuple[float, float]]:
         try:
             with p.open("rb") as fh:
                 head = fh.read(_HEAD_BYTES)
-        except OSError:
+        except OSError as e:
+            note_read_failure(e)
             continue
         m = _DIEPITCH_PAT.search(decode_ini_bytes(head))
         if not m:
@@ -249,7 +254,7 @@ def peek_die_pitch(folder: Path) -> Optional[tuple[float, float]]:
     return None
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def load_folder_raw(folder: Path) -> dict[str, dict]:
     """폴더의 KLA 정보 파일을 파싱해 {stem(소문자) → raw 필드} 맵 반환.
 
@@ -260,11 +265,12 @@ def load_folder_raw(folder: Path) -> dict[str, dict]:
         return {}
     try:
         return _parse_info_raw(info)
-    except Exception:
+    except Exception as e:
+        note_read_failure(e)
         return {}
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def load_folder(folder: Path) -> dict[str, DefectCoord]:
     """폴더의 KLA 정보 파일을 파싱해 {stem(소문자) → DefectCoord} 맵 반환.
 

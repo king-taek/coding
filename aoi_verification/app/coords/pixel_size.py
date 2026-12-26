@@ -16,10 +16,9 @@
 from __future__ import annotations
 
 import re
-from functools import lru_cache
 from pathlib import Path
 from typing import Optional
-from .ini_text import read_ini_text
+from .ini_text import cache_reads, read_ini_text
 
 # (파일 상대경로, X키, Y키) 우선순위.  Y키 None 이면 단일값(X=Y).
 # 면적은 px_x × px_y(이방성)로 환산해야 정확하다(실측: PI3-KMY 는 X≠Y 미세차).
@@ -47,7 +46,7 @@ def _read_key(path: Path, key: str) -> Optional[float]:
     return v if _MIN <= v <= _MAX else None
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def scan_pixel_size_xy(folder: Path):
     """결과 폴더의 2D 스캔 픽셀 크기 (px_x, px_y).  못 찾으면 None.  fail-safe."""
     try:
@@ -74,7 +73,7 @@ def scan_pixel_size_xy_recipe(folder: Path, recipe: Optional[int]):
     return _recipe_pixel_size_xy(Path(folder), int(recipe))
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def _recipe_pixel_size_xy(folder: Path, n: int):
     try:
         for rel, kx, ky in _SOURCES:
@@ -91,7 +90,7 @@ def _recipe_pixel_size_xy(folder: Path, n: int):
     return None
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def recipe_pixel_pair(folder: Path, n: int):
     """``(폴더 값, 레시피 N 값)`` — **같은 파일 짝**(``ProductInfo.ini`` ↔ ``Recipe{N}-ProductInfo.ini`` 등)에서 읽은
     두 픽셀 크기 ``(x, y)``.  짝이 하나도 없으면 None.  fail-safe.
@@ -114,9 +113,3 @@ def recipe_pixel_pair(folder: Path, n: int):
     except Exception:
         return None
     return None
-
-
-def scan_pixel_size(folder: Path) -> Optional[float]:
-    """선형 환산용 px_x(µm/px).  못 찾으면 None."""
-    xy = scan_pixel_size_xy(folder)
-    return xy[0] if xy else None

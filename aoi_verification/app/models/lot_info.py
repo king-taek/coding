@@ -41,14 +41,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from ..coords.ini_text import read_ini_text
+from ..coords import kla_info
+from ..coords.ini_text import cache_reads, read_ini_text
 
 __all__ = ["TitleParts", "parse_title_parts", "read_title_parts", "read_active_slot",
-           "WaferIds", "read_wafer_ids"]
+           "slot_numbers_of", "WaferIds", "read_wafer_ids"]
 
 _INI_NAME = "WaferInfo.ini"
 # `ActiveSlot=6` — 웨이퍼가 꽂혀 있던 **카세트 슬롯 번호**.  결과 엑셀 slot# 칸에
@@ -172,7 +172,7 @@ def read_title_parts(root: Path) -> TitleParts:
     return got
 
 
-@lru_cache(maxsize=256)
+@cache_reads(256)
 def read_active_slot(folder: Path) -> Optional[str]:
     """``folder`` 의 ``WaferInfo.ini`` 에서 ``ActiveSlot``(카세트 슬롯 번호) 를 읽는다.
 
@@ -245,3 +245,25 @@ def read_wafer_ids(folder: Path) -> WaferIds:
         except Exception:
             pass
     return WaferIds(lot, wafer_id, slot)
+
+
+def slot_numbers_of(scan, kla_folders=None) -> dict[str, str]:
+    """``{slot명 → 카세트 슬롯 번호}`` — 기준 · 검증 폴더의 번호가 다르면 ``6 / 3`` 처럼 함께 적는다.
+    번호를 못 읽은 슬롯은 넣지 않는다.  ``kla_folders`` = KLA 로 해석된 슬롯."""
+    out: dict[str, str] = {}
+    if scan is None:
+        return out
+    # KLA 로 해석된 슬롯만 정보파일을 본다 — 다른 폴더까지 보면 사진 수천 장 폴더를
+    # 슬롯마다 한 번 더 훑는다(정보파일 후보를 찾는 열거).
+    kla_slots = set(kla_folders or {})
+    for name, slot in scan.slots.items():
+        nums: list[str] = []
+        for d in (slot.ref_dir, slot.val_dir):
+            n = read_active_slot(Path(d)) if d else None
+            if n is None and d and name in kla_slots:
+                n = kla_info.read_slot_no(Path(d))
+            if n and n not in nums:
+                nums.append(n)
+        if nums:
+            out[name] = " / ".join(nums)
+    return out

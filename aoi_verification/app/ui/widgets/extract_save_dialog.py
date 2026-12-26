@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import (QDialog, QHBoxLayout, QLabel,
+from PyQt6.QtWidgets import (QHBoxLayout, QLabel,
                              QVBoxLayout)
 
 from ... import i18n
@@ -19,6 +19,7 @@ from ..input_mode import QuietFocusButton
 from .. import theme
 from . import popup_layout
 from .neon_button import NeonButton
+from .sheet_host import NoEnterDialog
 
 __all__ = ["BACK", "ExtractSaveDialog"]
 
@@ -71,7 +72,7 @@ class _Row(QuietFocusButton):
         p.end()
 
 
-class ExtractSaveDialog(QDialog):
+class ExtractSaveDialog(NoEnterDialog):
     """``layouts`` = ``[(key, 이름), …]`` — 위에서부터 한 줄씩."""
 
     POPUP_SMALL = True      # S14
@@ -107,12 +108,3 @@ class ExtractSaveDialog(QDialog):
     def _pick(self, key) -> None:
         self.choice = key
         self.accept()
-
-    def keyPressEvent(self, event):  # noqa: N802
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            event.accept()                   # Enter 는 아무것도 누르지 않는다
-            return
-        if event.key() == Qt.Key.Key_Escape:
-            self.reject()                    # choice 는 BACK 그대로
-            return
-        super().keyPressEvent(event)
