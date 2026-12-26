@@ -2520,3 +2520,17 @@ def test_first_open_scrolls_while_the_band_grows(styled_qapp, tmp_path, monkeypa
         area.takeWidget()
         area.close()
         dlg.close()
+
+
+def test_axis_end_value_is_written_like_other_defect_values(styled_qapp, tmp_path):
+    """기준 막대 끝값만 '3527.5' 였다 — 다른 Defect 값처럼 천 단위 쉼표 · 둘째 자리."""
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    try:
+        feet = dlg.rules.findChildren(T._AxisFoot)
+        assert feet
+        for foot in feet:
+            end = foot.findChildren(T.QLabel)[-1].text()
+            assert end == T.fmt_value(float(end.replace(",", "")), 2)
+    finally:
+        dlg.close()

@@ -1034,3 +1034,10 @@ def test_tiles_are_shown_before_the_first_paint(dlg, monkeypatch):
     assert rows and all(w.isVisible() for w in rows)
     assert dlg._tiles and all(t.isVisible() for t in dlg._tiles.values())
     assert dlg.grid_host.height() >= dlg.grid_host.sizeHint().height()
+
+
+def test_table_and_side_show_the_same_digits():
+    """표의 Area · Contrast 가 3,527.4 · 76.5 인데 옆 칸은 3,527.44 · 76.53 이었다 — 값 열은 모두 둘째 자리."""
+    from aoi_verification.app.ui.widgets.zone_origin_dialog import TABLE_COLS
+    assert {k: d for k, _n, d in TABLE_COLS if d is not None} == dict.fromkeys(
+        ("area", "width", "length", "contrast", "height"), 2)

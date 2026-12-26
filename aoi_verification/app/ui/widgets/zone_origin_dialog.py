@@ -85,8 +85,8 @@ TABLE_COLS = (("lot", _KO.ZO_COL_LOT, None), ("wafer", _KO.ZO_COL_WAFER, None),
               ("colrow", _KO.ZO_COL_COLROW, None), ("recipe", _KO.ZO_COL_RECIPE, None), ("zone", _KO.ZO_COL_ZONE, None),
               ("first_name", _KO.ZO_COL_CLASS, None), ("cur_name", _KO.ZO_COL_CUR, None),
               ("type_name", _KO.ZO_COL_TYPE, None),
-              ("area", _KO.ZO_COL_AREA, 1), ("width", _KO.ZO_COL_WIDTH, 2), ("length", _KO.ZO_COL_LENGTH, 2),
-              ("contrast", _KO.ZO_COL_CONTRAST, 1), ("height", _KO.ZO_COL_HEIGHT, 1), ("photo", _KO.ZO_COL_PHOTO, None))
+              ("area", _KO.ZO_COL_AREA, 2), ("width", _KO.ZO_COL_WIDTH, 2), ("length", _KO.ZO_COL_LENGTH, 2),
+              ("contrast", _KO.ZO_COL_CONTRAST, 2), ("height", _KO.ZO_COL_HEIGHT, 2), ("photo", _KO.ZO_COL_PHOTO, None))
 
 
 def item_key(it: B.Item) -> tuple:

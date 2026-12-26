@@ -3339,7 +3339,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         rec_text = (_KO.THRESH_PREVIEW_RECIPE_VALUE.format(
                         v=f'<span style="font-family: {theme.MONO_HTML};">{rec:.{dec}f}</span>')
                     + (f"   {_KO.THRESH_PREVIEW_LOWEST.format(v=f'{lo:.{dec}f}')}" if down else ""))
-        foot = _AxisFoot(rec_text, f"{hi:.{dec}f}", axis, cell)
+        foot = _AxisFoot(rec_text, fmt_value(hi, max(dec, 2)), axis, cell)
         lay.addWidget(foot)
         lay.addStretch(1)                      # 로그 축 칸만 눈금 글자 줄이 더 길다 — 위로 붙여 옆 칸과 머리·분포 높이를 맞춘다
 
