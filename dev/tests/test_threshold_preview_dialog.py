@@ -556,14 +556,14 @@ def test_add_keeps_screen_usable_and_reports_in_chip(styled_qapp, tmp_path):
         assert dlg._overlay_on                                                     # 처음 — 화면이 아직 없다
         wait()
         assert dlg._w is not None and not dlg._overlay_on and dlg._w.folders == (a,)
-        assert dlg.notice_label.text() == f"{a.name} 를 더했습니다 · 웨이퍼 1장 · Defect 14"
+        assert dlg.notice_label.text() == f"{a.name} 를 더했습니다 · 웨이퍼 1장 · Defect 14개"
         dlg.add_folders([lot])
         assert not dlg._overlay_on and dlg._w is not None                          # 화면은 그대로
         chip = next(c for c in _chips(dlg, T) if c.info.root == lot)
         assert chip.info.state == "loading" and "읽는 중" in chip.side.text()
         wait()
         assert dlg._w.folders[0] == a and len(dlg._w.folders) == 3
-        assert dlg.notice_label.text() == "lot 를 더했습니다 · 웨이퍼 2장 · Defect 28"
+        assert dlg.notice_label.text() == "lot 를 더했습니다 · 웨이퍼 2장 · Defect 28개"
         assert dlg._flash.get(lot) == "added"
     finally:
         dlg.deleteLater()

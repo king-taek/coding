@@ -1120,7 +1120,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         shown = min(self._shown, n)
         tail = (" · " + _KO.ZO_SHOWN_FMT.format(shown=f"{shown:,}")) if self._view == "tiles" and n > shown else ""
         self.count_label.setText(f'<span style="font-family: {theme.MONO_HTML}; font-size: 16px; font-weight: 700;">{n:,}</span>'
-                                 f'<span style="color: {theme.MUTE};"> {_KO.ZO_UNIT}{tail}</span>')
+                                 f'<span style="color: {theme.MUTE};">{_KO.ZO_UNIT}{tail}</span>')
         for k, b in self.sort_btns.items():
             on = self._sort is not None and self._sort[0] == k
             name = next(nm for kk, nm, _d in SORTS if kk == k)
