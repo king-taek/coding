@@ -36,7 +36,8 @@ from .photo_tile import NameLabel, PhotoClicks, PhotoLabel
 
 _TILE_PX = config.Sizing.BULK_TILE_PX   # 다중 선택 그리드 기본 타일 (= 180)
 _CAP_PX = 28            # 파일명 한 줄 — 사진을 가리지 않도록 충분히 확보
-# 창이 처음 원하는 폭을 잡는 열 수.  실제 열 수는 viewport 폭을 따른다(가로 스크롤 없음).
+# 창이 처음 원하는 폭을 잡는 열 수.  실제 열 수는 viewport 폭을 따른다(사용자 요청 — 가로 스크롤 없음).
+# 예전에는 이 5가 상한이기도 했다 — 넓은 창의 오른쪽 40% 가 비어 폭만큼 더 깐다.
 _COLS = 5
 # 타일 실폭 = 사진 정사각(tile_px) + 좌우 마진/보더, 타일 사이 간격은 grid spacing.
 # 열 수 계산(columns_for_width)과 창 폭 산정이 같은 값을 봐야 어긋나지 않는다.
