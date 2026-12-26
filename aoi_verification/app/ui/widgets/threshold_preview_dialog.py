@@ -2444,6 +2444,11 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         """읽어 둔 웨이퍼로 합쳐 화면에 올린다(동기).  방금 더한 칩이 있으면 그 결과를 알린다."""
         self._rebuild_owner()
         added, self._added = self._added, []
+        # 읽을 웨이퍼가 0장인 폴더는 더하지 않는다 — '더했습니다 · 웨이퍼 0장' 과 0짜리 줄 대신 경고만
+        empty = [r for r in added if r in self._roots and self._expand.get(r) == []]
+        if empty:
+            self._roots = [r for r in self._roots if r not in empty]
+            added = [r for r in added if r not in empty]
         dups = [r for r in added if r in self._roots and self._expand.get(r)
                 and all(self._real_owner.get(real) != r for _d, real in self._expand[r])]
         if dups:                                    # LOT 안 웨이퍼를 이미 다 갖고 있다 — 칩을 늘리지 않고 그 칩을 알린다
@@ -2469,6 +2474,10 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self.set_wafer(w)
         self._render_chips()
         self._announce(added)
+        if empty:
+            self._show_notice(_KO.ZO_NO_INFO_FMT.format(n=len(empty), names=" · ".join(r.name for r in empty)),
+                              "warn")
+            self.notice.raise_()                    # 빈 화면의 흐린 덮개 위에
         self._maybe_rich()
 
     def _announce(self, added: list) -> None:
