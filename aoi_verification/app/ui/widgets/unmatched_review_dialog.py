@@ -54,6 +54,7 @@ from ...models.slot import ImageItem
 from ...utils import image_io
 from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
+from .option_group import steady_width
 from . import photo_menu
 from .photo_tile import PhotoClicks, PhotoLabel, fit
 from . import sheet_host as sheets
@@ -69,7 +70,6 @@ _LIST_THUMB_PX = 56     # 좌측 ‘실패 목록’ 항목 썸네일 한 변(px
 _REF_PX = 320           # 좌측 기준 사진 기본 크기 — 후보를 3열로 놓으려고 줄였다(W51).
 _CAND_PX = 165          # 우측 후보 타일 기본 크기(3열 기준)
 _LIST_PANEL_W = 236     # 좌측 실패 목록 폭
-_CAND_COLS = 3          # 후보 최소 목표 열 수(폭이 모자라면 타일을 줄이고, 남으면 열을 늘린다)
 _NAME_KEEP = 6          # 후보·목록 이름은 앞 6자만 보인다(전체는 툴팁)
 _CAND_CAP_PX = 28       # 캡션 한 줄
 _CAND_SCORE_PX = 28     # 사진 아래 % 한 줄
@@ -926,8 +926,7 @@ class UnmatchedReviewDialog(QDialog):
     def _relayout_candidates(self) -> None:
         """viewport 폭에 맞춰 후보 열 수를 계산해 기존 타일을 재배치.
 
-        폭이 남으면 들어가는 만큼 열을 늘리고, 모자라면 타일을 줄여 ``_CAND_COLS``(3)열,
-        **최소 2열**은 유지한다(가로 스크롤 없음).  타일 위젯은 재사용(재생성/재디코드 없음)."""
+        폭에 들어가는 만큼 열을 놓고, 좁으면 타일을 줄여 **최소 2열**은 유지한다(가로 스크롤 없음).  타일 위젯은 재사용(재생성/재디코드 없음)."""
         if not self._cand_tiles:
             return
         while self._grid.count():
@@ -935,13 +934,16 @@ class UnmatchedReviewDialog(QDialog):
         spacing = self._grid.spacing()
         margins = 8                      # 그리드 좌우 contentsMargins(4+4)
         frame = 16                       # 타일 1개의 chrome (set_display_size: size+16)
-        vp = self._scroll.viewport().width() or self.width()
-        # 3열이 들어가는 최대 타일 한 변 — 부족하면 줄이되 2열 한도까지만.
-        fit3 = (vp - margins - spacing * (_CAND_COLS - 1)) // _CAND_COLS - frame
-        fit2 = (vp - margins - spacing) // 2 - frame
-        display_px = max(60, min(self._cand_px, max(fit3, fit2)))
-        tile_w = display_px + frame + spacing
-        cols = max(2, (vp - margins + spacing) // tile_w)
+        vp = steady_width(self._scroll)
+
+        def side(n: int) -> int:         # n 열이 들어가는 최대 타일 한 변
+            return (vp - margins - spacing * (n - 1)) // n - frame
+
+        display_px = max(60, min(self._cand_px, side(2)))
+        # 열 수는 세로 막대가 없을 때의 폭으로 센다 — 막대 폭(8 px) 때문에 한 열이 줄지 않게, 그만큼은 타일이 줄어든다.
+        full = self._scroll.maximumViewportSize().width()
+        cols = max(2, (full - margins + spacing) // (display_px + frame + spacing))
+        display_px = max(60, min(display_px, side(cols)))
         for t in self._cand_tiles:
             if t._size != display_px:
                 t.set_display_size(display_px)

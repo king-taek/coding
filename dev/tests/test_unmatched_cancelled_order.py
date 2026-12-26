@@ -238,3 +238,25 @@ def test_candidates_use_three_columns_when_wide(qapp):
         assert dlg._scroll.horizontalScrollBar().maximum() == 0
     finally:
         dlg.close()
+
+
+@pytest.mark.parametrize("width", range(1180, 1400, 12))
+def test_candidates_never_overflow_sideways(qapp, width):
+    """칸을 깐 뒤 세로 막대가 생겨도 가로로 넘치지 않는다 — 폭 1,280 에서 3 px 넘쳐 가로 막대가 나왔다."""
+    dlg = ur.UnmatchedReviewDialog(
+        [_entry("A", "ref1")],
+        {"A": [ImageItem("A", Path(f"/tmp/v{i}.png"), "val") for i in range(30)]},
+        coord_mode=False, tolerance=500.0)
+    try:
+        dlg._lookup_or_compute_score = lambda r, v, allow_compute=True: 0.5
+        dlg.resize(width, 700)
+        dlg.show()
+        qapp.processEvents()
+        dlg._idx = 0
+        dlg._render_current()
+        for _ in range(3):
+            qapp.processEvents()
+        assert dlg._scroll.verticalScrollBar().maximum() > 0
+        assert dlg._scroll.horizontalScrollBar().maximum() == 0
+    finally:
+        dlg.close()

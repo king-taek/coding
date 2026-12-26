@@ -1922,6 +1922,29 @@ def test_arrow_keys_move_the_open_photo_in_the_grid(styled_qapp, tmp_path):
         dlg.deleteLater()
 
 
+def test_photo_columns_leave_room_for_the_scroll_bar(styled_qapp, tmp_path):
+    """사진 칸 수는 세로 막대 자리를 빼고 센다 — 막대가 없을 때 폭으로 세어 폭 1,280 창에서 가로로 8 px 넘쳤다."""
+    from PyQt6.QtWidgets import QScrollArea
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    holder = QScrollArea()                             # 설정 화면이 도구를 담는 방식 그대로
+    try:
+        holder.setFrameShape(QScrollArea.Shape.NoFrame)
+        holder.setWidgetResizable(True)
+        holder.setWidget(dlg)
+        holder.show()
+        bar, gap = holder.verticalScrollBar(), dlg.grid.spacing()
+        for width in range(1180, 1400, 7):
+            holder.resize(width, 900)
+            styled_qapp.processEvents()
+            assert not bar.maximum()
+            row = dlg._cols() * (T.TILE_PX + gap) - gap
+            assert row + T.SIDE_W + 24 + bar.sizeHint().width() <= width
+    finally:
+        holder.close()
+        holder.deleteLater()
+
+
 def test_two_quick_arrow_keys_do_not_close_the_app(styled_qapp, tmp_path, monkeypatch):
     """탭을 바꾼 직후(옛 모습이 흐려지는 중) 방향키 두 번 — 값 띠가 아직 높이 0 일 때 두 번째 키가 와서 앱이 죽었다."""
     from PyQt6.QtCore import Qt

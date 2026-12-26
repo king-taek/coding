@@ -57,6 +57,7 @@ from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
 from .no_wheel_slider import SizeRow
 from .notice_bar import NoticeBar
+from .option_group import steady_width
 from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
 from .photo_tile import fit
 
@@ -1947,10 +1948,8 @@ class TimeMachineDialog(DropTarget, QDialog):
         return max(1, (w + GRID_GAP) // (self._tile_w + 4 + GRID_GAP))
 
     def _fit_w(self, n: int) -> int:
-        """칸 ``n`` 개가 창 폭을 채우는 칸 폭.  세로 스크롤바 자리는 늘 빼 둔다(생기고 없어지며 왔다 갔다 하지 않게)."""
-        area = self.cards_scroll
-        room = (area.maximumViewportSize().width() - area.verticalScrollBar().sizeHint().width()
-                - 2 * GRID_GAP)
+        """칸 ``n`` 개가 창 폭을 채우는 칸 폭."""
+        room = steady_width(self.cards_scroll) - 2 * GRID_GAP
         cols = max(1, min(n, (room + GRID_GAP) // (TILE_W + 4 + GRID_GAP)))
         return max(TILE_MIN, min(TILE_MAX, (room - (cols - 1) * GRID_GAP) // cols - 4))
 

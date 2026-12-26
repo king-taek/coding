@@ -93,6 +93,7 @@ from .popup_layout import clear_layout
 from .neon_button import NeonButton, chip_button
 from .notice_bar import NoticeBar, notice_tint  # noqa: F401  (notice_tint: 예전 자리 — 테스트가 여기서 가져간다)
 from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
+from .option_group import steady_width
 from .overkill_pick_dialog import OverkillPickDialog
 from .no_wheel_slider import NoWheelSlider
 
@@ -3543,7 +3544,11 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         return [(d, None) for d in self._in_zone() if key_of(d) not in drop]
 
     def _cols(self) -> int:
-        avail = max(TILE_PX, self.grid_host.width() or self.width() - SIDE_W - 24)
+        avail = self.grid_host.width() or self.width() - SIDE_W - 24
+        area = self._outer_scroll()
+        if area is not None:
+            avail = min(avail, steady_width(area) - SIDE_W - 24)
+        avail = max(TILE_PX, avail)
         return max(1, (avail + self.grid.spacing()) // (TILE_PX + self.grid.spacing()))
 
     def _want(self, photo, size: int, kind: str) -> None:
