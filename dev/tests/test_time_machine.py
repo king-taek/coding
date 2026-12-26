@@ -588,6 +588,29 @@ def test_two_scans_with_different_start_numbers_still_find_each_other(tmp_path):
             assert (t.col - c.col, t.row - c.row) == ((3, 7) if base_i == 0 else (-3, -7))
 
 
+def test_a_second_folder_of_the_same_wafer_does_not_turn_the_alignment_off(tmp_path):
+    """같은 Step 에 번호 출발점을 모르는 사본 폴더가 하나 더 있어도, 아는 폴더의 짝은 그대로 찾는다."""
+    import shutil
+
+    from aoi_verification.app.coords import camtek_ini, clear_caches
+
+    root = Path(__file__).resolve().parents[1] / "좌표 확인" / "장비격자(ExportData)"
+    lot = tmp_path / "LOT-A"
+    for src, d in (("Camtek_CTX_6321", lot / "1. A" / "W01-D1"), ("Camtek_CTX", lot / "2. B" / "W01-D1"),
+                   ("Camtek_CTX", lot / "2. B" / "W01-D1_2")):
+        shutil.copytree(root / src / "SQ67P01-D1", d)
+        for stem in camtek_ini.load_folder(d):
+            (d / f"{stem}.jpeg").write_bytes(b"")
+    (lot / "2. B" / "W01-D1_2" / "WaferMapRecipe.ini").unlink()
+    clear_caches()
+    units = TM.units_of_lot(lot)
+    base = next(u for u in units if lot / "1. A" / "W01-D1" in u.wafer_dirs)
+    sess = TM.prepare(base, lot / "1. A" / "W01-D1", units)
+    found = [c for p in sess.photos for s in TM.locate(sess, p).steps if not s.is_target
+             for c in s.candidates if c.path.parent.name == "W01-D1"]
+    assert len(found) == 5
+
+
 def test_candidates_carry_the_number_warning():
     t = DefectCoord(col=3, row=5, x=10.0, y=10.0, source="camtek_ini")
     c = DefectCoord(col=3, row=5, x=11.0, y=10.0, source="camtek_ini", number_warn="no_table")
