@@ -588,9 +588,17 @@ def swap_over(widget, change, *, duration: int = DUR_TILE_TOGGLE, easing=EASE_PR
         return
     old = widget.grab() if own else grab_in_place(widget)
     parent, geometry = widget.parentWidget(), widget.geometry()    # ``change`` 가 위젯을 떼거나 지워도 된다
-    change()
-    settle_layout()
-    _ghost_over(parent, geometry, old, duration=duration, easing=easing)
+    # 사본을 얹기 전에 칠해지면 새 모습 → 옛 모습 → 새 모습으로 번쩍인다 — `QProgressBar.setValue` 는 그
+    # 자리에서 창을 칠한다(선별 [되돌리기] 녹화에서 실측).  사본까지 얹은 뒤 한 번에 칠한다.
+    top = widget.window()
+    painting = top.updatesEnabled()
+    top.setUpdatesEnabled(False)
+    try:
+        change()
+        settle_layout()
+        _ghost_over(parent, geometry, old, duration=duration, easing=easing)
+    finally:
+        top.setUpdatesEnabled(painting)
 
 
 def ensure_visible_animated(area, host, widget, *, margin: int = 40) -> None:

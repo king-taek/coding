@@ -609,6 +609,23 @@ def test_unknown_slot_wafers_keep_folder_order(styled_qapp, sample, tmp_path):
         d.deleteLater()
 
 
+def test_side_toggles_leave_the_photos_alone(styled_qapp, sample, tmp_path):
+    """LOT 펼치기 · 파라미터 열기는 왼쪽 칸만 다시 그린다 — 사진 줄까지 새로 만들어 한 순간 겹쳐 보였다."""
+    from aoi_verification.app.ui.widgets.zone_origin_dialog import ZoneOriginDialog
+    d = ZoneOriginDialog()
+    d.set_wafers([tmp_path], {tmp_path: [sample]})
+    tiles = dict(d._tiles)
+    assert tiles
+    lot = d._order["lot"][0]
+    was = d.lot_open(lot)
+    d.toggle_lot(lot)
+    d.toggle_params()
+    assert d.lot_open(lot) is not was and d.min_edits
+    assert d._tiles == tiles
+    d.close()
+    d.deleteLater()
+
+
 def test_broken_xy_does_not_fail_whole_wafer(monkeypatch, sample):
     """flt 에 NaN 좌표가 한 건 있어도 그 Defect 번호만 비고 웨이퍼는 읽힌다."""
     import math

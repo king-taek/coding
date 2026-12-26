@@ -824,7 +824,11 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
 
     def toggle_lot(self, lot: str) -> None:
         self._lot_open[lot] = not self.lot_open(lot)
-        motion.swap_over(self.side_scroll, lambda: self._render(keep_scroll=True))
+        self._swap_side()
+
+    def _swap_side(self) -> None:
+        """왼쪽 칸만 다시 그린다 — 사진 줄까지 새로 만들면 한 순간 겹쳐 보였다(녹화로 확인)."""
+        motion.swap_over(self.side_scroll, lambda: self._render_side(self.compute()[1]))
 
     def facet_label(self, k: str, v) -> str:
         return self.wafer_label(v) if k == "wafer" else str(v)
@@ -1543,7 +1547,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
     def toggle_params(self) -> None:
         """[파라미터 열기] — Area · Width · Length · Contrast 하한 칸을 펴고 접는다(기본 접힘)."""
         self._params_open = not self._params_open
-        motion.swap_over(self.side_scroll, lambda: self._render(keep_scroll=True))
+        self._swap_side()
 
     def clear_all(self) -> None:
         for e in self._edits().values():        # 쓰다 만 글자도 지운다
