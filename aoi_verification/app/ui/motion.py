@@ -971,9 +971,16 @@ def grab_in_place(widget):
     ★ ``widget.grab()`` 은 위젯이 칠하지 않은 곳이 비어(투명/기본 팔레트) 나온다.
       그 사본을 새 모습 위에 얹어 흐리면, 새 모습이 빈 곳으로 **첫 프레임부터** 비쳐
       크로스페이드가 아니라 '툭 바뀜' 이 된다(회색 점선 버튼 → 파란 버튼에서 실측).
-      창에서 그 자리를 찍으면 뒤 카드 색까지 함께 담긴다 — 색을 하드코딩하지 않는다."""
+      창에서 그 자리를 찍으면 뒤 카드 색까지 함께 담긴다 — 색을 하드코딩하지 않는다.
+
+    찍을 것이 없으면 빈 그림을 준다(얹는 쪽이 건너뛴다).  ① 크기가 0 — Qt 는 넓이 · 높이가 0 인 자리를
+    찍으라면 창 전체를 빈 그림에 그리다가, 그때 다른 위젯이 흐려지는 중이면 앱이 죽는다(Overkill 에서 띠가
+    펼쳐지기 전에 방향키를 연달아 눌러 재현).  ② 창 칠하기를 멈춘 동안(:func:`swap_over`) — 회색 판만 찍힌다."""
     from PyQt6.QtCore import QRect
+    from PyQt6.QtGui import QPixmap
     win = widget.window()
+    if widget.size().isEmpty() or not win.updatesEnabled():
+        return QPixmap()
     top = widget.mapTo(win, QPoint(0, 0))
     return win.grab(QRect(top, widget.size()))
 

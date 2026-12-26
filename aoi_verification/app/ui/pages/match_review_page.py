@@ -601,14 +601,21 @@ class _MatchRow(QFrame):
         """
         name = self.match.slot
         head, tail = name[:_SLOT_HEAD_CHARS], name[_SLOT_HEAD_CHARS:]
+        avail = max(40, (self._slot_label.width() or _SLOT_W) - 4)
+        fm = QFontMetrics(self._slot_label.font())
         if tail:
-            avail = max(40, (self._slot_label.width() or _SLOT_W) - 4)
-            fm = QFontMetrics(self._slot_label.font())
             tail = fm.elidedText(tail, Qt.TextElideMode.ElideMiddle, avail)
-        text = f"{head}\n{tail}" if tail else head
+        lines = [head, tail] if tail else [head]
         if self._slot_no and str(self._slot_no).strip():      # 이름 아래 한 줄 — `이름 · 슬롯 #N` 을 세 줄로 푼 모양
-            text += "\n" + i18n.KO.WAFER_SLOT_NO_FMT.format(no=str(self._slot_no).strip())
-        self._slot_label.setText(text)
+            lines.append("")
+            # 장비마다 번호가 달라 열 폭을 넘으면 줄을 바꾼다 — 그냥 두면 끝이 잘려 12 가 1 로 읽힌다.
+            for word in i18n.KO.WAFER_SLOT_NO_FMT.format(no=str(self._slot_no).strip()).split(" "):
+                longer = f"{lines[-1]} {word}".strip()
+                if fm.horizontalAdvance(longer) <= avail:
+                    lines[-1] = longer
+                else:
+                    lines.append(word)
+        self._slot_label.setText("\n".join(lines))
 
     def _grid_cols(self) -> int:
         """아래 추가 줄 후보 열 수 — 가용 폭에 맞게(가로 스크롤 방지, #3)."""

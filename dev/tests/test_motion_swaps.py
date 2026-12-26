@@ -94,3 +94,26 @@ def test_nothing_is_painted_before_the_copy_is_in_place(styled_qapp, monkeypatch
     host.close()
     assert bare and not any(bare)
     assert host.updatesEnabled()
+
+
+def test_nothing_to_snapshot_gives_an_empty_picture(styled_qapp, monkeypatch):
+    """높이 0 인 위젯을 찍으라면 Qt 는 창 전체를 빈 그림에 그린다 — 그때 다른 위젯이 흐려지는 중이면 앱이 죽었다
+    (Overkill 에서 띠가 펼쳐지기 전에 방향키를 연달아 누를 때).  창 칠하기를 멈춘 동안에는 회색 판만 찍힌다."""
+    from PyQt6.QtWidgets import QGraphicsOpacityEffect, QLabel, QWidget
+
+    from aoi_verification.app.ui import motion
+
+    host = QWidget()
+    host.resize(300, 200)
+    flat, fading = QLabel("띠", host), QLabel("사진", host)
+    flat.setGeometry(20, 20, 100, 0)
+    fading.setGeometry(20, 60, 100, 40)
+    fading.setGraphicsEffect(QGraphicsOpacityEffect(fading))
+    host.show()
+    styled_qapp.processEvents()
+    assert motion.grab_in_place(flat).isNull()
+    assert not motion.grab_in_place(fading).isNull()
+    host.setUpdatesEnabled(False)
+    assert motion.grab_in_place(fading).isNull()
+    host.setUpdatesEnabled(True)
+    host.close()

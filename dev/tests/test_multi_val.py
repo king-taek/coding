@@ -494,6 +494,23 @@ def test_combined_review_shows_the_cassette_slot_numbers(tmp_path, styled_qapp):
     assert got["slot_numbers"] == {"S1": "6 / 3"}
 
 
+def test_many_slot_numbers_wrap_instead_of_losing_their_end(styled_qapp):
+    """장비마다 번호가 달라 길어진 '슬롯 #6 / 3 / 12' 는 줄을 바꾼다 — 끝이 잘려 12 가 1 로 읽혔다."""
+    from aoi_verification.app.models.result import MatchResult
+    from aoi_verification.app.ui.pages.match_review_page import _MatchRow
+    row = _MatchRow(MatchResult(slot="W75483-04XYG4", ref_path=Path("/r/a.jpg"), val_path=Path("/v/a.jpg"), score=0.9),
+                    runners_up=[], slot_no="6 / 3 / 12 / 25 / 14 / 9")
+    row.resize(1100, 260)
+    row.show()
+    styled_qapp.processEvents()
+    label = row._slot_label
+    lines = label.text().split("\n")
+    assert " ".join(lines[2:]) == "슬롯 #6 / 3 / 12 / 25 / 14 / 9"
+    assert max(label.fontMetrics().horizontalAdvance(s) for s in lines) <= label.width()
+    row.close()
+    row.deleteLater()
+
+
 def test_rows_keep_one_pitch_and_columns(styled_qapp, isolated_cache):
     """첫 줄과 추가 줄의 간격·칸이 같다(2026-12-05 검토)."""
     from PyQt6.QtCore import QPoint

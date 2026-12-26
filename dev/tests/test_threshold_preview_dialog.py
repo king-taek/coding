@@ -1922,6 +1922,24 @@ def test_arrow_keys_move_the_open_photo_in_the_grid(styled_qapp, tmp_path):
         dlg.deleteLater()
 
 
+def test_two_quick_arrow_keys_do_not_close_the_app(styled_qapp, tmp_path, monkeypatch):
+    """탭을 바꾼 직후(옛 모습이 흐려지는 중) 방향키 두 번 — 값 띠가 아직 높이 0 일 때 두 번째 키가 와서 앱이 죽었다."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from aoi_verification.app.ui import motion
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    monkeypatch.setattr(motion, "enabled", lambda: True)
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    try:
+        dlg._cols = lambda: 4
+        dlg._set_tab("keep")
+        QTest.keyClick(dlg, Qt.Key.Key_Right)
+        QTest.keyClick(dlg, Qt.Key.Key_Right)
+        assert dlg._open == dlg._tile_rows[0][1]
+    finally:
+        dlg.deleteLater()
+
+
 def test_arrow_keys_stay_with_the_slider_when_it_has_focus(styled_qapp, tmp_path):
     """슬라이더에 포커스가 있으면 방향키는 슬라이더 값을 바꾸고 사진은 옮기지 않는다."""
     from PyQt6.QtCore import Qt
