@@ -2471,3 +2471,18 @@ def test_resize_while_band_is_opening_keeps_the_band(styled_qapp, tmp_path, monk
         assert dlg._band is band
     finally:
         dlg.deleteLater()
+
+
+def test_detail_band_values_wrap_instead_of_widening_the_window(styled_qapp, tmp_path):
+    """값 칩을 한 줄로 두면 띠의 최소 폭이 1280 창보다 넓어 가로 막대가 생기고 [닫기] 가 창 밖에 걸쳤다."""
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    try:
+        dlg._set_tab("keep")
+        dlg._toggle(next(iter(dlg.tiles)))
+        styled_qapp.processEvents()
+        chips = dlg.detail_chips
+        assert len(chips) >= 2
+        assert dlg._band.minimumSizeHint().width() < T.DETAIL_PX + sum(c.sizeHint().width() for c in chips)
+    finally:
+        dlg.close()

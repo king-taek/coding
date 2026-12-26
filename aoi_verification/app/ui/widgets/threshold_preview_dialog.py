@@ -3950,7 +3950,8 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         crits = self._criteria(d, why)
         if not crits:
             return
-        row = QHBoxLayout()
+        from .zone_origin_dialog import _FlowLayout      # 저쪽이 이 파일을 먼저 가져다 쓴다
+        row = _FlowLayout()                             # 폭이 모자라면 다음 줄 — 한 줄이면 1280 창이 가로로 넘쳤다
         row.setSpacing(8)
         self.detail_chips = []
         for cr in crits:
@@ -3972,7 +3973,6 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
                 cl.addWidget(lab)
             row.addWidget(chip)
             self.detail_chips.append(chip)
-        row.addStretch(1)
         right.addLayout(row)
 
     def _mark_defect(self, pix: QPixmap, crop: QImage, d: P.Defect) -> None:
