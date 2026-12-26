@@ -28,6 +28,7 @@ class _Overlay:
 
 
 class _Sig(QObject):
+    progress = pyqtSignal(int, int, str)       # 진짜 저장 일꾼에 있는 신호
     done = pyqtSignal(str)
     failed = pyqtSignal(str)
 
