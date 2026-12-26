@@ -3016,12 +3016,7 @@ class MainWindow(MultiValFlow, QMainWindow):
 
     def _cancel_extract_export(self, exporter) -> None:
         """추출 저장 [중지] — 워커는 임시 파일에만 쓰고 멈추면 지우므로 반쯤 쓴 파일이 남지 않는다."""
-        for sig in (exporter.signals.done, exporter.signals.failed):
-            try:
-                sig.disconnect()
-            except TypeError:
-                pass
-        exporter.stop()
+        stop_export(exporter)
         self._loading.hide_overlay()
         self._sync_rail(self._stack.currentWidget())
         if self._stack.currentWidget() is not self._select_page:

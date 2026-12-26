@@ -16,6 +16,7 @@ from .. import theme
 from ...models.result import FinalResult
 from ...models.slot import ImageItem
 from ...workers.exporter import ExcelExporter
+from ..detached import stop_export
 from ..folder_picker import SavePicker
 from ..widgets.app_logo import build_logo_label
 from ..widgets.loading_overlay import LoadingOverlay
@@ -713,14 +714,7 @@ class ResultPage(QWidget):
     def _on_export_cancel(self) -> None:
         """덮개 [중지] — 워커의 멈춤 장치(`stop`)를 건다.  워커는 임시 파일(.part)에만 쓰고
         멈추면 그것을 지우므로 반쯤 쓴 결과 파일이 남지 않는다(이전 파일도 그대로)."""
-        exp = self._exporter
-        if exp is not None and exp.isRunning():
-            for sig in (exp.signals.done, exp.signals.failed):
-                try:
-                    sig.disconnect()
-                except TypeError:
-                    pass
-            exp.stop()
+        stop_export(self._exporter)
         self._loading.hide_overlay()
 
     def _on_export_done(self, path: str) -> None:
