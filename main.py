@@ -392,10 +392,11 @@ class _StartupChecks:
             if Path(sys.executable).stem.lower() == "pythonw":
                 from aoi_verification.app.utils import paths, shortcut
 
-                time.sleep(max(0.0, self._started + self._BAT_SETTLE - time.monotonic()))
-                app_root = paths._project_root()
-                shortcut.refresh_bats(paths.install_root(), app_root)
-                shortcut.ensure_shortcut(paths.install_root(), app_root)
+                root, app_root = paths.install_root(), paths._project_root()
+                if shortcut.stale_bats(root, app_root):     # 그대로면 기다릴 까닭이 없다(켤 때마다 2초였다)
+                    time.sleep(max(0.0, self._started + self._BAT_SETTLE - time.monotonic()))
+                    shortcut.refresh_bats(root, app_root)
+                shortcut.ensure_shortcut(root, app_root)
         except Exception:
             pass
 

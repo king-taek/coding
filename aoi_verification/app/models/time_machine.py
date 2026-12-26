@@ -47,6 +47,7 @@ from ..coords.ini_text import cache_reads, note_read_failure
 from ..coords.models import DefectCoord, gate_cells
 from ..coords.scan_image import is_scan_name
 from ..coords.wafer_geometry import is_alignment_photo
+from .slot import is_overview_name
 
 _LOG = logging.getLogger("aoi.time_machine")
 
@@ -107,8 +108,8 @@ def _subdirs(d: Path) -> List[Path]:
 
 
 def is_defect_photo(name: str) -> bool:
-    """결함 사진인가 — 사진 확장자이고 Camtek Scan(``X.Y.t.jpeg``) · 정렬(``.wlup``) 사진이 아니다."""
-    return (_config.CONFIG.is_image(name) and not is_scan_name(name)
+    """결함 사진인가 — 사진 확장자이고 Camtek Scan(``X.Y.t.jpeg``) · 정렬(``.wlup``) · 웨이퍼 전경 사진이 아니다."""
+    return (_config.CONFIG.is_image(name) and not is_scan_name(name) and not is_overview_name(name)
             and not is_alignment_photo(Path(name).stem) and not is_alignment_photo(name))
 
 
@@ -120,12 +121,12 @@ def _image_names(d: Path) -> List[str]:
 
 
 def list_photos(d: Path) -> List[Path]:
-    """웨이퍼 폴더의 **결함** 사진(이름순) — Scan · 정렬 사진은 뺀다."""
+    """웨이퍼 폴더의 **결함** 사진(이름순) — Scan · 정렬 · 전경 사진은 뺀다."""
     return [Path(d) / n for n in _image_names(d) if is_defect_photo(n)]
 
 
 def skipped_photos(d: Path) -> int:
-    """웨이퍼 폴더에서 결함 사진이 아니라 뺀 사진(Scan · 정렬) 수."""
+    """웨이퍼 폴더에서 결함 사진이 아니라 뺀 사진(Scan · 정렬 · 전경) 수."""
     return sum(1 for n in _image_names(d) if not is_defect_photo(n))
 
 
@@ -646,7 +647,7 @@ class Session:
     units: List[Unit]                                 # 기준 포함, 보일 순서
     tol: float
     photos: List[Path]                                # 기준 웨이퍼의 결함 사진
-    n_skipped: int                                    # 뺀 Scan · 정렬 사진 수
+    n_skipped: int                                    # 뺀 Scan · 정렬 · 전경 사진 수
     ids: List[str]
     base_coords: Dict[Path, Optional[DefectCoord]]
     tables: Dict[Tuple[str, Tuple[str, ...]], _UnitTable]

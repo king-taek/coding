@@ -420,6 +420,7 @@ def test_update_check_overlaps_the_bat_settle_wait(main_mod, fake_env, monkeypat
     monkeypatch.setattr(main_mod._StartupChecks, "_BAT_SETTLE", 0.5)
     monkeypatch.setattr(updater, "check_for_update",
                         lambda: order.append(("check", _time.monotonic())) or info)
+    monkeypatch.setattr(shortcut, "stale_bats", lambda *a, **k: [(b"", None)])     # 바꿀 bat 이 있다
     monkeypatch.setattr(shortcut, "refresh_bats",
                         lambda *a, **k: order.append(("bats", _time.monotonic())) or [])
     monkeypatch.setattr(updater, "auto_restart_ok",
@@ -431,3 +432,22 @@ def test_update_check_overlaps_the_bat_settle_wait(main_mod, fake_env, monkeypat
     assert names == ["check", "bats", "decide"]
     assert order[0][1] - started < 0.4, "확인이 bat 대기를 기다렸다"
     assert checks.info == info
+
+
+def test_nothing_waits_when_the_launcher_bats_are_already_current(main_mod, fake_env, monkeypatch):
+    """바꿀 bat 이 없으면 bat 이 끝나길 기다리지 않는다 — 켤 때마다 최대 2초가 그냥 지나갔다."""
+    import time as _time
+
+    from aoi_verification.app.utils import shortcut
+
+    updater, info = fake_env
+    called = []
+    monkeypatch.setattr(main_mod._StartupChecks, "_BAT_SETTLE", 30.0)
+    monkeypatch.setattr(updater, "check_for_update", lambda: info)
+    monkeypatch.setattr(updater, "auto_restart_ok", lambda i: (False, "test"))
+    monkeypatch.setattr(shortcut, "stale_bats", lambda *a, **k: [])
+    monkeypatch.setattr(shortcut, "refresh_bats", lambda *a, **k: called.append("bats"))
+    monkeypatch.setattr(shortcut, "ensure_shortcut", lambda *a, **k: called.append("shortcut"))
+    checks = main_mod._StartupChecks(started=_time.monotonic())
+    assert checks.done.wait(5)
+    assert called == ["shortcut"]

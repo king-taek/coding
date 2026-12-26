@@ -140,8 +140,9 @@ def test_scan_and_alignment_photos_are_not_defects(tmp_path):
     _photo(w, "a.jpg")
     _photo(w, "1500.2300.t.jpeg")                               # Scan 사진
     _photo(w, "148988.179602.wlup.-12.jpeg")                    # 정렬 사진
+    _photo(w, "CognexInSight17xx_Bottom_OnPal_Station1_Slot21.jpg")   # 웨이퍼 전경 — 매칭도 늘 뺀다
     assert [p.name for p in TM.list_photos(w)] == ["a.jpg"]
-    assert TM.skipped_photos(w) == 2
+    assert TM.skipped_photos(w) == 3
 
 
 # ---------------------------------------------------------------- 웨이퍼 ID
