@@ -431,6 +431,8 @@ class _MatchRow(QFrame):
         self._val_score_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         _val_col.addWidget(self._val_score_label)
         self._style_val_score(match.score)
+        if self._coord_mode:        # 거리는 오른쪽 거리 열에 있다 — 두 번 적지 않고 줄을 낮춘다
+            self._val_score_label.hide()
         top.addWidget(self._val_host)
 
         # ── 첫 줄 차순위 후보 — 1위 매치 바로 옆(인라인)에 붙는다 (#3). ──
