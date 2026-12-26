@@ -101,6 +101,7 @@ def _scan_done_with(answer, detected=None, msgs=None):
         _kla_machine_side=lambda inp: None,
         _detect_kla_side=lambda s, then: then(detected),
         _ask_kla_side=lambda: calls.append("ask") or answer,
+        _loading=SimpleNamespace(hide_overlay=lambda: calls.append("hide")),    # 질문 창 뒤로 로딩 카드가 비치지 않게
         _cancel_scan=lambda: calls.append("cancel"),
         _resolve_and_merge_kla=lambda *a, **k: (calls.append("kla"),
                                                 (msgs if msgs is not None else []).append(k.get("message"))),
@@ -112,9 +113,9 @@ def _scan_done_with(answer, detected=None, msgs=None):
 
 
 @pytest.mark.parametrize("answer,want", [
-    (kd.CANCEL, ["ask", "cancel"]),
-    (None, ["ask", "next"]),
-    ("ref", ["ask", "kla"]),
+    (kd.CANCEL, ["hide", "ask", "cancel"]),
+    (None, ["hide", "ask", "next"]),
+    ("ref", ["hide", "ask", "kla"]),
 ])
 def test_main_window_cancel_stops_but_not_kla_goes_on(styled_qapp, answer, want):
     assert _scan_done_with(answer) == want

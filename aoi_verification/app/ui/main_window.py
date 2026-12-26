@@ -1579,6 +1579,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                           ask: bool = False, message: Optional[str] = None) -> None:
         """KLA 쪽이 정해졌다(``ask`` 면 지금 묻는다) — 그 쪽 WaferID 를 읽어 짝짓고 다음 단계로."""
         if ask:
+            self._loading.hide_overlay()        # 안 내리면 질문 창 위아래로 로딩 카드가 비친다(뒤 단계가 다시 띄운다)
             side = self._ask_kla_side()
             if side == kla_side_dialog.CANCEL:
                 # [취소]·Esc — 'KLA 아님' 과 달리 진행하지 않고 설정 화면으로.
