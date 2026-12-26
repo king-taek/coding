@@ -58,6 +58,7 @@ from .neon_button import NeonButton
 from .no_wheel_slider import SizeRow
 from .notice_bar import NoticeBar
 from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
+from .photo_tile import fit
 
 _LOG = logging.getLogger("aoi.time_machine")
 _KO = i18n.KO
@@ -335,9 +336,7 @@ class _Pic(QLabel):
         if img is None or img.isNull():
             return
         self._img = img
-        self.setPixmap(QPixmap.fromImage(img).scaled(
-            self.width(), self.height(), Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation))
+        self.setPixmap(fit(QPixmap.fromImage(img), self.width(), self.height(), self.devicePixelRatioF()))
 
     def mousePressEvent(self, e):           # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton and self.path is not None:

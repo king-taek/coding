@@ -55,7 +55,7 @@ from ...utils import image_io
 from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
 from . import photo_menu
-from .photo_tile import PhotoClicks, PhotoLabel
+from .photo_tile import PhotoClicks, PhotoLabel, fit
 from . import sheet_host as sheets
 
 # 허용 오차 폴백 — 값이 안 들어왔을 때만 쓴다.  **단일 출처는 config** 다
@@ -760,11 +760,7 @@ class UnmatchedReviewDialog(QDialog):
         # 기준 사진 — 원본을 최대 크기로 한 번만 디코드해 보관하고, 현재 크기로
         # 재스케일해 표시 (슬라이더 변경 시 재디코드 없이 재사용).
         self._ref_source = _load_full_pixmap_scaled(Path(cur.path), _SIZE_MAX_PX)
-        self.ref_img.setPixmap(self._ref_source.scaled(
-            self._ref_px, self._ref_px,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        ))
+        self.ref_img.setPixmap(fit(self._ref_source, self._ref_px, self._ref_px, self.devicePixelRatioF()))
 
         # 후보 = 같은 슬롯의 val_pool 중 (a) 이미 다른 매칭에 쓰이지 않은 항목.
         pool = (self._val_pool_keyed.get((cur.slot, cur.side))
