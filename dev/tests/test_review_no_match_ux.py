@@ -142,3 +142,18 @@ def test_similar_slot_names_stay_distinguishable(styled_qapp, tmp_path):
     assert t0 == "W7548304\nXYG4" and t1 == "W7548306\nXYG4"
     assert _row(page, ms[0])._slot_label.toolTip() == "W7548304XYG4"
     page.deleteLater()
+
+
+def test_kept_chip_shows_only_when_it_differs_from_matched(styled_qapp, tmp_path):
+    """'유지' 와 '매치' 가 같은 수면 한 번만 적는다 — 허용 초과가 있어 갈릴 때만 '유지' 가 나온다."""
+    ms = _ms(tmp_path)
+    page = _page(ms)
+    assert page._chips["ok"].isVisibleTo(page) and not page._chips["kept"].isVisibleTo(page)
+    page._on_toggle(ms[0])                                            # 둘 다 2 — 여전히 같다
+    assert not page._chips["kept"].isVisibleTo(page)
+    page.deleteLater()
+    over = _ms(tmp_path)
+    over[2].score = -1.5                                              # 허용 초과 1장 → 유지 3 · 매치 2
+    page = _page(over)
+    assert page._chips["kept"].isVisibleTo(page) and "3" in page._chips["kept"].text()
+    page.deleteLater()
