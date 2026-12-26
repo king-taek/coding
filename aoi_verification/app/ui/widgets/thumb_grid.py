@@ -261,6 +261,7 @@ class ThumbGrid(QWidget):
                  select_mode: bool = False,
                  inline_select: bool = False,
                  truncate: bool = True,
+                 max_tiles: Optional[int] = None,
                  show_expand: bool = False,
                  tile_px: Optional[int] = None,
                  prefer_mid: bool = False,
@@ -270,6 +271,7 @@ class ThumbGrid(QWidget):
         self._select_mode = select_mode
         self._inline_select = bool(inline_select)
         self._truncate = truncate
+        self._max_tiles = max_tiles                # truncate=False 일 때의 상한(None = 전부)
         self._show_expand = show_expand
         self._tile_px = tile_px
         self._prefer_mid = bool(prefer_mid)
@@ -312,8 +314,8 @@ class ThumbGrid(QWidget):
             visible = self._entries[:max_visible]
             extra = len(self._entries) - max_visible
         else:
-            visible = self._entries
-            extra = 0
+            visible = self._entries[:self._max_tiles]
+            extra = len(self._entries) - len(visible)
 
         cols = self._effective_columns()
         self._active_cols = cols

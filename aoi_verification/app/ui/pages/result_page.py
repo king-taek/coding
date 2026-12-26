@@ -38,6 +38,8 @@ _DFLT_TOL = _config.DEFAULT_COORD_TOLERANCE
 # '매치 없음' 사진 카드 — 타일 한 변과, 카드를 보일 최소 화면 폭(왼쪽 카드 820 + 두 칸).
 _MISS_TILE_PX = 160
 _MISS_MIN_W = 1240
+# 한꺼번에 만들 타일 수 — 1,000장이면 화면이 1.2초 멈췄다(실측).  나머지는 '+N', 누르면 [매치 없음 사진 검토].
+_MISS_MAX = 200
 
 
 def _clear_layout(layout) -> None:
@@ -140,7 +142,9 @@ class ResultPage(QWidget):
         self._miss_title = QLabel("", self._miss_card)
         self._miss_title.setProperty("role", "cardTitle")
         self._miss_card.body().addWidget(self._miss_title)
-        self._miss_grid = ThumbGrid(columns=99, truncate=False, tile_px=_MISS_TILE_PX)
+        self._miss_grid = ThumbGrid(columns=99, truncate=False, max_tiles=_MISS_MAX,
+                                    tile_px=_MISS_TILE_PX)
+        self._miss_grid.plus_clicked.connect(self._on_review_unmatched)
         self._miss_grid.layout().setAlignment(Qt.AlignmentFlag.AlignLeft
                                               | Qt.AlignmentFlag.AlignTop)
         self._miss_grid.setMinimumWidth(1)      # 창이 좁아지면 열이 줄게 — 없으면 오른쪽 열이 잘린 채 남는다
