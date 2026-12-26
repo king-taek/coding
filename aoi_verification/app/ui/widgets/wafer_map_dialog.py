@@ -286,7 +286,7 @@ class _MapPanel(QWidget):
         parts = []
         pts = data.points
         n_none = sum(p.matched is None for p in pts)
-        if any(p.matched is not None for p in pts):
+        if data.judged:
             parts.append(_chip(theme.PASS, i18n.KO.WAFER_MAP_LEGEND_MATCHED,
                                sum(p.matched is True for p in pts)))
             parts.append(_chip(theme.DANGER, i18n.KO.WAFER_MAP_LEGEND_UNMATCHED,
@@ -327,7 +327,7 @@ def _expand(paths: list[Path], whole_folder: bool = False):
     ``whole_folder`` 면 Scan 이 든 폴더의 Defect 전부(:func:`scan_image.folder_spots`)를 마저 넣는다 — Scan 만 든
     폴더의 맵이 저장된 Scan 밖 Defect 를 빠뜨리지 않게.  그런 Defect 는 열 Scan 이 없다.
     폴더에 Defect 가 있으면 Scan 마다 열지 않는다 — 열 Scan 은 :func:`find_owner` 가 점을 누를 때 찾는다."""
-    from ...coords import scan_image
+    from ...coords import ini_text, scan_image
     keys: list[Path] = []
     flt: dict = {}
     owner: dict = {}
@@ -338,8 +338,14 @@ def _expand(paths: list[Path], whole_folder: bool = False):
         # NAS 에서 3,680장에 98초 걸렸다(사용자 실측 2026-12-13).  어느 Scan 에 든 점인지는 더블클릭할 때 찾는다(:func:`find_owner`).
         for folder in dict.fromkeys(p.parent for p in paths):
             try:
-                spots_by_folder[folder] = scan_image.folder_spots(folder)
-                if not spots_by_folder[folder]:
+                for _ in range(2):              # 못 읽었으면 한 번 더 — '못 읽었다' 를 '비었다' 로 보지 않게
+                    before = ini_text.read_failures()
+                    spots = scan_image.folder_spots(folder)
+                    read_ok = ini_text.read_failures() == before
+                    if spots or read_ok:
+                        break
+                spots_by_folder[folder] = spots
+                if not spots and read_ok:
                     no_spots.add(folder)
             except Exception:           # noqa: BLE001 — 못 읽으면 Scan 안 Defect 만(아래)
                 _LOG.exception("폴더 Defect 목록을 읽지 못함: %s", folder)
@@ -875,18 +881,19 @@ class WaferMapDialog(DropTarget, QDialog):
         th = _MapBuild(token, job)
         th.signals.progress.connect(self._on_progress)
 
-        def _done(t, left, right, extra):
-            if t != self._token:
-                return                      # 늦게 온 옛 결과 — 새 폴더의 맵을 덮지 않는다
-            self._loading.hide_overlay()
-            if extra is _BUILD_FAILED:
-                self._render_empty(i18n.KO.WAFER_MAP_BUILD_FAILED)
-                return
-            on_done(left, right, extra)
-
-        th.signals.done.connect(_done)
+        self._on_build_done = on_done
+        th.signals.done.connect(self._build_done)     # 묶인 메서드 — 창이 먼저 지워지면 끊긴다(지역 함수면 지워진 덮개를 만져 앱이 끝난다)
         self._build_thread = th
         th.start()
+
+    def _build_done(self, t, left, right, extra) -> None:
+        if t != self._token:
+            return                      # 늦게 온 옛 결과 — 새 폴더의 맵을 덮지 않는다
+        self._loading.hide_overlay()
+        if extra is _BUILD_FAILED:
+            self._render_empty(i18n.KO.WAFER_MAP_BUILD_FAILED)
+            return
+        self._on_build_done(left, right, extra)
 
     def _cancel_build(self) -> None:
         """[중지] — 결과를 버린다(토큰을 올려 늦게 온 결과를 가린다).  고른 대상과 다른 맵이 남지 않게 빈 화면으로."""

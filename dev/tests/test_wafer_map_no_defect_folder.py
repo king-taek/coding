@@ -53,3 +53,38 @@ def test_same_map_without_opening_scans(tmp_path, monkeypatch, extra):
     assert new == old
     assert map_warnings(new) == map_warnings(old)
     assert len(new.unplaced) == 5 and not new.points
+
+
+def test_a_failed_read_is_not_taken_for_an_empty_folder(tmp_path, monkeypatch):
+    """정보파일을 한 번 못 읽어도 Defect 가 있는 웨이퍼를 빈 지도로 그리지 않는다."""
+    import errno
+    import pathlib
+
+    (tmp_path / "ProductInfo.ini").write_text(
+        "[Geometric]\nDiameter=300000\nCenter_X=150000\nCenter_Y=150000\nXDieIndex=10000\nYDieIndex=10000\n")
+    (tmp_path / "Params_WaferInfo.ini").write_text("[General]\nRefPixelSizeX=5\nRefPixelSizeY=5\n")
+    rows = ["Version=1"]
+    for i in range(5):
+        name = f"{i}.0.t.jpeg"
+        Image.new("L", (800, 800), 90).save(tmp_path / name)
+        rows.append(f"{name},{100000 + i * 4000},100000")
+    (tmp_path / si.SCAN_LIST_NAME).write_text("\n".join(rows) + "\n")
+    (tmp_path / "ColorImageGrabingInfo.ini").write_text("".join(
+        f"[{100000 + i * 4000}.100000.c.{i}.1]\nX={100000 + i * 4000}\nY=100000\nCol=10\nRow=10\n" for i in range(3)))
+    paths = wmd._map_photos(tmp_path)
+    want = build_map(wmd.map_coords(paths, whole_folder=True)[0])
+    assert len(want.points) == 3
+
+    coords.clear_caches()
+    si.clear_caches()
+    real, left = pathlib.Path.read_bytes, [1]
+
+    def once(self):
+        if left[0] and self.name == "ColorImageGrabingInfo.ini":
+            left[0] -= 1
+            raise OSError(errno.EIO, "순단", str(self))
+        return real(self)
+    monkeypatch.setattr(pathlib.Path, "read_bytes", once)
+    got = build_map(wmd.map_coords(paths, whole_folder=True)[0])
+    assert left == [0]
+    assert len(got.points) == 3 and not got.unplaced

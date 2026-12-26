@@ -163,7 +163,7 @@ def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
     # 남는다.  pitch 를 모르면 cells 가 비고, 그때는 점 그리기로 돌아간다.
     painter.setClipPath(wafer, Qt.ClipOperation.IntersectClip)
     # 매칭 결과가 있는 맵에서 상태 없는 점은 '그 밖' — 셋업 단계의 파란 Defect 색과 가른다.
-    none_key = "other" if any(p.matched is not None for p in data.points) else "neutral"
+    none_key = "other" if data.judged else "neutral"
     cells = defect_cells(data, unmatched_first) if fill_dies else {}
     if cells:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)

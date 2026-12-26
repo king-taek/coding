@@ -410,6 +410,9 @@ def test_slot_maps_merges_lot_and_marks_matches(tmp_path):
     assert [p.matched for p in val.points] == [None]
     ref1, val1 = wm.slot_maps(result, "S1")
     assert len(ref1.points) == 2 and not val1.points
+    # 결과의 맵이라는 표시 — 매치가 하나도 없는 쪽도 '그 밖' 색 · 범례다(셋업 맵의 파란 Defect 가 아니다).
+    assert ref.judged and val.judged and wm.slot_maps(result, "S2")[1].judged
+    assert not wm.build_map(resolve_batch([f2 / "b.jpeg"])).judged
 
 
 def test_resolve_batch_reports_progress(tmp_path):

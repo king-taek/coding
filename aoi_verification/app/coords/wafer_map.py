@@ -105,6 +105,8 @@ class MapData:
     frame: Optional[WaferFrame]     # 격자·원 크기의 기준(첫 번째로 놓인 폴더의 것)
     points: tuple[MapPoint, ...]
     unplaced: tuple[Path, ...]      # 좌표를 못 놓은 사진
+    # 매칭 결과가 있는 맵 — 상태 없는 점을 '그 밖' 으로 그린다(한쪽에 매치가 하나도 없어도 같은 색).
+    judged: bool = False
     # 점을 놓은 폴더들의 die pitch 가 첫 폴더와 다르다 — LOT 합산에서 다른 슬롯
     # 점이 엉뚱한 칸에 찍힌다(실측: 파일명 (3,3) 이 (9,3) 칸).  :func:`map_warnings`.
     # 위상(중심)만 다른 것은 :func:`_align_phase` 가 맞추므로 여기 들지 않는다.
@@ -604,6 +606,7 @@ def build_map(coords: dict, matched=None, missing=None) -> MapData:
         if len(union) > len(frame.die_cells):
             frame = replace(frame, die_cells=frozenset(union))
     return MapData(frame=frame, points=tuple(points), unplaced=tuple(unplaced),
+                   judged=matched is not None,
                    mixed_frames=mixed, mixed_kinds=mixed_kinds,
                    guessed_points=guessed,
                    notch_up_points=notch_up, shift_unknown_points=shift_unknown,
