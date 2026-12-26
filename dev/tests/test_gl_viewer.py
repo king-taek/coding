@@ -1017,6 +1017,13 @@ def test_long_notes_do_not_widen_the_viewer(styled_qapp):
     d.close()
 
 
+@pytest.fixture(autouse=True)
+def _no_saved_popup(monkeypatch):
+    """저장 뒤 '저장 완료' 창은 눌러야 닫힌다 — 창 자체는 ``test_tool_open_save`` 가 본다."""
+    from aoi_verification.app.ui.widgets import sheet_host
+    monkeypatch.setattr(sheet_host, "ask_open_saved", lambda *a: None)
+
+
 def test_default_save_name_follows_tool_rule(dlg, tmp_path, monkeypatch):
     """기본 저장 이름은 다른 도구와 같은 규칙 ``GL_<사진이름>_<YYYYMMDD_HHMM>`` 이고,
     폴더도 같은 결과 폴더다(사진의 NAS 폴더가 아니라)."""
@@ -1035,7 +1042,6 @@ def test_picked_saves_run_off_the_ui_thread_with_the_same_bytes(dlg, tmp_path, s
     직접 부른 `save_png` 과 바이트가 같다.  실패는 예전처럼 안내한다."""
     import threading
     import time
-
     _add_rect(dlg, x=10, y=10, w=20, h=10)
     dlg.save_png(tmp_path / "sync.png", with_rois=True)
     threads = []

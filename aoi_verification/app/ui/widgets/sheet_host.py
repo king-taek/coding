@@ -962,7 +962,9 @@ def save_failed(parent, err) -> bool:
 
 def ask_open_saved(parent, path):
     """'저장 완료' 창 — [파일 열기](기본) / [폴더 열기] / [닫기].  돌려주는 것은 열 경로(닫았으면 None)."""
-    choice = choose(parent, i18n.KO.SAVE_SUCCESS_TITLE, i18n.KO.SAVE_SUCCESS_FMT.format(path=path),
+    # GL 그림 · Overkill HTML 에 '엑셀' 이라고 말하지 않는다.
+    fmt = i18n.KO.SAVE_SUCCESS_FMT if path.suffix.lower() == ".xlsx" else i18n.KO.SAVE_SUCCESS_OTHER_FMT
+    choice = choose(parent, i18n.KO.SAVE_SUCCESS_TITLE, fmt.format(path=path),
                     [("open_file", i18n.KO.BTN_OPEN_SAVED_FILE, "primary"),
                      ("open_dir", i18n.KO.BTN_OPEN_SAVED_FOLDER, "ghost"),
                      ("close", i18n.KO.MSG_BTN_CLOSE, "ghost")], default="open_file")

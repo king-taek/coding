@@ -254,3 +254,64 @@ def test_result_page_keeps_its_bottom_right_save():
     from aoi_verification.app.ui.pages import result_page
     src = inspect.getsource(result_page.ResultPage)
     assert "SavedLine" not in src and "tool_open_save" not in src
+
+
+# ── 저장한 뒤 '저장 완료' 창 — 다른 도구와 같게 ──────────────────────────────
+def _spin_until(app, cond, s: float = 10) -> None:
+    import time
+    end = time.monotonic() + s
+    while not cond() and time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.005)
+    _pump()
+
+
+def _save_once(app, monkeypatch, tmp_path, tool: str, choice: str, *, hide: bool = False):
+    """``tool`` 로 한 번 저장 → (뜬 창들, 연 것들, 저장한 파일)."""
+    from aoi_verification.app.ui.widgets import sheet_host
+    asked, opened = [], []
+
+    def fake_choose(parent, title, text, buttons, **kw):
+        asked.append((title, text, [b[0] for b in buttons]))
+        return choice
+    monkeypatch.setattr(sheet_host, "choose", fake_choose)
+    if tool == "gl":
+        from aoi_verification.app.gl import loader
+        from aoi_verification.app.ui.widgets import gl_viewer_dialog as M
+        dlg = _show(M.GlViewerDialog(None))
+        rng = np.random.default_rng(1)
+        dlg.show_view(loader.ViewLoad(loader.GlImage(rng.integers(0, 255, (40, 60)).astype(np.uint8),
+                                                     8, False, "y.png", [])))
+        monkeypatch.setattr(dlg, "_xlsx_job", lambda p: (lambda: None))
+        out, save = tmp_path / "g.xlsx", dlg._on_xlsx_picked
+    else:
+        from aoi_verification.app.ui.widgets import threshold_preview_dialog as M
+        dlg = _show(M.ThresholdPreviewDialog())
+        monkeypatch.setattr(dlg, "_export_text", lambda opts, uri: "<p>x</p>")
+        out, save = tmp_path / "o.html", dlg._export_to
+    monkeypatch.setattr(M.QDesktopServices, "openUrl", lambda url: opened.append(Path(url.toLocalFile())))
+    try:
+        save(str(out))
+        if hide:
+            dlg.hide()
+        _spin_until(app, lambda: not dlg.saved_line.isHidden())
+        assert dlg.saved_line.saved_path() == out
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+    return asked, opened, out
+
+
+@pytest.mark.parametrize("tool", ["gl", "overkill"])
+@pytest.mark.parametrize("choice", ["open_file", "open_dir", "close"])
+def test_save_done_asks_once_like_other_tools(styled_qapp, tmp_path, monkeypatch, tool, choice):
+    asked, opened, out = _save_once(styled_qapp, monkeypatch, tmp_path, tool, choice)
+    assert [(a[0], a[2]) for a in asked] == [(i18n.KO.SAVE_SUCCESS_TITLE, ["open_file", "open_dir", "close"])]
+    assert str(out) in asked[0][1] and ("엑셀" in asked[0][1]) == (out.suffix == ".xlsx")
+    assert opened == {"open_file": [out], "open_dir": [out.parent], "close": []}[choice]
+
+
+@pytest.mark.parametrize("tool", ["gl", "overkill"])
+def test_save_done_stays_quiet_when_the_screen_is_gone(styled_qapp, tmp_path, monkeypatch, tool):
+    asked, opened, _ = _save_once(styled_qapp, monkeypatch, tmp_path, tool, "open_file", hide=True)
+    assert asked == [] and opened == []

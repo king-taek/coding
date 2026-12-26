@@ -4786,7 +4786,16 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
             self.check_label.setText(_KO.THRESH_EXPORT_FAILED.format(e=err))
             return
         self.saved_line.show_saved(path)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        call_later(self, 0, self._offer_open)        # 일꾼 시그널 안에서 창을 열지 않는다
+
+    def _offer_open(self) -> None:
+        """'저장 완료' 창 — 다른 도구와 같다.  저장 중에 창을 닫았거나 다른 화면으로 갔으면 띄우지 않는다."""
+        path = self.saved_line.saved_path()
+        if path is None or not self.isVisible():
+            return
+        target = sheets.ask_open_saved(self, path)
+        if target is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
     def export_html(self, path: Path, opts=None) -> None:
         """:meth:`_export_text` 를 그 자리에서 파일로(사진도 그 자리에서 담는다) — 화면의 [HTML로 저장] 은 :meth:`_export_to`."""

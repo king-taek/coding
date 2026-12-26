@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
-from PyQt6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QUrl
+from PyQt6.QtGui import QColor, QDesktopServices, QFont, QIcon, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (QComboBox, QDialog,
                              QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
                              QPushButton, QSpinBox, QSplitter, QToolButton, QVBoxLayout,
@@ -1128,6 +1128,16 @@ class GlViewerDialog(DropTarget, QDialog):
             self._toast(_save_fail_text(exc), error=True)
             return
         self.saved_line.show_saved(path)
+        call_later(self, 0, self._offer_open)        # 일꾼 시그널 안에서 창을 열지 않는다
+
+    def _offer_open(self) -> None:
+        """'저장 완료' 창 — 다른 도구와 같다.  저장 중에 창을 닫았거나 다른 화면으로 갔으면 띄우지 않는다."""
+        path = self.saved_line.saved_path()
+        if path is None or not self.isVisible():
+            return
+        target = sheets.ask_open_saved(self, path)
+        if target is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
     def save_xlsx(self, path: Path) -> None:
         """통계·히스토그램을 엑셀 한 장으로 저장한다(헤드리스 호출 가능)."""

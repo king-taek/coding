@@ -834,6 +834,7 @@ SAVE_FILENAME_FMT = "AOI검증결과_{ref}_vs_{val}_{ts}.xlsx"
 SAVE_SUCCESS_TITLE = "저장 완료"
 SAVE_FAIL_TITLE = "저장 실패"
 SAVE_SUCCESS_FMT = "엑셀 저장 완료:\n{path}"
+SAVE_SUCCESS_OTHER_FMT = "저장 완료:\n{path}"       # 그림 · HTML
 SAVE_FAIL_FMT = "저장 실패 · {error}"
 # ★ 가장 흔한 실패는 결과 파일이 엑셀에서 열려 있는 경우다.  OS 원문만 보여 주면
 #   무엇을 해야 할지 알 수 없으므로 **다음 행동을 먼저** 말한다.
