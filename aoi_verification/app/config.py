@@ -31,7 +31,8 @@ class Fonts:
         '"NanumSquare", "Pretendard", "Noto Sans KR", "Malgun Gothic", '
         '"Segoe UI", sans-serif'
     )
-    MONO = '"JetBrains Mono", "Consolas", monospace'
+    # 한글은 앞의 두 글꼴에 없다 — 본문 서체를 뒤에 두지 않으면 PC 가 고른 다른 글꼴로 나온다.
+    MONO = '"JetBrains Mono", "Consolas", "NanumSquare", monospace'
 
 
 # ---------------------------------------------------------------------------

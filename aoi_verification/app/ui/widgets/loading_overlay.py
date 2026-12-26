@@ -64,7 +64,6 @@ from PyQt6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QHBoxLayout,
 from ..teardown import tolerate_teardown
 from .sheet_host import in_top_sheet as _in_top_sheet
 from ... import i18n
-from ...config import Fonts as _Fonts
 from .. import theme
 from .. import motion
 from .neon_button import NeonButton
@@ -80,13 +79,6 @@ def _fmt_duration(seconds: float) -> str:
     if s >= 60:
         return i18n.KO.DURATION_MIN_FMT.format(m=s // 60, s=s % 60)
     return i18n.KO.DURATION_SEC_FMT.format(s=s)
-
-
-# QSS 의 `$font_mono` 는 CSS 문법의 폴백 목록이라 QFont(문자열)로는 못 쓴다.
-# QPainter 로 직접 그리는 수치에 같은 서체를 주려고 목록만 떼어 낸다 —
-# 여기서 목록을 새로 적으면 QSS 와 갈라지므로 config 를 단일 출처로 둔다.
-_MONO_FAMILIES = [s.strip().strip('"\'')
-                  for s in _Fonts.MONO.split(",") if s.strip()]
 
 
 class _JourneySteps(QWidget):

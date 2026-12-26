@@ -1177,7 +1177,7 @@ class GlViewerDialog(DropTarget, QDialog):
         if with_rois:
             p = QPainter(img)
             lw = max(1, round(min(w, h) / 500))
-            font = QFont(theme.FONT_MONO.split(",")[0].strip('" '), max(8, lw * 6))
+            font = QFont(theme.MONO_FAMILIES, max(8, lw * 6))
             p.setFont(font)
             for r in self.canvas.rois.rois:
                 pen = QPen(QColor(r.color), lw)

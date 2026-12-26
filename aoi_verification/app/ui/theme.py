@@ -155,6 +155,10 @@ def _mix(hex_a: str, hex_b: str, t: float) -> str:
 FONT_BODY = Fonts.BODY
 FONT_TITLE = Fonts.TITLE
 FONT_MONO = Fonts.MONO
+#: 같은 목록을 QFont 에 줄 꼴 · 리치텍스트 ``style="…"`` 에 넣을 꼴.  첫 이름만 떼어 쓰면 그 글꼴이
+#: 없는 PC 에서 직접 그린 숫자만 본문 서체로 바뀐다(QSS 로 그린 숫자와 갈렸다).
+MONO_FAMILIES = [s.strip().strip('"') for s in FONT_MONO.split(",")]
+MONO_HTML = FONT_MONO.replace('"', "'")
 
 # 저장소에 동봉된 폰트 파일 — Regular/Bold **두 굵기**를 등록한다.
 # ★ 굵기를 하나만 등록하면 Qt 가 굵은 글씨를 **합성**한다(획을 부풀린다).  한글에서

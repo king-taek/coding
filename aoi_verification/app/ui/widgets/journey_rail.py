@@ -26,12 +26,7 @@ from PyQt6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPen,
 from PyQt6.QtWidgets import QWidget
 
 from ... import i18n
-from ...config import Fonts as _Fonts
 from .. import theme
-
-# QSS 의 `$font_mono` 는 CSS 폴백 목록이라 QFont(문자열)로 못 쓴다 — 목록만 떼어 낸다.
-_MONO_FAMILIES = [s.strip().strip('"\'')
-                  for s in _Fonts.MONO.split(",") if s.strip()]
 
 
 class JourneyRail(QWidget):
@@ -380,7 +375,7 @@ class JourneyRail(QWidget):
             else:
                 f = QFont(base)
                 f.setBold(True)
-                f.setFamilies(_MONO_FAMILIES)
+                f.setFamilies(theme.MONO_FAMILIES)
                 f.setPointSizeF(max(7.0, base.pointSizeF() - 2.0)
                                 if base.pointSizeF() > 0 else 8.0)
                 p.setFont(f)

@@ -901,9 +901,8 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         self.loaded_label.setVisible(bool(self._roots))
         self.excel_btn.setEnabled(bool(self._roots))
         total = sum(1 for it in self.items() if not it.good or self._flags.good)
-        mono = theme.FONT_MONO.split(",")[0].strip('" ')
         self.big_count.setText(
-            f'<span style="font-family: {mono}; font-size: 20px; font-weight: 700; color: {theme.INK};">'
+            f'<span style="font-family: {theme.MONO_HTML}; font-size: 20px; font-weight: 700; color: {theme.INK};">'
             f'{len(self._passed):,}</span><span style="color: {theme.MUTE};">  / {total:,}</span>' if self._roots else "")
 
     def _render_alert(self) -> None:
@@ -1125,10 +1124,9 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
 
     def _render_bar(self) -> None:
         n = len(self._passed)
-        mono = theme.FONT_MONO.split(",")[0].strip('" ')
         shown = min(self._shown, n)
         tail = (" · " + _KO.ZO_SHOWN_FMT.format(shown=f"{shown:,}")) if self._view == "tiles" and n > shown else ""
-        self.count_label.setText(f'<span style="font-family: {mono}; font-size: 16px; font-weight: 700;">{n:,}</span>'
+        self.count_label.setText(f'<span style="font-family: {theme.MONO_HTML}; font-size: 16px; font-weight: 700;">{n:,}</span>'
                                  f'<span style="color: {theme.MUTE};"> {_KO.ZO_UNIT}{tail}</span>')
         for k, b in self.sort_btns.items():
             on = self._sort is not None and self._sort[0] == k
@@ -1180,14 +1178,13 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         """타일을 격자 끝에 이어 붙인다(묶음 머리 · 마지막 줄의 빈자리를 이어서 채운다)."""
         cols = self._cols()
         self._last_cols = cols
-        mono = theme.FONT_MONO.split(",")[0].strip('" ')
         dec = dict((k, d) for k, _n, d in SORTS)
         for it in items:
             gname = it.first_name if self._sort is None else ""
             if gname != self._grp_name:
                 self._grp_name, self._grp_row = gname, None
                 if gname:
-                    head = QLabel(f'{html.escape(gname)}<span style="font-family: {mono}; font-weight: 400;'
+                    head = QLabel(f'{html.escape(gname)}<span style="font-family: {theme.MONO_HTML}; font-weight: 400;'
                                   f' color: {theme.MUTE};">  {self._grp_total.get(gname, 0):,}</span>', self.grid_host)
                     head.setProperty("role", "ovGroupName")
                     head.setTextFormat(Qt.TextFormat.RichText)

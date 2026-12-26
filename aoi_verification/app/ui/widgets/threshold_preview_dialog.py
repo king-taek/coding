@@ -895,8 +895,6 @@ class _AxisFoot(QWidget):
         self._axis = axis
         self._decades = log_decades(axis.lo, axis.hi) if axis.log else []
         self.setFixedHeight(22 + (self.DECADE_H if self._decades else 0))
-        mono = theme.FONT_MONO.split(",")[0].strip('" ')
-        self._mono = mono
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, self.DECADE_H if self._decades else 0)
         lay.setSpacing(0)
@@ -906,7 +904,7 @@ class _AxisFoot(QWidget):
         lay.addStretch(1)
         right = QLabel(max_text, self)
         right.setProperty("role", "axisNote")
-        right.setStyleSheet(f"font-family: {mono};")
+        right.setStyleSheet(f"font-family: {theme.FONT_MONO};")
         lay.addWidget(right)
 
     @staticmethod
@@ -919,7 +917,7 @@ class _AxisFoot(QWidget):
         x = _Hist.PAD + self._axis.frac(self._axis.rec) * span
         p.fillRect(QRectF(x - 0.5, 0, 1, 6), QColor(theme.MUTE))
         if self._decades:
-            f = QFont(self._mono)
+            f = QFont(theme.MONO_FAMILIES)
             f.setPixelSize(10)
             f.setStyleHint(QFont.StyleHint.Monospace)
             p.setFont(f)
@@ -1697,7 +1695,7 @@ class _ZoneRow(QAbstractButton):
         p.setPen(QColor(theme.ACCENT if on else theme.INK))
         p.drawText(QRectF(pad, 8, w - 2 * pad, 22), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
                    QFontMetrics(f1).elidedText(self._label, Qt.TextElideMode.ElideRight, w - 2 * pad))
-        mono = QFont(theme.FONT_MONO.split(",")[0].strip('" '))
+        mono = QFont(theme.MONO_FAMILIES)
         mono.setPixelSize(13)
         mono.setStyleHint(QFont.StyleHint.Monospace)
         p.setFont(mono)
@@ -3326,8 +3324,8 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         sl.setFixedHeight(16)
         sl.setRange(0, axis.n)
         lay.addWidget(sl)
-        mono = theme.FONT_MONO.split(",")[0].strip('" ')
-        rec_text = (_KO.THRESH_PREVIEW_RECIPE_VALUE.format(v=f'<span style="font-family: {mono};">{rec:.{dec}f}</span>')
+        rec_text = (_KO.THRESH_PREVIEW_RECIPE_VALUE.format(
+                        v=f'<span style="font-family: {theme.MONO_HTML};">{rec:.{dec}f}</span>')
                     + (f"   {_KO.THRESH_PREVIEW_LOWEST.format(v=f'{lo:.{dec}f}')}" if down else ""))
         foot = _AxisFoot(rec_text, f"{hi:.{dec}f}", axis, cell)
         lay.addWidget(foot)
@@ -3673,9 +3671,8 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         groups: dict = {}                              # 분류 이름 → 타일들 — 이름은 격자 위에 한 번만
         for d, why in shown:
             groups.setdefault(self._class_name(d.bin), []).append((d, why))
-        mono = theme.FONT_MONO.split(",")[0].strip('" ')      # 리치텍스트 style 속성에는 목록 대신 첫 이름만
         for gi, (cname, rows) in enumerate(groups.items()):
-            head = QLabel(f'{html.escape(cname)}<span style="font-family: {mono}; font-weight: 400;'
+            head = QLabel(f'{html.escape(cname)}<span style="font-family: {theme.MONO_HTML}; font-weight: 400;'
                           f' color: {theme.MUTE};">  {total[cname]:,}</span>', self.grid_host)
             head.setProperty("role", "ovGroupName")
             head.setTextFormat(Qt.TextFormat.RichText)

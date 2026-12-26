@@ -36,7 +36,7 @@ _BOTTOM = _CHIP_Y + _CHIP_H + 2
 
 
 def _mono(size: int = 9) -> QFont:
-    return QFont(theme.FONT_MONO.split(",")[0].strip('" '), size)
+    return QFont(theme.MONO_FAMILIES, size)
 
 
 def _px_font(px: int, *, mono: bool = False, bold: bool = False) -> QFont:
