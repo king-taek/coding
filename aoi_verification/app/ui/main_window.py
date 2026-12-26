@@ -972,6 +972,9 @@ class MainWindow(MultiValFlow, QMainWindow):
         """ref/val 한쪽에만 있는 슬롯이 있으면 바로 수동 매핑 창을 연다 (#23, P11 — 앞의 '직접 짝지을까요?' 질문은 뺐다).
 
         [검증 중지] 로 닫으면 False — 부른 쪽이 설정 화면으로 돌아간다(기능 UI 검토 A2)."""
+        # 한쪽이 비면 짝지을 상대가 없다 — 알릴 것(notes)이 없으면 창을 띄우지 않는다.
+        if not (sr.ref_only and sr.val_only) and not notes:
+            return True
         from PyQt6.QtWidgets import QDialog
 
         from .widgets.slot_mapping_dialog import SlotMappingDialog
