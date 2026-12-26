@@ -3993,8 +3993,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self._tab = key
         self._open = None
         self._shown = PAGE_TILES
-        self._render_summary()
-        self._render_tiles()
+        self._swap(lambda: (self._render_summary(), self._render_tiles()))
 
     def set_sort(self, key: str) -> None:
         """정렬 줄 — `next_sort`(큰 순 → 작은 순 → 끄기, Zone 과 같다).  '기본' 은 바로 원래 순서."""
@@ -4004,7 +4003,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         else:
             self._sort[self._tab] = nxt
         self._shown = PAGE_TILES
-        self._render_tiles()
+        self._swap(self._render_tiles)
 
     def _sync_sort_bar(self, visible: bool) -> None:
         cur = self._sort.get(self._tab)
@@ -4082,6 +4081,11 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         while w is not None and not isinstance(w, QScrollArea):
             w = w.parentWidget()
         return w
+
+    def _swap(self, change) -> None:
+        """탭 · 모드 · 정렬 — 보이는 사진 칸이 통째로 갈리므로 옛 모습의 사본을 얹어 흐린다."""
+        area = self._outer_scroll()
+        motion.swap_over(area.viewport() if area is not None else self, change)
 
     def _show_open(self, old, new) -> None:
         """펼친 타일이 ``old`` → ``new`` 로 바뀐 것을 화면에 옮긴다.  모션이 꺼진(헤드리스) 때는 모두 바로 적용된다."""
@@ -4239,8 +4243,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self._tab = "keep" if mode == "auto" else "drop"
         self._open = None
         self._shown = PAGE_TILES
-        self._render_summary()
-        self._render_tiles()
+        self._swap(lambda: (self._render_summary(), self._render_tiles()))
         # 고르는 중인 것은 지우지 않는다 — 다만 [적용] 이 자동 추천에만 있다는 것을 알린다(C1).
         n = self._pending_count()
         if mode != "auto" and n:
