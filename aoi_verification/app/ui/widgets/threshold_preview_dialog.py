@@ -1937,6 +1937,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self._open: Optional[int] = None  # 펼친 Defect.index
         self._band: Optional[_DetailBand] = None    # 지금 펼쳐진 값 띠
         self._band_row: Optional[QWidget] = None    # 그 띠가 붙은 타일 줄
+        self._opening = False                       # 띠를 펼치기 시작하는 중(resizeEvent 참조)
         self._row_of: dict = {}           # 타일 키 → 그 타일이 든 줄 위젯
         self._col_of: dict = {}           # 타일 키 → 줄 안 몇 번째(삼각형 x 계산)
         self._tile_why: dict = {}         # 타일 키 → 빠진 이유(상세를 새로 만들 때)
@@ -4149,7 +4150,11 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         band.show()
         h = band.sizeHint().height()
         if motion.enabled():
-            motion.animate_height(band, 0, h, duration=motion.DUR_ROW_RESIZE, on_tick=_settle_layout)
+            self._opening = True
+            try:
+                motion.animate_height(band, 0, h, duration=motion.DUR_ROW_RESIZE, on_tick=_settle_layout)
+            finally:
+                self._opening = False
             motion.fade_in(band.content, duration=motion.DUR_TILE_IN)
             anim = getattr(band, "_motionHeightAnim", None)
             if anim is not None:                       # 다 펼쳐진 뒤 띠가 보이게 스크롤(그 전에는 아직 자리가 모자라 끝이 잘린다)
@@ -4941,6 +4946,10 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
 
     def resizeEvent(self, e):       # noqa: N802
         super().resizeEvent(e)
+        # 띠를 펼치는 중의 폭 변화는 띠가 만든 것이다 — 여기서 사진 칸을 다시 깔면 띠가 새것으로 바뀌어 툭 선다.
+        anim = getattr(self._band, "_motionHeightAnim", None)
+        if self._opening or (anim is not None and anim.state() == anim.State.Running):
+            return
         if self._w is not None and self.grid.count():
             cols = self._cols()
             if cols != getattr(self, "_last_cols", cols):

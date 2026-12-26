@@ -2410,3 +2410,23 @@ def test_closing_detail_band_fades_with_its_height(styled_qapp, tmp_path, monkey
         assert band.graphicsEffect() is not None and band._motionHeightAnim.duration() == motion.DUR_ROW_SHRINK
     finally:
         dlg.deleteLater()
+
+
+def test_resize_while_band_is_opening_keeps_the_band(styled_qapp, tmp_path, monkeypatch):
+    """처음 펼칠 때 띠 때문에 화면 폭이 바뀌어도 사진 칸을 다시 깔지 않는다 — 깔면 띠가 새것이 되어 툭 섰다."""
+    from aoi_verification.app.ui import motion
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    dlg = _shown_dlg(T, styled_qapp, tmp_path)
+    try:
+        dlg._set_tab("keep")
+        styled_qapp.processEvents()
+        monkeypatch.setattr(motion, "enabled", lambda: True)
+        dlg._toggle(dlg._tile_rows[0][0])
+        band = dlg._band
+        assert band._motionHeightAnim.state() == band._motionHeightAnim.State.Running
+        dlg._last_cols = -1                      # 폭이 바뀐 것과 같은 상태
+        dlg.resize(dlg.width() + 1, dlg.height())
+        styled_qapp.processEvents()
+        assert dlg._band is band
+    finally:
+        dlg.deleteLater()
