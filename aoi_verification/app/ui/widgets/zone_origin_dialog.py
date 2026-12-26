@@ -813,17 +813,18 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         return self._data.get(self._folder_of.get(n))
 
     def _wafer_rank(self, n: int) -> tuple:
-        """LOT 안 웨이퍼 순서 — 슬롯 번호 순(모르면 뒤), 같으면 읽은 순."""
+        """LOT 안 웨이퍼 순서 — 슬롯 번호 순(모르면 뒤), 같으면 폴더 이름 순.
+        읽은 순으로 두면 여러 장을 동시에 읽어서 열 때마다 차례가 바뀐다."""
         w = self.wafer_of(n)
         slot = w.slot if w is not None else ""
-        return (int(slot) if slot.isdecimal() else 1 << 30, n)
+        return (int(slot) if slot.isdecimal() else 1 << 30, str(self._folder_of.get(n, "")), n)
 
     def lot_open(self, lot: str) -> bool:
         return self._lot_open.get(lot, False)
 
     def toggle_lot(self, lot: str) -> None:
         self._lot_open[lot] = not self.lot_open(lot)
-        self._render(keep_scroll=True)
+        motion.swap_over(self.side_scroll, lambda: self._render(keep_scroll=True))
 
     def facet_label(self, k: str, v) -> str:
         return self.wafer_label(v) if k == "wafer" else str(v)

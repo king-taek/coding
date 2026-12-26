@@ -1590,8 +1590,12 @@ class TimeMachineDialog(DropTarget, QDialog):
             return
         self._idx = max(0, min(i, len(sess.photos) - 1))
         self._result = TM.locate(sess, sess.photos[self._idx])
+        held = time.monotonic() - self._film_moved < motion.DUR_BASE / 1000      # 방향키를 누르고 있다
         self._select_film(sess.photos[self._idx])
-        self._render()
+        if held or self._loading.is_drawn():
+            self._render()
+        else:           # 다음 · 이전 Defect 의 사진 칸이 툭 갈리지 않게 — Defect 정보 · GL 과 같은 길
+            motion.swap_over(self.cards_scroll, self._render, duration=motion.DUR_SWIPE_IN)
 
     def is_taken(self) -> bool:
         return self._result is not None and self._result.target in self._basket

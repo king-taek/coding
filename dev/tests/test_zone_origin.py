@@ -596,6 +596,19 @@ def test_default_order_follows_slot_not_load_order(dlg2):
     assert slots == sorted(slots, key=int)
 
 
+def test_unknown_slot_wafers_keep_folder_order(styled_qapp, sample, tmp_path):
+    """슬롯 번호를 모르면 폴더 이름 순 — 여러 장을 동시에 읽어서 같은 LOT 을 열 때마다 차례가 바뀌었다."""
+    from dataclasses import replace
+    from aoi_verification.app.ui.widgets.zone_origin_dialog import ZoneOriginDialog
+    folders = [tmp_path / f"W{i}" for i in (1, 2, 3)]
+    for loaded in (folders, folders[::-1]):
+        d = ZoneOriginDialog()
+        d.set_wafers([tmp_path], {tmp_path: [replace(sample, folder=f, wafer_id=f.name, slot="") for f in loaded]})
+        assert [d.wafer_of(n).wafer_id for n in d._order["wafer"]] == ["W1", "W2", "W3"]
+        d.close()
+        d.deleteLater()
+
+
 def test_broken_xy_does_not_fail_whole_wafer(monkeypatch, sample):
     """flt 에 NaN 좌표가 한 건 있어도 그 Defect 번호만 비고 웨이퍼는 읽힌다."""
     import math

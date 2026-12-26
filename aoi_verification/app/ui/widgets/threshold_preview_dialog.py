@@ -2023,7 +2023,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         side.setFixedWidth(SIDE_W)
         sl = QVBoxLayout(side)
         sl.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea(side)
+        scroll = self._side_scroll = QScrollArea(side)
         scroll.setProperty("role", "ovSideScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -2689,12 +2689,12 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
     def toggle_lot_open(self, root: Path) -> None:
         """LOT 줄의 ▾/▸ — 웨이퍼 목록을 펴고 접는다(합친 결과는 그대로)."""
         self._open_lots ^= {root}
-        self._render_chips()
+        motion.swap_over(self._side_scroll, self._render_chips)
 
     def toggle_lot_sort(self, root: Path) -> None:
         """[많은 순] — 목록을 Defect 많은 순 ↔ 폴더 순서."""
         self._by_count ^= {root}
-        self._render_chips()
+        motion.swap_over(self._side_scroll, self._render_chips)
 
     def _lot_wafers(self, root: Path) -> list:
         """그 LOT 칩이 가진 웨이퍼 중 읽힌 것(고를 수 있는 것)."""

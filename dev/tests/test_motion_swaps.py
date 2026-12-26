@@ -16,7 +16,11 @@ PLACES = [
     ("widgets.zone_origin_dialog", "ZoneOriginDialog", "toggle_params"),
     ("widgets.zone_origin_dialog", "ZoneOriginDialog", "_remove_roots"),
     ("widgets.zone_origin_dialog", "ZoneOriginDialog", "open_item"),
+    ("widgets.zone_origin_dialog", "ZoneOriginDialog", "toggle_lot"),
+    ("widgets.time_machine_dialog", "TimeMachineDialog", "_show"),
     ("widgets.threshold_preview_dialog", "ThresholdPreviewDialog", "_swap"),
+    ("widgets.threshold_preview_dialog", "ThresholdPreviewDialog", "toggle_lot_open"),
+    ("widgets.threshold_preview_dialog", "ThresholdPreviewDialog", "toggle_lot_sort"),
 ]
 
 
