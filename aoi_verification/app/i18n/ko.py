@@ -719,7 +719,7 @@ WARN_SCAN_FAILED_FMT = (
     "{detail}"
 )
 WARN_NO_IMAGES = "선택된 슬롯에 이미지가 없습니다."
-SLOT_MAP_TITLE = "슬롯 매핑"
+SLOT_MAP_TITLE = "Slot 매핑"
 SLOT_MAP_REF_LABEL = "기준 (남은 슬롯)"
 SLOT_MAP_VAL_LABEL = "검증 (남은 슬롯)"
 SLOT_MAP_ADD = "연결 ↔"
