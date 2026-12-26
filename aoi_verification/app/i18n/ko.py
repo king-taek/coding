@@ -1499,8 +1499,7 @@ EXTRACT_NONE_FOUND = "추출할 사진을 찾지 못했습니다.\n폴더를 다
 EXTRACT_NONE_CHOSEN_TITLE = "고른 사진이 없습니다"
 EXTRACT_NONE_CHOSEN_BODY = (
     "추출할 사진을 고르지 않았습니다.\n"
-    "\n"
-    "설정 화면으로 돌아갈까요?"
+    "한 장 이상 골라야 추출할 수 있습니다."
 )
 EXTRACT_SUMMARY_TITLE = "Defect 추출"
 EXTRACT_SUMMARY_FMT = "슬롯 {wafers}개 · Defect {n}개"
