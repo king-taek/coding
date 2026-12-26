@@ -84,6 +84,22 @@ def test_resizes_from_the_cache_only_when_painted(styled_qapp, small_tier, tmp_p
     assert max(label.pixmap().width(), label.pixmap().height()) == round(150 * dpr)
 
 
+def test_a_sharp_tile_never_goes_back_to_the_thumbnail(styled_qapp, small_tier, tmp_path):
+    """크기 막대를 끄는 동안 — 중간 이미지가 캐시에서 밀려났어도 썸네일을 늘려 보이지 않는다."""
+    p = _photo(tmp_path / "a.jpg")
+    label = PT.PhotoLabel(p, 180)
+    _show(label, styled_qapp)
+    assert label._kind == "mid"
+    cache = image_io._get_tile_cache()
+    cache.clear()
+    PT._keep(p, "thumb", PT.PhotoLoads._make(str(p), "thumb"))
+    label.set_side(200)
+    label.load()
+    assert label._kind == "mid" and not label._ok           # 보이던 것을 맞춰 두고 새로 읽는다
+    _spin(styled_qapp, 400)
+    assert label._kind == "mid" and label._ok
+
+
 def test_reads_off_the_gui_thread_once_per_photo(styled_qapp, small_tier, tmp_path, monkeypatch):
     p = _photo(tmp_path / "a.jpg")
     real, seen = image_io.get_thumb_path, []
@@ -128,7 +144,7 @@ def test_hidden_tiles_are_not_read(styled_qapp, small_tier, tmp_path):
 
 def test_name_elides_in_the_middle(styled_qapp):
     name = "255350.116718.c.1047514.6.jpeg"
-    label = PT.NameLabel(name, 80)
+    label = PT.NameLabel(name, 80, role="muted")
     assert "…" in label.text() and label.text()[0] == "2" and label.text().endswith("g")
     label.set_width(600)
     assert label.text() == name

@@ -16,7 +16,6 @@
 """
 from __future__ import annotations
 
-import time
 from pathlib import Path
 
 import pytest
@@ -184,24 +183,28 @@ def test_scoring_helpers_keep_their_public_shape(styled_qapp):
 
 
 # ---------------------------------------------------------------------------
-# U-18 — 좌표로 매칭했어도 후보는 유사도 순이다.  순서 기준은 후보 수 옆에 적는다
-# ('후보 6장 (유사도 순)' — 따로 두던 설명 문장은 뺐다, 2026-11-24 '설명문 금지').
+# U-18 — 좌표로 매칭했는데 후보가 유사도 순인 이유를 화면이 말해 준다.
 # ---------------------------------------------------------------------------
-def test_coord_session_says_the_similarity_ordering(styled_qapp):
+def test_coord_session_explains_the_similarity_ordering(styled_qapp):
+    from PyQt6.QtWidgets import QLabel
     from aoi_verification.app import i18n
 
-    dlg, val_pool = _dialog(coord_mode=True)
-    dlg.resize(1000, 700)
-    dlg.show()
-    dlg._idx = 0
-    dlg._render_current()
-    for _ in range(200):                       # 채점은 워커에서 끝난다
-        styled_qapp.processEvents()
-        if dlg._cand_tiles:
-            break
-        time.sleep(0.01)
-    assert dlg.candidates_summary.text() == \
-        i18n.KO.UNMATCHED_CAND_COUNT_FMT.format(n=len(val_pool["A1"]))
+    dlg, _ = _dialog(coord_mode=True)
+    notes = [w for w in dlg.findChildren(QLabel)
+             if w.text() == i18n.KO.UNMATCHED_REVIEW_COORD_NOTE]
+    assert len(notes) == 1, "좌표 세션인데 순서 기준 안내가 없다"
     # 점수 표기는 여전히 유사도 형식이어야 한다(좌표 거리 형식으로 바뀌면 안 됨).
     assert dlg._coord_mode is False
+    dlg.deleteLater()
+
+
+def test_similarity_session_does_not_show_the_coord_note(styled_qapp):
+    """좌표를 안 쓴 세션에 그 안내를 띄우면 없는 개념을 설명하는 잡음이 된다."""
+    from PyQt6.QtWidgets import QLabel
+    from aoi_verification.app import i18n
+
+    dlg, _ = _dialog(coord_mode=False)
+    notes = [w for w in dlg.findChildren(QLabel)
+             if w.text() == i18n.KO.UNMATCHED_REVIEW_COORD_NOTE]
+    assert notes == []
     dlg.deleteLater()

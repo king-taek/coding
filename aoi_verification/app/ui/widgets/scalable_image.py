@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import QLabel
 from ...utils import image_io
 from ..teardown import tolerate_teardown
 from ..thread_pools import alive, thread_pool
+from .photo_tile import fit
 
 #: 다음 사진 미리 읽기 — 한 줄짜리 작업자 하나면 된다(넘기는 순서대로 한 장씩).
 #: QPixmap 은 메인 스레드 전용이라 여기서는 QImage 까지만 만든다.
@@ -233,11 +234,8 @@ class ScalableImage(QLabel):
     def _rescale(self) -> None:
         if self._pix_orig is None or self._pix_orig.isNull():
             return
-        scaled = self._pix_orig.scaled(
-            self._target_long_edge, self._target_long_edge,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
+        scaled = fit(self._pix_orig, self._target_long_edge, self._target_long_edge,
+                     self.devicePixelRatioF())
         self.setPixmap(scaled)
         # 라벨의 고정 크기를 픽스맵에 맞춰서 QScrollArea 가 정확히 스크롤 영역을 계산하도록
-        self.setFixedSize(scaled.size())
+        self.setFixedSize(scaled.deviceIndependentSize().toSize())

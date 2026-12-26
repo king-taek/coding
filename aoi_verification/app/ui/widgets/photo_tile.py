@@ -187,10 +187,11 @@ class PhotoLabel(QLabel):
             self._kind, self._ok = want, True
             self.setPixmap(pm)
             return
-        for kind in (want, "mid", "thumb"):
+        sharp = want == self._kind == "mid"     # 또렷하던 칸 — 새로 읽는 동안 썸네일로 되돌리지 않는다
+        for kind in (want, "mid") if sharp else (want, "mid", "thumb"):
             if (pm := _cached(self.path, kind)) is not None:
                 break
-        if pm is None and (ready := image_io.peek_thumb(self.path)):
+        if pm is None and not sharp and (ready := image_io.peek_thumb(self.path)):
             pm = _keep(self.path, "thumb", QImage(str(ready)))
         if pm is not None:
             self.receive(kind, pm)              # 모자라면 여기서 중간 이미지를 부탁한다
@@ -262,8 +263,9 @@ def wait_for(labels, timeout: float) -> None:
 class NameLabel(QLabel):
     """이름 한 줄 — 넘치면 가운데를 줄인다.  글꼴이 입혀진 뒤와 폭이 바뀔 때마다 다시 잰다."""
 
-    def __init__(self, text: str, width: int, parent=None) -> None:
+    def __init__(self, text: str, width: int, parent=None, *, role: str) -> None:
         super().__init__(parent)
+        self.setProperty("role", role)          # 재기 전에 — 역할이 글꼴 크기를 정한다
         self._full = text
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setWordWrap(False)

@@ -83,9 +83,8 @@ class _SelectTile(PhotoClicks, QFrame):
         lay.addWidget(self._img, alignment=Qt.AlignmentFlag.AlignCenter)
 
         # 파일명 — 한 줄 고정, 너무 길면 가운데 ‘…’ 으로 elide (사진을 가리지 않게).
-        cap = NameLabel(item.filename, self._tile_px - 4, self)
+        cap = NameLabel(item.filename, self._tile_px - 4, self, role="muted")
         cap.setFixedHeight(_CAP_PX)
-        cap.setProperty("role", "muted")
         cap.setToolTip(i18n.KO.BULK_TILE_ZOOM_TOOLTIP + "\n" + item.filename)
         self._cap = cap
         lay.addWidget(cap)

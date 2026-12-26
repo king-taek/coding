@@ -75,8 +75,7 @@ class _ThumbTile(PhotoClicks, QFrame):
             #   타일(`unmatched_review_dialog._CandidateTile`)은 처음부터 ElideMiddle 로
             #   줄이고 있었다.  두 화면이 같은 내용을 같게 처리하게 맞춘다.
             self._cap_text = footer
-            cap = NameLabel(footer, max(24, self._tile_px - 4), self)
-            cap.setProperty("role", "fileCaption")
+            cap = NameLabel(footer, max(24, self._tile_px - 4), self, role="fileCaption")
             cap.setToolTip("\n".join(dict.fromkeys((footer, entry.item.filename))))
             self._cap = cap
             lay.addWidget(cap)

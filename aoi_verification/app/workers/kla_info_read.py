@@ -13,6 +13,7 @@ from typing import List, Optional, Tuple
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
 from ..coords import kla_info
+from ..coords.ini_text import is_file        # 서버가 끊기면 예외 대신 False — done 이 늘 나간다
 
 #: 이 가운데 하나가 있으면 Camtek 웨이퍼 폴더다(KLA 폴더에는 없다).
 _CAMTEK_INFO = ("ColorImageGrabingInfo.ini", "WaferInfo.ini")
@@ -46,7 +47,7 @@ class KlaInfoReadWorker(QThread):
                 out[(side, name)] = wid
         if not out:
             self.all_camtek = bool(self._jobs) and all(
-                any((Path(d) / n).is_file() for n in _CAMTEK_INFO)
+                any(is_file(Path(d) / n) for n in _CAMTEK_INFO)
                 for _side, _name, d in self._jobs)
         self.signals.progress.emit(total, total)
         self.signals.done.emit(out)

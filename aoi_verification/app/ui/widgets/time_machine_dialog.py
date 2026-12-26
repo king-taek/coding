@@ -2228,7 +2228,7 @@ class TimeMachineDialog(DropTarget, QDialog):
 
     def want(self, path: Path, px: int, setter: Optional[Callable[[QImage], None]], *,
              pre: bool = False) -> None:
-        key = (str(path), px)
+        key = (str(path), round(px * self.devicePixelRatioF()))      # 화면 배율만큼 크게 읽어야 또렷하다
         img = self._images.get(key)
         if img is not None:
             self._images.move_to_end(key)

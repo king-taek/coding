@@ -483,6 +483,15 @@ class UnmatchedReviewDialog(QDialog):
         # `reject` 를 거쳐 미확정 선택을 묻는다(현택님 2026-11-24).
         root.addLayout(head)
 
+        # 좌표로 매칭한 세션에서만 — 후보 순서의 기준이 좌표가 아님을 밝힌다 (U-18).
+        # ★ 이건 접지 않는다.  '사용법' 이 아니라 점수의 뜻을 바로잡는 고지라서,
+        #   숨기면 후보 순서를 좌표 거리로 오해한 채 판단하게 된다.
+        if self._session_coord_mode:
+            self.coord_note = QLabel(i18n.KO.UNMATCHED_REVIEW_COORD_NOTE, self)
+            self.coord_note.setWordWrap(True)
+            self.coord_note.setProperty("role", "muted")
+            root.addWidget(self.coord_note)
+
         # 본문: 좌(실패 목록) + 중(기준 사진) + 우(후보 그리드)
         body = QHBoxLayout()
         body.setSpacing(16)
@@ -860,6 +869,12 @@ class UnmatchedReviewDialog(QDialog):
         # 계산에 실패한 후보(점수 None)는 실제 점수들 뒤로 보낸다.
         scored = sorted(scored, key=lambda x: (x[0] is not None, x[0] or 0.0),
                         reverse=True)
+        # 좌표 순으로 줄을 세운 화면에서는 U-18 안내('순서 기준은 유사도')가
+        # 거짓이 된다 — 그 경우에만 감춘다.
+        note = getattr(self, "coord_note", None)
+        if note is not None:
+            note.setVisible(not score_unknown)
+
         if not scored:
             self._clear_grid()
             self._cand_tiles = []
