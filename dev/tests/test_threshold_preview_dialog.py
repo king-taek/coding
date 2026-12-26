@@ -518,7 +518,7 @@ def test_duplicate_add_flashes_and_does_not_reload(styled_qapp, tmp_path, monkey
         dlg.set_folders([a, lot])
         dlg.add_folders([a])
         assert dlg._roots == [a, lot] and dlg._flash == {a: "dup"}
-        assert dlg.notice_label.text() == f"{a.name} 는 이미 있습니다"
+        assert dlg.notice_label.text() == f"이미 있습니다: {a.name}"
         dlg._flash.clear()
         dlg.add_folders([lot / "27125535EWA6"])                                   # LOT 안 웨이퍼
         assert dlg._roots == [a, lot] and dlg._flash == {lot: "dup"}
@@ -532,7 +532,7 @@ def test_duplicate_add_flashes_and_does_not_reload(styled_qapp, tmp_path, monkey
         _prime(dlg, T, twin)
         dlg.add_folders([twin])
         assert dlg._roots == [a, lot] and dlg._flash == {lot: "dup"}
-        assert dlg.notice_label.text() == "twin 는 이미 있습니다"
+        assert dlg.notice_label.text() == "이미 있습니다: twin"
     finally:
         dlg.deleteLater()
 
