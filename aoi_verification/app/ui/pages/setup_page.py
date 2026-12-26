@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import (QEvent, QObject, QSize, Qt, QThread, QTimer,
+from PyQt6.QtCore import (QEvent, QSize, Qt, QTimer,
                           QVariantAnimation, pyqtSignal)
 from PyQt6.QtGui import QDoubleValidator, QIcon, QIntValidator
 from PyQt6.QtWidgets import (QApplication, QBoxLayout, QDoubleSpinBox, QFrame,
@@ -30,7 +30,7 @@ from ... import config
 from ...coords import coord_query as _cq
 from ...utils.prefs import AutomationLevel, EngineMode
 from ..rail_icons import rail_icon
-from ..detached import start_detached
+from ..detached import BgCall, start_detached
 from ..widgets.app_logo import build_logo_label
 from ..widgets.neon_button import NeonButton
 from ..widgets.neon_card import NeonCard
@@ -106,75 +106,7 @@ _DROP_TOAST_MS = 4000
 _LIVE_DIE_SCANS: set = set()
 
 
-class _DieGeometryScan(QThread):
-    """기준 폴더의 die 크기를 **워커 스레드에서** 읽는다(UI 가 멈추지 않게).
-
-    ★ 스레드만으로는 부족했다.  워커가 하는 일이 순수 파이썬 파싱(결함 수천 건의
-    INI·die 맵)이면 GIL 을 쥔 채 UI 스레드를 굶겨, 폴더를 고른 뒤 'die 안내가 뜰 때까지'
-    창이 멈춘다(사용자 신고 — 스캔을 워커로 옮긴 뒤에도 남았다).  그래서 워커가 하는
-    일 자체를 **작은 파일 몇 개의 읽기**로 줄였다(`SetupPage._detect_die_geometry`).
-    스레드는 그래도 남긴다 — NAS 왕복은 I/O 라 GIL 을 놓지만, 끊긴 경로에서는 OS
-    타임아웃까지 돌아오지 않는다.
-
-    ``token`` 은 **결과가 늦게 도착했을 때 버리기 위한 세대 번호**다.  사용자가 폴더를
-    연달아 바꾸면 스캔이 겹치는데, 늦게 끝난 옛 스캔이 새 폴더의 안내를 덮어쓰면 안 된다.
-    ``signals`` 는 메인 스레드에서 만들어지므로 emit 은 큐 연결이 된다."""
-
-    class _Signals(QObject):
-        done = pyqtSignal(int, object, str, bool)    # token, pitch|None, src, broken
-
-    def __init__(self, token: int, ref_text: str) -> None:
-        super().__init__()                  # 부모 없음(위 주석)
-        self._token = token
-        self._ref_text = ref_text
-        self.signals = self._Signals()
-
-    def run(self) -> None:      # type: ignore[override]
-        # `_detect_die_geometry` 는 전 구간 fail-safe 지만, 워커에서 예외가 새면
-        # 안내가 영원히 '확인 중' 으로 남는다 — 여기서도 한 번 더 막는다.
-        try:
-            pitch, src, broken = SetupPage._detect_die_geometry(self._ref_text)
-        except Exception:
-            pitch, src, broken = (None, "", False)
-        self.signals.done.emit(self._token, pitch, src, broken)
-
-
 _LIVE_DIR_PROBES: set = set()
-
-
-class _DirProbe(QThread):
-    """두 폴더가 실제로 있는지 **워커 스레드에서** 확인한다 (P-15).
-
-    ``Path.is_dir()`` 는 값싸 보이지만 네트워크 폴더(NAS)에서는 응답이 초 단위로
-    늦거나, 연결이 끊긴 경로에서는 OS 타임아웃까지 통째로 멈춘다.  이 확인은
-    입력란을 **한 글자 칠 때마다**(250ms 디바운스) 돌기 때문에, UI 스레드에서
-    하면 경로를 타이핑하는 내내 창이 끊긴다.
-
-    ``token`` 은 늦게 도착한 옛 확인을 버리기 위한 세대 번호다 — 사용자가 계속
-    타이핑하면 확인이 겹치는데, 옛 결과가 새 경로의 판정을 덮으면 안 된다."""
-
-    class _Signals(QObject):
-        done = pyqtSignal(int, str, str, str, str)   # token, ref_text, ref_state, val_text, val_state
-
-    def __init__(self, token: int, ref_text: str, val_text: str,
-                 multi: bool = False) -> None:
-        super().__init__()                  # 부모 없음(`_DieGeometryScan` 과 같은 이유)
-        self._token = token
-        self._ref_text = ref_text
-        self._val_text = val_text
-        # Defect 추출 — 입력란에 폴더 여러 개(`;` 구분).  매칭은 경로 하나다.
-        self._state = SetupPage._dirs_input_state if multi else SetupPage._dir_input_state
-        self.signals = self._Signals()
-
-    def run(self) -> None:      # type: ignore[override]
-        try:
-            ref_state = self._state(self._ref_text)
-            val_state = self._state(self._val_text)
-        except Exception:
-            # 여기서 예외가 새면 안내가 영원히 '확인 중' 으로 남는다.
-            ref_state = val_state = "missing"
-        self.signals.done.emit(self._token, self._ref_text, ref_state,
-                               self._val_text, val_state)
 
 
 # 끌어놓은 경로 → 폴더 — 하나뿐인 계산(`ui.drop_paths.folders_of`).  테스트가 이 이름을 쓴다.
@@ -208,7 +140,7 @@ class SetupPage(QWidget):
         self._die_scanned_for: Optional[str] = None
         self._die_scanning_for: Optional[str] = None
         self._die_result: tuple = (None, "", False)
-        self._die_scan: Optional[_DieGeometryScan] = None
+        self._die_scan: Optional[BgCall] = None
         # 폴더 존재 확인(P-15) — {경로 문자열: '' | 'missing'}.  네트워크 폴더에서
         # `is_dir()` 이 초 단위로 걸리기 때문에 워커가 채우고 UI 는 읽기만 한다.
         self._probe_token = 0
@@ -2496,10 +2428,21 @@ class SetupPage(QWidget):
             return
         self._probing_for = (ref_text, val_text)
         self._probe_token += 1
-        probe = _DirProbe(self._probe_token, ref_text, val_text,
-                          multi=self._extract_mode)
-        probe.signals.done.connect(self._on_dir_probe_done)
+        probe = self._dir_probe(self._probe_token, ref_text, val_text, self._extract_mode)
+        probe.done.connect(self._on_dir_probed)
         start_detached(probe, _LIVE_DIR_PROBES)
+
+    def _dir_probe(self, token: int, ref_text: str, val_text: str, multi: bool) -> BgCall:
+        """두 폴더가 실제로 있는지 일꾼에서 확인한다(P-15) — NAS 의 `is_dir()` 은 초 단위로 늦고, 끊긴
+        경로는 OS 타임아웃까지 안 돌아온다.  ``token`` 은 늦게 온 옛 확인을 버리는 세대 번호."""
+        # Defect 추출 — 입력란에 폴더 여러 개(`;` 구분).  매칭은 경로 하나다.
+        state = SetupPage._dirs_input_state if multi else SetupPage._dir_input_state
+        # 실패해도 답은 보낸다 — 안 보내면 안내가 영원히 '확인 중' 이다.
+        return BgCall(lambda: (ref_text, state(ref_text), val_text, state(val_text)), gen=token,
+                      failed=(ref_text, "missing", val_text, "missing"))
+
+    def _on_dir_probed(self, token: int, res, _err: str) -> None:
+        self._on_dir_probe_done(token, *res)
 
     def _on_dir_probe_done(self, token: int, ref_text: str, ref_state: str,
                            val_text: str, val_state: str) -> None:
@@ -2535,10 +2478,13 @@ class SetupPage(QWidget):
                 state = self._row_probed.get(text)
                 if probe and text not in self._extra_probing:
                     self._extra_probing.add(text)
-                    worker = _DirProbe(0, text, "", multi=False)
-                    worker.signals.done.connect(self._on_extra_probe_done)
+                    worker = self._dir_probe(0, text, "", False)
+                    worker.done.connect(self._on_extra_probed)
                     start_detached(worker, _LIVE_DIR_PROBES)
             self._set_field_state(edit, state if state in ("missing", "nophoto") else "")
+
+    def _on_extra_probed(self, token: int, res, _err: str) -> None:
+        self._on_extra_probe_done(token, *res)
 
     def _on_extra_probe_done(self, _token: int, text: str, state: str, _v: str, _s: str) -> None:
         self._extra_probing.discard(text.strip())
@@ -2645,10 +2591,16 @@ class SetupPage(QWidget):
         self._die_token += 1
         self._die_scanning_for = ref_text
         self._set_die_hint_text(i18n.KO.DIE_SIZE_CHECKING, "muted")
-        scan = _DieGeometryScan(self._die_token, ref_text)
-        scan.signals.done.connect(self._on_die_scan_done)
+        # 일꾼이 하는 일은 작은 파일 몇 개 읽기로 묶여 있다(`_detect_die_geometry`) — 순수 파이썬 파싱이
+        # 길면 GIL 을 쥐어 스레드여도 창이 멈춘다(사용자 신고).  그래도 스레드는 둔다: NAS 왕복 · 끊긴 경로.
+        scan = BgCall(lambda: SetupPage._detect_die_geometry(ref_text), gen=self._die_token,
+                      failed=(None, "", False))
+        scan.done.connect(self._on_die_scanned)
         self._die_scan = scan
         start_detached(scan, _LIVE_DIE_SCANS)
+
+    def _on_die_scanned(self, token: int, res, _err: str) -> None:
+        self._on_die_scan_done(token, *res)
 
     def _on_die_scan_done(self, token: int, pitch, src: str, broken: bool) -> None:
         """워커가 끝났다 — **최신 세대의 결과만** 반영한다.

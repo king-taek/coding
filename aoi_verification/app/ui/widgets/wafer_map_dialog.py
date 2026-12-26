@@ -71,6 +71,7 @@ from ..input_mode import QuietFocusButton
 from .. import theme
 from ..drop_overlay import DropTarget
 from ..deferred import call_later
+from ..detached import BgCall, start_detached
 from ..drop_paths import guess_kinds, install_paste, split_paths
 from . import sheet_host as sheets
 from . import photo_menu
@@ -156,25 +157,6 @@ class _MapBuild(QThread):
                 image_io.get_map_thumb_path(path)
             except Exception:       # noqa: BLE001 — 못 만든 사진은 건너뛴다(점을 올리면 다시 시도)
                 pass
-
-
-class _OwnerFind(QThread):
-    """점 하나의 Scan 을 찾는다 — 가까운 Scan 몇 장의 머리를 열어서(:func:`find_owner`) NAS 에서도 UI 가 멈추지 않게."""
-    found = pyqtSignal(object, object)
-
-    def __init__(self, key: Path) -> None:
-        super().__init__()                  # 창을 부모로 두지 않는다 — 창이 먼저 지워져도 도는 스레드가 살아야 한다
-        self._key = key
-        _LIVE_BUILDS.add(self)
-        self.finished.connect(lambda: _LIVE_BUILDS.discard(self))
-
-    def run(self) -> None:      # type: ignore[override]
-        try:
-            owner = find_owner(self._key)
-        except Exception:       # noqa: BLE001
-            _LOG.exception("점의 Scan 을 찾지 못함: %s", self._key)
-            owner = None
-        self.found.emit(self._key, owner)
 
 
 class _MapPanel(QWidget):
@@ -914,7 +896,7 @@ class WaferMapDialog(DropTarget, QDialog):
         늦게 오는 계산 결과는 세대 번호로 버리고, Scan 을 찾는 중이면 대기 커서를 되돌린다."""
         self._token += 1
         if self._owner_thread is not None:
-            self._owner_thread.found.disconnect(self._on_owner_found)
+            self._owner_thread.done.disconnect(self._on_owner_found)
             self._owner_thread = None
             QApplication.restoreOverrideCursor()
         self.deleteLater()
@@ -1196,11 +1178,13 @@ class WaferMapDialog(DropTarget, QDialog):
         elif self._owner_thread is None:
             # 열 Scan 을 아직 모른다 — 가까운 Scan 몇 장만 열어 찾는다(워커).  기다리는 동안 대기 커서.
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            self._owner_thread = _OwnerFind(key)
-            self._owner_thread.found.connect(self._on_owner_found)
-            self._owner_thread.start()
+            # 가까운 Scan 몇 장의 머리를 열어서(`find_owner`) — 일꾼이라 NAS 에서도 UI 가 멈추지 않는다.
+            self._owner_thread = BgCall(lambda: (key, find_owner(key)), failed=(key, None))
+            self._owner_thread.done.connect(self._on_owner_found)
+            start_detached(self._owner_thread, _LIVE_BUILDS)
 
-    def _on_owner_found(self, key, owner) -> None:
+    def _on_owner_found(self, _gen: int, res, _err: str) -> None:
+        key, owner = res
         t, self._owner_thread = self._owner_thread, None
         QApplication.restoreOverrideCursor()
         if t is not None:

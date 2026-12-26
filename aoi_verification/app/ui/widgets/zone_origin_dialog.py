@@ -51,7 +51,7 @@ from .neon_button import NeonButton
 from .notice_bar import NoticeBar
 from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
 from ..deferred import call_later
-from ..detached import start_detached, stop_export
+from ..detached import BgCall, start_detached, stop_export
 from ..teardown import tolerate_teardown
 from .threshold_preview_dialog import (_CountBar, _OnMark, _ThumbBus, _Tile, _clear_folder_caches, _mid_key,
                                        _tile_key, expand_root, next_sort, no_flt_dirs, scan_crops)
@@ -153,27 +153,14 @@ class _Load(QThread):
         self.signals.done.emit(t, True)
 
 
-class _ScanFind(QThread):
+class _ScanFind(BgCall):
     """이 Defect 의 Scan 300 µm Crop 을 뒤에서 찾는다 — Overkill 튜닝 · 사진 정보와 같은 :func:`scan_crops`(Crop 캐시 포함).
-    ``done(키, QImage | None)`` — 키를 같이 보내 화면이 바뀐 뒤 늦게 온 결과를 가린다."""
-
-    class _Signals(QObject):
-        done = pyqtSignal(object, object)
+    결과는 ``(키, QImage | None)`` — 키를 같이 보내 화면이 바뀐 뒤 늦게 온 결과를 가린다."""
 
     def __init__(self, key: tuple, folder: Path, xy: tuple) -> None:
-        super().__init__()
-        self._item = (key, folder, xy)
-        self.signals = self._Signals()
-        _LIVE.add(self)
-        self.finished.connect(lambda: _LIVE.discard(self))
-
-    def run(self) -> None:      # type: ignore[override]
-        got = None
-        try:
-            got = scan_crops([self._item]).get(self._item[0])
-        except Exception:       # noqa: BLE001 — 못 찾으면 '없음'
-            _LOG.exception("어느 Zone에서 왔니? Scan 찾기 실패")
-        self.signals.done.emit(self._item[0], got)
+        item = (key, folder, xy)
+        super().__init__(lambda: (key, scan_crops([item]).get(key)), failed=(key, None))
+        self._item = item
 
 
 class _FacetRow(QFrame):
@@ -1401,10 +1388,13 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         th = self._scan_threads.get(k)
         if th is None:
             th = _ScanFind(k, folder, xy)
-            th.signals.done.connect(self._on_scan)
+            th.done.connect(self._on_scan_found)
             self._scan_threads[k] = th
-            th.start()
+            start_detached(th, _LIVE)
         return th
+
+    def _on_scan_found(self, _gen: int, res, _err: str) -> None:
+        self._on_scan(*res)
 
     def _on_scan(self, k: tuple, crop) -> None:
         self._scan_threads.pop(k, None)
