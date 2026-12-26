@@ -105,6 +105,21 @@ def get_thumb_path(src: Path, *,
                            extra=f"t{tier.thumb_px}q{tier.thumb_q}", pixels=pixels)
 
 
+def thumb_px() -> int:
+    """지금 세션의 썸네일 긴 변."""
+    return int(_active_tier.thumb_px) if _active_tier else config.Sizing.THUMB_PX
+
+
+def peek_thumb(src: Path) -> Optional[Path]:
+    """이미 만들어 둔 썸네일이 있으면 그 경로 — 만들지 않으므로 화면 스레드에서 불러도 된다."""
+    t = _active_tier
+    out = cache.cache_path(Path(src), "thumb", extra=f"t{t.thumb_px}q{t.thumb_q}" if t else "")
+    try:
+        return out if out.stat().st_size > 0 and _jpeg_complete(out) else None
+    except OSError:
+        return None
+
+
 def get_map_thumb_path(src: Path) -> Path:
     """Wafer map 툴팁용 **저화질** 썸네일(:data:`config.Sizing.MAP_THUMB_PX`).
 
