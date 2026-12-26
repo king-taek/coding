@@ -362,6 +362,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._match_page = None
         self._result_page = None
         self._match_review_page = None
+        self._going_to = None              # 넘어가는 중이면 그 화면(끝난 뒤에도 그대로 = 지금 화면)
         self._build_pages(progress)
 
         # 자동 저장 타이머 -----------------------------------------------
@@ -3677,15 +3678,17 @@ class MainWindow(MultiValFlow, QMainWindow):
     def _on_page_overlay(self, active: bool) -> None:
         """L13 — 화면 덮개가 뜨면 단계 메뉴를 잠그고, 걷히면 지금 화면 기준으로 되돌린다.
 
-        신호를 보낸 덮개의 화면이 지금 화면일 때만 반응한다(늦게 걷힌 다른 화면 덮개가 잠금을 풀지 않게)."""
+        신호를 보낸 덮개의 화면이 지금 화면일 때만 반응한다(늦게 걷힌 다른 화면 덮개가 잠금을 풀지 않게).
+        넘어가는 동안의 '지금 화면' 은 **가는 곳**이다 — 단계 줄이 먼저 가 있으므로, 그 사이 옛 화면
+        덮개가 걷힌다고 되돌리면 새 화면 내내 옛 단계를 가리킨다(쌍이 많은 매칭 → 매치 검토)."""
         ov = self.sender()
         page = ov.parent() if ov is not None else None
-        if page is not self._stack.currentWidget():
+        if page is not (self._going_to or self._stack.currentWidget()):
             return
         if active:
             self._rail.set_navigable(())
         else:
-            self._sync_rail(self._stack.currentWidget())
+            self._sync_rail(page)
 
     def _on_rail_step_clicked(self, target: int) -> None:
         """레일에서 지난 단계를 눌렀다 — 그 화면이 가진 복귀 흐름을 그대로 부른다.
@@ -3822,6 +3825,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 대신 그 화면 제목을 띄우고, 다른 화면으로 가면 단계로 돌아간다(도구 페이지에 둔 채
         # 흐름이 넘어가도).
         old = self._stack.currentWidget()
+        self._going_to = w
         sliding = not (old is w or old is None or not animate
                        or not motion.enabled())
         self._sync_journey_title(w)
