@@ -282,6 +282,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._img_scroll.setSizePolicy(QSizePolicy.Policy.Expanding,
                                        QSizePolicy.Policy.Expanding)
         cl.addWidget(self._img_scroll, stretch=1)
+        cl.addSpacing(6)
         # ★ 이 화면에는 누를 것을 두지 않는다('매치 없음' 버튼 · N · 되돌리기) — 2단계는 늘
         #   자동이라, 사슬이 도는 동안 눌리면 처리 중이던 사진이 조용히 미탐으로 확정되거나
         #   ref↔val 이 한 칸씩 밀렸다(실측).
