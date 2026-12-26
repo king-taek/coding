@@ -451,8 +451,8 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
   **그 슬롯이 통째로 '매치 실패'** 가 된다. 섞이면 전부 절대좌표로 내린다.
 - **두 Scanresult 스캔의 번호 출발점 차이는 매칭 사본에서만 뺀다**(`coords/scan_start.py`, 사용자 결정 A 2026-11-15 '번호 그대로, 매칭만 맞춤').
   스캔마다 `S = (Δc − col_origin, row_total − Δr)`(Δ = `WaferMapRecipe.ini [Input_Update]` RefPoint1 − CustPoint1, 기준은 앱이 실제로 쓴 값)이고
-  슬롯의 검증 쪽 `camtek_ini` 좌표에서 `S_val − S_ref` 를 뺀다(notch 회전 **전**). 보통 스캔끼리는 0 이다(모은 자료의 같은 웨이퍼 쌍 전부 0,
-  QORVO 6H7ENK CTX 6412 만 (1, 2) — 두 스캔에 같이 찍힌 Defect 5개로 확인, 관측). `Enable=1 · PointsSet=1 · Mirror=0 · ImportFlippedMap=0 ·
+  슬롯의 검증 쪽 `camtek_ini` 좌표에서 `S_val − S_ref` 를 뺀다(notch 회전 **전**). 보통 스캔끼리는 0 이다(0 이 아닌 것은 모두 QORVO 이고 (1, 2):
+  6H7ENK CTX 6412 — 두 스캔에 같이 찍힌 Defect 5개로 확인 · W97218 의 AOI-11 과 AOI-6 'PR RW' 스캔 — 번호표가 둘 다 있는 14쌍, 빼면 같은 자리 사진 10 → 66장(65장이 같은 die), 관측 2026-12-26). `Enable=1 · PointsSet=1 · Mirror=0 · ImportFlippedMap=0 ·
   ShiftDie 0 · 두 기준점 쌍의 Δ 같음` 이 아니거나 한쪽 폴더라도 모르면 손대지 않는다(EDGE 레시피는 `Enable=0`). 화면 · 엑셀 · Wafer map 번호에 새게 하지 마라. 골든: `test_scan_start.py`.
 - 좌표 기반 매칭(`workers/coord_matcher.py`)의 후보 게이트는 **(col,row) ±1 이내**다(정답 도구
   AOI Data Viewer VBA `Module_Compare`: `Abs(col차)<=1 And Abs(row차)<=1`). KLA↔Camtek 처럼
