@@ -55,6 +55,7 @@ from ...utils import image_io
 from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
 from . import photo_menu
+from .photo_tile import PhotoClicks, PhotoLabel
 from . import sheet_host as sheets
 
 # 허용 오차 폴백 — 값이 안 들어왔을 때만 쓴다.  **단일 출처는 config** 다
@@ -204,13 +205,12 @@ def _load_full_pixmap_scaled(path: Path, size: int) -> QPixmap:
         return fallback
 
 
-class _CandidateTile(QFrame):
+class _CandidateTile(PhotoClicks, QFrame):
     """후보 사진 타일.
 
     - 클릭 = 선택(파란 테두리)만, 즉시 매칭하지 않는다 (#1a).
     - 더블클릭 · 우클릭 [크게 보기] = 좌우(기준·후보) 비교 크게보기 (#1e).
-    - 이미지는 사전 생성된 mid 캐시를 소스로 빠르게 로드하고(#1c), 슬라이더로
-      재디코드 없이 인플레이스 재스케일한다.
+    - 이미지는 중간 이미지를 소스로(#1c), 슬라이더는 재디코드 없이 다시 맞춘다.
     """
 
     selected = pyqtSignal(object)          # ImageItem (클릭 선택)
@@ -230,29 +230,18 @@ class _CandidateTile(QFrame):
         self._coord_mode = bool(coord_mode)
         self._tolerance = float(tolerance) if tolerance > 0 else _DFLT_TOL
         self._size = int(size)
-        self._image_loaded = False
         self._is_selected = False
-        # 슬라이더 리사이즈를 재디코드 없이 처리하기 위한 소스(최대크기) 픽스맵.
-        self._source_pix: Optional[QPixmap] = None
         self.setObjectName("candTile")
         self.setProperty("role", "card-soft")
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.init_clicks()                      # 우클릭 → 좌우 비교 크게보기 (#1e)
         self.setFixedSize(self._size + 16,
                           self._size + _CAND_CAP_PX + _CAND_SCORE_PX + 24)
-        # 우클릭 → 좌우 비교 크게보기 (#1e).
-        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.customContextMenuRequested.connect(self._on_context_menu)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(4)
 
-        self._img_label = QLabel(self)
-        self._img_label.setFixedSize(self._size, self._size)
-        self._img_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ph = QPixmap(self._size, self._size)
-        ph.fill(QColor(theme.PANEL))
-        self._img_label.setPixmap(ph)
+        self._img_label = PhotoLabel(item.path, self._size, parent=self, mid=True, fill=theme.PANEL)
         lay.addWidget(self._img_label, alignment=Qt.AlignmentFlag.AlignCenter)
 
         self._score_label = QLabel(self.score_text(), self)
@@ -274,37 +263,12 @@ class _CandidateTile(QFrame):
         self._cap = cap
         lay.addWidget(cap)
 
-    def paintEvent(self, event):  # noqa: N802
-        super().paintEvent(event)
-        if not self._image_loaded:
-            self._image_loaded = True
-            QTimer.singleShot(0, self._load_full)
-
-    def _load_full(self) -> None:
-        try:
-            # 사전 생성된 mid 캐시(~800px)를 소스로 → 원본 디코드 없이 빠르게 (#1c).
-            self._source_pix = image_io.load_thumb_qpixmap(
-                Path(self.item.path), _SIZE_MAX_PX, kind="mid")
-            self._apply_scaled()
-        except Exception:
-            pass
-
-    def _apply_scaled(self) -> None:
-        if self._source_pix is None or self._source_pix.isNull():
-            return
-        self._img_label.setPixmap(self._source_pix.scaled(
-            self._size, self._size,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        ))
-
     def set_display_size(self, size: int) -> None:
-        """슬라이더로 타일 크기 변경 (#1) — 재생성/재디코드 없이 보관 픽스맵 재스케일."""
+        """슬라이더로 타일 크기 변경 (#1) — 재생성/재디코드 없이."""
         self._size = int(size)
         self.setFixedSize(self._size + 16,
                           self._size + _CAND_CAP_PX + _CAND_SCORE_PX + 24)
-        self._img_label.setFixedSize(self._size, self._size)
-        self._apply_scaled()
+        self._img_label.set_side(self._size)
 
     def score_text(self) -> str:
         """타일·비교뷰가 함께 쓰는 점수 표기 — **한 곳에서만** 만든다.
@@ -330,22 +294,12 @@ class _CandidateTile(QFrame):
         self._is_selected = bool(selected)
         theme.set_picked(self, self._is_selected)   # 고른 모양은 QSS 한 규칙(E1a · C8)
 
-    def mousePressEvent(self, event):  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.selected.emit(self.item)
-        super().mousePressEvent(event)
+    # 더블클릭의 첫 누름이 이미 골랐다 — 고른 뒤 크게 보는 것은 괜찮다(현택님 2026-11-24).
+    def on_click(self) -> None:
+        self.selected.emit(self.item)
 
-    def mouseDoubleClickEvent(self, event):  # noqa: N802
-        # 더블클릭 = 크게 보기(현택님 2026-11-24).  첫 누름이 이미 골랐다 — 고른 뒤 크게 보는 것은 괜찮다.
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.view_requested.emit(self.item)
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
-
-    def _on_context_menu(self, pos) -> None:
-        if photo_menu.ask(self, self.mapToGlobal(pos), self.item.path):
-            self.view_requested.emit(self.item)
+    def on_view(self) -> None:
+        self.view_requested.emit(self.item)
 
 
 class _RefPhoto(QLabel):

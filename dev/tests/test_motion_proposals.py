@@ -284,35 +284,24 @@ def test_toast_tick_margin_added_once_and_hidden_after(styled_qapp, motion_on):
 # ── 10안: 검토 썸네일 중간 캐시는 UI 스레드 밖에서 만든다 ──────────────────
 def test_thumb_loader_delivers_off_thread(styled_qapp, monkeypatch, tmp_path):
     import threading
-    from aoi_verification.app.ui.pages import match_review_page as mrp
+    from aoi_verification.app.ui.widgets import photo_tile
     from aoi_verification.app.utils import image_io
-    seen = {}
-
-    def _fake_mid(path, *a, **k):
-        seen["thread"] = threading.current_thread()
-        return path
-
-    monkeypatch.setattr(image_io, "get_mid_path", _fake_mid)
-
-    class _Thumb(QWidget):
-        def __init__(self):
-            super().__init__()
-            self._path = str(tmp_path / "a.jpg")
-            self.loaded = 0
-
-        def _load(self, *a, **k):
-            self.loaded += 1
-
     calls = []
     monkeypatch.setattr(image_io, "get_mid_path",
-                        lambda p, *a, **k: (calls.append(1), _fake_mid(p)))
-    loader = mrp._ThumbLoader()
+                        lambda p, *a, **k: (calls.append(threading.current_thread()), p)[1])
+
+    class _Thumb(QWidget):
+        loaded = 0
+
+        def receive(self, *a):
+            self.loaded += 1
+
+    loader = photo_tile.PhotoLoads()
     t1, t2 = _Thumb(), _Thumb()
-    loader.request(t1)
-    loader.request(t2)                        # 같은 사진 — 파일은 한 번만 만든다
+    loader.request(t1, str(tmp_path / "a.jpg"), "mid")
+    loader.request(t2, str(tmp_path / "a.jpg"), "mid")     # 같은 사진 — 파일은 한 번만 만든다
     _spin(styled_qapp, 300)
-    assert seen["thread"] is not threading.main_thread()
-    assert len(calls) == 1
+    assert len(calls) == 1 and calls[0] is not threading.main_thread()
     assert (t1.loaded, t2.loaded) == (1, 1)
     t1.deleteLater()
     t2.deleteLater()

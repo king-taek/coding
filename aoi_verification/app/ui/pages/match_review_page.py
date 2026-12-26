@@ -13,13 +13,11 @@
 
 from __future__ import annotations
 
-import weakref
-from concurrent.futures import wait
 from pathlib import Path
 
-from PyQt6.QtCore import (QEvent, QObject, QPoint, QRect, QRectF, Qt, QTimer,
+from PyQt6.QtCore import (QEvent, QPoint, QRect, QRectF, Qt, QTimer,
                           pyqtSignal)
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PyQt6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout,
                              QLabel, QScrollArea, QSizePolicy,
                              QVBoxLayout, QWidget)
@@ -29,15 +27,14 @@ from .. import motion
 from .. import theme
 from ..deferred import call_later
 from ..score_fmt import fmt_score
-from ..thread_pools import alive, thread_pool
 from ...models.result import MatchResult, MissEntry
 from ...models.slot import ImageItem, wafer_title
-from ...utils import image_io
 from ..widgets.neon_button import NeonButton
 from ..widgets.app_logo import build_logo_label
 from ..widgets.loading_overlay import LoadingOverlay
 from ..widgets.no_wheel_slider import SizeRow
-from ..widgets import photo_menu
+from ..widgets import photo_menu, photo_tile
+from ..widgets.photo_tile import PhotoClicks, PhotoLabel
 from ..widgets import sheet_host as sheets
 from ... import config as _config
 from ...coords import number_risk as _number_risk
@@ -150,84 +147,16 @@ def tally(matches, unmatched_keys, coord_mode: bool) -> tuple[int, int, int]:
     return ok, over, none
 
 
-class _ThumbLoader(QObject):
-    """중간 크기 캐시 파일 만들기(디코드 · 축소 · 저장)를 **UI 스레드 밖**에서 한다(10안).
-
-    ★ 예전엔 첫 paint 가 그 일을 UI 스레드에서 했다.  검토 화면에 처음 들어갈 때
-      전환 스냅샷이 썸네일을 그리는 순간 이 일이 한꺼번에 걸려, 전환이 약 0.25초
-      (검토 300행이면 0.5초) 멈췄다가 툭 나타났다(실측).  파일을 만드는 일만 일꾼
-      스레드가 하고, ``QPixmap`` 은 Qt 규칙대로 UI 스레드에서 만든다(``_LazyThumb._load``).
-    ★ 썸네일이 그사이 사라질 수 있으므로 약한 참조로 기다린다 — 죽은 위젯을 만지지 않는다.
-    """
-
-    ready = pyqtSignal(str)
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._pool = thread_pool(2, "review-thumb")      # 앱을 닫으면 줄 선 작업은 버린다
-        self._waiting: dict[str, list] = {}
-        # 일꾼 스레드에서 emit → 받는 쪽(이 객체)은 UI 스레드 소속이라 큐 연결이 된다.
-        self.ready.connect(self._deliver)
-
-    def request(self, thumb: "_LazyThumb") -> None:
-        key = str(thumb._path)
-        waiting = self._waiting.setdefault(key, [])
-        waiting.append(weakref.ref(thumb))
-        if len(waiting) == 1:                    # 같은 사진은 한 번만 만든다
-            self._pool.submit(self._work, key)
-
-    def _work(self, key: str) -> None:
-        try:
-            image_io.get_mid_path(Path(key))
-        except Exception:
-            pass                                 # 실패는 _load 의 폴백 그림이 맡는다
-        self.ready.emit(key)
-
-    def _deliver(self, key: str) -> None:
-        for ref in self._waiting.pop(key, []):
-            thumb = ref()
-            if thumb is None:
-                continue
-            try:
-                thumb._load()
-            except RuntimeError:
-                pass                             # 위젯이 이미 사라졌다
-
-
-def _ensure_mid(path: Path) -> None:
-    """일꾼 스레드용 — 중간 크기 캐시 파일만 만든다(실패는 `_load` 의 폴백 그림이 맡는다)."""
-    try:
-        image_io.get_mid_path(Path(path))
-    except Exception:
-        pass
-
-
-_thumb_loader: _ThumbLoader | None = None
-
-
-def _get_thumb_loader() -> _ThumbLoader:
-    global _thumb_loader
-    if _thumb_loader is None or not alive(_thumb_loader._pool):
-        _thumb_loader = _ThumbLoader()
-    return _thumb_loader
-
-
-class _LazyThumb(QLabel):
-    """첫 paint 시점에 썸네일을 지연 디코드하고, 우클릭 ‘크게보기’ 를 지원 (#6-4/#13)."""
+class _LazyThumb(PhotoLabel):
+    """검토 화면의 사진 칸 — 늘 중간 이미지(또렷하게), 우클릭 ‘크게보기’ 지원 (#6-4/#13)."""
 
     def __init__(self, path: Path, *, size: int = _THUMB_PX,
                  subtle: bool = False, enable_context_menu: bool = True,
                  on_view=None, parent=None) -> None:
-        super().__init__(parent)
-        self._path = Path(path)
-        self._size = int(size)
-        self._image_loaded = False
+        # 읽기 전 바탕은 패널보다 살짝 밝은 elev.
+        super().__init__(path, size, parent=parent, mid=True, fill=theme.ELEV)
         # 우클릭 ‘크게보기’ 동작 — 콜백이 주어지면 단일 확대 대신 좌우 비교를 연다 (#5).
         self._on_view = on_view
-        # 슬라이더 리사이즈를 재디코드 없이 처리하기 위한 원본(최대크기) 픽스맵.
-        self._source_pix: QPixmap | None = None
-        self.setFixedSize(self._size, self._size)
-        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         # 프레임을 패널보다 밝은 thumb_frame 으로 — 어두운 다이가 어두운 패널에
         # 묻히지 않게 경계를 분명히(C1). 차순위는 점선으로 '후보' 성격 유지.
         # ★ 인스턴스별 setStyleSheet 를 쓰지 않는다(#렉).  한 화면에 썸네일이 수백 개
@@ -236,10 +165,6 @@ class _LazyThumb(QLabel):
         #   같은 그림을 그리면서 비용은 1회다.  덤으로 색이 생성 시점에 박히지 않는다.
         self.setProperty("role", "thumbFrame")
         self.setProperty("subtle", "true" if subtle else "false")
-        # placeholder — 첫 paint 후 실제 이미지로 교체(패널보다 살짝 밝은 elev 바탕).
-        ph = QPixmap(self._size, self._size)
-        ph.fill(QColor(theme.ELEV))
-        self.setPixmap(ph)
         # 우클릭 컨텍스트 메뉴 (크게보기). 차순위 타일 내부 썸네일은 상위
         # _RunnerUpTile 이 좌우 비교 뷰어를 직접 열도록 비활성화한다 (#4).
         # 왼쪽 클릭도 같은 '크게 보기'(현택님: 사진 클릭하면 크게) — 차순위 타일 안의
@@ -250,47 +175,19 @@ class _LazyThumb(QLabel):
             self.customContextMenuRequested.connect(self._on_context_menu)
             self.setCursor(Qt.CursorShape.PointingHandCursor)
 
-    def paintEvent(self, event):  # noqa: N802
-        super().paintEvent(event)
-        if not self._image_loaded:
-            self._image_loaded = True
-            _get_thumb_loader().request(self)
-
-    def _load(self) -> None:
-        try:
-            # mid 캐시(~800px)를 소스로 → 인라인 표시도 선명(고화질, #4). 슬라이더
-            # 변경 시엔 재디코드 없이 이 보관 픽스맵을 재스케일.
-            self._source_pix = image_io.load_thumb_qpixmap(
-                self._path, _SIZE_MAX_PX, kind="mid")
-            self._apply_scaled()
-        except Exception:
-            pass
-
-    def _apply_scaled(self) -> None:
-        if self._source_pix is None or self._source_pix.isNull():
-            return
-        self.setPixmap(self._source_pix.scaled(
-            self._size, self._size,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        ))
-
     def set_size(self, size: int) -> None:
-        """슬라이더로 크기를 바꿀 때 호출 (#2) — 재디코드 없이 보관 픽스맵 재스케일.
-        아직 로드 전이면 다음 paint 에서 새 크기 기준으로 로드된다."""
-        self._size = int(size)
-        self.setFixedSize(self._size, self._size)
-        self._apply_scaled()
+        """슬라이더로 크기를 바꿀 때 호출 (#2)."""
+        self.set_side(int(size))
 
     def _on_context_menu(self, pos) -> None:
-        if photo_menu.ask(self, self.mapToGlobal(pos), self._path):
+        if photo_menu.ask(self, self.mapToGlobal(pos), self.path):
             self._view_large()
 
     def _view_large(self) -> None:
         if self._on_view is not None:
             self._on_view()
         else:
-            _open_fullscreen(self._path, self.window())
+            _open_fullscreen(self.path, self.window())
 
     def mousePressEvent(self, event):  # noqa: N802
         if self._click_to_view and event.button() == Qt.MouseButton.LeftButton:
@@ -327,7 +224,7 @@ class _PairCrossOut(QWidget):
         p.drawLine(m, self.height() - m, self.width() - m, m)
 
 
-class _RunnerUpTile(QFrame):
+class _RunnerUpTile(PhotoClicks, QFrame):
     """클릭 가능한 차순위 후보 썸네일.  클릭 시 swap_requested(item, score).
 
     우클릭 '크게 보기' 가 좌우(기준·후보) 비교 뷰어를 연다 (#4) — view_requested.
@@ -342,10 +239,8 @@ class _RunnerUpTile(QFrame):
         super().__init__(parent)
         self.item = item
         self.score = float(score)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.init_clicks()
         self.setToolTip(i18n.KO.RUNNERUP_TOOLTIP)
-        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.customContextMenuRequested.connect(self._on_context_menu)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(2)
@@ -374,23 +269,12 @@ class _RunnerUpTile(QFrame):
         """슬라이더 변경 시 썸네일을 그 자리에서 재스케일 (#2)."""
         self._img.set_size(size)
 
-    def mousePressEvent(self, event):  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.swap_requested.emit(self.item, self.score)
-        super().mousePressEvent(event)
+    # 더블클릭의 첫 누름은 이미 교체를 했다 — 교체한 뒤 크게 보는 것은 괜찮다(현택님 2026-11-24).
+    def on_click(self) -> None:
+        self.swap_requested.emit(self.item, self.score)
 
-    def mouseDoubleClickEvent(self, event):  # noqa: N802
-        # 더블클릭 = 크게 보기(현택님 2026-11-24 결정으로 바꿈 — 예전엔 오발 때문에 뺐다).
-        # 첫 번째 누름은 이미 교체를 했다 — 교체한 뒤 크게 보는 것은 괜찮다(같은 결정).
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.view_requested.emit(self.item)
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
-
-    def _on_context_menu(self, pos) -> None:
-        if photo_menu.ask(self, self.mapToGlobal(pos), self.item.path):
-            self.view_requested.emit(self.item)
+    def on_view(self) -> None:
+        self.view_requested.emit(self.item)
 
 
 class _MatchRow(QFrame):
@@ -1475,10 +1359,9 @@ class MatchReviewPage(QWidget):
 
         화면 전환 스냅샷(`prepare_snapshot`)은 그 뒤에 오므로, 그때는 대개 파일이 이미
         있어 UI 스레드는 읽기만 한다."""
-        pool = _get_thumb_loader()._pool
         for row in self._rows[:self._ENTRANCE_ROWS]:
             for th in row.findChildren(_LazyThumb):
-                pool.submit(_ensure_mid, th._path)
+                photo_tile.loads().warm(th.path, "mid")
 
     def prepare_snapshot(self) -> None:
         """화면 전환이 이 페이지를 찍기 **직전**에 창이 부른다(F1A — 행이 두 번 나타나던 결함).
@@ -1505,15 +1388,8 @@ class MatchReviewPage(QWidget):
                 continue
             if not QRect(row.mapTo(vp, QPoint(0, 0)), row.size()).intersects(vis):
                 continue
-            thumbs += [t for t in row.findChildren(_LazyThumb) if not t._image_loaded]
-        if thumbs:
-            pool = _get_thumb_loader()._pool
-            futs = {pool.submit(_ensure_mid, t._path): t for t in thumbs}
-            done, _ = wait(futs, timeout=self._SNAPSHOT_THUMB_WAIT_S)
-            for f in done:
-                th = futs[f]
-                th._image_loaded = True
-                th._load()
+            thumbs += row.findChildren(_LazyThumb)
+        photo_tile.wait_for(thumbs, self._SNAPSHOT_THUMB_WAIT_S)
         if getattr(self, "_entrance_pending", False) and not self._pending_rows:
             self._entrance_pending = False      # 전환이 곧 진입 모션 — 한 번만 등장
 

@@ -241,14 +241,13 @@ class PhotoLabel(QLabel):
 
 
 def wait_for(labels, timeout: float) -> None:
-    """화면을 찍기 직전 — 아직 그림이 없는 칸을 ``timeout`` 초까지 기다려 채운다."""
-    for label in labels:
-        label.load()
+    """화면을 찍기 직전 — 덜 채운 칸을 ``timeout`` 초까지 기다려 채운다.  못 채운 칸은 평소처럼 나중에."""
     pool = loads()
-    futs = {pool.warm(t.path, t.first_kind()): t for t in labels if t._src is None}
+    futs = {pool.warm(t.path, t.first_kind()): t for t in labels if not t._enough()}
     for f in wait(futs, timeout=timeout)[0]:
         t = futs[f]
         kind = t.first_kind()
+        t._asked = True
         t.receive(kind, _keep(t.path, kind, f.result()))
 
 
