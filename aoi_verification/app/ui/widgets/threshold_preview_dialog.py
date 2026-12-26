@@ -3984,9 +3984,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
             self.zone_btns[key].setChecked(True)
         self._open = None
         self._shown = PAGE_TILES
-        self._render_rules()
-        self._render_summary()
-        self._render_tiles()
+        self._swap(lambda: (self._render_rules(), self._render_summary(), self._render_tiles()))
 
     def _set_tab(self, key: str) -> None:
         self._flush_slide()

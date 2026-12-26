@@ -26,7 +26,7 @@ def test_place_crossfades(module, cls, name):
     assert "motion.swap_over(" in inspect.getsource(getattr(owner, name))
 
 
-@pytest.mark.parametrize("name", ["_set_tab", "set_sort", "set_mode"])
+@pytest.mark.parametrize("name", ["_set_tab", "_set_zone", "set_sort", "set_mode"])
 def test_overkill_switches_use_swap(name):
     from aoi_verification.app.ui.widgets.threshold_preview_dialog import ThresholdPreviewDialog
     assert "self._swap(" in inspect.getsource(getattr(ThresholdPreviewDialog, name))
