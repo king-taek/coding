@@ -262,13 +262,12 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
 - 추론은 전부 OpenVINO 다. **변환 결과(IR)만 저장소 `runtime/ir/` 에 커밋해 두고** 앱은
   읽기만 한다. 런타임에 변환 수단은 없다.
 - **조회 규칙은 하나**: `paths.bundled_ir_dir()` = `resource_path("runtime/ir")`.
-  개발·포터블·exe·온라인 네 배포가 같은 자리를 본다. 설치 루트 기반 판정
-  (`_exe_install_root`)을 여기 끌어다 쓰지 마라 — 온라인 배포가 못 찾는다.
+  개발 트리와 배포본이 같은 자리를 본다. 설치 루트 기반 판정
+  (`_exe_install_root`)을 여기 끌어다 쓰지 마라(회귀 가드: `dev/tests/test_ir_bundle.py`).
 - **백본을 바꾸면 `python scripts/internal/make_ir.py` 를 돌려 다시 굽고 커밋한다.**
   `portable_build.IR_MODELS` 와 이름이 같아야 한다. 앱 코드에만 추가하면 사용자 PC 에는
   IR 이 없어 그 유닛이 조용히 CPU 폴백으로 떨어진다.
-- 빌드는 커밋된 IR 을 **복사만** 한다(`_place_ir`). 커밋 전이면 그 자리에서 변환하지만,
-  **온라인 배포(`build.py online`)는 아무것도 동봉하지 않으므로 커밋을 요구**한다.
+- 빌드는 커밋된 IR 을 **복사만** 한다(`_place_ir`). 커밋 전이면 그 자리에서 변환한다.
 - `ov.save_model` 의 **`compress_to_fp16` 기본값은 True** 다. 반드시 `False` 를 준다 —
   FP16 반올림은 임베딩 값을 바꾼다("정확도는 절대 깨지 않는다"). 변환 전 `.eval()` 도 필수
   (BatchNorm 폴딩). 회귀 가드: `dev/tests/test_ir_bundle.py`.
@@ -401,7 +400,7 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
   (`camtek_live.lot_display_shift`) — 서로 다른 칸 3개 이상 · 맞은 사진의 90% 이상 · 시프트 0 은 10% 이하일 때만
   0 이 아닌 값을 채택한다(시프트 없는 4 LOT 278장은 0, FS UBM 42장은 −1). ±1 에서 못 정할 때만 ±2 바깥 고리를 같은 조건 +
   '2등도 10% 이하' 로 본다 — QORVO 6H7ENK CTX 는 장비 번호 상자가 고객 맵보다 넓어 (1, 2) 어긋났다(장비 화면 · Export 파일 · 55/55,
-  관측 2026-11-15, 사용자 결정 A '번호는 그대로, 매칭만 맞춤'). QORVO 는 특수 die 무늬가 되풀이돼 ±3 이상은 보지 마라. 이 조건을 느슨하게 하지 마라 — 틀린 시프트는 모든 사진을 한 칸 옮긴다. 맵으로 확인하지 못했고 파일명이 시프트를 쓴 적 있는 Job(`camtek_live.SHIFT_RISK_JOBS`, LIVE 파일명 맨 앞 = Scanresult Job 이름)이면 번호는 그대로 두고 Wafer map 에 노란 경고(`WARN_SHIFT_UNKNOWN`)를 띄운다 — 레시피는 바뀔 수 있어 그 목록으로 번호를 고치지 마라(사용자 결정 2026-11-14). Job 과 상관없이, 못 정했는데 시프트 0 도 사진의 90% 를 못 맞히면 노란 경고(`WARN_MAP_MISMATCH`, `camtek_live.lot_shift_doubtful`)를 띄운다 — 번호는 그대로다(사용자 결정 2026-11-15, QORVO 50개 단계 거짓 경고 0). 두 경우 모두 `camtek_live.resolve` 가 `number_warn`(`shift_unknown` · `shift_doubt`)을 남겨 매칭 · 검토 화면 큰 경고와 사진 정보 · 엑셀 '⚠ 번호' 줄에도 나온다(사용자 결정 2026-12-06, 좌표 점검 L2 — 노란 띠만으로는 매칭 화면에서 안 보였다). Wafer map 은 그 코드로 노란 띠를 세고 빨간 번호 경고(`guessed`)에는 넣지 않는다. row 시프트 실물은 없다(가정).
+  관측 2026-11-15, 사용자 결정 A '번호는 그대로, 매칭만 맞춤'). QORVO 는 특수 die 무늬가 되풀이돼 ±3 이상은 보지 마라. 이 조건을 느슨하게 하지 마라 — 틀린 시프트는 모든 사진을 한 칸 옮긴다. 맵으로 확인하지 못했고 파일명이 시프트를 쓴 적 있는 Job(`camtek_live.SHIFT_RISK_JOBS`, LIVE 파일명 맨 앞 = Scanresult Job 이름)이면 번호는 그대로 두고 Wafer map 에 노란 경고(`WARN_SHIFT_UNKNOWN`)를 띄운다 — 레시피는 바뀔 수 있어 그 목록으로 번호를 고치지 마라(사용자 결정 2026-11-14). Job 과 상관없이, 못 정했는데 시프트 0 도 사진의 90% 를 못 맞히면 노란 경고(`WARN_MAP_MISMATCH`, `camtek_live.lot_shift_doubtful`)를 띄운다 — 번호는 그대로다(사용자 결정 2026-11-15, QORVO 50개 단계 거짓 경고 0). 두 경우 모두 `camtek_live.resolve` 가 `number_warn`(`shift_unknown` · `shift_doubt`)을 남겨 매칭 · 검토 화면 큰 경고와 사진 정보 · 엑셀 '⚠ 번호' 줄에도 나온다(사용자 결정 2026-12-06, 좌표 점검 L2 — 노란 띠만으로는 매칭 화면에서 안 보였다). Wafer map 은 그 코드로 노란 띠를 세고 빨간 번호 경고(`guessed`)에는 넣지 않는다.
   row 시프트는 방향 1 실물만 있다(KENDALL A0 PI3 (−1, −3), 장비도 앱도 안 더함) — 방향 2 로 row 를 더하는 실물은 아직 없다(가정, 2026-12-06).
   ⚠ 시프트 −1 레시피의 맨 왼쪽 열은 화면 col −1 이다 — Scanresult 쪽 앱 화면 번호 (−1, 5) 가 장비 화면과 같았다(T254 UFM-FS W6634103XYB1, 관측 2026-11-14).
   다만 그런 LIVE 파일명이 오면 `parse_live_name` 이 음수로 버린다(Conder 이름 18,322장 중 음수 0장이라 미해결로 둔다). 골든: `test_display_shift.py`.
@@ -542,7 +541,7 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
     `python -m pytest` 가 루트에서 testpaths 로 찾는다).
   - `dev/tests/conftest.py`·`dev/tests/test_no_spyder_conda.py` 는 루트를 `parents[2]` 로 잡는다.
   - 양식 템플릿: `paths.template_path()` 가 `dev/양식.xlsx` 를 1순위로 찾는다. 포터블 빌드는
-    `portable_build.py`/`*.spec`/`updater` 가 `dev/양식.xlsx` → 앱 루트 `양식.xlsx` 로 복사한다.
+    `portable_build.py`/`updater` 가 `dev/양식.xlsx` → 앱 루트 `양식.xlsx` 로 복사한다.
   - 자동 업데이트: `updater._UPDATE_SKIP_TOP` 가 `dev/` 를 통째로 건너뛰되 `dev/양식.xlsx` 만 앱
     루트로 따로 복사한다(구동 필수). `dev/` 에 새 개발 데이터를 넣어도 자동으로 제외된다.
 - **루트 앵커(이동 금지)**: `README.md`·`main.py`·`requirements.txt`·`pytest.ini`·`.gitignore`·

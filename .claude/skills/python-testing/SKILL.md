@@ -39,15 +39,9 @@ def add(a, b):
 # Step 3: Refactor if needed (REFACTOR)
 ```
 
-### Coverage Requirements
+### Coverage
 
-- **Target**: 80%+ code coverage
-- **Critical paths**: 100% coverage required
-- Use `pytest --cov` to measure coverage
-
-```bash
-pytest --cov=mypackage --cov-report=term-missing --cov-report=html
-```
+Cover the behavior you changed and its edge cases. This repository does not install a coverage tool, so do not report a percentage.
 
 ## pytest Fundamentals
 
@@ -595,21 +589,9 @@ def test_with_tmpdir(tmpdir):
 ### Directory Structure
 
 ```
-tests/
-├── conftest.py                 # Shared fixtures
-├── __init__.py
-├── unit/                       # Unit tests
-│   ├── __init__.py
-│   ├── test_models.py
-│   ├── test_utils.py
-│   └── test_services.py
-├── integration/                # Integration tests
-│   ├── __init__.py
-│   ├── test_api.py
-│   └── test_database.py
-└── e2e/                        # End-to-end tests
-    ├── __init__.py
-    └── test_user_flow.py
+dev/tests/
+├── conftest.py                 # Shared fixtures (qapp, styled_qapp)
+└── test_*.py                   # One file per behavior or module
 ```
 
 ### Test Classes
@@ -645,7 +627,6 @@ class TestUserService:
 - **Use fixtures**: Eliminate duplication with fixtures
 - **Mock external dependencies**: Don't depend on external services
 - **Test edge cases**: Empty inputs, None values, boundary conditions
-- **Aim for 80%+ coverage**: Focus on critical paths
 - **Keep tests fast**: Use marks to separate slow tests
 
 ### DON'T
@@ -720,84 +701,18 @@ class TestCalculator:
             calculator.divide(10, 0)
 ```
 
-## pytest Configuration
-
-### pytest.ini
-
-```ini
-[pytest]
-testpaths = tests
-python_files = test_*.py
-python_classes = Test*
-python_functions = test_*
-addopts =
-    --strict-markers
-    --disable-warnings
-    --cov=mypackage
-    --cov-report=term-missing
-    --cov-report=html
-markers =
-    slow: marks tests as slow
-    integration: marks tests as integration tests
-    unit: marks tests as unit tests
-```
-
-### pyproject.toml
-
-```toml
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-python_files = ["test_*.py"]
-python_classes = ["Test*"]
-python_functions = ["test_*"]
-addopts = [
-    "--strict-markers",
-    "--cov=mypackage",
-    "--cov-report=term-missing",
-    "--cov-report=html",
-]
-markers = [
-    "slow: marks tests as slow",
-    "integration: marks tests as integration tests",
-    "unit: marks tests as unit tests",
-]
-```
-
 ## Running Tests
 
 ```bash
 # Run all tests
-pytest
+QT_QPA_PLATFORM=offscreen python -m pytest -q -n auto
 
-# Run specific file
-pytest tests/test_utils.py
+# Run without the Qt tests
+QT_QPA_PLATFORM=offscreen python -m pytest -q -n auto -m "not ui"
 
-# Run specific test
-pytest tests/test_utils.py::test_function
-
-# Run with verbose output
-pytest -v
-
-# Run with coverage
-pytest --cov=mypackage --cov-report=html
-
-# Run only fast tests
-pytest -m "not slow"
-
-# Run until first failure
-pytest -x
-
-# Run and stop on N failures
-pytest --maxfail=3
-
-# Run last failed tests
-pytest --lf
-
-# Run tests with pattern
-pytest -k "test_user"
-
-# Run with debugger on failure
-pytest --pdb
+# Run one file or one test
+QT_QPA_PLATFORM=offscreen python -m pytest -q dev/tests/test_module.py
+QT_QPA_PLATFORM=offscreen python -m pytest -q dev/tests/test_module.py::test_function
 ```
 
 ## Quick Reference
@@ -811,7 +726,6 @@ pytest --pdb
 | `pytest -m "not slow"` | Skip slow tests |
 | `@patch()` | Mock functions and classes |
 | `tmp_path` fixture | Automatic temp directory |
-| `pytest --cov` | Generate coverage report |
 | `assert` | Simple and readable assertions |
 
 **Remember**: Tests are code too. Keep them clean, readable, and maintainable. Good tests catch bugs; great tests prevent them.

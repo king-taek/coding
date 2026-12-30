@@ -40,3 +40,6 @@ graphify-out/
 
 # deep-interview 스킬 상태 · 스펙(개발 PC 전용)
 .omc/
+
+# skill-stocktake 스킬 점검 결과(생성물)
+.claude/skills/skill-stocktake/results.json
