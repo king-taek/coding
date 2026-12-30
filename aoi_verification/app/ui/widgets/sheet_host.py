@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from PyQt6 import sip
 from PyQt6.QtCore import (QEvent, QEventLoop, QObject, QPoint, QPointF,
                           QPropertyAnimation, QRect, QSize, Qt,
                           QVariantAnimation, pyqtSignal)
@@ -435,10 +436,13 @@ class SheetHost(QWidget):
                  "prev_focus": QApplication.focusWidget()}
         self._stack.append(entry)
 
-        finished_conn = None
+        done: list[int] = []        # 창이 루프 안에서 지워지면 result() 를 못 부른다 — 끝난 값을 받아 둔다
+
+        def finished(code, e=entry):
+            done.append(code)
+            self._close(e)
         if isinstance(widget, QDialog):
-            finished_conn = widget.finished.connect(
-                lambda _code, e=entry: self._close(e))
+            widget.finished.connect(finished)
         self._set_app_filter(True)
 
         self._drop_ghosts()          # 직전 시트의 퇴장 잔상과 겹치지 않게
@@ -461,12 +465,17 @@ class SheetHost(QWidget):
         try:
             loop.exec()                      # ★ exec() 과 같은 동기 의미
         finally:
-            if finished_conn is not None:
+            if isinstance(widget, QDialog):
                 try:
-                    widget.finished.disconnect(finished_conn)
+                    # 함수로 끊는다 — 연결 손잡이로 끊으면 PyQt 가 남의 연결까지 지웠다(뒤 화면 단축키가 죽음, 6.12.2).
+                    widget.finished.disconnect(finished)
                 except (TypeError, RuntimeError):
                     pass
-        return widget.result() if isinstance(widget, QDialog) else 0
+        if not isinstance(widget, QDialog):
+            return 0
+        if sip.isdeleted(widget):
+            return done[-1] if done else 0
+        return widget.result()
 
     # 시트가 아래에서 올라오는 거리.  ★ 불투명도만 바꾸면 '나타났다'는 사실만 전할 뿐
     # **어디서 왔는지**가 없어 툭 튀어나온 것처럼 읽힌다(사용자 지적).  위치와 불투명도를

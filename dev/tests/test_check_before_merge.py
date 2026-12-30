@@ -1,4 +1,4 @@
-"""올리기 전 검사 — 순수 판단은 그대로, push 자리에 거는 것은 임시 저장소에서 진짜 ``git push`` 로 본다."""
+"""올리기 전 점검 — 순수 판단은 그대로, push 자리에 거는 것은 임시 저장소에서 진짜 ``git push`` 로 본다."""
 from __future__ import annotations
 
 import importlib.util
@@ -6,7 +6,6 @@ import json
 import shutil
 import subprocess
 import sys
-import types
 from pathlib import Path
 
 import pytest
@@ -54,14 +53,29 @@ def test_script_is_not_shipped():
     assert "check_before_merge.py" not in updater._UPDATE_KEEP_ONLY["scripts"]
 
 
-# ── git push 자리 ──────────────────────────────────────────────────
+def test_numbers():
+    assert CBM.numbers("1-4, 7") == {1, 2, 3, 4, 7}
+
+
+# ── 점검하고 올리기 ────────────────────────────────────────────────────
 def golden(answer: str, day: str, said: str, *before) -> str:
     return json.dumps({"지키는 것": "맨 아래 띠", "답": answer, "말씀": [day, said], "지난 답": list(before)}, ensure_ascii=False)
 
 
+# 두 앱의 main.py 를 줄마다 견주는 앱 견주기
+COMPARE = '''import subprocess
+
+class Check:
+    def __init__(self, work): pass
+    def run(self, old, new):
+        a, b = (subprocess.run(["git", "show", f"{c}:main.py"], capture_output=True, text=True).stdout.split() for c in (old, new))
+        return [{"번호": n, "글": f"{n}. 단추 {x}"} for n, x in enumerate(sorted(set(a) ^ set(b)), 1)]
+'''
+
+
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
-    """작은 저장소 + 올릴 곳.  앱은 파일 하나이고, 앱 점검은 그 안에 'bug' 가, 골든은 'wrong' 이 있으면 걸린다."""
+    """작은 저장소 + 올릴 곳.  앱은 main.py 하나이고, 그 안에 'bug' 가 있으면 시험이 실패한다."""
     for k in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_PREFIX"):
         monkeypatch.delenv(k, raising=False)
     work = tmp_path / "work"
@@ -79,8 +93,19 @@ def repo(tmp_path, monkeypatch):
                 f = work / name
                 f.parent.mkdir(parents=True, exist_ok=True)
                 f.write_text(text, encoding="utf-8")
+
+        def commit(self):
             self.git("add", "-A")
             self.git("commit", "-qm", "x")
+
+        def check(self, *because, review="없음"):
+            told = []
+            if review is not None:
+                (tmp_path / "검토.txt").write_text(review, encoding="utf-8")
+                told = ["--review", str(tmp_path / "검토.txt")]
+            r = subprocess.run([sys.executable, str(SCRIPT), *told, *(x for b in because for x in ("--because", b))], cwd=work,
+                               capture_output=True, text=True, encoding="utf-8")
+            return r.returncode == 0, r.stdout + r.stderr
 
         def push(self):
             r = self.git("push", "origin", "HEAD:work", ok=False)
@@ -93,132 +118,122 @@ def repo(tmp_path, monkeypatch):
     me.git("config", "user.email", "t@example.com")
     me.git("config", "user.name", "t")
     me.git("remote", "add", "origin", str(tmp_path / "origin.git"))
-    for name in ("check_before_merge.py", "app_check.py"):
-        (work / "scripts/internal").mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROOT / "scripts" / "internal" / name, work / "scripts" / "internal")
-    bug, wrong = (f'from pathlib import Path\n\ndef test_app():\n    assert "{word}" not in Path("main.py").read_text()\n'
-                  for word in ("bug", "wrong"))
-    me.write({"aoi_verification/app/utils/updater.py": 'DEFAULT_BRANCH = "main"\n', "main.py": "1\n", "README.md": "1\n",
-              "aoi_verification/app/coords.py": "1\n" * 20,
-              ".gitignore": "__pycache__/\n.pytest_cache/\n", "dev/tests/test_app_check.py": bug, "dev/tests/test_golden.py": wrong,
-              "dev/골든/띠.json": golden("띠로 보인다", "2026-10-28", "구별해줘"), "dev/화면목록.tsv": "단추\t매칭\t모든 화면\n"})
+    me.write({"aoi_verification/app/utils/updater.py": 'DEFAULT_BRANCH = "main"\n', "main.py": "열기\n", "README.md": "1\n",
+              ".gitignore": "__pycache__/\n.pytest_cache/\n", "pytest.ini": "[pytest]\naddopts = -p no:cacheprovider\n",
+              "scripts/internal/app_check.py": COMPARE, SCRIPT: (ROOT / SCRIPT).read_text(encoding="utf-8"),
+              "dev/tests/test_app.py": 'from pathlib import Path\n\ndef test_app():\n    assert "bug" not in Path("main.py").read_text()\n',
+              "dev/골든/띠.json": golden("띠로 보인다", "2026-10-28", "구별해줘")})
+    me.commit()
     me.git("push", "-q", "origin", "main")
+    _load(work / SCRIPT).install_hook()
     return me
 
 
-@pytest.mark.parametrize("mistake", ["bug", "wrong"])
-def test_push_is_refused_until_the_app_passes(repo, mistake):
-    _load(repo.path / SCRIPT).install_hook()
-    repo.write({"main.py": mistake + "\n"})
+def test_only_what_was_checked_goes_up(repo):
+    repo.write({"main.py": "열기 닫기\n"})
+    repo.commit()
     ok, said = repo.push()
-    assert not ok and "올리지 않았습니다" in said
-    assert repo.git("ls-remote", "origin", "work").stdout == ""
-    repo.write({"main.py": "2\n"})
+    assert not ok and "점검한 적이 없습니다" in said and repo.git("ls-remote", "origin", "work").stdout == "", said
+    ok, said = repo.check(review="확인\t단추 닫기가 새로 생김")
+    assert not ok and "1. 검토에서 확인" in said and "1개(참고)" in said, said      # 확인한 흠에는 까닭이 있어야 한다
     ok, said = repo.push()
-    assert ok, said
-
-
-def test_push_checks_the_commit_not_the_folder(repo):
-    """작업 폴더에는 아직 커밋하지 않은 일이 섞여 있다 — 올라가는 것은 커밋이다."""
-    _load(repo.path / SCRIPT).install_hook()
-    repo.write({"main.py": "bug\n"})
-    (repo.path / "main.py").write_text("폴더에서만 고침\n", encoding="utf-8")
+    assert not ok and "까닭을 적지 않은 확인한 흠이 1개" in said, said
+    ok, said = repo.check("1=닫는 단추를 달라고 하심", review=None)
+    assert ok and "견준 그대로" in said and "닫는 단추를 달라고 하심 — 확인한 것 1개" in said, said
+    assert repo.push()[0]
+    repo.write({"main.py": "열기 닫기 지우기\n"})                          # 점검한 뒤 더 고친 것
+    repo.commit()
     assert not repo.push()[0]
-    repo.write({"main.py": "2\n"})
-    (repo.path / "main.py").write_text("bug\n")
-    ok, said = repo.push()
-    assert ok, said
+
+
+def test_failed_test_stops_it(repo):
+    repo.write({"main.py": "bug\n"})
+    ok, said = repo.check()
+    assert not ok and "✗ 실패" in said and "더 돌립니다" in said, said
+    repo.commit()
+    assert not repo.push()[0]
+
+
+def test_checked_before_commit_is_the_same_as_after(repo):
+    """커밋하기 전에 점검해도, 폴더 그대로 커밋하면 그 결과가 맞는다.  빼고 커밋하면 맞지 않는다."""
+    repo.write({"README.md": "2\n", "새 글.txt": "1\n"})
+    ok, said = repo.check()
+    assert ok and "앱이 그대로라 건너뜀" in said, said
+    repo.git("add", "README.md")
+    repo.git("commit", "-qm", "x")
+    assert not repo.push()[0]
+    repo.commit()
+    assert repo.push()[0]
 
 
 def test_every_branch_in_one_push_is_checked(repo):
-    _load(repo.path / SCRIPT).install_hook()
-    for name, text in {"a": "2\n", "b": "bug\n", "c": "3\n"}.items():
+    for name in "ab":
         repo.git("checkout", "-qb", name, "main")
-        repo.write({"main.py": text})
-    assert repo.git("push", "origin", "a", "b", "c", ok=False).returncode
+        repo.write({"README.md": name})
+        repo.commit()
+        if name == "a":
+            assert repo.check()[0]
+    assert repo.git("push", "origin", "a", ok=False).returncode == 0
+    assert repo.git("push", "origin", "a", "b", ok=False).returncode
 
 
-@pytest.mark.parametrize("change", ["옮김", "aoi_verification/app/안내.txt", "requirements.txt", "runtime/ir/a.xml",
-                                    "dev/골든/읽어주세요.md", "dev/화면목록.tsv", "scripts/internal/app_check.py"])
-def test_app_or_answer_change_is_noticed_whatever_the_file_name(repo, change):
-    _load(repo.path / SCRIPT).install_hook()
-    if change == "옮김":                                                # 앱에서 빠져나간 파일도 앱이 바뀐 것이다
-        repo.git("mv", "aoi_verification/app/coords.py", "docs.py")
-        repo.write({})
-    else:
-        old = repo.path / change
-        repo.write({change: (old.read_text(encoding="utf-8") if old.exists() else "") + "# 1\n"})
-    ok, said = repo.push()
-    assert ok and "건너뜀" not in said, said
-
-
-def test_removed_check_is_not_an_old_commit(repo):
-    _load(repo.path / SCRIPT).install_hook()
-    repo.git("rm", "-q", "dev/tests/test_golden.py")
-    repo.write({"main.py": "wrong\n"})
-    ok, said = repo.push()
-    assert not ok and "test_golden.py" in said, said
+@pytest.mark.parametrize("bad", ["2=없는 번호", "1", "1="])
+def test_because_must_name_a_real_change(repo, bad):
+    repo.write({"main.py": "열기 닫기\n"})
+    ok, said = repo.check(bad)
+    assert not ok and "번호=까닭" in said, said
 
 
 def test_old_commit_and_deleted_branch_are_let_through(repo):
     """이 점검을 모르던 때의 커밋에는 돌릴 것이 없다."""
-    _load(repo.path / SCRIPT).install_hook()
     repo.git("checkout", "-q", "--orphan", "old")
     repo.git("rm", "-rq", "--cached", "dev", "scripts")
     repo.git("commit", "-qm", "old")
     repo.git("checkout", "-qf", "main")
     r = repo.git("push", "origin", "old:work", ok=False)
-    assert r.returncode == 0 and "앱 점검이 없던 때" in r.stdout, r.stdout + r.stderr
+    assert r.returncode == 0, r.stdout + r.stderr
     r = repo.git("push", "origin", ":work", ok=False)
     assert r.returncode == 0, r.stderr
 
 
 @pytest.mark.parametrize("tool", ["no_such_module", "broken_module"])
-def test_push_is_refused_when_the_check_cannot_run(repo, tool):
-    """못 돌린 점검은 통과가 아니다 — 깔려 있어도 불러올 수 없으면 앱 시험은 말없이 건너뛰어진다."""
+def test_a_check_that_cannot_run_is_not_a_pass(repo, tool):
+    """깔려 있어도 불러올 수 없으면 앱 시험은 말없이 건너뛰어진다."""
     text = (repo.path / SCRIPT).read_text(encoding="utf-8")
     assert '"cv2"' in text
-    _load(repo.path / SCRIPT).install_hook()
-    repo.write({SCRIPT: text.replace('"cv2"', f'"{tool}"'), "main.py": "2\n",
-                "scripts/internal/broken_module.py": 'raise ImportError("DLL load failed")\n'})
-    ok, said = repo.push()
+    repo.write({SCRIPT: text.replace('"cv2"', f'"{tool}"'), "scripts/internal/broken_module.py": 'raise ImportError("DLL load failed")\n'})
+    ok, said = repo.check()
     assert not ok and tool in said and "통과" not in said, said
-    hook = repo.path / ".git/hooks/pre-push"
-    hook.write_text(hook.read_text(encoding="utf-8").replace(sys.executable, "/no/such/python"), encoding="utf-8")
-    ok, said = repo.push()
-    assert not ok and "/no/such/python" in said, said
 
 
-def test_python_that_cannot_run_the_app_does_not_take_over_the_hook(repo):
-    good = _load(repo.path / SCRIPT)
-    good.install_hook()
-    hook = repo.path / ".git/hooks/pre-push"
-    first = hook.read_text(encoding="utf-8")
-    good.TOOLS, good.sys = ("no_such_module",), types.SimpleNamespace(executable="/other/python")
-    good.install_hook()
-    assert hook.read_text(encoding="utf-8") == first
-
-
-def test_push_without_app_change_does_not_start_the_app(repo):
-    _load(repo.path / SCRIPT).install_hook()
-    repo.write({"README.md": "2\n", "dev/tests/test_x.py": "1\n"})
-    ok, said = repo.push()
-    assert ok and "건너뜀" in said and "실행" not in said, said
-
-
-def test_changed_golden_and_screens_are_written_out_for_the_reply(repo):
-    _load(repo.path / SCRIPT).install_hook()
+def test_changed_golden_is_written_out_for_the_reply(repo):
     old = {"답": "띠로 보인다", "말씀": ["2026-10-28", "구별해줘"]}
     repo.write({"dev/골든/띠.json": golden("띠가 보이지 않는다", "2026-12-22", "없애고 싶어", old),
-                "dev/골든/새것.json": golden("왼쪽 끝", "2026-12-25", "왼쪽에 넣어줘"),
-                "dev/화면목록.tsv": "단추\t매칭\t모든 화면\n단추\t도움말\t매칭\n"})
-    ok, said = repo.push()
+                "dev/골든/새것.json": golden("왼쪽 끝", "2026-12-25", "왼쪽에 넣어줘")})
+    ok, said = repo.check()
     assert ok, said
     for line in ("바뀐 골든 1개",
                  "- 맨 아래 띠: 띠로 보인다 (2026-10-28 “구별해줘”) → 띠가 보이지 않는다 (이번 “없애고 싶어”). 되돌리시려면 “되돌려”.",
-                 "새로 적은 골든 1개", "- 맨 아래 띠: 왼쪽 끝 (2026-12-25 “왼쪽에 넣어줘”)",
-                 "달라진 화면 1줄", "- 새로 생김: 단추 ‘도움말’ (매칭)"):
+                 "새로 적은 골든 1개", "- 맨 아래 띠: 왼쪽 끝 (2026-12-25 “왼쪽에 넣어줘”)"):
         assert line in said, said
+
+
+def test_an_app_change_needs_a_separate_review(repo):
+    """앱이 바뀌면 검토 답 없이는 통과하지 않고, 검토에서 확인한 흠은 까닭이 있어야 한다."""
+    repo.write({"main.py": "열기\n닫기\n"})
+    ok, said = repo.check(review=None)
+    assert not ok and "따로 검토" in said and "지시.md" in said
+    ok, said = repo.check(review="확인\t닫기를 두 번 누르면 멈춘다 (눌러 봄)\n의심\t느린 NAS\n")
+    assert not ok and "1. 검토에서 확인" in said and "참고" in said
+    ok, said = repo.check("1=알고 올린다고 하심", review=None)
+    assert ok, said
+
+
+@pytest.mark.parametrize("bad", ["", "괜찮음", "확인\t"])
+def test_a_review_answer_must_have_its_shape(repo, bad):
+    repo.write({"main.py": "열기\n닫기\n"})
+    ok, said = repo.check(review=bad)
+    assert not ok and "--review" in said
 
 
 def test_hook_leaves_other_hooks_and_old_branches_alone(repo):
@@ -229,13 +244,30 @@ def test_hook_leaves_other_hooks_and_old_branches_alone(repo):
     hook.unlink()
     _load(repo.path / SCRIPT).install_hook()
     assert "check_before_merge" in hook.read_text(encoding="utf-8")
-    (repo.path / SCRIPT).write_text("raise SystemExit(2)\n")          # 이 검사를 모르던 때의 파일로 돌아간 브랜치
-    repo.write({"main.py": "bug\n"})
+    repo.write({SCRIPT: "raise SystemExit(2)\n", "main.py": "bug\n"})          # 이 점검을 모르던 때의 파일로 돌아간 브랜치
+    repo.commit()
     ok, said = repo.push()
     assert ok and "점검하지 않고" in said, said
 
 
 def test_running_tests_installs_the_hook(repo):
+    (repo.path / ".git/hooks/pre-push").unlink()
     shutil.copy(ROOT / "dev/tests/conftest.py", repo.path / "dev/tests/conftest.py")
-    subprocess.run([sys.executable, "-m", "pytest", "-q", "dev/tests/test_golden.py"], cwd=repo.path, check=True, capture_output=True)
+    subprocess.run([sys.executable, "-m", "pytest", "-q", "dev/tests/test_app.py"], cwd=repo.path, check=True, capture_output=True)
     assert "check_before_merge" in (repo.path / ".git/hooks/pre-push").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("losses, passes", [(3, True), (4, True), (5, False)])
+def test_a_test_that_loses_on_a_busy_machine_does_not_stop_it(repo, tmp_path, losses, passes):
+    """멀쩡해도 가끔 지는 시험은 다시 돌려 한 번이라도 통과하면 막지 않는다 — 대신 검토에게 그 이름을 넘긴다."""
+    count = tmp_path / "돈 횟수"
+    repo.write({"pytest.ini": "[pytest]\n", "main.py": "열기 닫기\n", "dev/tests/test_busy.py":
+                "from pathlib import Path\n\ndef test_busy():\n"
+                f"    f = Path({str(count)!r})\n    n = int(f.read_text()) if f.exists() else 0\n"
+                f"    f.write_text(str(n + 1))\n    assert n >= {losses}\n"})
+    ok, said = repo.check(review=None)
+    assert count.read_text() == str(min(losses + 1, 5)), said
+    assert ("[1/4] 전체 시험 ......... 통과" in said) is passes, said
+    if passes:
+        note = Path(said.split(" — ")[-1].split(" 에 request.txt")[0].strip(), "견주기.txt").read_text(encoding="utf-8")
+        assert "다시 돌려서야 통과한 시험: dev/tests/test_busy.py::test_busy" in note, note

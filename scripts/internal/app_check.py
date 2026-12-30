@@ -1,305 +1,463 @@
 #!/usr/bin/env python3
-"""앱 점검 — 앱을 화면 없이 띄워, 보통 테스트가 못 보는 두 가지를 잰다(개발 전용, 사용자 결정 2026-12-25).
+"""앱 점검 — 올릴 앱을 지금 쓰이는 앱과 똑같이 눌러 보고, 달라진 것을 모두 적는다(개발 전용, 2026-12-26 다시 만듦).
 
-  화면 견주기   화면 8개를 메뉴를 펼친 채와 접은 채로 열어, 보이는 것을 dev/화면목록.tsv 와 견준다.
-  실제 조건     켜기 · 메뉴 접고 펴기 · 창 크기 3가지 · Defect Map 폴더 모양 7가지(Scan 3,000장, 기록만 등).
+예전 점검은 이미 겪은 고장의 모양을 하나씩 찾아서, 처음 보는 고장 15개 중 11개를 놓쳤다.  그래서 고장을 찾지 않는다.
+두 앱을 받는 사람에게 가는 묶음 그대로 펼쳐 같은 차례로 누르고(``app_walk.py``), 걸음마다 그림 · 칸 · 도움말 · 오류 · 저장한 파일 ·
+화면이 굳은 시간 · 움직임을 견준다.  고친 것은 고친 대로, 망가진 것은 망가진 대로 나온다 — 뜻한 것인지는 읽는 쪽이 가린다.
 
-전체 테스트에 들어 있다(dev/tests/test_app_check.py).  손으로 볼 때:
+    python scripts/internal/app_check.py <옛 커밋> <새 커밋> <결과 폴더>
 
-    python scripts/internal/app_check.py          # 달라진 것 · 새 문제 · 그림 폴더
-    python scripts/internal/app_check.py --save   # 부탁하신 대로 달라졌으면 화면 목록을 지금 앱으로 고쳐 적는다
-
-못 보는 것: 폴더를 넣은 뒤의 화면(Defect Map 만 본다) · 팝업 · 글자와 이름이 없는 그림 · Qt 가 파이썬을 거치지 않고 연 사진 수.
+못 보는 것: 진짜 마우스 끌기 · 이 자료에 없는 폴더 · Windows 에서만 다른 것 · 두 앱에 똑같이 있는 고장.
 """
 from __future__ import annotations
 
-import argparse
-import html
-import itertools
+import hashlib
+import inspect
 import json
 import os
 import re
-import struct
+import shutil
 import subprocess
 import sys
-import tempfile
-import time
-import traceback
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from difflib import SequenceMatcher
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import app_samples                  # noqa: E402
+import app_walk                     # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
-SCREEN_LIST = ROOT / "dev" / "화면목록.tsv"
-PAGES = {"match": "매칭", "extract": "추출", "image_info": "Defect 정보", "wafer_map": "Map",
-         "zone_origin": "Zone", "time_machine": "타임머신", "gl": "GL", "threshold": "Overkill"}
-FOLDS = ("펼침", "접힘")
-ICON = " 아이콘"
-WHEN_CHANGED = ("부탁하신 것이면 `python scripts/internal/app_check.py --save` 로 목록을 고쳐 적고, 무엇이 달라졌는지 답글에 "
-                "쉬운 말로 적는다.  아니면 앱을 고친다.")
-
-WHEN_GONE = "전부터 있던 문제가 없어졌다.  고쳤거나 단추 이름을 바꾼 것이면 app_check.py 의 KNOWN 도 그렇게 고친다."
-
-MOVE_PX = 2          # 아이콘과 단추 자리가 이만큼은 달라도 같은 자리로 본다
-JUMP_PX = 6          # 접히는 도중 한 번에 이보다 되돌아가면 튄 것
-OPEN_LIMIT = 60      # 지도가 뜨기 전에 열어도 되는 사진 수
-FREEZE_S = 1.0       # 화면이 이보다 오래 굳으면 멈춘 것
-STUCK_S = 3.0        # 이 컴퓨터가 바빠 늦어진 것으로 봐 주는 한도
-# 2026-12-25 에 이미 있던 문제와 그 크기.  더 커지면 걸린다.  고쳤으면 여기서 뺀다(그래야 다시 생길 때 걸린다).
-KNOWN: dict[str, float] = {
-    "가장 작은 창: ‘매칭’ · ‘Defect 추출’ 겹침(px)": 4,
-    "가장 작은 창: ‘Defect 정보’ · ‘Defect Map’ 겹침(px)": 4,
-    "가장 작은 창: ‘Defect Map’ · ‘어느 Zone에서 왔니?’ 겹침(px)": 4,
-    "가장 작은 창: ‘어느 Zone에서 왔니?’ · ‘Defect 타임머신’ 겹침(px)": 4,
-    "가장 작은 창: ‘Defect 타임머신’ · ‘GL 히스토그램’ 겹침(px)": 3,
-    "가장 작은 창: ‘Overkill 튜닝’ · ‘업데이트 확인’ 겹침(px)": 4,
-    "[컬러 0 · Scan 0 · 기록 2800] Defect 가 있는데 지도에 점이 없음": 1,
-    "[컬러 200 · Scan 0 · 기록 0] 지도가 뜨기 전에 연 사진(장)": 200,
-    "[컬러 200 · Scan 0 · 기록 2800] 지도가 뜨기 전에 연 사진(장)": 200,
-    "[컬러 200 · Scan 3000 · 기록 0] 지도가 뜨기 전에 연 사진(장)": 200,
-    "[컬러 200 · Scan 3000 · 기록 2800] 지도가 뜨기 전에 연 사진(장)": 200,
-}
+SCENES = ("매칭", "KLA 매칭", "추출", "메뉴", "Defect 정보", "어느 Zone", "Overkill", "타임머신", "설정", "GL", "Defect Map",
+          "폴더 모양")                # 오래 걸리는 것부터
+AT_ONCE = min(4, os.cpu_count() or 1)
+LIMIT_S = 240
+STUCK_S = 0.7                       # 예전보다 이만큼 넘게, 두 배 넘게 굳으면 느려진 것
+MANY = 8                            # 한 장면에서 이보다 많은 칸이 옮겨지거나 달리 칠해졌으면 화면을 통째로 손본 것 — 한 줄로 모은다
+WALKED = "다 걸음"
+LOST = "할 수 있는 일이 "
+NEAR = 12                           # 이만큼 안에 있는 다른 점들은 한 덩어리
+KINDS = {"QLabel": "글자", "NeonButton": "단추", "QPushButton": "단추", "QToolButton": "단추", "CheckBox": "체크"}
 
 
-# ── 화면 견주기 ─────────────────────────────────────────────────────
-def where(places) -> str:
-    """``{'매칭 · 펼침', '매칭 · 접힘', 'GL · 접힘'}`` → ``매칭, GL(접힘)``."""
-    folds = {p: [f for f in FOLDS if f"{p} · {f}" in places] for p in PAGES.values()}
-    shown = {p: "" if len(f) == 2 else f"({f[0]})" for p, f in folds.items() if f}
-    if len(shown) == len(PAGES) and len(set(shown.values())) == 1:
-        return "모든 화면" + shown.popitem()[1]
-    return ", ".join(p + f for p, f in shown.items())
+# ── 띄우기 ──────────────────────────────────────────────────────────
+def lay(commit: str, dest: Path) -> Path:
+    """그 커밋의 앱을 받는 사람 PC 에 놓이는 모습 그대로 펼친다 — dev/ 를 읽는 코드가 여기서 드러난다."""
+    src = dest.with_name(dest.name + ".src")
+    for d in (src, dest):
+        shutil.rmtree(d, ignore_errors=True)
+    src.mkdir(parents=True)
+    pack = subprocess.run(["git", "archive", "--format=tar", commit], cwd=ROOT, check=True, capture_output=True).stdout
+    subprocess.run(["tar", "-x", "-C", str(src)], input=pack, check=True)
+    stage = ("import sys; from pathlib import Path; from aoi_verification.app.utils import updater as u; "
+             "u._stage_tree(Path(sys.argv[1]), Path(sys.argv[2]), lambda *a: None)")
+    subprocess.run([sys.executable, "-c", stage, str(src), str(dest)], cwd=src, check=True)
+    shutil.rmtree(src)
+    subprocess.run([sys.executable, "-m", "compileall", "-q", "-j", "0", str(dest)], stdout=subprocess.DEVNULL)
+    return dest
 
 
-def dump(items: dict) -> str:
-    lines = ["# 앱을 켜면 화면마다 보이는 것(종류 · 글자 · 보이는 화면).  손으로 고치지 않는다: app_check.py --save"]
-    return "\n".join(lines + [f"{kind}\t{text}\t{where(at)}" for (kind, text), at in items.items()]) + "\n"
+def content(tree: Path) -> str:
+    """펼친 앱의 내용 번호 — 시험이나 문서만 고쳤으면 앱은 그대로라 다시 걷지 않는다."""
+    whole = hashlib.md5()
+    for p in sorted(p for p in tree.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+        whole.update(f"{p.relative_to(tree)}\0".encode() + hashlib.md5(p.read_bytes()).digest())
+    return whole.hexdigest()[:12]
 
 
-def parse(text: str) -> dict:
-    items = {}
-    for line in text.splitlines():
-        if not line or line.startswith("#"):
-            continue
-        kind, what, places = line.split("\t")
-        at = set()
-        for part in places.split(", "):
-            name, _, fold = part.partition("(")
-            for page in (PAGES.values() if name == "모든 화면" else [name]):
-                at.update(f"{page} · {f}" for f in ([fold.rstrip(")")] if fold else FOLDS))
-        items[kind, what] = at
-    return items
+def walk(tree: Path, scene: str, samples: Path, work: Path, out: Path, film=()) -> None:
+    """앱 하나를 띄워 한 장면을 걷는다.  두 앱의 화면에 같은 경로가 보이게 ``work`` 는 늘 같은 자리여야 한다."""
+    for d in (work, out):
+        shutil.rmtree(d, ignore_errors=True)
+    for name in ("저장", "home"):
+        (work / name).mkdir(parents=True)
+    out.mkdir(parents=True)
+    shutil.copytree(tree, work / "app", copy_function=os.link)
+    shutil.copytree(samples, work / "자료")
+    there = {k: str(work / "자료" / v) for k, v in json.loads((samples / "목록.json").read_text(encoding="utf-8")).items()}
+    there |= {"저장": str(work / "저장"), "자료": str(work / "자료"), "결과": str(work / "app" / "결과")}
+    (work / "a.json").write_text(json.dumps({"tree": str(work / "app"), "scene": scene, "out": str(out), "samples": there,
+                                             "film": list(film)}), encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AOI_", "GIT_", "PYTEST_"))}
+    env |= {"QT_QPA_PLATFORM": "offscreen", "HOME": str(work / "home"), "USERPROFILE": str(work / "home"), "PYTHONHASHSEED": "0",
+            "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1", "QT_LOGGING_RULES": ""}
+    try:
+        code = subprocess.run([sys.executable, app_walk.__file__, str(work / "a.json")], env=env, timeout=LIMIT_S,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=(out / "말.txt").open("wb")).returncode
+        why = f"앱이 꺼짐({code})"
+    except subprocess.TimeoutExpired:
+        why = f"{LIMIT_S}초가 지나도 끝나지 않음"
+    if not (out / "done").exists():
+        log = next((work / "home").rglob("crash.log"), None)
+        said = (log or out / "말.txt").read_text(encoding="utf-8", errors="replace").strip()[-600:]
+        with (out / "steps.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"n": -1, "key": f"{scene} › 끝", "shots": [], "frames": 0, "blocked": 0, "opens": 0,
+                                "errors": [f"{why}: {said}"], "did": []}, ensure_ascii=False) + "\n")
+    (out / WALKED).write_text("")                     # 도중에 멈춘 것과 가른다 — 다시 돌리면 끝난 장면은 건너뛴다
+    shutil.rmtree(work, ignore_errors=True)
 
 
-def changes(old: dict, new: dict, words: dict[str, str]) -> list[str]:
-    """달라진 것을 한 줄씩.  ``words`` = 화면에 안 나온 것까지 앱의 모든 문구(옛 이름이 남았는지 찾는다)."""
-    lost = {it: at - new.get(it, set()) for it, at in old.items() if at - new.get(it, set())}
-    born = {it: at - old.get(it, set()) for it, at in new.items() if at - old.get(it, set())}
-    renamed = {}
-    for (kind, was), at in list(lost.items()):         # 같은 화면들에서 같은 종류가 하나 없어지고 하나 생겼다
-        same = [text for (k, text), b in born.items() if k == kind and b == at]
-        rivals = [text for (k, text), a in lost.items() if k == kind and a == at]
-        if not same:
-            continue
-        like = {t: SequenceMatcher(None, was, t).ratio() for t in same}
-        now = max(same, key=like.get)
-        if like[now] >= 0.5 or len(same) == len(rivals) == 1:
-            renamed[kind, was] = now, at
-            del lost[kind, was], born[kind, now]
-    out = [f"사라짐: {k} ‘{t}’ ({where(at)})" for (k, t), at in lost.items()]
-    out += [f"새로 생김: {k} ‘{t}’ ({where(at)})" for (k, t), at in born.items()]
-    pairs = {(was, now) for (_, was), (now, _) in renamed.items()}
-    out += [f"이름 바뀜: {k} ‘{was}’ → ‘{now}’ ({where(at)})" for (k, was), (now, at) in renamed.items()
-            if (was.removesuffix(ICON), now.removesuffix(ICON)) not in pairs or not was.endswith(ICON)]
-    gone = {w: was for was, now in sorted(pairs, key=lambda p: -len(p[0]))      # 없어진 낱말 → 그 낱말이 있던 이름
-            for w in set(was.split()) - set(now.split()) if len(w) > 1 and w.isalpha()}
-    for w, was in sorted(gone.items()):
-        left = {t: where(at) for (_, t), at in new.items() if w in t}
-        left.update({t: f"열어 보지 않은 자리 {name}" for name, t in words.items() if w in t and t not in left})
-        first = sorted(left, key=lambda t: was not in t)                        # 옛 이름이 통째로 남은 곳부터
-        out += [f"옛 이름이 남음: ‘{t}’ ({left[t]})" for t in first[:5]]
-        out += [f"옛 이름이 남음: {len(left) - 5}곳 더 (‘{w}’)"] if len(left) > 5 else []
+def steps(out: Path) -> dict[str, dict]:
+    lines = [json.loads(x) for x in (out / "steps.jsonl").read_text(encoding="utf-8").splitlines()]
+    before: list = []
+    for s in lines:
+        s["errors"] = [e for e in s["errors"] if "This plugin does not support" not in e          # 화면 없는 PC 라서 나는 말
+                       and "QPainter::" not in e]     # 앱에 전부터 때때로 나는 그리기 경고 — 자리가 돌릴 때마다 달라 헛걸렸다
+        s["before"], before = before, s["shots"]      # 움직임을 견줄 때 바로 앞 화면이 필요하다
+    return {s["key"]: s for s in lines}
+
+
+# ── 견주기 ──────────────────────────────────────────────────────────
+def picture(folder: Path, name: str):
+    import cv2
+    import numpy as np
+    return cv2.imdecode(np.fromfile(folder / f"{name}.png", np.uint8), cv2.IMREAD_COLOR)
+
+
+def parts(folder: Path, name: str) -> list[list]:
+    return json.loads((folder / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def called(part) -> str:
+    kind, name = KINDS.get(part[0], part[0]), re.sub(r"\d+", "#", part[1])
+    return f"{kind} ‘{name}’" if name else kind
+
+
+def lumps(mask) -> list[tuple[int, int, int, int]]:
+    """다른 점들을 가까운 것끼리 묶은 네모 (x, y, 오른쪽, 아래)."""
+    import cv2
+    import numpy as np
+    near = cv2.dilate(mask.astype(np.uint8), np.ones((NEAR, NEAR), np.uint8))
+    n, marks = cv2.connectedComponents(near)
+    out = []
+    for i in range(1, n):
+        ys, xs = np.nonzero((marks == i) & mask)
+        out.append((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
     return out
 
 
-def _items(measured: dict) -> dict:
-    return {(kind, text): set(at) for kind, text, at in measured["screens"]}
+def smallest(ps: list, box) -> list | None:
+    """그 네모를 담고 있는 가장 작은 칸."""
+    x, y, r, b = box
+    holds = [p for p in ps if p[3] <= x and p[4] <= y and p[3] + p[5] >= r and p[4] + p[6] >= b]
+    return min(holds, key=lambda p: p[5] * p[6], default=None)
 
 
-def screen_changes(measured: dict) -> list[str]:
-    return [f"화면을 여는 중 오류: {e}" for e in measured["errors"]] + changes(
-        parse(SCREEN_LIST.read_text(encoding="utf-8")), _items(measured), measured["words"])
+def rect(p) -> tuple:
+    return p[3], p[4], p[3] + p[5], p[4] + p[6]
 
 
-# ── 실제 조건 ───────────────────────────────────────────────────────
-def problems(r: dict) -> dict[str, float]:
-    """잰 값에서 한도를 넘은 것만 ``{무엇이: 크기}``."""
-    out: dict[str, float] = {f"켜기: {e}": 1 for e in r["errors"]}
-    for name, track in r["fold"].items():             # 접은 뒤 자리가 달라졌는지는 골든이 본다
-        moved = track[-1] - track[0]
-        back = max((abs(b - a) for a, b in zip(track, track[1:])
-                    if abs(moved) <= MOVE_PX or (b - a) * moved < 0), default=0)
-        if back > JUMP_PX:
-            out[f"접히는 도중: ‘{name}’ 아이콘이 튐(px)"] = round(back)
-    for size, pairs in r["sizes"].items():
-        out.update({f"{size}: ‘{a}’ · ‘{b}’ 겹침(px)": px for a, b, px in pairs})
-    for name, f in r["folders"].items():
-        if f["opens"] > OPEN_LIMIT:
-            out[f"[{name}] 지도가 뜨기 전에 연 사진(장)"] = f["opens"]
-        if (f["color"] or f["flt"]) and not f["points"]:
-            out[f"[{name}] Defect 가 있는데 지도에 점이 없음"] = 1
-        if f["freeze"] > FREEZE_S:
-            out[f"[{name}] 화면이 멈춤(초)"] = f["freeze"]
+def windows(a: Path, x: str, b: Path, y: str) -> list[tuple[str, tuple, str]]:
+    """창 하나의 두 그림에서 달라진 것 [(무엇이, 자리, 그 자리의 전후 모습)]."""
+    if x == y and (a / f"{x}.json").read_bytes() == (b / f"{y}.json").read_bytes():
+        return []
+    old, new, found = parts(a, x), parts(b, y), []
+    match = defaultdict(list)
+    for p in old:
+        match[p[0], p[1]].append(p)
+    fresh, pairs = [], []
+    moved = defaultdict(list)
+    for p in new:
+        if match[p[0], p[1]]:
+            pairs.append((p, match[p[0], p[1]].pop(0)))
+        else:
+            fresh.append(p)
+    gone = [p for ps in match.values() for p in ps]
+    # 같은 자리에 같은 종류가 하나 없어지고 하나 생겼으면 글자가 바뀐 것
+    # (통째로 다른 것으로 바뀐 칸의 속은 따로 적지 않는다)
+    def replaced(p, q):
+        return all(any(inside(rect(x), rect(o)) and rect(x) != rect(o) for o in ps) for x, ps in ((p, gone), (q, fresh)))
+    for p in gone[:]:
+        q = next((q for q in fresh if q[0] == p[0] and abs(q[3] - p[3]) < 30 and abs(q[4] - p[4]) < 12 and not replaced(p, q)), None)
+        if q is not None:
+            fresh.remove(q)
+            gone.remove(p)
+            kind = KINDS.get(p[0], p[0])
+            found.append((f"{kind} ‘{p[1]}’ 이(가) ‘{q[1]}’ (으)로", rect(q)))
+    pairs = [(p, q) for p, q in pairs if not replaced(q, p)]
+    for p, q in pairs:
+        if q[2] != p[2]:
+            found.append((f"{called(p)} 의 도움말이 ‘{q[2][:40]}’ 에서 ‘{p[2][:40]}’ (으)로", rect(p)))
+        if q[3:] != p[3:]:
+            moved[tuple(n - o for n, o in zip(p[3:], q[3:]))].append((p, q))
+    for said, ps in (("없어짐", gone), ("생김", fresh)):
+        found += [(f"{called(p)} {said}", rect(p)) for p in outermost(ps)]          # 통째로 없어진 칸의 속은 따로 적지 않는다
+    for (dx, dy, dw, dh), ps in moved.items():
+        outer = outermost([p for p, _ in ps])
+        how = " · ".join(t for t in ((f"가로 {dx:+d}" if dx else ""), (f"세로 {dy:+d}" if dy else ""),
+                                     (f"너비 {dw:+d}" if dw else ""), (f"높이 {dh:+d}" if dh else "")) if t)
+        r = rect(outer[0])
+        o = r[0] - dx, r[1] - dy, r[2] - dx - dw, r[3] - dy - dh          # 옛 자리 — 그림에 옛 자리와 새 자리가 함께 보이게
+        found.append((f"{called(outer[0])}{f' 등 {len(ps)}칸' if len(ps) > 1 else ''} 자리나 크기가 달라짐({how})", (*map(min, r[:2], o[:2]), *map(max, r[2:], o[2:]))))
+    was, now = picture(a, x), picture(b, y)
+    if was.shape != now.shape:
+        found.insert(0, (f"창 크기가 {was.shape[1]}×{was.shape[0]} 에서 {now.shape[1]}×{now.shape[0]} (으)로", (0, 0, 0, 0)))
+    for box in lumps(repainted(old, new, pairs, was, now)):
+        at = smallest(new, box)
+        found.append((f"{called(at) if at else '빈 바탕'} 모습이 달라짐", box))
+
+    def look(r):
+        return hashlib.md5(b"|".join(px[r[1]:r[3], r[0]:r[2]].tobytes() for px in (was, now))).hexdigest()[:8]
+    return [(*f, look(f[1])) for f in found]
+
+
+def repainted(old: list, new: list, pairs: list, was, now):
+    """새 그림에서 다르게 칠해진 점.  점마다 그 점을 맨 위에서 칠한 칸(가장 작은 칸)을 찾아, 같은 칸끼리 자리를 맞추어 견준다 —
+    그래서 옮겨진 칸 속이나 창 크기가 바뀐 화면에서도 색이 달라진 것이 보인다.  없어지거나 생긴 칸은 이미 적었으니 뺀다."""
+    import numpy as np
+    order = {id(p): n for n, (p, _) in enumerate(pairs, 1)} | {id(q): n for n, (_, q) in enumerate(pairs, 1)}
+    tops = []
+    for ps, px in ((old, was), (new, now)):
+        top = np.zeros(px.shape[:2], np.int32)
+        for p in sorted(ps, key=lambda p: -p[5] * p[6]):
+            top[max(0, p[4]):max(0, p[4] + p[6]), max(0, p[3]):max(0, p[3] + p[5])] = order.get(id(p), -1)
+        tops.append(top)
+    out = np.zeros(now.shape[:2], bool)
+    by_shift = defaultdict(list)
+    for n, (p, q) in enumerate(pairs, 1):
+        if p[5:] == q[5:]:                                                          # 크기까지 바뀐 칸의 바탕은 견줄 수 없다 — 크기가 바뀌었다고 이미 적었다
+            by_shift[p[3] - q[3], p[4] - q[4]].append((n, rect(p)))
+    (H, W), (h, w) = now.shape[:2], was.shape[:2]
+    for (dx, dy), ps in by_shift.items():
+        l, t, r, b = (f(c) for f, c in zip((min, min, max, max), zip(*(box for _, box in ps))))
+        l, t, r, b = max(l, dx, 0), max(t, dy, 0), min(r, W, w + dx), min(b, H, h + dy)
+        if l < r and t < b:
+            here, there = np.s_[t:b, l:r], np.s_[t - dy:b - dy, l - dx:r - dx]
+            mine = np.zeros(len(pairs) + 2, bool)                                   # 맨 끝 칸(-1)은 짝 없는 칸
+            mine[[n for n, _ in ps]] = True
+            out[here] |= mine[tops[1][here]] & (tops[1][here] == tops[0][there]) & (now[here] != was[there]).any(axis=2)
     return out
 
 
-def compare(now: dict[str, float], known: dict[str, float]) -> tuple[list[str], list[str]]:
-    """(새로 생기거나 절반 넘게 커진 문제, 이제 없어진 문제)."""
-    new = [f"{k}: {v:g}" + (f" (전에는 {known[k]:g})" if k in known else "")
-           for k, v in now.items() if v > known.get(k, 0) * 1.5]
-    return new, [k for k in known if k not in now]
+def inside(a, b) -> bool:
+    return b[0] <= a[0] and b[1] <= a[1] and a[2] <= b[2] and a[3] <= b[3]
 
 
-# ── 앱을 띄워 재기(따로 띄운 파이썬에서 돈다) ───────────────────────
-def measure(kind: str, out) -> dict:
-    """앱을 따로 띄워 잰 값.  앱이 죽거나 멈춰도 부른 쪽은 살고, 쓰던 사람의 설정은 건드리지 않는다."""
-    out = Path(out)
-    home = out / "home"
-    home.mkdir(parents=True, exist_ok=True)
-    env = {k: v for k, v in os.environ.items() if k not in ("AOI_DATA_HOME", "AOI_APP_HOME")}
-    env.update(QT_QPA_PLATFORM="offscreen", HOME=str(home), USERPROFILE=str(home), PYTHONIOENCODING="utf-8")
-    p = subprocess.run([sys.executable, __file__, "--probe", kind, str(out)], env=env, timeout=120, stdin=subprocess.DEVNULL,
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
-    result = out / f"{kind}.json"
-    if not result.exists():
-        raise RuntimeError("앱이 뜨다가 꺼졌다:\n" + p.stderr[-1500:])
-    return json.loads(result.read_text(encoding="utf-8"))
+def outermost(ps: list) -> list:
+    """다른 칸에 들어 있지 않은 칸.  크기가 똑같은 칸끼리는 글자가 있는 것 하나만 남긴다."""
+    one = {rect(p): p for p in sorted(ps, key=lambda p: bool(p[1]))}
+    return [p for r, p in one.items() if not any(r != o and inside(r, o) for o in one)]
 
 
+def frames(a: Path, s: dict, b: Path, t: dict) -> str | None:
+    """움직이는 동안의 모습 — 자리마다 지나간 모습이 같은지.  멈춘 화면에서 이미 다른 자리는 뺀다.
+    두 움직임이 한 박자 어긋나 겹치는 것은 때에 따라 달라서, 장 순서대로 견주지 않는다."""
+    import numpy as np
+    films, stills = [], []
+    for d, v in ((a, s), (b, t)):
+        ends = [app_walk.tiles(picture(d, x[0][1])) for x in (v["before"], v["shots"]) if x]
+        film = list(np.load(d / f"{v['n']}.npy")) if v["frames"] else []
+        stills.append(ends)
+        films.append(film + ends)
+    if not (s["frames"] or t["frames"]) or not all(films) or len({f.shape for film in films for f in film}) != 1:
+        return None
+    p, q = (np.stack(f) for f in films)
+    known = np.zeros(p.shape[1:], bool)
+    for x, y in zip(*stills):
+        known |= x != y
+    for d in (-1, 1):
+        known |= np.roll(known, d, 0) | np.roll(known, d, 1)
+    gone, new = (~(x[:, None] == y[None]).any(1) & ~known for x, y in ((p, q), (q, p)))
+    blink = ((q[1:] != q[:-1]).sum(0) > 2 * (p[1:] != p[:-1]).sum(0) + 2) & ~known
+    lost = gone.any(axis=(1, 2)).sum() > 1             # 한 장 사라진 것은 뒤에서 하던 일이 먼저 끝난 것이다
+    return "움직이는 동안의 모습이 다름" if lost or new.any() else "움직이는 동안 더 깜빡임" if blink.any() else None
+
+
+FLOWS = ("매칭", "KLA 매칭")      # 결과 화면까지 걸어야 하는 장면
+
+
+def compare(a: Path, b: Path) -> list[dict]:
+    """한 장면을 견준다 → [{무엇, 어디, 옛 · 새 그림, 자리}]."""
+    old, new, found = steps(a), steps(b), []
+
+    def add(what, key, shots=(None, None), box=None, look=""):
+        found.append({"무엇": what, "어디": key, "옛": shots[0], "새": shots[1], "자리": box, "모습": look})
+    scene = b.name
+    if scene in FLOWS and f"{scene} › 시작" in new and not any(" › ResultPage › " in k for k in new):      # 양쪽이 똑같이 못 가면 달라진 곳 0 이 된다
+        add("점검이 결과 화면까지 못 감 — 이 장면은 믿을 수 없음", scene)
+    for here, there, said in ((old, new, "없어짐"), (new, old, "새로 생김")):
+        for key, s in here.items():
+            up = key.rsplit(" › ", 1)[0]
+            if key not in there and not any(k in here and k not in there for k in _uppers(key)):
+                shot = s["shots"][-1][1] if s["shots"] else None
+                name = re.sub(r" \(\d+번째\)$", "", key[len(up) + 3:] if " › " in key else key)   # 3.11: f 글자 안에 \ 를 못 쓴다
+                add(f"{LOST}{said}: {name}", key,
+                    (shot, None) if here is old else (None, shot))
+            if here is new and key not in there:
+                for e in s["errors"]:
+                    add(f"오류: {brief(e)}", key)
+    had = {e for s in old.values() for e in s["errors"]}
+    for e, key in {e: k for k, s in new.items() for e in s["errors"] if e.startswith("Qt: ") and e not in had}.items():
+        add(f"오류: {brief(e)}", key)          # 전에 없던 것만 — 없어진 것은 흠이 아니다
+    for key, s in old.items():
+        t = new.get(key)
+        if t is None:
+            continue
+        for said, k in (("오류", "errors"), ("한 일", "did")):
+            less, more = Counter(s[k]) - Counter(t[k]), Counter(t[k]) - Counter(s[k])
+            if k == "errors":               # Qt 경고는 나는 자리가 돌릴 때마다 다르다 — 아래에서 장면 통째로 견준다
+                less, more = (Counter({e: n for e, n in c.items() if not e.startswith("Qt: ")}) for c in (less, more))
+            for x in map(brief, more):
+                add(f"{said}: {x}" if k == "errors" else f"{said}이 생김: {x}", key)
+            for x in map(brief, less):
+                add(f"{said}이(가) 없어짐: {x}", key)
+        names = [[w for w, _ in v["shots"]] for v in (s, t)]
+        for w in (Counter(names[0]) - Counter(names[1])):
+            add(f"{w} 창이 안 뜸", key, (next(h for n, h in s["shots"] if n == w), None))
+        for w in (Counter(names[1]) - Counter(names[0])):
+            add(f"{w} 창이 새로 뜸", key, (None, next(h for n, h in t["shots"] if n == w)))
+        left = list(t["shots"])
+        for w, x in s["shots"]:
+            y = next((h for n, h in left if n == w), None)
+            if y is not None:
+                left.remove([w, y])
+                for what, box, look in windows(a, x, b, y):
+                    add(what, key, (x, y), box, look)
+        if t["blocked"] > max(2 * s["blocked"], s["blocked"] + STUCK_S):
+            add(f"화면이 {s['blocked']:.1f}초에서 {t['blocked']:.1f}초로 더 오래 굳음", key)
+        if t["opens"] > 1.5 * s["opens"] + 20:
+            add(f"화면을 붙든 채 연 파일이 {s['opens']}번에서 {t['opens']}번으로", key)
+        if said := frames(a, s, b, t):
+            add(said, key)
+    return found
+
+
+def _uppers(key: str):
+    while " › " in key:
+        key = key.rsplit(" › ", 1)[0]
+        yield key
+
+
+def brief(error: str) -> str:
+    """파이썬 오류는 마지막 줄만."""
+    return error.strip().splitlines()[-1] if "Traceback" in error else error
+
+
+def same(what: str) -> str:
+    return re.sub(r"등 \d+칸|\d+(\.\d+)?초|\d+장|\d+번", "#", what)
+
+
+def group(found: list[dict]) -> list[dict]:
+    """같은 변화는 한 줄로 — 처음 나온 곳과 몇 곳인지."""
+    got: dict[str, dict] = {}
+    for f in found:
+        g = got.setdefault(same(f["무엇"]), {**f, "곳": 0, "모습": []})
+        g["곳"] += 1
+        if (f["옛"] or f["새"]) and f["모습"] not in [m[0] for m in g["모습"]]:
+            g["모습"].append((f["모습"], f["장면"], f["옛"], f["새"], f["자리"]))
+    return list(got.values())
+
+
+def fold(groups: list[dict]) -> list[dict]:
+    """한 화면에서 할 수 있던 일이 여럿 없어지거나 생겼으면, 화면을 통째로 손보아 여러 칸이 옮겨지거나 달리 칠해졌으면 이름을 모아 한 줄로."""
+    got: dict[tuple, list] = {}
+    for g in groups:
+        said, _, name = g["무엇"].removeprefix(LOST).partition(": ")
+        lost = g["무엇"].startswith(LOST)
+        got.setdefault((said, g["장면"], g["어디"].rpartition(" › ")[0]) if lost else (id(g),), []).append((name.removesuffix(" … 조금 뒤"), said, g))
+    out = []
+    for many in got.values():
+        names, g = list(dict.fromkeys(n for n, _, _ in many)), many[0][2]
+        if len(many) > 1:
+            g = {**g, "무엇": f"할 수 있는 일 {len(names)}가지가 {many[0][1]}: {' · '.join(names)}" if len(names) > 1 else g["무엇"],
+                 "곳": sum(m["곳"] for *_, m in many), "모습": [look for *_, m in many for look in m["모습"]]}
+        out.append(g)
+    for said in ("모습이 달라짐", "자리나 크기가 달라짐"):
+        for scene in {g["장면"] for g in out}:
+            many = [g for g in out if said in g["무엇"] and g["장면"] == scene]
+            if len(many) > MANY:
+                many.sort(key=lambda g: -max(map(int, re.findall(r"[+-](\d+)", g["무엇"])), default=0))        # 크게 옮겨진 것부터
+                names = dict.fromkeys(re.split(r"(?: 등 \d+칸)? (?:모습|자리나)", g["무엇"])[0] for g in many)
+                first = out.index(next(g for g in out if any(g is m for m in many)))
+                out[first] = {**out[first], "무엇": f"{said} {len(many)}가지: {' · '.join(names)}", "곳": sum(g["곳"] for g in many),
+                              "모습": [look for g in many for look in g["모습"][:1]], "그림 수": 12}
+                out = [g for g in out if not any(g is m for m in many)]
+    return sorted(out, key=lambda g: not g["무엇"].startswith("오류"))                # 오류가 다른 것들의 까닭일 때가 많다
+
+
+# ── 한 번에 ─────────────────────────────────────────────────────────
+class Check:
+    def __init__(self, work: Path) -> None:
+        self.work = work
+        self.samples = work / "자료"
+
+    def prepare(self) -> None:
+        shutil.rmtree(self.samples, ignore_errors=True)
+        made = app_samples.make(ROOT / "dev", self.samples)
+        (self.samples / "목록.json").write_text(json.dumps({k: str(v.relative_to(self.samples)) for k, v in made.items()},
+                                                         ensure_ascii=False), encoding="utf-8")
+
+    def tools(self) -> str:
+        """걷는 법이나 넣는 자료가 바뀌면 보관해 둔 옛 앱의 결과를 쓰지 않는다."""
+        how = [Path(m.__file__).read_text(encoding="utf-8") for m in (app_walk, app_samples)]
+        return hashlib.md5("".join([*how, inspect.getsource(lay), inspect.getsource(walk)]).encode()).hexdigest()[:8]
+
+    def once(self, tree: Path, scene: str, out: Path) -> None:
+        if not (out / scene / WALKED).exists():
+            walk(tree, scene, self.samples, self.work / "자리" / scene, out / scene)
+
+    def run(self, old: str, new: str, say=print) -> list[dict]:
+        self.prepare()
+        trees = {c: self.work / "앱" / c[:12] for c in (old, new)}
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(lambda c: lay(c, trees[c]), trees))
+        kept, now = (self.work / "걸음" / f"{content(trees[c])}-{self.tools()}" for c in (old, new))
+        for d in (self.work / "걸음").glob("*"):
+            if re.sub(r"-\d$", "", d.name) not in (kept.name, now.name):
+                shutil.rmtree(d, ignore_errors=True)
+
+        def one(scene):
+            for tree, out in ((trees[old], kept), (trees[new], now)):
+                self.once(tree, scene, out)
+            got = [{**f, "장면": scene} for f in compare(kept / scene, now / scene)]
+            say(f"  {scene}: 다른 것 {len(got)}", flush=True)
+            return got
+        with ThreadPoolExecutor(AT_ONCE) as pool:
+            found = [f for got in pool.map(one, SCENES) for f in got]
+        return self.show(kept, now, fold(group(found)))
+
+    def show(self, kept: Path, now: Path, groups: list[dict]) -> list[dict]:
+        """달라진 자리의 전후 그림을 번호대로 만든다."""
+        import cv2
+        import numpy as np
+        shown = self.work / "달라진 곳"
+        shutil.rmtree(shown, ignore_errors=True)
+        shown.mkdir(parents=True)
+        out = []
+        for n, g in enumerate(groups, 1):
+            files = []
+            for k, (_, scene, x, y, box) in enumerate(g["모습"][:g.get("그림 수", 3)]):
+                sides = []
+                for folder, h in ((kept / scene, x), (now / scene, y)):
+                    if h is None:
+                        continue
+                    px = picture(folder, h)
+                    if box and box[2]:
+                        cut = px[max(0, box[1] - 60):max(0, box[3] + 60), max(0, box[0] - 120):max(0, box[2] + 120)]
+                        px = cut if cut.size else px                    # 그 자리가 없는 그림(창이 작던 때 · 창 밖에 놓인 칸)은 통째로
+                    sides += [px, np.full((px.shape[0], 6, 3), (40, 40, 220), np.uint8)]
+                high = max(p.shape[0] for p in sides)
+                sides = [cv2.copyMakeBorder(p, 0, high - p.shape[0], 0, 0, cv2.BORDER_CONSTANT, value=(128, 128, 128)) for p in sides]
+                name = f"{n}{chr(97 + k) if len(g['모습']) > 1 else ''}.png"
+                (shown / name).write_bytes(cv2.imencode(".png", np.hstack(sides[:-1]))[1].tobytes())
+                files.append(name)
+            out.append({"번호": n, "무엇": g["무엇"], "어디": g["어디"], "곳": g["곳"], "모습": len(g["모습"]), "그림": files})
+            out[-1]["글"] = line(out[-1])
+        return out
+
+
+def line(g: dict) -> str:
+    more = f" 외 {g['곳'] - 1}곳" if g["곳"] > 1 else ""
+    looks = f", 모습 {g['모습']}가지" if g["모습"] > 3 else ""
+    return f"{g['번호']}. {g['무엇']} — {g['어디']}{more}{looks}" + (f"  [{', '.join(g['그림'])}]" if g["그림"] else "")
+
+
+# ── 골든 시험이 빌려 쓰는 것 ─────────────────────────────────────────────
 def _spin(ms: int) -> None:
     from PyQt6.QtCore import QEventLoop, QTimer
     loop = QEventLoop()
     QTimer.singleShot(ms, loop.quit)
     loop.exec()
-
-
-def _in_the_app(work) -> dict:
-    """main.py 의 ``main()`` 을 그대로 부르고, 창이 떠서 누르기를 기다릴 때 ``work(app, win)`` 를 한다.
-    인터넷 확인과, 누를 사람이 없어 멈추는 시작 안내 창만 막는다."""
-    errors: list = []
-    sys.excepthook = lambda t, v, tb: errors.append(f"{t.__name__}: {v}")
-    sys.path.insert(0, str(ROOT))
-    from PyQt6.QtWidgets import QApplication
-    from aoi_verification.app.ui.main_window import MainWindow
-    from aoi_verification.app.utils import updater
-    import main as entry
-    updater.check_for_update = lambda: None
-    MainWindow._run_startup_popups = lambda *_: None
-    got: dict = {}
-
-    def pressed(*_):
-        app = QApplication.instance()
-        win = next(w for w in app.topLevelWidgets() if isinstance(w, MainWindow))
-        win.resize(1280, 860)
-        _spin(300)
-        got.update(work(app, win), errors=errors[:])
-        sys.excepthook(RuntimeError, RuntimeError("듣고 있나"), None)
-        assert len(errors) > len(got["errors"]), "앱이 오류를 가로채 점검이 듣지 못한다"
-        return 0
-    QApplication.exec = pressed
-    entry.main()
-    assert got, "창이 뜨기 전에 main() 이 끝났다"
-    return got
-
-
-def _button_name(b) -> str:
-    return (b.text() or b.toolTip() or b.accessibleName()).split("\n")[0].strip()
-
-
-def _drawn_text(w) -> str:
-    """위젯이 스스로 그린 글자.  SVG 로 그리게 하면 글자가 글자로 남는다."""
-    from PyQt6.QtCore import QBuffer, QIODevice, QPoint
-    from PyQt6.QtGui import QPainter, QRegion
-    from PyQt6.QtSvg import QSvgGenerator
-    from PyQt6.QtWidgets import QWidget
-    buf = QBuffer()
-    buf.open(QIODevice.OpenModeFlag.WriteOnly)
-    svg = QSvgGenerator()
-    svg.setOutputDevice(buf)
-    painter = QPainter(svg)
-    w.render(painter, QPoint(), QRegion(), QWidget.RenderFlag(0))       # 안에 든 위젯은 빼고 자기 것만
-    painter.end()
-    return " ".join(html.unescape(t) for t in re.findall(r"<text[^>]*>([^<]*)", bytes(buf.data()).decode("utf-8")))
-
-
-def _visible(win) -> list[tuple[str, str]]:
-    """지금 창에서 눈에 보이는 것을 (종류, 글자) 로.  저절로 바뀌는 숫자는 # 로 적는다."""
-    from PyQt6.QtWidgets import QAbstractButton, QComboBox, QLabel, QLineEdit, QWidget
-    got = []
-
-    def add(kind, text):
-        text = " / ".join(re.sub(r"<[^>]+>|\d+", lambda m: "#" if m[0].isdigit() else "", text).split("\n")).strip()
-        if text:
-            got.append((kind, re.sub(r"\s+", " ", text)))
-
-    def covered(w) -> bool:                         # 보이는 자리 한가운데를 다른 칸이 덮고 있는가
-        area = w.visibleRegion().boundingRect()
-        top = None if area.isEmpty() else win.childAt(w.mapTo(win, area.center()))
-        return top is None or not (w.isAncestorOf(top) or top.isAncestorOf(w))
-    for w in win.findChildren(QWidget):
-        if not w.isVisible() or covered(w):
-            continue
-        if isinstance(w, QAbstractButton):
-            add("단추", _button_name(w))
-            if not w.icon().isNull():
-                add("그림", _button_name(w) + ICON)
-        elif isinstance(w, QLabel):
-            if w.pixmap().isNull():
-                add("글자", w.text())
-            else:
-                add("그림", str(w.property("role") or w.objectName() or w.toolTip() or "이름 없는 그림"))
-        elif isinstance(w, QLineEdit):
-            add("입력칸", w.placeholderText() or w.accessibleName() or "이름 없는 칸")
-        elif isinstance(w, QComboBox):
-            add("고르는 칸", w.currentText())
-        elif type(w).__module__.startswith("aoi_verification"):
-            add("칸", type(w).__name__)
-            add("글자", _drawn_text(w))
-    return got
-
-
-def _probe_screens(app, win, out: Path) -> dict:
-    page = win._setup_page
-    at: dict = {}
-    for key, name in PAGES.items():
-        page.show_page(key)
-        for fold in FOLDS:
-            page._set_rail_folded(fold == "접힘", animate=False)
-            seen, before = None, []
-            for _ in range(30):                      # 두 번 이어 읽어 같으면 다 그려진 것
-                _spin(80)
-                seen, before = _visible(win), seen
-                if seen == before:
-                    break
-            win.grab().save(str(out / f"{name}_{fold}.png"))
-            for item in seen:
-                at.setdefault(item, []).append(f"{name} · {fold}")
-    from aoi_verification.app import i18n
-    words: dict = {}
-
-    def collect(name, v):
-        if isinstance(v, str):
-            words[name] = v.replace("\n", " / ")
-        elif isinstance(v, dict):
-            for k, x in v.items():
-                collect(f"{name}[{k}]", x)
-        elif isinstance(v, (list, tuple)):
-            for i, x in enumerate(v):
-                collect(f"{name}[{i}]", x)
-    for name in dir(i18n.KO):
-        if name.isupper():
-            collect(name, getattr(i18n.KO, name))
-    return {"screens": [[*item, sorted(set(p), key=p.index)] for item, p in at.items()], "words": words}
 
 
 def icon_y(btn, win) -> float | None:
@@ -325,175 +483,6 @@ def icon_y(btn, win) -> float | None:
     return btn.mapTo(win, QPoint(0, 0)).y() + at[1] + icon.shape[0] / 2 if score >= 0.5 else None
 
 
-def _fold(win, out: Path) -> dict:
-    """메뉴를 실제처럼 움직이며 접어, 아이콘마다 펼쳤을 때부터 다 접힐 때까지의 세로 자리."""
-    from aoi_verification.app.ui import motion
-    page = win._setup_page
-    icons = {_button_name(b): b for b in (*page._nav_buttons.values(), page.update_btn)}
-    motion.enabled = lambda: True                    # 화면 없이 띄우면 꺼져 있다
-    track: dict = {k: [] for k in icons}
-
-    def look():
-        for k, b in icons.items():
-            y = icon_y(b, win)
-            if y is not None:
-                track[k].append(round(y, 1))
-    look()
-    page.toggle_rail()
-    until = time.time() + 0.6
-    while time.time() < until:
-        _spin(12)
-        look()
-    _spin(300)
-    look()
-    win.grab().save(str(out / "메뉴_접음.png"))
-    page.toggle_rail()
-    _spin(700)
-    motion.enabled = lambda: False
-    return {k: y for k, y in track.items() if y}
-
-
-def _overlaps(win) -> list:
-    """지금 창에서 같은 칸 안의 단추끼리 겹친 것 [이름, 이름, px]."""
-    from PyQt6.QtCore import QPoint, QRect
-    from PyQt6.QtWidgets import QAbstractButton
-    seen = [(b, QRect(b.mapTo(win, QPoint(0, 0)), b.size())) for b in win.findChildren(QAbstractButton)
-            if b.isVisible() and b.width() > 4 and not b.visibleRegion().isEmpty()]
-    out = []
-    for (a, ra), (b, rb) in itertools.combinations(seen, 2):
-        both = ra.intersected(rb)
-        if a.parentWidget() is b.parentWidget() and min(both.width(), both.height()) > MOVE_PX:
-            out.append([_button_name(a), _button_name(b), min(both.width(), both.height())])
-    return out
-
-
-def _make_folder(dst: Path, photo: bytes, color: int, scan: int, flt: int) -> None:
-    """웨이퍼 폴더 흉내 — 컬러 사진 · Scan 사진 · Defect 기록(Surface.flt)을 주어진 수만큼."""
-    from aoi_verification.app.coords.scan_image import SCAN_LIST_NAME
-    dst.mkdir()
-    (dst / "ProductInfo.ini").write_text("[Geometric]\nDiameter=300000\nCenter_X=150000\nCenter_Y=150000\n"
-                                         "XDieIndex=10000\nYDieIndex=10000\n")
-    (dst / "Params_WaferInfo.ini").write_text("[General]\nRefPixelSizeX=1\nRefPixelSizeY=1\n")
-    spots = [(40000 + i * 37 % 220 * 1000.0, 40000 + i * 53 % 220 * 1000.0) for i in range(max(color, flt))]
-    ini = ""
-    for i, (x, y) in enumerate(spots[:color]):
-        (dst / f"p{i}.c.1.jpeg").write_bytes(photo)
-        ini += (f"[p{i}.c.1.jpeg]\nX={x}\nY={y}\nFaultX={x}\nFaultY={y}\nCol={int(x // 10000)}\n"
-                f"Row={int(y // 10000)}\nRecipeNumber=1\nType=0\n")
-    if color:
-        (dst / "ColorImageGrabingInfo.ini").write_text(ini)
-    tiles = []
-    for i in range(scan):
-        name = f"{i % 60}.{i // 60}.t.jpeg"
-        (dst / name).write_bytes(photo)
-        tiles.append(f"{name},{40000 + i % 60 * 640.0},{40000 + i // 60 * 640.0}\n")
-    if scan:
-        (dst / SCAN_LIST_NAME).write_text("Version=1\n" + "".join(tiles))
-    if flt:
-        raw = bytearray()
-        for x, y in spots[:flt]:
-            record = bytearray(152)
-            struct.pack_into("<dd", record, 24, x, y)
-            record[61] = 1
-            raw += record
-        (dst / "Surface.flt").write_bytes(raw)
-
-
-def _held(work) -> float:
-    """work 가 화면 스레드를 붙잡은 시간(초).  이 컴퓨터가 바빠 늦어진 것은 빼되, 한도를 넘으면 그대로 센다."""
-    cpu, clock = time.thread_time(), time.perf_counter()
-    work()
-    cpu, clock = time.thread_time() - cpu, time.perf_counter() - clock
-    return clock if clock > STUCK_S else cpu
-
-
-def _folders(app, out: Path) -> dict:
-    """있을 수 있는 폴더 모양을 모두 만들어 Defect Map 에 넣어 본다."""
-    import io
-    from PIL import Image
-    from aoi_verification.app.ui.widgets.wafer_map_dialog import WaferMapDialog
-    buf = io.BytesIO()
-    Image.new("L", (640, 640), 90).save(buf, "JPEG")
-    opened = [0]
-
-    def count(event, args):
-        if event == "open" and str(args[0]).endswith(".jpeg"):
-            opened[0] += 1
-    sys.addaudithook(count)
-    got = {}
-    with tempfile.TemporaryDirectory(dir=out, ignore_cleanup_errors=True) as root:
-        for color, scan, flt in itertools.product((0, 200), (0, 3000), (0, 2800)):
-            if not (color or scan or flt):
-                continue
-            name = f"컬러 {color} · Scan {scan} · 기록 {flt}"
-            folder = Path(root) / name
-            _make_folder(folder, buf.getvalue(), color, scan, flt)
-            dlg = WaferMapDialog()
-            dlg.resize(1100, 760)
-            dlg.show()
-            app.processEvents()
-            opened[0], start = 0, time.time()
-            freeze = _held(lambda: dlg.show_folder(folder))
-            while time.time() - start < 0.3 or (dlg.is_building() and time.time() - start < 60):
-                freeze = max(freeze, _held(app.processEvents))
-                time.sleep(0.005)
-            _spin(60)
-            data = dlg.left.view.data()
-            got[name] = {"opens": opened[0], "color": color, "flt": flt, "freeze": round(freeze, 2),
-                         "points": len(data.points) if data else 0}
-            dlg.grab().save(str(out / f"{name}.png"))
-            dlg.close()
-    return got
-
-
-def _probe_conditions(app, win, out: Path) -> dict:
-    r = {"fold": _fold(win, out), "sizes": {}}
-    for name, (w, h) in {"가장 작은 창": (0, 0), "창 1280x860": (1280, 860), "창 1920x1080": (1920, 1080)}.items():
-        win.resize(w, h)
-        _spin(350)
-        r["sizes"][name] = _overlaps(win)
-    win.hide()
-    r["folders"] = _folders(app, out)
-    return r
-
-
-def _probe(kind: str, out: Path) -> int:
-    try:
-        look = {"screens": _probe_screens, "conditions": _probe_conditions}[kind]
-        got = _in_the_app(lambda app, win: look(app, win, out))
-        (out / f"{kind}.json").write_text(json.dumps(got, ensure_ascii=False), encoding="utf-8")
-        return 0
-    except BaseException:
-        traceback.print_exc()
-        return 1
-
-
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--save", action="store_true", help="화면 목록을 지금 앱으로 고쳐 적는다")
-    ap.add_argument("--probe", nargs=2, metavar=("KIND", "OUT"), help=argparse.SUPPRESS)
-    a = ap.parse_args(argv)
-    if a.probe:
-        code = _probe(a.probe[0], Path(a.probe[1]))
-        sys.stderr.flush()
-        os._exit(code)                                # 앱의 뒤쪽 스레드가 남아 안 꺼지는 일을 막는다
-    out = Path(tempfile.mkdtemp(prefix="aoi-점검-"))
-    with ThreadPoolExecutor(2) as pool:
-        screens, conditions = pool.map(lambda kind: measure(kind, out), ("screens", "conditions"))
-    lines = screen_changes(screens) if SCREEN_LIST.exists() else ["화면 목록이 아직 없음"]
-    print(f"화면 {2 * len(PAGES)}장: 달라진 것 {len(lines)}줄")
-    print("".join(f"  {x}\n" for x in lines), end="")
-    if a.save:
-        SCREEN_LIST.write_text(dump(_items(screens)), encoding="utf-8")
-        print(f"  목록을 고쳐 적음: {SCREEN_LIST.relative_to(ROOT)}")
-    now = problems(conditions)
-    new, gone = compare(now, KNOWN)
-    print(f"실제 조건: 새 문제 {len(new)}개, 전부터 있던 것 {len(now) - len(new)}개, 없어진 것 {len(gone)}개")
-    print("".join(f"  새 문제  {x}\n" for x in new) + "".join(f"  없어짐  {x}\n" for x in gone), end="")
-    print(WHEN_GONE + "\n" if gone else "", end="")
-    print(f"그림: {out}")
-    return 1 if new or (lines and not a.save) else 0
-
-
 if __name__ == "__main__":
-    sys.exit(main())
+    for g in Check(Path(sys.argv[3]).resolve()).run(*sys.argv[1:3]):
+        print(g["글"])

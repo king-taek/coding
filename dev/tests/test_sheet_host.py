@@ -671,3 +671,34 @@ def test_choice_tiles_ignore_enter(qapp):
         assert sheet.picked() is None and not sheet.isVisible()
     finally:
         sheet.deleteLater()
+
+
+def test_closing_a_sheet_keeps_other_connections(host):
+    """시트를 닫아도 뒤 화면의 연결은 그대로다.
+
+    사진을 크게 봤다가 닫으면 타임머신의 ← → · Space 가 가끔 듣지 않았다(2026-12-26, 새 앱 점검이 찾음).
+    닫을 때 ``finished`` 를 연결 손잡이로 끊으면 PyQt 가 남의 연결까지 지운다(6.12.2, 실제 앱에서 1~18번 만에)."""
+    from PyQt6.QtGui import QKeySequence, QShortcut
+    win, _h = host
+    back = QDialog(win)
+    keys = [QShortcut(QKeySequence(k), back, lambda: None) for k in ("Left", "Right", "Space", "Ctrl+O", "Ctrl+V")]
+    for _ in range(40):
+        d = QDialog(win)
+        QTimer.singleShot(0, d.reject)
+        sheet_host.run(d)
+        d.deleteLater()
+        QApplication.processEvents()
+        assert all(k.receivers(k.activated) for k in keys)
+
+
+def test_run_survives_a_dialog_deleted_while_open(qapp, host):
+    """창이 열린 동안 지워져도 run 은 오류 없이 끝난 값을 돌려준다."""
+    from PyQt6 import sip
+    win, h = host
+    dlg = QDialog(win)
+
+    def finish():
+        dlg.done(1)
+        sip.delete(dlg)
+    _later(0, finish)
+    assert h.run(dlg) == 1

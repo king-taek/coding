@@ -536,7 +536,7 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
   백그라운드), `coords/`(좌표 파서), `models/`, `similarity/`, `utils/`(`updater`·`paths`·`image_io`),
   `i18n/`, `learning/`.
 - **`dev/` = 사용자가 직접 건드리지 않는 개발 전용 모음.** `dev/tests/`(테스트)·
-  `dev/requirements-dev.txt`(테스트 도구)·`dev/양식.xlsx`(엑셀 출력 템플릿)·`dev/시안_틀.html`(화면 시안 틀)·`dev/골든/`·`dev/화면목록.tsv`(앱 점검).
+  `dev/requirements-dev.txt`(테스트 도구)·`dev/양식.xlsx`(엑셀 출력 템플릿)·`dev/시안_틀.html`(화면 시안 틀)·`dev/골든/`(정하신 답).
   옮길 때 함께 고칠 참조:
   - 테스트 경로: `pytest.ini` 의 `testpaths = dev/tests` (※ `pytest.ini` 는 루트 앵커라 이동 금지 —
     `python -m pytest` 가 루트에서 testpaths 로 찾는다).
@@ -578,9 +578,9 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
 - 테스트 도구 설치(1회): `python -m pip install -r dev/requirements-dev.txt`.
 - 커밋 전 전체 통과 확인: **`QT_QPA_PLATFORM=offscreen python -m pytest -q -n auto`** (약 21초).
   `-n auto` 는 파일 단위 병렬(pytest-xdist). 빼면 같은 스위트가 2분 가까이 걸린다.
-- **앱을 고친 채 `git push` 하면 점검 세 가지가 저절로 돌고, 걸리면 올라가지 않는다**(사용자 결정 2026-12-25, `check_before_merge.py`).
-  화면 견주기(`dev/화면목록.tsv`) · 실제 조건으로 띄워 보기(둘 다 `app_check.py`) · 골든(현택님이 정하신 답, `dev/골든/읽어주세요.md`).
-  전체 테스트에도 들어 있다. 걸리면 거기 적힌 대로 한다.
+- **커밋하기 전에 `python scripts/internal/check_before_merge.py` 를 돌린다**(2026-12-26 다시 만듦). 여기서 통과한 그대로가 아니면 `git push` 가 막힌다.
+  전체 테스트를 돌리고, 기본 브랜치의 앱과 고친 앱을 똑같이 눌러(`app_check.py`) 달라진 곳을 모두 적는다(참고 — 막지 않는다).
+  검토가 확인한 흠은 고치고, 부탁하신 대로인 것만 그 말씀을 까닭으로 적는다(`--because`). 처음에는 15분, 그다음부터 10분쯤 걸리니 뒤에서 돌린다(끊기면 다시 돌리면 이어진다). 앱이 바뀌었으면 점검이 '따로 검토' 를 시킨다 — 이 일을 모르는 서브에이전트(sonnet)에게 맡기고 답을 `--review` 로 넘긴다. 골든(현택님이 정하신 답)에 걸리면 `dev/골든/읽어주세요.md` 대로 한다.
 - 작업 중 빠른 확인: `-m "not ui"` 를 더하면 Qt 테스트를 빼고 순수 로직만 (약 10초).
   `ui` 마커는 conftest 가 `qapp`·`styled_qapp` 사용 여부로 **자동 부여**한다(파일에 안 적는다).
 - **Qt 테마는 세션당 1회만 적용한다.** 모듈마다 `theme.apply_to_app` 을 부르는 `qapp` 픽스처를

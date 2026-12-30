@@ -60,8 +60,8 @@ def test_every_key_is_referenced_somewhere() -> None:
     text = text.replace(
         (_ROOT / "aoi_verification/app/i18n/ko.py").read_text(encoding="utf-8"),
         "")
-    dead = [n for n in _key_names()
-            if n not in _DYNAMIC and not re.search(r"\b" + n + r"\b", text)]
+    words = set(re.findall(r"\w+", text))          # 키마다 글 전체를 다시 훑으면 40초가 걸렸다
+    dead = [n for n in _key_names() if n not in _DYNAMIC and n not in words]
     assert dead == [], (
         "부르는 곳이 없는 문구가 ko.py 에 남아 있다 — 기능을 지웠다면 그 문구도 함께\n"
         "지워야 한다(동적 조회라면 이 파일의 _DYNAMIC 에 근거와 함께 적어라):\n  "
@@ -73,8 +73,8 @@ def test_keys_only_tests_use_are_declared_dormant() -> None:
     app_text = app_text.replace(
         (_ROOT / "aoi_verification/app/i18n/ko.py").read_text(encoding="utf-8"),
         "")
-    unused = {n for n in _key_names()
-              if n not in _DYNAMIC and not re.search(r"\b" + n + r"\b", app_text)}
+    words = set(re.findall(r"\w+", app_text))
+    unused = {n for n in _key_names() if n not in _DYNAMIC and n not in words}
     undeclared = sorted(unused - set(_DORMANT))
     assert undeclared == [], (
         "앱 코드가 부르지 않는 문구다(테스트만 부른다).  지우거나, 남긴다면\n"

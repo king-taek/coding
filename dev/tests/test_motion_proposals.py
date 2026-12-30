@@ -33,6 +33,7 @@ def _spin(qapp, ms: int) -> None:
     t.start()
     while t.elapsed() < ms:
         qapp.processEvents()
+    qapp.sendPostedEvents(None, 52)            # DeferredDelete — processEvents 는 지우라고 한 것을 지우지 않는다
 
 
 def _pix(w: int, h: int, color: str = "#336699") -> QPixmap:
