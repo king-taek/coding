@@ -2,6 +2,7 @@
 KLA 정보파일 백그라운드 읽기(L4), 문구(C8·C24·C53·C55·C61·L6)."""
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -224,6 +225,26 @@ def test_kla_flags_keep_order_and_stop_early(tmp_path, monkeypatch):
     assert any(K.kla_flags(tmp_path / str(i) for i in range(200)))
     time.sleep(0.1)
     assert len(read) < 60
+
+
+def test_closing_the_app_while_reading_kla_info_ends_at_once():
+    """읽는 중에 앱을 닫으면 줄 선 폴더를 기다리지 않고 바로, 조용히 끝난다 — 스레드 풀이면 다 읽고서야 강제 종료됐다."""
+    import subprocess
+    import sys
+    code = """
+import sys, time
+from PyQt6.QtCore import QCoreApplication, QTimer
+from aoi_verification.app.workers import kla_info_read as K
+K.kla_info.read_wafer_id = lambda d: time.sleep(600)
+app = QCoreApplication([])
+keep = {K.KlaInfoReadWorker([("ref", str(i), str(i)) for i in range(20)])}
+for w in keep: w.start()
+QTimer.singleShot(200, app.quit)
+app.exec()
+sys.exit(0)
+"""
+    r = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[2], timeout=60, capture_output=True)
+    assert r.returncode == 0, r.stderr.decode(errors="replace")[-800:]
 
 
 def test_kla_camtek_side_is_decided_by_the_first_differing_slot(tmp_path, monkeypatch):
