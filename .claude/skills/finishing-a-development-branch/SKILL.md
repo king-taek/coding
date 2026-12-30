@@ -56,12 +56,11 @@ This determines which menu to show and how cleanup works:
 
 ### Step 3: Determine Base Branch
 
-```bash
-# Try common base branches
-git merge-base HEAD main 2>/dev/null || git merge-base HEAD master 2>/dev/null
-```
+Compare against the repository's default branch. `CLAUDE.md` names it when it is not `main`:
 
-Or ask: "This branch split from main - is that correct?"
+```bash
+git merge-base HEAD origin/<default-branch>
+```
 
 ### Step 4: Present Options
 
@@ -89,8 +88,6 @@ Implementation complete. You're on a detached HEAD (externally managed workspace
 
 Which option?
 ```
-
-**Don't add explanation** - keep options concise.
 
 ### Step 5: Execute Choice
 
