@@ -191,6 +191,54 @@ def test_kla_info_worker_reports_progress_and_reads(styled_qapp, tmp_path, monke
     assert out == [{("ref", "a"): "WIDa", ("ref", "c"): "WIDc"}]
 
 
+def test_kla_info_worker_survives_a_folder_that_raises(styled_qapp, tmp_path, monkeypatch):
+    """폴더 하나가 예외를 내도 나머지는 읽고 ``done`` 은 나간다 — 안 나가면 로딩이 끝나지 않는다."""
+    from aoi_verification.app.workers import kla_info_read as K
+
+    def read(d):
+        if d.name == "b":
+            raise RuntimeError("boom")
+        return "WID" + d.name
+    monkeypatch.setattr(K.kla_info, "read_wafer_id", read)
+    w = K.KlaInfoReadWorker([("val", n, tmp_path / n) for n in ("a", "b", "c")])
+    out: list = []
+    w.signals.done.connect(out.append)
+    w.run()
+    assert out == [{("val", "a"): "WIDa", ("val", "c"): "WIDc"}] and not w.all_camtek
+
+
+def test_kla_flags_keep_order_and_stop_early(tmp_path, monkeypatch):
+    """나란히 읽어도 준 순서대로 답하고, 받는 쪽이 그만두면 줄 선 폴더는 읽지 않는다."""
+    import time
+    from aoi_verification.app.workers import kla_info_read as K
+    read: list = []
+
+    def slow(d):
+        read.append(d.name)
+        time.sleep(0.05 if d.name == "0" else 0.01)      # 첫 폴더가 가장 늦게 끝난다
+        return "W" if int(d.name) % 2 == 0 else None
+    monkeypatch.setattr(K.kla_info, "read_wafer_id", slow)
+    dirs = [tmp_path / str(i) for i in range(4)]
+    assert list(K.kla_flags([*dirs, None])) == [True, False, True, False, False]
+    read.clear()
+    assert any(K.kla_flags(tmp_path / str(i) for i in range(200)))
+    time.sleep(0.1)
+    assert len(read) < 60
+
+
+def test_kla_camtek_side_is_decided_by_the_first_differing_slot(tmp_path, monkeypatch):
+    kla = {"r1", "v1", "v2", "r3"}                        # 1: 둘 다 KLA · 2: 검증만 · 3: 기준만
+    monkeypatch.setattr(MW.kla_info, "read_wafer_id", lambda d: "W" if d.name in kla else None)
+
+    def side(*names):
+        win = SimpleNamespace(_scan=SimpleNamespace(common_slot_names=list(names), slots={
+            n: SimpleNamespace(ref_images=[], val_images=[], ref_dir=tmp_path / f"r{n}", val_dir=tmp_path / f"v{n}")
+            for n in names}))
+        return MW.MainWindow._kla_camtek_side(win)
+    assert side("1", "2", "3") == "val" and side("1", "3", "2") == "ref"
+    assert side("1", "4") is None and side() is None
+
+
 def test_read_kla_info_without_jobs_is_synchronous(styled_qapp):
     win = MW.MainWindow.__new__(MW.MainWindow)
     got: list = []

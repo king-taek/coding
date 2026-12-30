@@ -282,7 +282,7 @@ def resolve(color_path, side_um: float = CROP_SIDE_UM, *, full: bool = False) ->
 
     예외를 밖으로 내지 않는다 — Scan 실패가 화면·엑셀의 기존 기능을 막으면 안 된다."""
     color = Path(color_path)
-    # 한 장만 볼 때는 가까운 Scan 몇 장만 연다(NAS 에서 폴더 전체는 98초) — 많은 사진을 훑는 엑셀은 full=True.
+    # 결함을 담을 수 있는 Scan 만 연다(NAS 에서 폴더 전체는 3,680장에 98초) — full=True 는 전부 여는 기준값(테스트).
     return (_resolve if full else _resolve_near)(color.parent, color, lambda: _defect_xy(color), side_um)
 
 
@@ -296,15 +296,27 @@ def resolve_xy(folder, xy, side_um: float = CROP_SIDE_UM) -> ScanMatch:
 def resolve_xy_many(folder, xys, side_um: float = CROP_SIDE_UM) -> list:
     """:func:`resolve_xy` 를 한 폴더의 결함 여럿에 — 목록·폴더 mtime stat 과 픽셀 크기 조회를 **한 번만** 한다.
     결과는 ``xys`` 와 같은 순서·같은 값(하나씩 부른 것과 같다).  NAS 에서는 결함마다 stat 2번이 왕복이라
-    120개만 해도 1초 넘게 걸렸다(측정)."""
-    folder = Path(folder)
-    prep = _prepare(folder, folder)
-    return [_rank(prep, folder, folder, lambda xy=xy: xy, side_um) for xy in xys]
+    120개만 해도 1초 넘게 걸렸다(측정).  여기서도 담을 수 있는 Scan 만 열고, 확실하지 않은 결함이 있을 때만
+    폴더 전체를 연다."""
+    folder, xys = Path(folder), list(xys)
+    if not xys:
+        return []
+    key = _tiles_key(folder)
+    with ThreadPoolExecutor(max_workers=min(_NEAR_WORKERS, len(xys))) as pool:
+        got = list(pool.map(lambda xy: _try_near(folder, folder, lambda: xy, side_um, key), xys))
+    if None in got:
+        prep = _prepare(folder, folder)
+        got = [m or _rank(prep, folder, folder, lambda xy=xy: xy, side_um) for m, xy in zip(got, xys)]
+    return got
 
 
-# Defect 하나의 Scan 을 찾을 때 머리를 열 후보 수 — 중심이 가까운 순.  폴더 전체(수천 장)를 열면 NAS 에서 분 단위다
-# (사용자 실측 2026-12-13: 3,680장에 98초, Y: 드라이브).  Scan 한 장은 1~2 mm 라 가까운 중심 몇 장 안에 담긴 Scan 이 있다.
+# Wafer map 이 Defect 하나의 Scan 을 찾을 때 머리를 열 후보 수의 상한 — 중심이 가까운 순.  폴더 전체(수천 장)를 열면
+# NAS 에서 분 단위다(사용자 실측 2026-12-13: 3,680장에 98초, Y: 드라이브).
 NEAREST_SCANS = 12
+
+# 지금까지 본 가장 큰 Scan(px) — 세로는 AOI-16 의 1792 도 이 두 배 안이다.  **어디까지 열어 볼까**에만 쓴다: 담겼는지는
+# 늘 그 Scan 의 실제 크기로 정한다.
+_FRAME_PX = (3168, 1024)
 
 
 @lru_cache(maxsize=16)
@@ -314,37 +326,68 @@ def _real_names(folder: str, dir_mtime: int) -> dict:
         return {e.name.casefold(): e.path for e in it}
 
 
-def _near_candidates(folder: Path, xy, side_um: float, k: int) -> tuple[str, list]:
-    """``(목록 상태, 후보들)`` — 중심이 ``xy`` 에 가까운 ``k`` 장의 머리만 열어 :func:`rank_candidates` 로 줄 세운다.
-    목록 상태가 OK 가 아니면 후보는 비어 있다.  예외는 부르는 쪽이 받는다."""
-    lst = folder / SCAN_LIST_NAME
-    status, rows = _manifest_cached(str(folder), _mtime(lst))
-    if status != OK:
-        return status, []
-    real = _real_names(str(folder), _mtime(folder))
-    near = sorted(((math.hypot(x - xy[0], y - xy[1]), name, (x, y)) for name, (x, y) in
-                   ((n, c) for n, c in rows.items()) if name in real), key=lambda t: t[0])[:max(1, k)]
+_NEAR_WORKERS = 8           # 한 폴더의 결함 여럿을 찾을 때 동시에 몇 개 — 결함마다 Scan 몇 장을 여는 왕복이 겹친다
+_tiles_lock = threading.Lock()
+
+
+def _tiles_key(folder: Path) -> tuple[str, int, int]:
+    """:func:`_tiles_cached` 의 열쇠 — 목록 · 폴더의 mtime(NAS 왕복 2번)."""
+    return str(folder), _mtime(folder / SCAN_LIST_NAME), _mtime(folder)
+
+
+@lru_cache(maxsize=32)
+def _tiles_cached(folder: str, list_mtime: int, dir_mtime: int) -> tuple[str, dict]:
+    """``(목록 상태, {레시피: [(경로, 중심)]})`` — 목록에 있고 폴더에도 있는 Scan(폴더 · mtime 단위)."""
+    status, rows = _manifest_cached(folder, list_mtime)
+    tiles: dict = {}
+    if status == OK and rows:
+        real = _real_names(folder, dir_mtime)
+        for name, center in rows.items():
+            if name in real:
+                tiles.setdefault(tile_recipe(name), []).append((real[name], center))
+    return status, tiles
+
+
+def _near_candidates(folder: Path, xy, side_um: float, k: Optional[int] = None,
+                     key: Optional[tuple] = None) -> tuple[str, list, bool]:
+    """``(목록 상태, 후보들, 확실한가)`` — ``xy`` 를 담을 수 있는 Scan 의 머리만 열어 :func:`rank_candidates` 로 줄 세운다.
+
+    담으려면 중심이 Scan 크기의 **절반** 안이어야 한다.  레시피마다 가장 가까운 한 장의 크기(적어도
+    :data:`_FRAME_PX`)를 보고 그 **한 장 크기만큼** 떨어진 것까지 연다 — 두 배 큰 Scan 이 섞여도 놓치지 않는다.
+    폴더 전체를 연 것과 후보가 같다(실물 목록 2개 2,791곳, 여는 장수 평균 3~5장).  ``k`` 를 주면 가까운 ``k`` 장까지만.
+    셋째 값이 거짓이면 못 읽은 Scan 이 있어 '후보 없음' 을 믿을 수 없다.  예외는 부르는 쪽이 받는다."""
+    key = key or _tiles_key(folder)
+    with _tiles_lock:                # 엑셀 저장은 여러 스레드가 같은 폴더를 동시에 처음 부른다 — 목록은 한 번만 읽는다
+        status, tiles = _tiles_cached(*key)
+
+    def far(tile) -> float:
+        return math.hypot(tile[1][0] - xy[0], tile[1][1] - xy[1])
+
+    near, sure = [], True
+    for n, rows in tiles.items():
+        px = pixel_size.scan_pixel_size_xy_recipe(folder, n)
+        if px is None:
+            continue
+        wh = _image_size_cached(min(rows, key=far)[0])
+        sure = sure and wh is not None             # 크기를 모르면 어디까지 볼지도 모른다
+        w, h = wh or (0, 0)
+        rx, ry = max(w, _FRAME_PX[0]) * px[0], max(h, _FRAME_PX[1]) * px[1]
+        near += [(path, c, px) for path, c in rows if abs(c[0] - xy[0]) <= rx and abs(c[1] - xy[1]) <= ry]
+    near = sorted(near, key=far)[:k]
     if not near:
-        return OK, []
-    with ThreadPoolExecutor(max_workers=len(near)) as pool:          # NAS 는 한 장씩 열면 왕복이 쌓인다
-        sizes = list(pool.map(lambda t: _image_size_cached(real[t[1]]), near))
-    px_by_recipe: dict = {}
-    entries = []
-    for (_d, name, center), wh in zip(near, sizes):
-        n = tile_recipe(name)
-        if n not in px_by_recipe:
-            px_by_recipe[n] = pixel_size.scan_pixel_size_xy_recipe(folder, n)
-        if wh is not None and px_by_recipe[n] is not None:
-            entries.append((Path(real[name]), center, wh, px_by_recipe[n]))
-    return OK, rank_candidates(xy, entries, pixel_size.scan_pixel_size_xy(folder), side_um)
+        return status, [], sure
+    with ThreadPoolExecutor(max_workers=min(_SIZE_WORKERS, len(near))) as pool:   # NAS 는 한 장씩 열면 왕복이 쌓인다
+        sizes = list(pool.map(lambda t: _image_size_cached(t[0]), near))
+    entries = [(Path(path), c, wh, px) for (path, c, px), wh in zip(near, sizes) if wh is not None]
+    return status, rank_candidates(xy, entries, None, side_um), sure and len(entries) == len(near)
 
 
 def find_scan_near(folder, xy, side_um: float = CROP_SIDE_UM, k: int = NEAREST_SCANS) -> Optional[Candidate]:
-    """폴더의 Scan 중 ``xy``(절대 µm) 를 담은 것 — **중심이 가까운 ``k`` 장만** 머리를 열어 고른다.
+    """폴더의 Scan 중 ``xy``(절대 µm) 를 담은 것 — **담을 수 있는 것 중 중심이 가까운 ``k`` 장만** 머리를 열어 고른다.
     폴더 전체를 읽는 :func:`resolve_xy` 와 같은 포함 조건 · 같은 순서(coverage → 중심 거리)지만, 기다리는 시간이
     폴더 크기에 비례하지 않는다.  못 찾으면 None.  파일 I/O 가 있으니 UI 스레드에서 부르지 않는다.  예외를 밖으로 내지 않는다."""
     try:
-        _st, cands = _near_candidates(Path(folder), xy, side_um, k)
+        _st, cands, _sure = _near_candidates(Path(folder), xy, side_um, k)
         return cands[0] if cands else None
     except Exception:
         _LOG.exception("가까운 Scan 찾기 실패: %s", folder)
@@ -352,17 +395,24 @@ def find_scan_near(folder, xy, side_um: float = CROP_SIDE_UM, k: int = NEAREST_S
 
 
 def _resolve_near(folder: Path, color: Path, get_xy, side_um: float) -> ScanMatch:
-    """:func:`_resolve` 의 빠른 길 — 가까운 Scan 몇 장만 연다.  못 찾으면 폴더 전체로 되돌아간다(정확도 우선)."""
+    """:func:`_resolve` 의 빠른 길 — 결함을 담을 수 있는 Scan 만 연다.  확실하지 않으면(못 읽은 Scan · 픽셀 크기 ·
+    목록 없음) 폴더 전체로 되돌아간다(정확도 우선 — 잠깐 못 읽은 Scan 이 가장 알맞은 것일 수 있다)."""
+    return _try_near(folder, color, get_xy, side_um) or _resolve(folder, color, get_xy, side_um)
+
+
+def _try_near(folder: Path, color: Path, get_xy, side_um: float, key: Optional[tuple] = None) -> Optional[ScanMatch]:
+    """담을 수 있는 Scan 만 열어 찾은 :class:`ScanMatch` — 확실하지 않으면 ``None``."""
     try:
         xy = get_xy()
         if xy is None:
             return ScanMatch(NO_COORDINATES, color)
-        status, cands = _near_candidates(folder, xy, side_um, NEAREST_SCANS)
-        if status == OK and cands:
-            return ScanMatch(OK, color, xy, pixel_size.scan_pixel_size_xy(folder), tuple(cands))
+        status, cands, sure = _near_candidates(folder, xy, side_um, key=key)
+        px = pixel_size.scan_pixel_size_xy(folder)
+        if status == OK and sure and px is not None:           # Scan 없는 Defect 도 흔하다(실물 351장 중 210장)
+            return ScanMatch(OK if cands else NO_CANDIDATE, color, xy, px, tuple(cands))
     except Exception:
         _LOG.exception("가까운 Scan 찾기 실패 — 폴더 전체로: %s", color)
-    return _resolve(folder, color, get_xy, side_um)
+    return None
 
 
 def _resolve(folder: Path, color: Path, get_xy, side_um: float) -> ScanMatch:
@@ -848,6 +898,7 @@ def scan_marks(scan_path, pick: Optional[int] = None) -> Optional[ScanView]:
 
 def clear_caches() -> None:
     _index_cached.cache_clear()
+    _tiles_cached.cache_clear()
     _manifest_cached.cache_clear()
     _image_size_cached.cache_clear()
     _real_names.cache_clear()
