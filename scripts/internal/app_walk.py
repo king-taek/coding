@@ -341,13 +341,10 @@ class Walk:
         """새로 생기거나 바뀐 파일과 그 속."""
         out, opens = [], self.saw["opens"]
         for root in (Path(self.samples[k]) for k in ("저장", "자료", "결과")):
-            for p in sorted(root.rglob("*")):
-                if p.is_file() and self.saw["files"].get(p) != (now := (p.stat().st_mtime_ns, p.stat().st_size)):
-                    if self.at_start:
-                        self.saw["files"][p] = now
-                        continue
-                    self.saw["files"][p] = now
-                    out.append(f"파일 {p.name}: {inside(p)}")
+            new = [(p, now) for p, now in stamps(str(root)) if self.saw["files"].get(p) != now]
+            self.saw["files"].update(new)
+            if not self.at_start:
+                out.extend(f"파일 {p.name}: {inside(p)}" for p in sorted(Path(p) for p, _ in new))
         kept = Path.home() / ".aoi_verification_cache" / "ui_prefs.json"       # 다음에 켤 때 기억하는 것
         if kept.is_file():
             try:
@@ -667,6 +664,21 @@ class Walk:
         self.app.sendEvent(w, QDropEvent(QPointF(at), act, mime, left, none))
         self.blocked = max(self.blocked, time.perf_counter() - t)
         self.after(f"넣음 {name}")
+
+
+def stamps(folder: str):
+    """폴더 안 모든 파일의 (경로, (고친 때, 크기)).  걸음마다 부르는데 파일이 1만 개가 넘어, 경로 객체를 만들고 차례를 맞추면
+    점검 시간의 절반이 여기서 갔다(실측 2026-12-30)."""
+    try:
+        entries = list(os.scandir(folder))
+    except OSError:                    # 아직 없는 저장 폴더
+        return
+    for e in entries:
+        if e.is_dir(follow_symlinks=False):
+            yield from stamps(e.path)
+        elif e.is_file():
+            st = e.stat()
+            yield e.path, (st.st_mtime_ns, st.st_size)
 
 
 # ── 그림 · 이름 · 자리 ─────────────────────────────────────────────────────

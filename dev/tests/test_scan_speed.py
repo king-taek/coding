@@ -315,7 +315,7 @@ def test_unreadable_scan_falls_back_to_the_whole_folder(tmp_path):
 
 
 def test_unreadable_nearest_scan_does_not_hide_a_big_one(tmp_path, monkeypatch):
-    """가장 가까운 Scan 을 못 읽으면 크기를 몰라 어디까지 볼지 모른다 — 그때도 폴더 전체로 되돌아간다(독립 검토 2026-12-22)."""
+    """가장 가까운 Scan 을 못 읽으면 그다음 것의 크기로 어디까지 볼지 정한다 — 폴더 전체를 연 것과 같다(독립 검토 2026-12-22)."""
     monkeypatch.setattr(si, "_FRAME_PX", (100, 50))                # 지금까지 본 것보다 큰 Scan
     folder = _wafer(tmp_path, (200, 240, 5000, 5000), (200, 240, 5000, 5223))
     (folder / "0.1.t.jpeg").write_bytes(b"broken")
@@ -326,7 +326,7 @@ def test_unreadable_nearest_scan_does_not_hide_a_big_one(tmp_path, monkeypatch):
 
 
 def test_scan_that_failed_once_is_not_replaced_by_the_second_best(tmp_path, monkeypatch):
-    """가장 알맞은 Scan 을 잠깐 못 읽었으면(NAS 순단) 차선으로 끝내지 않고 폴더 전체로 다시 본다."""
+    """가장 알맞은 Scan 을 잠깐 못 읽었으면(NAS 순단) 차선으로 끝내지 않고 다시 읽는다."""
     folder = _wafer(tmp_path, (1000, 800, 5000, 5000), (1000, 800, 5400, 5000))
     color = _color(folder, 5020, 5000)                             # 둘 다 담지만 0번이 가운데에 가깝다
     want = si.resolve(color)
@@ -342,6 +342,21 @@ def test_scan_that_failed_once_is_not_replaced_by_the_second_best(tmp_path, monk
 
     monkeypatch.setattr(si, "_image_size", flaky)
     assert si.resolve(color) == want and failed
+
+
+def test_one_broken_neighbour_does_not_open_the_whole_folder(tmp_path, monkeypatch):
+    """담은 Scan 을 찾았으면 이웃 한 장이 0 바이트여도 그대로 끝낸다 — 폴더 전체를 열면 NAS 에서 분 단위다(따로 검토 2026-12-30)."""
+    folder = _wafer(tmp_path, *((200, 100, 1000 + i * 150, 2000) for i in range(6)),
+                    *((200, 100, 90000 + i * 9000, 2000) for i in range(20)))
+    (folder / "0.1.t.jpeg").write_bytes(b"")
+    color = _color(folder, 1000, 2000)
+    opened: list = []
+    real = si._image_size
+    monkeypatch.setattr(si, "_image_size", lambda p: (opened.append(p), real(p))[1])
+    m = si.resolve(color)
+    assert m.ok and m.best.path.name == "0.0.t.jpeg" and len(opened) <= 7
+    si.clear_caches()
+    assert m == si.resolve(color, full=True)
 
 
 def test_scan_sizes_can_differ_within_a_recipe(tmp_path):

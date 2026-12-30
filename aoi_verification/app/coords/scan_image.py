@@ -337,7 +337,8 @@ def _tiles_key(folder: Path) -> tuple[str, int, int]:
 
 @lru_cache(maxsize=32)
 def _tiles_cached(folder: str, list_mtime: int, dir_mtime: int) -> tuple[str, dict]:
-    """``(목록 상태, {레시피: [(경로, 중심)]})`` — 목록에 있고 폴더에도 있는 Scan(폴더 · mtime 단위)."""
+    """``(목록 상태, {레시피: ([(경로, 중심)], 중심들의 숫자판)})`` — 목록에 있고 폴더에도 있는 Scan(폴더 · mtime 단위)."""
+    import numpy as np
     status, rows = _manifest_cached(folder, list_mtime)
     tiles: dict = {}
     if status == OK and rows:
@@ -345,7 +346,7 @@ def _tiles_cached(folder: str, list_mtime: int, dir_mtime: int) -> tuple[str, di
         for name, center in rows.items():
             if name in real:
                 tiles.setdefault(tile_recipe(name), []).append((real[name], center))
-    return status, tiles
+    return status, {n: (rows, np.array([c for _p, c in rows], float)) for n, rows in tiles.items()}
 
 
 def _near_candidates(folder: Path, xy, side_um: float, k: Optional[int] = None,
@@ -355,7 +356,9 @@ def _near_candidates(folder: Path, xy, side_um: float, k: Optional[int] = None,
     담으려면 중심이 Scan 크기의 **절반** 안이어야 한다.  레시피마다 가장 가까운 한 장의 크기(적어도
     :data:`_FRAME_PX`)를 보고 그 **한 장 크기만큼** 떨어진 것까지 연다 — 두 배 큰 Scan 이 섞여도 놓치지 않는다.
     폴더 전체를 연 것과 후보가 같다(실물 목록 2개 2,791곳, 여는 장수 평균 3~5장).  ``k`` 를 주면 가까운 ``k`` 장까지만.
-    셋째 값이 거짓이면 못 읽은 Scan 이 있어 '후보 없음' 을 믿을 수 없다.  예외는 부르는 쪽이 받는다."""
+    끝내 못 읽는 Scan 은 폴더 전체를 열 때처럼 뺀다.  셋째 값이 거짓이면 그 때문에 '후보 없음' 을 믿을 수 없다.
+    예외는 부르는 쪽이 받는다."""
+    import numpy as np
     key = key or _tiles_key(folder)
     with _tiles_lock:                # 엑셀 저장은 여러 스레드가 같은 폴더를 동시에 처음 부른다 — 목록은 한 번만 읽는다
         status, tiles = _tiles_cached(*key)
@@ -364,22 +367,24 @@ def _near_candidates(folder: Path, xy, side_um: float, k: Optional[int] = None,
         return math.hypot(tile[1][0] - xy[0], tile[1][1] - xy[1])
 
     near, sure = [], True
-    for n, rows in tiles.items():
+    for n, (rows, centers) in tiles.items():
         px = pixel_size.scan_pixel_size_xy_recipe(folder, n)
         if px is None:
             continue
-        wh = _image_size_cached(min(rows, key=far)[0])
-        sure = sure and wh is not None             # 크기를 모르면 어디까지 볼지도 모른다
-        w, h = wh or (0, 0)
-        rx, ry = max(w, _FRAME_PX[0]) * px[0], max(h, _FRAME_PX[1]) * px[1]
-        near += [(path, c, px) for path, c in rows if abs(c[0] - xy[0]) <= rx and abs(c[1] - xy[1]) <= ry]
+        away = np.abs(centers - xy)
+        close = np.argsort(np.hypot(*away.T), kind="stable")[:NEAREST_SCANS]
+        w, h = next(filter(None, (_image_size_cached(rows[i][0]) for i in close)), (0, 0))
+        sure = sure and w > 0                      # 크기를 모르면 어디까지 볼지도 모른다
+        reach = max(w, _FRAME_PX[0]) * px[0], max(h, _FRAME_PX[1]) * px[1]
+        near += [(*rows[i], px) for i in np.flatnonzero((away <= reach).all(axis=1))]
     near = sorted(near, key=far)[:k]
     if not near:
         return status, [], sure
     with ThreadPoolExecutor(max_workers=min(_SIZE_WORKERS, len(near))) as pool:   # NAS 는 한 장씩 열면 왕복이 쌓인다
         sizes = list(pool.map(lambda t: _image_size_cached(t[0]), near))
     entries = [(Path(path), c, wh, px) for (path, c, px), wh in zip(near, sizes) if wh is not None]
-    return status, rank_candidates(xy, entries, None, side_um), sure and len(entries) == len(near)
+    cands = rank_candidates(xy, entries, None, side_um)
+    return status, cands, sure and (bool(cands) or len(entries) == len(near))
 
 
 def find_scan_near(folder, xy, side_um: float = CROP_SIDE_UM, k: int = NEAREST_SCANS) -> Optional[Candidate]:
@@ -395,8 +400,8 @@ def find_scan_near(folder, xy, side_um: float = CROP_SIDE_UM, k: int = NEAREST_S
 
 
 def _resolve_near(folder: Path, color: Path, get_xy, side_um: float) -> ScanMatch:
-    """:func:`_resolve` 의 빠른 길 — 결함을 담을 수 있는 Scan 만 연다.  확실하지 않으면(못 읽은 Scan · 픽셀 크기 ·
-    목록 없음) 폴더 전체로 되돌아간다(정확도 우선 — 잠깐 못 읽은 Scan 이 가장 알맞은 것일 수 있다)."""
+    """:func:`_resolve` 의 빠른 길 — 결함을 담을 수 있는 Scan 만 연다.  확실하지 않으면(못 읽은 Scan 이 있어
+    '후보 없음' 을 못 믿음 · 픽셀 크기나 목록 없음) 폴더 전체로 되돌아간다(정확도 우선)."""
     return _try_near(folder, color, get_xy, side_um) or _resolve(folder, color, get_xy, side_um)
 
 
@@ -598,7 +603,7 @@ def _manifest_cached(folder: str, list_mtime: int):
 
 @lru_cache(maxsize=4096)
 def _image_size_cached(path: str) -> Optional[tuple[int, int]]:
-    return _image_size(path)
+    return _image_size(path) or _image_size(path)          # 잠깐 못 읽었으면(NAS 순단) 한 번 더
 
 
 def defects_in(scan_path, side_um: float = CROP_SIDE_UM) -> ScanDefects:

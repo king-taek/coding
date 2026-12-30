@@ -187,6 +187,18 @@ def test_only_the_app_itself_decides_whether_to_walk_again(tmp_path):
     assert first == app("둘", "a", **{"__pycache__/main.pyc": "2"}) != app("셋", "b") and app("넷", "a", other="") != first
 
 
+def test_stamps_see_every_file(tmp_path):
+    """걸음마다 파일을 훑는 빠른 길이 하나도 빠뜨리지 않는다 — 빠뜨리면 앱이 남긴 파일이 견주기에서 사라진다."""
+    import app_walk
+    for name in ("a.txt", "가 나/b.xlsx", "가 나/깊이/.숨김", "빈 폴더/x/y.png"):
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(name, encoding="utf-8")
+    want = {(str(p), (p.stat().st_mtime_ns, p.stat().st_size)) for p in tmp_path.rglob("*") if p.is_file()}
+    assert set(app_walk.stamps(str(tmp_path))) == want and len(want) == 4
+    assert not list(app_walk.stamps(str(tmp_path / "없음")))
+
+
 def test_a_stopped_check_goes_on_from_there(tmp_path, monkeypatch):
     """도중에 멈춘 장면만 다시 걷는다 — 걸음을 쓰다 만 폴더를 다 걸은 것으로 여기지 않는다."""
     walks = []

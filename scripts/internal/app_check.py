@@ -28,8 +28,8 @@ import app_samples                  # noqa: E402
 import app_walk                     # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-SCENES = ("매칭", "KLA 매칭", "추출", "메뉴", "Defect 정보", "어느 Zone", "Overkill", "타임머신", "설정", "GL", "Defect Map",
-          "폴더 모양")                # 오래 걸리는 것부터
+SCENES = ("KLA 매칭", "Overkill", "매칭", "Defect 정보", "어느 Zone", "추출", "메뉴", "설정", "GL", "타임머신", "Defect Map",
+          "폴더 모양")                # 오래 걸리는 것부터(잰 차례 2026-12-30) — 긴 것이 끝에 혼자 남으면 나머지 일꾼이 논다
 AT_ONCE = min(4, os.cpu_count() or 1)
 LIMIT_S = 240
 STUCK_S = 0.7                       # 예전보다 이만큼 넘게, 두 배 넘게 굳으면 느려진 것
