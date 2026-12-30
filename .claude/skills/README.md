@@ -24,7 +24,7 @@
 | `awesome-design-md/` | https://github.com/VoltAgent/awesome-design-md `design-md/` @ `13be5c05` | MIT (`LICENSE`) | DESIGN.md 73개 참고 라이브러리(SKILL.md 는 이 저장소용으로 새로 씀) |
 | `diagram-design/` | https://github.com/cathrynlavery/diagram-design `skills/diagram-design` @ `550fd66e` | MIT (`.claude/licenses/diagram-design-MIT.txt` · `diagram-design-THIRD_PARTY_LICENSES.md`) | 설명서용 구조도 · 흐름도(HTML/SVG) |
 
-- 원본을 고치지 않고 그대로 복사했다(awesome-design-md 의 `SKILL.md` 만 예외). hook 은 하나도 연결하지 않았다 — ECC 의 gateguard 처럼 수정마다 멈추게 하는 것이 있어서다. ECC 의 토큰 · 모델 설정도 가져오지 않았다.
+- 원본을 그대로 복사했고(awesome-design-md 의 `SKILL.md` 만 예외), 그 뒤 아래 '2026-12-30 고침' 만 이 저장소에 맞게 바꿨다. hook 은 하나도 연결하지 않았다 — ECC 의 gateguard 처럼 수정마다 멈추게 하는 것이 있어서다. ECC 의 토큰 · 모델 설정도 가져오지 않았다.
 - 설치 전 NVIDIA SkillSpector(`--no-llm`)로 전부 검사했다. 걸린 항목은 공격 용어를 설명하는 문서 · 스킬 파일을 고치라는 안내(writing-skills) · 중첩 코드 블록을 위한 폭 0 공백(improve-animations `PLAN-TEMPLATE.md`) 같은 오탐이었고, 스크립트에 바깥 전송은 없었다.
 - Addy 스킬이 `../../references/*.md` 로 가리키는 체크리스트는 `.claude/references/` 에 있다. 폴더 안에 라이선스가 없는 출처의 원문은 `.claude/licenses/` 에 있다.
 - 겹칠 때 우선순위는 `CLAUDE.md` 에 적었다. 갱신은 같은 고정 커밋 경로에서 다시 복사한다.
@@ -48,3 +48,10 @@
 - 원본 그대로 복사했다. 스크립트 · 실행 파일은 없고 마크다운 1개뿐이며 바깥 전송 지시도 없었다.
 - 원본은 oh-my-claudecode 플러그인 전제다 — 이어서 부르는 `oh-my-claudecode:plan` · `autopilot` · `ralph` · `team` · `autoresearch` 와 `.omc/` 상태 폴더는 이 저장소에 없다. 인터뷰와 스펙 작성만 쓰고, 실행 단계는 이 저장소의 `writing-plans` · `executing-plans` 로 넘긴다. 인터뷰 중에 부르는 `state_write`/`state_read` · `oh-my-claudecode:explore` 도 없어서 대체 방법을 `CLAUDE.md` 에 적었다(원본은 고치지 않음). 스펙 파일(`.omc/specs/`)은 커밋하지 않는다.
 - `interview-me` 와 겹친다: 가벼운 확인은 `interview-me`, 크고 모호한 요구를 점수로 다듬을 때 `deep-interview`.
+
+## 2026-12-30 고침 (프롬프트 점검, 사용자 확인)
+
+원본을 다시 복사하면 아래 고침이 사라진다 — 다시 넣을 때는 `git log -- .claude/skills` 에서 이 절을 더한 커밋을 본다.
+
+- **안 열리는 이름 · 경로**: `superpowers:` 앞말을 뺐고(superpowers 스킬), 설치하지 않은 스킬 이름을 설치된 것으로 바꾸거나 뺐다(`change-impact` · `code-tour` · `interview-me` · `deprecation-and-migration` · `observability-and-instrumentation` · `security-and-hardening` · 에이전트 `python-reviewer`). `ui-ux-pro-max` · `skill-stocktake` 는 저장소 안 경로로, `python-testing` 은 `dev/tests` 와 실제 명령으로, 기본 브랜치는 `main` 가정 대신 저장소 기본 브랜치로 바꿨다.
+- **말투 · 절차**: `using-superpowers` 는 맞는 일에만 스킬을 쓰고, `brainstorming` 은 디자인 선택이 결과를 바꿀 때만 승인을 한 번 받는다. 검토 에이전트는 크거나 위험한 변경 · 사용자 부탁 · 올리기 전 점검 때만 쓴다(`requesting-code-review` · `subagent-driven-development` · `writing-plans` · `executing-plans`). `verification-before-completion` 은 판단 표만 남겼다.
