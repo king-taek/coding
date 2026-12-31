@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -21,6 +22,7 @@ from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ... import i18n
 from ...utils import paths
+from ..detached import BgCall, start_detached
 from ..teardown import tolerate_teardown
 from .neon_button import NeonButton
 
@@ -41,6 +43,7 @@ HALO_RY = (0.8, 40)      # 덩어리에 그림이 들어가 키가 커졌다 —
 
 #: 방금 도구에서 연 폴더 하나 — 다른 도구의 빈 화면이 한 번에 열게 보여 준다.  앱을 끄면 잊는다(저장하지 않는다).
 _recent: Optional[Path] = None
+_LIVE_CHECKS: set = set()
 
 
 def remember_folder(path) -> None:
@@ -119,7 +122,8 @@ class EmptyOpen(QWidget):
         self.recent.setAutoDefault(False)
         self.recent.hide()
         if open_recent is not None:
-            self.recent.clicked.connect(lambda: open_recent(_recent))
+            self.recent.clicked.connect(self._check_recent)
+        self._open_recent = open_recent
         self._offers_recent = open_recent is not None
         lay.addWidget(self.recent, 0, Qt.AlignmentFlag.AlignHCenter)
         # 빈 화면이 호스트를 덮는 동안은 호스트의 토스트가 가려진다 — 알릴 말은 여기에 띄운다(:meth:`flash`).
@@ -132,6 +136,24 @@ class EmptyOpen(QWidget):
         host.installEventFilter(self)
         self.setGeometry(host.rect())
         self.hide()
+
+    def _check_recent(self) -> None:
+        """그새 없어진 폴더면 여기서 말한다 — 도구마다 다르게 '비었다' 고 했다.  끊긴 서버에서 오래 걸려 일꾼이 본다."""
+        folder = _recent
+        self.recent.setEnabled(False)           # 두 번 눌러 두 번 열지 않게
+        w = BgCall(lambda: (folder, os.path.isdir(folder)), failed=(folder, False))
+        w.done.connect(self._on_recent_checked)
+        start_detached(w, _LIVE_CHECKS)
+
+    def _on_recent_checked(self, _gen: int, answer: tuple, _err: str) -> None:
+        folder, there = answer
+        self.recent.setEnabled(True)
+        if not self.isVisible():
+            return                              # 그 사이 다른 것을 열었거나 다른 메뉴로 갔다
+        if there:
+            self._open_recent(folder)
+        else:
+            self.flash(i18n.KO.WAFER_MAP_FOLDER_MISSING)
 
     def showEvent(self, event):  # noqa: N802
         """메뉴로 이 도구에 올 때마다 — 그 사이 다른 도구에서 연 폴더로 바꿔 보인다."""

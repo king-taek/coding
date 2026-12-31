@@ -49,12 +49,34 @@ def test_nothing_is_offered_until_a_tool_opened_a_folder(styled_qapp):
     host.close()
 
 
-def test_one_click_opens_the_folder_and_photo_only_tools_do_not_offer_it(styled_qapp):
-    T.remember_folder("/lot/TSC-FS")
+def _wait(until) -> None:
+    from PyQt6.QtTest import QTest
+    for _ in range(300):
+        if until():
+            return
+        QTest.qWait(10)
+    raise AssertionError("기다린 일이 일어나지 않았다")
+
+
+def test_folder_that_is_gone_is_said_so_and_not_opened(styled_qapp, tmp_path):
+    """그새 없어진 폴더 — Overkill · Zone 은 '분류 정보 없음' · 'Defect 0개' 라고만 했다(따로 검토에서 찾음, 2026-12-31)."""
+    T.remember_folder(tmp_path / "지운 LOT")
     got: list = []
     host, eo = _empty(got.append)
     eo.recent.click()
-    assert got == [Path("/lot/TSC-FS")]
+    _wait(eo.recent.isEnabled)
+    assert got == [] and eo.note.text() == i18n.KO.WAFER_MAP_FOLDER_MISSING
+    host.close()
+
+
+def test_one_click_opens_the_folder_and_photo_only_tools_do_not_offer_it(styled_qapp, tmp_path):
+    T.remember_folder(tmp_path)
+    got: list = []
+    host, eo = _empty(got.append)
+    eo.recent.click()
+    eo.recent.click()                             # 확인하는 동안 한 번 더 — 한 번만 연다
+    _wait(lambda: got)
+    assert got == [tmp_path]
     host.close()
     host, eo = _empty()                           # GL — 사진 한 장만 받는다
     assert eo.recent.isHidden()
