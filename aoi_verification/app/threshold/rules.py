@@ -392,6 +392,11 @@ _MACHINE = re.compile(r"(?im)^\s*Machine\s*=[ \t]*(\S.*?)\s*$")
 _SETUP_JOB = re.compile(r"(?i)^[a-z]:[\\/]+job[\\/]+([^\\/]+)")
 
 
+def equip_in_path(path) -> str:
+    r"""주소에 적힌 장비 이름(``AOI-n`` · ``4F-AOI-n`` 폴더, UNC 도) — 없으면 ``""``.  글자만 본다(파일을 읽지 않는다)."""
+    return next((x for x in re.split(r"[\\/]+", str(path).strip()) if _EQUIP_DIR.match(x)), "")
+
+
 def scan_source(folder: Path) -> tuple:
     r"""웨이퍼 폴더가 **어느 장비 · 어느 Job** 의 스캔인가 → ``(장비, Job)`` — 모르면 ``""``(차이 표에 적는다).
 
@@ -402,7 +407,7 @@ def scan_source(folder: Path) -> tuple:
     folder = Path(folder)
     parts = [x for x in re.split(r"[\\/]+", str(folder)) if x]      # UNC(\\서버\AOI-22\…)도 폴더 하나씩
     lower = [x.lower() for x in parts]
-    equip = next((x for x in parts if _EQUIP_DIR.match(x)), "")
+    equip = equip_in_path(folder)
     j = lower.index("scanresult") + 1 if "scanresult" in lower else len(parts)
     job = parts[j] if j < len(parts) - 1 else ""                    # 맨 끝 폴더는 웨이퍼
     if not equip:

@@ -642,7 +642,19 @@ class SetupPage(QWidget):
         edit.setFixedWidth(self._MACHINE_W)  # 모든 줄이 같은 폭 — 줄 끝이 맞는다
         return edit
 
+    @staticmethod
+    def _follow_machine(path_edit: QLineEdit, machine_edit: QLineEdit) -> None:
+        """폴더가 바뀌면 호기도 그 주소의 장비 이름(AOI-3)을 따라간다 — 주소에 없으면 비운다(현택님 고르심 2026-12-31).
+
+        손으로 적으신 이름은 바꾸지 않는다: 칸이 비었거나 앞 폴더에서 저절로 적은 그대로일 때만 쓴다."""
+        from ...threshold.rules import equip_in_path
+        name, wrote = equip_in_path(path_edit.text()), machine_edit.property("_auto") or ""
+        machine_edit.setProperty("_auto", name)
+        if machine_edit.text().strip() in ("", wrote):
+            machine_edit.setText(name)
+
     def _path_with_machine(self, path_edit: QLineEdit, machine_edit: QLineEdit) -> QHBoxLayout:
+        path_edit.textChanged.connect(lambda _t: self._follow_machine(path_edit, machine_edit))
         pair = QHBoxLayout()
         pair.setContentsMargins(0, 0, 0, 0)
         pair.setSpacing(self._PATH_MACHINE_GAP)
@@ -764,7 +776,6 @@ class SetupPage(QWidget):
         host, body, row, label, edit, _err = self._new_row(
             self._val_list, i18n.KO.SETUP_FOLDER_PLACEHOLDER)
         edit.setMinimumWidth(self._VAL_ROW_EDIT_MIN_W)
-        edit.setText(path)
         edit.textEdited.connect(lambda t: self._normalize_pasted(edit, t))
         edit.textChanged.connect(lambda _t: self._schedule_validate())
         edit.editingFinished.connect(self._schedule_validate)
@@ -778,6 +789,7 @@ class SetupPage(QWidget):
         rec = {"host": host, "body": body, "edit": edit, "machine": machine_edit,
                "label": label, "tab": (edit, machine_edit, browse, remove)}
         self._val_rows.append(rec)
+        edit.setText(path)
         browse.clicked.connect(lambda: self._browse(edit) if rec in self._val_rows else None)
         remove.clicked.connect(lambda: self._remove_val_row(rec))
         self._val_rows_lay.addWidget(host)
@@ -2815,6 +2827,7 @@ class SetupPage(QWidget):
         self._reset_slot_selection()          # 이전 기준 폴더의 슬롯 선택은 더 이상 맞지 않는다
         if machine and not self.ref_machine_edit.text().strip():
             self.ref_machine_edit.setText(machine)
+            self.ref_machine_edit.setProperty("_auto", machine)     # 엑셀에서 온 이름 — 다음 폴더를 넣으면 바뀐다
         tip = i18n.KO.EXCEL_REF_DONE_TIP_FMT.format(
             name=Path(xlsx).name, photos=photos, groups=slots, coords=coords)
         self.ref_path_edit.setToolTip(tip)
@@ -3088,7 +3101,10 @@ class SetupPage(QWidget):
         _prefs.patch(last_ref_root=str(root), last_ref_machine=machine,
                      automation_level=automation, extract_wafer_map=wafer_map)
         # LOT 별 호기 — 비운 줄은 첫 줄 호기를 따른다.  첫 줄의 칸은 ``ref_machine_edit``.
-        machines = [(r["machine"].text().strip() if "machine" in r else "") or machine
+        # 첫 줄 호기가 **그 폴더의 주소에서** 온 이름이면 다른 폴더의 줄에 물려주지 않는다(다른 장비일 수 있다).
+        shared = (i18n.KO.DEFAULT_REF_MACHINE
+                  if machine == self.ref_machine_edit.property("_auto") else machine)
+        machines = [r["machine"].text().strip() or shared if "machine" in r else machine
                     for r in filled]
         return SetupInput(
             mode="single", ref_root=root, val_root=root,
@@ -3108,6 +3124,9 @@ class SetupPage(QWidget):
                     threshold: float) -> None:
         self.ref_path_edit.setText(ref_root)
         self.val_path_edit.setText(val_root)
-        self.ref_machine_edit.setText(ref_machine)
-        self.val_machine_edit.setText(val_machine)
+        # 비워 두셨던 칸(기본 이름으로 저장된다)은 폴더를 넣으며 읽은 이름 그대로, 적어 두셨던 이름은 되살린다.
+        for edit, name, default in (
+                (self.ref_machine_edit, ref_machine, i18n.KO.DEFAULT_REF_MACHINE),
+                (self.val_machine_edit, val_machine, i18n.KO.DEFAULT_VAL_MACHINE)):
+            edit.setText(edit.property("_auto") or "" if name in ("", default) else name)
         self.slider.setValue(int(threshold * 100))
