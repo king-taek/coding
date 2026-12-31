@@ -51,7 +51,7 @@ from ... import config, i18n
 from .. import motion, theme
 from ..score_fmt import fmt_score
 from ..detached import start_detached
-from ...coords.place import place_of
+from ...coords.place import pair_score, place_of
 from ...models.result import MatchResult, MissEntry
 from ...models.slot import ImageItem
 from ...utils import image_io
@@ -1257,7 +1257,17 @@ class UnmatchedReviewDialog(QDialog):
         """선택된 (ref, 후보) 한 쌍을 MatchResult 로 확정 (side 별 ref/val 교환)."""
         cur_path = Path(ref_entry.path)
         cand_path = Path(val_item.path)
-        score = self._lookup_or_compute_score(ref_entry, val_item)
+        # ★ 좌표로 매칭한 실행의 점수는 거리로 읽힌다(`score_fmt`) — 유사도를 그대로 남기면 검토 화면에서
+        #   34.9% 가 '130 µm' 로 보였다.  거리로 말할 수 있는 짝이면 그 거리를 남기고, 아니면 유사도를 남긴다
+        #   (검토 화면이 같은 기준 `pair_score` 로 갈라 % 로 보인다).
+        score = None
+        if self._session_coord_mode:
+            coords = self._match_coords.get(ref_entry.side) or {}
+            score = pair_score(coords.get(cur_path), coords.get(cand_path), self._tolerance)
+        if score is None:
+            score = self._lookup_or_compute_score(ref_entry, val_item)
+            if score is _SCORE_FAILED:
+                score = float("nan")        # 사진을 못 읽어 유사도가 없다 — 짝은 눈으로 보고 정한 것이다
         if ref_entry.side == "val":
             ref_path, val_path = cand_path, cur_path
         else:

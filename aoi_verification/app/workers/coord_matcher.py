@@ -53,6 +53,7 @@ from ..coords import calibration as _calib
 from ..coords import notch as _notch
 from ..coords import scan_start as _scan_start
 from ..coords.models import gate_cells
+from ..coords.place import distance_score
 from .. import i18n
 from ..models.slot import ImageItem
 from .matcher import score_ref_classical
@@ -86,17 +87,12 @@ def _select_coord_candidates(
     score 인코딩은 ``_RunnerUpTile`` 역산과 round-trip 되게 유지한다:
     dist ≤ tol 은 양수(1-dist/tol), tol < dist ≤ tol×3 은 음수(-dist/tol).
     """
-    def score_of(dist: float) -> float:
-        if dist <= tol:
-            return max(0.0, 1.0 - dist / tol) if tol > 0 else 1.0
-        return -(dist / tol) if tol > 0 else -1.0
-
     ordered = sorted(within3, key=lambda x: x[1])
     if not ordered:
         return []
     if ordered[0][1] <= _confident_dist(tol):
         ordered = ordered[:1]
-    return [(p, score_of(d)) for p, d in ordered]
+    return [(p, distance_score(d, tol)) for p, d in ordered]
 
 
 def _match_neighbors(

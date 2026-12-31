@@ -11,9 +11,9 @@ import math
 from dataclasses import dataclass
 from typing import Optional
 
-from .models import DefectCoord
+from .models import DIE_GATE, DefectCoord
 
-__all__ = ["Place", "place_of"]
+__all__ = ["Place", "place_of", "distance_score", "pair_score"]
 
 
 @dataclass(frozen=True)
@@ -30,3 +30,23 @@ def place_of(a: Optional[DefectCoord], b: Optional[DefectCoord]) -> Optional[Pla
     return Place(cells=max(abs(a.col - b.col), abs(a.row - b.row)),
                  dist=math.hypot(a.x - b.x, a.y - b.y),
                  unsure=bool(a.number_warn or b.number_warn))
+
+
+def distance_score(dist: float, tol: float) -> float:
+    """거리(µm) → 좌표 매칭의 점수.  허용 안 ``1 - dist/tol``(0 이상) · 허용 초과 ``-(dist/tol)``(음수).
+
+    화면의 역산(``ui/score_fmt``)과 round-trip 이다 — 식을 바꾸면 거리가 틀리게 읽힌다."""
+    if dist <= tol:
+        return max(0.0, 1.0 - dist / tol) if tol > 0 else 1.0
+    return -(dist / tol) if tol > 0 else -1.0
+
+
+def pair_score(a: Optional[DefectCoord], b: Optional[DefectCoord], tol: float) -> Optional[float]:
+    """이 짝을 거리로 말할 수 있으면 그 점수(:func:`distance_score`), 아니면 ``None``(유사도로 보인다).
+
+    거리로 말하는 짝은 둘뿐이다 — 매칭이 스스로 후보로 삼는 짝(die ±1 · 허용 3배 안, 지금도 거리로 보인다)과
+    같은 die 의 짝.  그 밖의 다른 die · 좌표를 모르는 짝은 실제 거리를 모른다."""
+    p = place_of(a, b)
+    if p is None or p.cells > DIE_GATE or (p.cells and p.dist > tol * 3.0):
+        return None
+    return distance_score(p.dist, tol)

@@ -98,7 +98,7 @@ class ReviewContext:
     # col/row 를 확실히 정하지 못한 슬롯 ((슬롯, 사진 수), ...) — 검토 화면 큰 경고용.
     number_risk: tuple = ()
     # 좌표 매칭이 실제로 비교한 좌표 사본 {사진 경로: DefectCoord | None} — 좌표를 안 쓴 실행이면 비어 있다.
-    # 매치 없음 검토의 후보 자리에만 쓴다(`coords.place`).
+    # 매치 없음 검토의 후보 자리와, 거기서 확정한 짝의 거리 표기에만 쓴다(`coords.place`).
     match_coords: dict = field(default_factory=dict)
 
 

@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from PyQt6.QtCore import (QEvent, QPoint, QRect, QRectF, Qt, QTimer,
@@ -38,6 +39,7 @@ from ..widgets.photo_tile import PhotoClicks, PhotoLabel
 from ..widgets import sheet_host as sheets
 from ... import config as _config
 from ...coords import number_risk as _number_risk
+from ...coords.place import pair_score
 
 # 허용 오차 폴백 — 값이 안 들어왔을 때만 쓴다.  **단일 출처는 config** 다
 # (예전엔 리터럴 500 이 곳곳에 박혀 있어 기본값을 바꿔도 옛 값이 되살아났다).
@@ -298,6 +300,7 @@ class _MatchRow(QFrame):
                  lane_label: str = "",
                  show_ref: bool = True,
                  no_coord: bool = False,
+                 similar=frozenset(),
                  slot_no: str | None = None) -> None:
         super().__init__(parent)
         self._refit_queued = False
@@ -317,6 +320,8 @@ class _MatchRow(QFrame):
         self._pulse = 0.0                # 상태 전환 펄스(0=없음) — paintEvent 가 읽음
         self._prev_state = None          # 초기 로드 시 펄스 억제용
         self._coord_mode = bool(coord_mode)
+        # 점수가 거리가 아니라 유사도인 후보들(경로) — 매치 없음 검토에서 확정한 다른 die · 좌표 모르는 짝.
+        self._similar = similar
         self._tolerance = float(tolerance) if tolerance > 0 else _DFLT_TOL
         # 썸네일 크기 (#2) — 차순위는 20% 작게 파생.
         # ``_requested_thumb_px`` 는 슬라이더 요청값, ``_thumb_px`` 는 행 폭에 맞춰
@@ -546,8 +551,8 @@ class _MatchRow(QFrame):
         self._val_score_label.setToolTip(
             self._format_score(score, verbose=True) if over else "")
 
-    def _format_score(self, score: float, *, verbose: bool = True) -> str:
-        """score 값을 표시 문자열로 변환.
+    def _format_score(self, score: float, *, verbose: bool = True, path: Path | None = None) -> str:
+        """score 값을 표시 문자열로 변환.  ``path`` = 그 후보(없으면 지금 매치) — ``_similar`` 면 유사도 %.
 
         좌표 모드: 거리(µm)로 역산 (score ≥ 0 → 허용 내, score < 0 → 허용 초과).
         일반 모드: 0~100% 백분율.
@@ -555,8 +560,8 @@ class _MatchRow(QFrame):
         초과 여부는 옆 칩이 전담).  실제 변환은 공용 포맷터가 하고, 여기서는 이 행의
         상태(좌표 모드·허용 오차)만 실어 보낸다.
         """
-        return fmt_score(score, self._coord_mode, self._tolerance,
-                         verbose=verbose)
+        return fmt_score(score, self._coord_mode and (path or self.match.val_path) not in self._similar,
+                         self._tolerance, verbose=verbose)
 
     def _row_width(self) -> int:
         """현재 행의 가용 너비.
@@ -654,7 +659,8 @@ class _MatchRow(QFrame):
     def _make_tile(self, item: ImageItem, score: float, parent) -> "_RunnerUpTile":
         """후보 타일 하나를 만들고 swap/크게보기 시그널을 연결한다 (#3/#4)."""
         tile = _RunnerUpTile(item, score, parent=parent, size=self._runnerup_px,
-                             coord_mode=self._coord_mode, tolerance=self._tolerance)
+                             coord_mode=self._coord_mode and item.path not in self._similar,
+                             tolerance=self._tolerance)
         tile.swap_requested.connect(
             lambda it, s: self.swap_requested.emit(self.match, it, s)
         )
@@ -684,7 +690,7 @@ class _MatchRow(QFrame):
         from ..widgets.side_by_side_viewer import SideBySideViewer
         candidates = [(self._primary_val_item(),
                        self._format_score(self.match.score))]
-        candidates += [(it, self._format_score(s))
+        candidates += [(it, self._format_score(s, path=it.path))
                        for it, s in self._runners_up]
         viewer = SideBySideViewer(
             self.match.ref_path, candidates, max(0, int(start)),
@@ -1193,6 +1199,7 @@ class MatchReviewPage(QWidget):
                    lanes: list | None = None,
                    number_risk=(),
                    coord_classical_refs=(),
+                   match_coords: dict | None = None,
                    slot_numbers: dict | None = None) -> None:
         """매치 검토 화면 초기화.
 
@@ -1208,8 +1215,11 @@ class MatchReviewPage(QWidget):
         ``coord_mode=True`` 면 score 를 µm 거리로 역산해 표시하고,
         ``coord_failed_count`` 를 요약에 "매치 실패 N쌍" 으로 포함한다.
 
+        ``match_coords`` 는 좌표 매칭이 비교한 좌표 사본이다 — 매치 없음 검토에서 확정한 짝의 점수가
+        거리인지 유사도인지 가르는 데만 쓴다(:meth:`_as_shown`).
+
         ``lanes`` 가 주어지면 기준 1 ↔ 검증 여러 장비(`models/multi_val.py`)다 —
-        ``lanes[k]`` = 장비 k 의 ``{"label", "val_pool", "candidates_by_ref", "missing"}``
+        ``lanes[k]`` = 장비 k 의 ``{"label", "val_pool", "candidates_by_ref", "missing", "match_coords"}``
         이고, 매치의 ``equip`` 이 어느 장비 것인지 고른다.  같은 기준 사진의 장비별 줄이
         붙어 나오고, 그 사진에서 후보를 못 찾은 장비는 '후보 없음' 한 줄로 보인다.
         """
@@ -1267,6 +1277,7 @@ class MatchReviewPage(QWidget):
         self._val_pool = val_pool
         # fast 모드용 미리 계산된 후보 목록 (#7).
         self._candidates_by_ref = candidates_by_ref
+        self._match_coords = match_coords or {}
         self._lanes = list(lanes) if lanes else None
 
         while self._list_layout.count():
@@ -1288,7 +1299,7 @@ class MatchReviewPage(QWidget):
             if self._coord_mode:
                 ordered = sorted(
                     self._matches,
-                    key=lambda m: (m.score, m.slot),
+                    key=lambda m: (m.score if m.score == m.score else -math.inf, m.slot),   # NaN = 유사도 없음
                 )
             else:
                 ordered = sorted(
@@ -1571,8 +1582,9 @@ class MatchReviewPage(QWidget):
                 return lab
             entry, show_ref = entry
         match = entry
-        runners = self._lookup_runners_up(match, self._score_cache, self._val_pool)
-        row = _MatchRow(match, runners_up=runners, parent=self,
+        runners, similar = self._as_shown(
+            match, self._lookup_runners_up(match, self._score_cache, self._val_pool))
+        row = _MatchRow(match, runners_up=runners, parent=self, similar=similar,
                         thumb_px=self._thumb_px,
                         coord_mode=self._coord_mode,
                         tolerance=self._tolerance,
@@ -1595,6 +1607,27 @@ class MatchReviewPage(QWidget):
         self._rows.append(row)
         self._rows_by_key[match.key] = row
         return row
+
+    def _as_shown(self, match, runners: list) -> tuple[list, frozenset]:
+        """좌표 실행의 점수를 **사실대로** — (거리로 고친 후보 목록, 유사도로 보일 후보 경로들).
+
+        매치 없음 검토에서 확정한 줄은 후보 점수가 유사도다(매칭이 못 찾은 사진이라 거리 점수가 없다).
+        그대로 거리로 읽으면 34.9% 가 '130 µm' 가 된다 — 거리로 말할 수 있는 짝은 매칭이 비교한 좌표의
+        거리로 바꾸고(``coords.place.pair_score``), 나머지는 % 로 보인다.  매칭이 찾은 짝은 같은 값이 나온다."""
+        coords = (self._lanes[match.equip].get("match_coords") if self._lanes and match.equip < len(self._lanes)
+                  else self._match_coords)
+        if not self._coord_mode or not coords or self._is_no_coord(match):
+            return runners, frozenset()
+        here = coords.get(match.ref_path)
+        out, similar = [], set()
+        for it, s in runners:
+            d = pair_score(here, coords.get(it.path), self._tolerance)
+            if d is None:
+                similar.add(it.path)
+            out.append((it, s if d is None else d))
+        if pair_score(here, coords.get(match.val_path), self._tolerance) is None:
+            similar.add(match.val_path)
+        return out, frozenset(similar)
 
     def _is_no_coord(self, match) -> bool:
         """주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진의 줄인가(좌표: 좌표 없음 · 고효율: 기본 방식)."""
@@ -1627,12 +1660,13 @@ class MatchReviewPage(QWidget):
             self._rows = [r for r in self._rows if r is not old_row]
             old_row.setParent(None)
             old_row.deleteLater()
+            runners, similar = self._as_shown(
+                new_match, self._lookup_runners_up(new_match, self._score_cache, self._val_pool))
             new_row = _MatchRow(
                 new_match,
-                runners_up=self._lookup_runners_up(
-                    new_match, self._score_cache, self._val_pool,
-                ),
+                runners_up=runners,
                 parent=self,
+                similar=similar,
                 thumb_px=self._thumb_px,
                 coord_mode=self._coord_mode,
                 tolerance=self._tolerance,

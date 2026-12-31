@@ -2641,6 +2641,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             coord_failed_count=ctx.coord_failed_count,
             number_risk=getattr(ctx, "number_risk", ()),
             coord_classical_refs=getattr(ctx, "coord_classical_refs", ()),
+            match_coords=getattr(ctx, "match_coords", {}),
             slot_numbers=self._slot_numbers(),
         )
         self._notify_ready_for_review()
@@ -2759,6 +2760,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             unmatched_keys=marked,
             number_risk=getattr(ctx, "number_risk", ()),
             coord_classical_refs=getattr(ctx, "coord_classical_refs", ()),
+            match_coords=getattr(ctx, "match_coords", {}),
             slot_numbers=self._slot_numbers(),
         )
         self._show_page(self._match_review_page)

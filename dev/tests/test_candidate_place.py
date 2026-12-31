@@ -1,4 +1,4 @@
-"""매치 없음 검토 — 후보의 자리(현택님 2026-12-31 A안).
+"""매치 없음 검토 — 후보의 자리(현택님 2026-12-31 A안)와, 거기서 확정한 짝의 점수 표기(흠 1).
 
 자리는 **매칭이 쓴 좌표 사본의 차이**다.  매칭 계산 · 결과 · 화면 번호는 바뀌지 않는다.
 """
@@ -274,6 +274,98 @@ def test_compare_window_says_the_same_place(styled_qapp, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# 흠 1 — 여기서 확정한 짝이 검토 화면에서 '130 µm' 로 보이던 것
+# ---------------------------------------------------------------------------
+def _confirm(qapp, name, **kw):
+    dlg = _dialog(qapp, **kw)
+    try:
+        dlg._on_tile_selected(next(t.item for t in dlg._cand_tiles if t.item.path.stem == name))
+        dlg._on_confirm()
+        (m,) = dlg.new_matches
+        return m
+    finally:
+        dlg.deleteLater()
+
+
+def _review(qapp, matches, *, coords=COORDS, **kw):
+    from aoi_verification.app.ui.pages.match_review_page import MatchReviewPage
+    page = MatchReviewPage()
+    page.resize(1400, 900)
+    page.load_state(matches, score_cache=_Scores(SIM), val_pool={"S1": _items("S1", "val", *NAMES)},
+                    coord_mode=True, tolerance=TOL, match_coords=coords, **kw)
+    page.show()
+    qapp.processEvents()
+    return page
+
+
+@pytest.mark.parametrize("name,text,state", [
+    ("same1", "640 µm", "over"),        # 같은 die — 실제 거리(허용 200 을 넘었으니 '허용 초과')
+    ("far", "34.9%", "ok"),             # 다른 die · 좌표 모름 — 거리로 말할 수 없으니 유사도
+    ("none", "30.5%", "ok"),
+])
+def test_confirmed_pair_shows_the_truth_in_review(styled_qapp, name, text, state):
+    m = _confirm(styled_qapp, name)
+    page = _review(styled_qapp, [m])
+    try:
+        (row,) = page._rows
+        assert row._metric_label.text() == text, "유사도가 거리(µm)로 읽혔다"
+        assert row.state() == state
+        assert len(page._matches) == 1 and not page.unmatched_keys(), "매치라는 판정은 그대로다"
+    finally:
+        page.deleteLater()
+
+
+def test_other_candidates_of_that_row_tell_the_truth_too(styled_qapp):
+    m = _confirm(styled_qapp, "far")
+    page = _review(styled_qapp, [m])
+    try:
+        (row,) = page._rows
+        got = {t.item.path.stem: t._score_label.text() for t in row._runner_tiles}
+        assert got["same1"] == "640 µm 초과" and got["near"] == "32.4%" and got["none"] == "30.5%", got
+        # 그 후보로 바꿔도 같은 뜻으로 이어진다.
+        same1 = next((it, s) for it, s in row._runners_up if it.path.stem == "same1")
+        page._on_swap(m, *same1)
+        assert page._rows[-1]._metric_label.text() == "640 µm"
+        page._on_swap(page._matches[0], *next((it, s) for it, s in page._rows[-1]._runners_up if it.path.stem == "none"))
+        assert page._rows[-1]._metric_label.text() == "30.5%"
+    finally:
+        page.deleteLater()
+
+
+def test_matcher_pairs_read_exactly_as_before(styled_qapp):
+    """매칭이 직접 찾은 짝(±1 die 안 · 허용 3배 안)은 번호가 한 칸 달라도 지금처럼 거리다."""
+    v = Path("/val/S1/near.jpg")
+    m = MatchResult("S1", REF, v, 1 - 90.0 / TOL)
+    for coords in ({**COORDS, v: _c(5, 6, 190, 100)}, None):
+        page = _review(styled_qapp, [m], coords=coords)
+        try:
+            assert page._rows[0]._metric_label.text() == "90 µm"
+        finally:
+            page.deleteLater()
+
+
+def test_unreadable_candidate_can_still_be_confirmed(styled_qapp, monkeypatch):
+    """사진을 못 읽어 유사도가 없는 후보를 눈으로 보고 확정하면 앱이 꺼졌다(float(object))."""
+    from aoi_verification.app.similarity import pipeline
+
+    def boom(*_a, **_k):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(pipeline, "extract", boom)
+    dlg = M.UnmatchedReviewDialog([MissEntry("S1", "ref", REF)], {"S1": _items("S1", "val", "far", "same1")},
+                                  coord_mode=True, tolerance=TOL, match_coords={"ref": COORDS})
+    try:
+        dlg.show()
+        dlg._render_current()
+        dlg._on_tile_selected(next(t.item for t in dlg._cand_tiles if t.item.path.stem == "far"))
+        dlg._on_confirm()
+        page = _review(styled_qapp, dlg.new_matches)
+        assert page._rows[0]._metric_label.text() == KO.SCORE_FAILED
+        page.deleteLater()
+    finally:
+        dlg.deleteLater()
+
+
+# ---------------------------------------------------------------------------
 # 넘기는 길 — 실행 · 결과 · 여러 장비
 # ---------------------------------------------------------------------------
 def test_match_page_keeps_the_copy_for_this_run_only(styled_qapp):
@@ -345,3 +437,43 @@ def test_final_result_gives_each_side_the_copy_of_its_own_run(tmp_path):
     win._ctx_a = None
     win._show_final_result(res)
     assert shown["match_coords"] == {"ref": b, "val": b}
+
+
+def test_several_machines_each_use_their_own_copy(styled_qapp):
+    """검증 장비 여러 대 — 같은 기준 사진도 장비 구간마다 사본이 다르다(보정값이 다르다)."""
+    from aoi_verification.app.ui.pages.match_review_page import MatchReviewPage
+    v = Path("/val/S1/v.jpg")
+    lanes = [{"label": "A1", "val_pool": {}, "candidates_by_ref": {}, "missing": set(),
+              "match_coords": {REF: _c(5, 5, 0, 0), v: _c(5, 5, 640, 0)}},
+             {"label": "A2", "val_pool": {}, "candidates_by_ref": {}, "missing": set(),
+              "match_coords": {REF: _c(5, 5, 0, 0), v: _c(9, 5, 640, 0)}}]
+    page = MatchReviewPage()
+    try:
+        page.load_state([MatchResult("S1", REF, v, -640 / TOL, 0), MatchResult("S1", REF, v, 0.349, 1)],
+                        coord_mode=True, tolerance=TOL, lanes=lanes)
+        assert [r._metric_label.text() for r in page._rows] == ["640 µm", "34.9%"]
+    finally:
+        page.deleteLater()
+
+
+def test_excel_and_result_counts_do_not_read_the_score(styled_qapp, isolated_cache, tmp_path):
+    """엑셀 · 결과 화면에는 이 점수가 없다 — 유사도를 남기든 거리를 남기든 같은 칸이 나와야 한다."""
+    openpyxl = pytest.importorskip("openpyxl")
+    from aoi_verification.app.models.result import FinalResult
+    from aoi_verification.app.ui.pages.result_page import ResultPage
+    from aoi_verification.app.workers.exporter import ExcelExporter
+    cells, labels = [], []
+    for i, score in enumerate((0.349, -3.2, float("nan"))):
+        res = FinalResult(mode="single", ref_machine="1호기", val_machine="2호기",
+                          matches=[MatchResult("S1", tmp_path / "r.jpg", tmp_path / "v.jpg", score)])
+        out = tmp_path / str(i) / "out.xlsx"
+        out.parent.mkdir()
+        ExcelExporter(res, dst_path=out, template_path=tmp_path / "no_template.xlsx").run()
+        cells.append([[(c.coordinate, c.value, c.comment.text if c.comment else None) for row in ws.iter_rows() for c in row]
+                      for ws in openpyxl.load_workbook(out)])
+        page = ResultPage()
+        page.show_result(res, coord_mode=True)
+        labels.append([w.text() for w in page.findChildren(QLabel)])
+        page.deleteLater()
+    assert cells[0] == cells[1] == cells[2] and labels[0] == labels[1] == labels[2]
+    assert any("r.jpg" in str(v) for sheet in cells[0] for _c, v, _n in sheet), "전제 — 매치 줄이 실렸다"

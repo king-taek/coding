@@ -31,6 +31,8 @@ _DFLT_TOL = _config.DEFAULT_COORD_TOLERANCE
 
 def fmt_score(score: float, coord_mode: bool, tolerance: float,
               *, verbose: bool = True, mark_over: bool = False) -> str:
+    if score != score:              # NaN — 사진을 못 읽어 유사도가 없는 짝(0% 와 다르다)
+        return i18n.KO.SCORE_FAILED
     if coord_mode:
         tol = float(tolerance) if tolerance > 0 else _DFLT_TOL
         dist = (1.0 - score) * tol if score >= 0 else (-score) * tol
