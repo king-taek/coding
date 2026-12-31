@@ -24,6 +24,7 @@ from ... import i18n
 from ...utils import paths
 from ..detached import BgCall, start_detached
 from ..teardown import tolerate_teardown
+from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
 
 log = logging.getLogger("aoi.ui")
@@ -148,8 +149,9 @@ class EmptyOpen(QWidget):
     def _on_recent_checked(self, _gen: int, answer: tuple, _err: str) -> None:
         folder, there = answer
         self.recent.setEnabled(True)
-        if not self.isVisible():
-            return                              # 그 사이 다른 것을 열었거나 다른 메뉴로 갔다
+        reading = any(o.isVisible() for o in self._host.findChildren(LoadingOverlay))
+        if folder is not _recent or reading or not self.isVisible():
+            return                              # 그 사이 다른 폴더 · 사진을 넣었거나(아직 읽는 중) 다른 메뉴로 갔다
         if there:
             self._open_recent(folder)
         else:

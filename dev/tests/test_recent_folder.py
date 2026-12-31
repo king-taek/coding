@@ -69,6 +69,23 @@ def test_folder_that_is_gone_is_said_so_and_not_opened(styled_qapp, tmp_path):
     host.close()
 
 
+@pytest.mark.parametrize("what", ["folder", "photo"])
+def test_what_is_put_in_while_checking_wins(styled_qapp, tmp_path, what):
+    """느린 서버 — [… 열기] 를 누르고 확인을 기다리다 다른 것을 넣었다.  옛 폴더가 뒤따라 열리면 안 된다."""
+    from aoi_verification.app.ui.widgets.loading_overlay import LoadingOverlay
+    T.remember_folder(tmp_path)
+    got: list = []
+    host, eo = _empty(got.append)
+    eo.recent.click()
+    if what == "folder":
+        T.remember_folder(tmp_path / "나중에 넣은 것")     # 도구가 연 순간 부른다 — 읽는 동안 빈 화면은 아직 보인다
+    else:
+        LoadingOverlay(host).show_overlay("읽는 중")        # 사진은 폴더로 기억하지 않는다
+    _wait(eo.recent.isEnabled)
+    assert got == [] and eo.note.text() == ""
+    host.close()
+
+
 def test_one_click_opens_the_folder_and_photo_only_tools_do_not_offer_it(styled_qapp, tmp_path):
     T.remember_folder(tmp_path)
     got: list = []
