@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, QUrl
-from PyQt6.QtGui import QColor, QDesktopServices, QFont, QIcon, QImage, QPainter, QPen, QPixmap
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
+from PyQt6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (QComboBox, QDialog,
                              QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
                              QPushButton, QSpinBox, QSplitter, QToolButton, QVBoxLayout,
@@ -1196,9 +1196,7 @@ class GlViewerDialog(DropTarget, QDialog):
         path = self.saved_line.saved_path()
         if path is None or not self.isVisible():
             return
-        target = sheets.ask_open_saved(self, path)
-        if target is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        sheets.ask_open_saved(self, path)
 
     def save_xlsx(self, path: Path) -> None:
         """통계·히스토그램을 엑셀 한 장으로 저장한다(헤드리스 호출 가능)."""

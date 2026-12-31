@@ -53,8 +53,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from PyQt6.QtCore import (QBuffer, QCoreApplication, QEvent, QIODevice, QLocale, QObject, QPointF, QPropertyAnimation, QRectF, QSize, Qt,
-                          QThread, QTimer, QUrl, pyqtProperty, pyqtSignal)
-from PyQt6.QtGui import (QColor, QDesktopServices, QDoubleValidator, QFont, QFontMetrics, QImage, QPainter, QPainterPath,
+                          QThread, QTimer, pyqtProperty, pyqtSignal)
+from PyQt6.QtGui import (QColor, QDoubleValidator, QFont, QFontMetrics, QImage, QPainter, QPainterPath,
                          QPen, QPixmap, QPolygonF)
 from PyQt6.QtWidgets import (QAbstractButton, QAbstractSlider, QBoxLayout, QButtonGroup, QDialog, QFrame, QHBoxLayout,
                              QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
@@ -4822,9 +4822,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         path = self.saved_line.saved_path()
         if path is None or not self.isVisible():
             return
-        target = sheets.ask_open_saved(self, path)
-        if target is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        sheets.ask_open_saved(self, path)
 
     def export_html(self, path: Path, opts=None) -> None:
         """:meth:`_export_text` 를 그 자리에서 파일로(사진도 그 자리에서 담는다) — 화면의 [HTML로 저장] 은 :meth:`_export_to`."""

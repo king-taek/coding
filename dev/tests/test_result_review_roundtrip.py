@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("PyQt6.QtWidgets")
@@ -152,8 +154,8 @@ def test_save_success_offers_to_open_the_file(styled_qapp, tmp_path, monkeypatch
     page = ResultPage()
     page.show_result(_result(tmp_path))
     opened = []
-    monkeypatch.setattr(ResultPage, "_open_in_os",
-                        staticmethod(lambda p: opened.append(p)))
+    from aoi_verification.app.ui import saved_file
+    monkeypatch.setattr(saved_file.QDesktopServices, "openUrl", lambda u: opened.append(Path(u.toLocalFile())))
     monkeypatch.setattr(sheets, "choose", lambda *a, **k: "open_file")
     page._pending_saved_path = tmp_path / "결과.xlsx"
     page._offer_open_saved_file()

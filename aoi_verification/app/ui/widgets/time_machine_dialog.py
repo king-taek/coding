@@ -29,8 +29,8 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import (QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QImage, QImageReader,
+from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtGui import (QColor, QFont, QFontMetrics, QIcon, QImage, QImageReader,
                          QKeySequence, QPainter, QPen, QPixmap, QPolygonF, QShortcut)
 from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                              QListView, QListWidget, QListWidgetItem, QProgressBar, QPushButton,
@@ -2491,9 +2491,7 @@ class TimeMachineDialog(DropTarget, QDialog):
         path = self._saved
         if path is None:
             return
-        target = sheets.ask_open_saved(self, path)
-        if target is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        sheets.ask_open_saved(self, path)
 
     def _on_excel_failed(self, msg: str) -> None:
         self._loading.hide_overlay()

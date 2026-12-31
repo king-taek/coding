@@ -15,14 +15,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
-from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QUrl
-from PyQt6.QtGui import (QBrush, QColor, QDesktopServices, QIcon, QKeySequence,
+from PyQt6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
+from PyQt6.QtGui import (QBrush, QColor, QIcon, QKeySequence,
                          QPainter, QPixmap, QRadialGradient, QShortcut)
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ... import i18n
 from ...utils import paths
 from ..detached import BgCall, start_detached
+from ..saved_file import show_in_folder
 from ..teardown import tolerate_teardown
 from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
@@ -285,4 +286,4 @@ class SavedLine(QWidget):
 
     def open_folder(self) -> None:
         if self._path is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._path.parent)))
+            show_in_folder(self._path)

@@ -3024,13 +3024,8 @@ class MainWindow(MultiValFlow, QMainWindow):
 
     def _offer_open_extract(self) -> None:
         """저장 완료 — 파일/폴더 열기를 권하고 설정 화면(추출 모드 그대로)으로."""
-        from PyQt6.QtCore import QUrl
-        from PyQt6.QtGui import QDesktopServices
-
         path = self._extract_saved
-        target = sheets.ask_open_saved(self, path)
-        if target is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        sheets.ask_open_saved(self, path)
         self._new_session()
 
     def _on_extract_export_failed(self, msg: str) -> None:

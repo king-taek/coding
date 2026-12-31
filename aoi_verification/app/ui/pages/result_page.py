@@ -700,15 +700,7 @@ class ResultPage(QWidget):
         path = getattr(self, "_pending_saved_path", None)
         if path is None:
             return
-        target = sheets.ask_open_saved(self, path)
-        if target is not None:
-            self._open_in_os(target)
-
-    @staticmethod
-    def _open_in_os(target: Path) -> None:
-        from PyQt6.QtCore import QUrl
-        from PyQt6.QtGui import QDesktopServices
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        sheets.ask_open_saved(self, path)
 
     def _on_export_failed(self, msg: str) -> None:
         self._loading.hide_overlay()
