@@ -282,7 +282,8 @@ def test_offset_is_measured_only_when_nothing_matched_by_coords(styled_qapp, win
     win._scan = ScanResult(slots, [], [])
     ctx = SimpleNamespace(fast_results={}, coord_classical_refs=frozenset())
     win._review_ctx = lambda: ctx
-    dx, dy = win._reread_offset_of()()
+    (dx, dy), undecided = win._reread_offset_of()()
+    assert not undecided
     assert abs(dx - 87) < 25 and abs(dy + 91) < 25
     ctx.fast_results = {("A", Path("a")): [(Path("b"), 0.5)]}
     assert win._reread_offset_of() is None           # 좌표로 맞은 짝이 있으면 그때의 보정을 그대로 쓴다
@@ -340,3 +341,32 @@ def test_reread_result_opens_again_later(styled_qapp, win, tmp_path):
     win._reopen_finished(roots)
     spin(styled_qapp, lambda: win._reopen_call is None)
     assert win.said == [] and win._result_page._result.matches == want
+
+
+def test_reread_waits_for_the_server_even_while_judging_kla(styled_qapp):
+    """서버가 끊긴 순간의 'KLA 아님' 이 보정 없는 매칭으로 이어졌다(따로 검토에서 찾음) — 이 일꾼의 읽기는 모두 기다린다."""
+    from aoi_verification.app.utils import nas_wait
+    from aoi_verification.app.workers.coord_reread import RereadWorker
+    seen, got = [], []
+
+    def offset():
+        seen.append(nas_wait.waiting())
+        w.stop()
+        nas_wait.check_stop()                       # [중지] 가 보정 준비까지 닿는다
+        seen.append("멈추지 않음")
+    w = RereadWorker([], None, offset)
+    w.done.connect(got.append)
+    w.run()
+    assert seen == [True] and got == []
+
+
+def test_undecided_offset_is_told(styled_qapp, win, tmp_path):
+    """KLA ↔ Camtek 인데 보정값을 정하지 못하면 매칭 때처럼 알린다."""
+    from aoi_verification.app.workers.coord_reread import Part, Reread
+    lot(tmp_path)
+    start(styled_qapp, win, tmp_path)
+    win._reread = None
+    win.sender = lambda: None
+    win.said.clear()
+    win._on_reread_done(Reread(parts={"ref": Part(slots=("W2",))}, undecided=True))
+    assert win.said[0][0] == KO.COORD_CAL_UNDECIDED_TITLE

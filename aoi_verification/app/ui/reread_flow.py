@@ -71,7 +71,7 @@ class RereadFlow:
         start_detached(w, _LIVE)
 
     def _reread_offset_of(self):
-        """KLA ↔ Camtek 보정값을 이번에 정할 함수 — **좌표로 맞은 짝이 하나도 없을 때만**.
+        """KLA ↔ Camtek 보정값을 이번에 정할 함수(``(보정값, 정하지 못했나)``) — **좌표로 맞은 짝이 하나도 없을 때만**.
 
         KLA 쪽을 통째로 못 읽은 실행은 보정값도 못 정했다.  좌표로 맞은 짝이 이미 있으면 그때의 보정(없음 포함)을
         그대로 쓴다 — 웨이퍼마다 다른 보정이 섞이지 않게."""
@@ -88,13 +88,13 @@ class RereadFlow:
             from .main_window import _CalibPrepWorker
             side = self._kla_camtek_side()
             if side is None:
-                return None
+                return None, False
             got: list = []
             prep = _CalibPrepWorker(groups, side, None, dirs)
             prep.ready.connect(lambda r: got.append(r))
-            prep.run()                          # 이미 일꾼 스레드다 — 같은 계산을 그 자리에서
+            prep._prepare()                     # 이미 일꾼 스레드다 — 같은 계산을 그 자리에서([중지] 도 이 일꾼의 것)
             auto = got[0][1] if got else None
-            return auto.offset if cal.is_confident(auto) else None
+            return (auto.offset, False) if cal.is_confident(auto) else (None, True)
         return offset
 
     def _on_reread_progress(self, done: int, total: int) -> None:
@@ -119,6 +119,8 @@ class RereadFlow:
             self._kept_export = None
             sheets.warn(self, i18n.KO.BTN_REREAD, out.error)
             return
+        if out.undecided:
+            self._warn_calibration_undecided(i18n.KO.COORD_CAL_UNDECIDED_NO_CAND)
         if out.offset:
             self._coord_offset = out.offset
             _LOG.info("다시 읽기: 좌표 보정 적용(KLA→Camtek, 매칭 전용) dx=%.1f dy=%.1f µm", *out.offset)

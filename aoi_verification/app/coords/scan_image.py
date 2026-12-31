@@ -38,7 +38,7 @@ from typing import Optional
 
 from ..utils import nas_wait
 from . import abs_coord, camtek_ini, pixel_size
-from .ini_text import cache_reads, decode_ini_bytes, note_read_failure
+from .ini_text import cache_reads, decode_ini_bytes, note_read_failure, pool_map
 
 __all__ = ["SCAN_LIST_NAME", "CROP_SIDE_UM", "Candidate", "ScanMatch", "ScanHit", "ScanDefects",
            "Spot", "is_scan_name", "defects_in", "folder_spots", "scan_marks", "load_image",
@@ -256,7 +256,7 @@ def _index_cached(folder: str, list_mtime: int, dir_mtime: int):
     if not found:
         return OK, ()
     with ThreadPoolExecutor(max_workers=min(_SIZE_WORKERS, len(found))) as pool:
-        sizes = list(pool.map(nas_wait.inherit(lambda r: _image_size(str(r[0]))), found))
+        sizes = pool_map(pool, nas_wait.inherit(lambda r: _image_size(str(r[0]))), found)
     # 레시피별 픽셀 크기도 여기서 붙인다 — 사진마다 행 전부를 다시 훑지 않게(폴더당 1회).
     return OK, _with_recipe_px(Path(folder), tuple(
         (p, c, wh) for (p, c), wh in zip(found, sizes) if wh is not None))
@@ -311,7 +311,7 @@ def resolve_xy_many(folder, xys, side_um: float = CROP_SIDE_UM) -> list:
         return []
     key = _tiles_key(folder)
     with ThreadPoolExecutor(max_workers=min(_NEAR_WORKERS, len(xys))) as pool:
-        got = list(pool.map(nas_wait.inherit(lambda xy: _try_near(folder, folder, lambda: xy, side_um, key)), xys))
+        got = pool_map(pool, nas_wait.inherit(lambda xy: _try_near(folder, folder, lambda: xy, side_um, key)), xys)
     if None in got:
         prep = _prepare(folder, folder)
         got = [m or _rank(prep, folder, folder, lambda xy=xy: xy, side_um) for m, xy in zip(got, xys)]
@@ -388,7 +388,7 @@ def _near_candidates(folder: Path, xy, side_um: float, k: Optional[int] = None,
     if not near:
         return status, [], sure
     with ThreadPoolExecutor(max_workers=min(_SIZE_WORKERS, len(near))) as pool:   # NAS 는 한 장씩 열면 왕복이 쌓인다
-        sizes = list(pool.map(nas_wait.inherit(lambda t: _image_size_cached(t[0])), near))
+        sizes = pool_map(pool, nas_wait.inherit(lambda t: _image_size_cached(t[0])), near)
     entries = [(Path(path), c, wh, px) for (path, c, px), wh in zip(near, sizes) if wh is not None]
     cands = rank_candidates(xy, entries, None, side_um)
     return status, cands, sure and (bool(cands) or len(entries) == len(near))

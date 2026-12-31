@@ -26,7 +26,7 @@ from typing import Optional
 
 from ..utils import nas_wait
 
-__all__ = ["read_ini_text", "decode_ini_bytes", "note_read_failure", "read_failures", "is_file", "cache_reads"]
+__all__ = ["read_ini_text", "decode_ini_bytes", "note_read_failure", "read_failures", "pool_map", "is_file", "cache_reads"]
 
 # ── 읽기 실패는 기억하지 않는다 ─────────────────────────────────────────────
 # 좌표 파서는 읽기 실패를 삼키고 '없음' 으로 계속 간다.  그 결과를 ``lru_cache`` 가 기억하면 NAS 순단 한 번이
@@ -50,6 +50,17 @@ def note_read_failure(exc: BaseException) -> None:
 def read_failures() -> int:
     """이 스레드에서 지금까지 센 읽기 실패 수 — 앞뒤로 견주면 '비었다' 와 '못 읽었다' 를 가른다."""
     return getattr(_failures, "n", 0)
+
+
+def pool_map(pool, fn, items) -> list:
+    """``list(pool.map(fn, items))`` — 다른 스레드에서 센 읽기 실패를 **부른 스레드**로 옮겨 센다(실패 수는 스레드마다다).
+    안 옮기면 바깥의 :func:`cache_reads` 와 미리 읽기가 못 읽은 답을 온전한 줄 안다."""
+    def one(x):
+        before = read_failures()
+        return fn(x), read_failures() - before
+    got = list(pool.map(one, items))
+    _failures.n = read_failures() + sum(n for _v, n in got)
+    return [v for v, _n in got]
 
 
 def is_file(path) -> bool:

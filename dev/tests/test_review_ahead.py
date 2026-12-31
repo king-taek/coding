@@ -165,6 +165,35 @@ def test_second_best_scan_is_not_kept(run, monkeypatch):
     assert str(photos[0]) not in ahead._crops and str(photos[1]) in ahead._crops
 
 
+def test_failures_in_pool_threads_are_counted_for_the_caller():
+    """Scan 머리는 여러 스레드가 연다 — 거기서 난 실패를 몰라 차순위 Scan 조각이 엑셀용에 남았다(따로 검토에서 찾음)."""
+    import inspect
+    from concurrent.futures import ThreadPoolExecutor
+    from aoi_verification.app.coords.ini_text import note_read_failure, pool_map, read_failures
+
+    def one(x):
+        if x % 2:
+            note_read_failure(OSError(errno.EIO, "순단"))
+        return x * 10
+    before = read_failures()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert pool_map(pool, one, range(5)) == [0, 10, 20, 30, 40]
+    assert read_failures() - before == 2
+    assert "list(pool.map" not in inspect.getsource(si)               # Scan 쪽은 모두 이것으로 부른다
+
+
+def test_throwing_away_keeps_what_the_window_thread_needs(run, monkeypatch):
+    """버릴 때 좌표 · 슬롯 번호 기억까지 지우면, 저장 직후 화면 스레드가 서버를 다시 읽는다(따로 검토에서 찾음)."""
+    _result, photos = run
+    ahead = ready(photos)
+    (photos[0].parent / "Params_WaferInfo.ini").write_text("[Info]\nRefPixelSizeX=2\nRefPixelSizeY=2\n", encoding="utf-8")
+    wiped = []
+    with monkeypatch.context() as m:
+        m.setattr(coords, "clear_caches", lambda: wiped.append(1))
+        assert ahead.finish() == {}
+    assert wiped == []
+
+
 def test_saving_in_the_middle_reads_the_rest_itself(run, tmp_path, monkeypatch):
     result, photos = run
     want = save(result, tmp_path / "a")

@@ -1487,3 +1487,21 @@ def test_picking_the_same_lot_reads_the_unread_step_again(styled_qapp, tmp_path,
         assert said == ["이미 연 LOT 입니다"]
     finally:
         dlg.close()
+
+
+def test_rereading_one_lot_keeps_the_unread_step_of_another(styled_qapp, tmp_path):
+    """다른 LOT 를 더했는데 '못 읽음' — 원래 LOT 를 다시 골라도 목록에서 말없이 빠지지 않는다(따로 검토에서 찾음)."""
+    from pathlib import Path
+    from aoi_verification.app.models import time_machine as TM
+    lot = _miss_lot(tmp_path)
+    dlg = _open(styled_qapp, lot)
+    try:
+        other = Path(tmp_path / "다른 LOT")
+        mine = TM.Unit(lot / "9. 없던 Step", (), label="9", lot_dir=Path(lot), unread=True)
+        theirs = TM.Unit(other / "1. RDL1", (), label="1", lot_dir=other, unread=True)
+        dlg._units += [mine, theirs]
+        assert dlg._reread(Path(lot))
+        assert _wait(styled_qapp, lambda: mine not in dlg._units)
+        assert theirs in dlg._units
+    finally:
+        dlg.close()

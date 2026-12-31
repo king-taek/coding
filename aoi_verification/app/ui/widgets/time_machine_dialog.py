@@ -1136,6 +1136,7 @@ class TimeMachineDialog(DropTarget, QDialog):
         self._loading.show_overlay(_KO.TM_OPENING, cancelable=True, cancel_label=_KO.BTN_CANCEL)
         self._loading.set_progress(0, 0, _KO.TM_OPENING)
         clear_caches()                    # 못 읽은 답이 잠깐 기억돼 있다
+        self._reread_lot = Path(lot)
         bg = BgCall(lambda: TM.units_of_lot(lot), gen=self._add_gen)
         bg.done.connect(self._on_reread)
         self._bg = bg
@@ -1154,7 +1155,8 @@ class TimeMachineDialog(DropTarget, QDialog):
         old = {u.key: u for u in self._units}
         fresh = {u.key: u for u in units if u.wafer_dirs or u.unread}
         # 이번에 안 보이는 것은 그대로 둔다(더한 폴더 등) — '못 읽음' 자리만 새 답으로 바뀐다.
-        self._units = list(fresh.values()) + [u for k, u in old.items() if k not in fresh and not u.unread]
+        again = lambda u: u.unread and self._reread_lot in (u.lot_dir, u.step_dir)     # noqa: E731 — 다른 LOT 것은 남긴다
+        self._units = list(fresh.values()) + [u for k, u in old.items() if k not in fresh and not again(u)]
         base = fresh.get(self._base.key)
         grew = base is not None and base.wafer_dirs and base.wafer_dirs != self._base.wafer_dirs
         if grew:

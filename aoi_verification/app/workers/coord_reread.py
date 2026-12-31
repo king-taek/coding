@@ -7,12 +7,14 @@
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Tuple
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from .. import coords
+from ..utils import nas_wait
 from .coord_matcher import CoordScheduler
 
 __all__ = ["Part", "Reread", "RereadWorker"]
@@ -35,6 +37,7 @@ class Part:
 class Reread:
     parts: Dict[str, Part] = field(default_factory=dict)
     offset: Optional[Tuple[float, float]] = None      # 이번에 처음 정한 KLA ↔ Camtek 보정값
+    undecided: bool = False                           # KLA ↔ Camtek 인데 보정값을 정하지 못했다 — 화면이 알린다
     error: str = ""
 
 
@@ -55,24 +58,32 @@ class RereadWorker(QThread):
         super().__init__()
         self._jobs, self._cfg, self._offset_of, self._warm = jobs, cfg, offset_of, warm
         self._sched: Optional[CoordScheduler] = None
-        self._stopped = False
+        self._stopped = threading.Event()
 
     def stop(self) -> None:
-        self._stopped = True
+        self._stopped.set()
         if self._sched is not None:
             self._sched.stop()
 
     def run(self) -> None:  # type: ignore[override]
+        """서버가 끊기면 여기서도 기다린다 — KLA 판정이 '아님' 으로 보이면 보정 없이 맞춰 짝이 말없이 달라졌다."""
+        try:
+            with nas_wait.wait_here(nas_wait.Job(self._stopped)):
+                self._work()
+        except nas_wait.Stopped:
+            pass                            # [중지]
+
+    def _work(self) -> None:
         out = Reread()
         try:
             coords.clear_caches()
             cfg = self._cfg
             if self._offset_of is not None:
-                out.offset = self._offset_of()
+                out.offset, out.undecided = self._offset_of()
                 if out.offset:
                     cfg = replace(cfg, coord_offset=out.offset)
             for side, tasks in self._jobs:
-                if self._stopped:
+                if self._stopped.is_set():
                     return
                 s = self._sched = _CoordsOnly(tasks, cfg=cfg, results={})
                 errors: list = []
@@ -89,5 +100,5 @@ class RereadWorker(QThread):
         except Exception as exc:
             _LOG.exception("좌표 다시 읽기 실패")
             out.error = str(exc) or exc.__class__.__name__
-        if not self._stopped:
+        if not self._stopped.is_set():
             self.done.emit(out)

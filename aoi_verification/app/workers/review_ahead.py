@@ -19,7 +19,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, Iterable, List, Tuple
 
-from .. import coords
 from ..coords.ini_text import read_failures
 from ..utils import image_io, nas_wait
 from .coord_prefetch import _listing
@@ -32,6 +31,15 @@ _LOG = logging.getLogger("aoi.export")
 def _look(folder: Path) -> tuple:
     """폴더의 지금 모습 — 사진 아닌 파일들과, 사진이 늘거나 줄면 바뀌는 폴더의 고친 때."""
     return _listing(folder), os.stat(folder).st_mtime_ns
+
+
+def _forget_scans() -> None:
+    """여기서 처음 읽는 것(Scan 목록 · 크기 · 픽셀 크기)만 잊는다 — 좌표 · 슬롯 번호까지 잊으면 화면 스레드가 서버를 다시 읽는다."""
+    from ..coords import pixel_size, scan_image
+    scan_image.clear_caches()
+    for fn in vars(pixel_size).values():
+        if getattr(fn, "__module__", "") == pixel_size.__name__ and hasattr(fn, "cache_clear"):
+            fn.cache_clear()
 
 
 class ReviewAhead:
@@ -105,7 +113,7 @@ class ReviewAhead:
         if same:
             return dict(self._crops)
         if self._seen:                              # 그때 읽은 '없음' 이 폴더 기억에 남아 있을 수 있다
-            coords.clear_caches()
+            _forget_scans()
             self._seen.clear()
             _LOG.info("검토하는 동안 폴더가 달라졌거나 못 읽었습니다 — 저장이 처음부터 읽습니다")
         self._crops.clear()

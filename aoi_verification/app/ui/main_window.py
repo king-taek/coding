@@ -2466,7 +2466,13 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
         """미리 읽기를 멈추고, 읽은 것을 써도 되는지 확인하는 일을 돌려준다 — 폴더를 다시 보므로 일꾼에서 부른다."""
         pre = self._coord_prefetch
         self._stop_coord_prefetch()         # 남은 폴더는 매칭이 읽는다 — 같은 폴더를 둘이 읽지 않게
-        return pre.finish if pre is not None else (lambda: None)
+        if pre is None:
+            return lambda: None
+
+        def settle() -> None:
+            pre.finish()
+            self._slot_numbers()            # 기억을 버렸으면 곧 화면 스레드가 부른다 — 여기서 먼저 읽어 둔다
+        return settle
 
     def _start_notch_auto(self) -> bool:
         """Notch 방향을 **자동으로** 확인한다(백그라운드) — 시작했으면 True.
