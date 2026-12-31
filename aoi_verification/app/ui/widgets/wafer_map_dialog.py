@@ -59,6 +59,7 @@ from __future__ import annotations
 import logging
 import os
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import Optional
@@ -76,7 +77,7 @@ from ...coords.wafer_map import (ALL_SLOTS_KEY, FLT_KEY_PREFIX, MapData, SOURCE_
                                  build_map, is_high_risk, slot_maps, warning_reasons)
 from ...models.result import FinalResult
 from ...models.slot import _enum_slot_dirs, _list_images, _looks_like_lot, list_slot_dirs
-from ...utils import image_io
+from ...utils import image_io, nas_wait
 from ..input_mode import QuietFocusButton, ring_visible
 from .. import motion, theme
 from ..drop_overlay import DropTarget
@@ -256,6 +257,7 @@ class _PhotoStrip(QScrollArea):
         self._points: list = []             # 사진이 있는 고른 점
         self._missing = 0
         self._tiles: dict = {}              # 사진 경로 → 칸
+        self._spots: Optional[list] = None  # 고른 점들의 화면 자리
         self._names: dict = {}              # 폴더 → 파일 이름들(이 맵 동안)
         self._cols = 2
         self.top = _PICK_TOP
@@ -286,6 +288,7 @@ class _PhotoStrip(QScrollArea):
 
     def clear(self) -> None:
         self._gen += 1                      # 줄 선 읽기는 버린다
+        self._spots = None
         self.hide()
         for t in self._tiles.values():
             t.deleteLater()
@@ -381,6 +384,7 @@ class _PhotoStrip(QScrollArea):
 
     # ------------------------------------------------------------------
     def place(self) -> None:
+        self._spots = None                  # 맵 크기가 바뀌었다
         if self._tiles:
             self._lay()
 
@@ -412,7 +416,9 @@ class _PhotoStrip(QScrollArea):
             self.setViewportMargins(pad, pad, pad, pad)
         fits = max(1, (v.height() - self.top - 8 - 2 * pad + PICK_GAP) // step)      # 온전한 줄만 보인다
         w, h = inner_w + bar + 2 * pad, min(inner_h, fits * step - PICK_GAP) + 2 * pad
-        spots = [v.point_px(p) for p in v.picked_points()]
+        if self._spots is None:             # 폴더 답이 올 때마다 고른 점 수만 개를 다시 재지 않는다
+            self._spots = [v.point_px(p) for p in v.picked_points()]
+        spots = self._spots
         right = QRect(v.width() - w - PICK_GAP, self.top, w, h)
         other = QRect(PICK_GAP, self.top, w, h)
         hidden = [sum(r.contains(q.toPoint()) for q in spots) for r in (right, other)]
@@ -1043,12 +1049,25 @@ def folder_map(folders: list[Path], report) -> tuple[MapData, dict]:
     디스크를 읽으므로 워커에서 부른다."""
     from ...coords import surface_flt
     from ...threshold.preview import wafer_cap
-    photos = [p for f in folders for p in _map_photos(f)]
+    photos: list = []
+    found: dict = {}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        # 폴더 여덟 곳을 함께 읽어 기억해 둔다 — 아래 계산은 그 기억에서 꺼내 쓰므로 값과 순서는 하나씩 읽은 것과 같다.
+        jobs = [pool.submit(nas_wait.inherit(_read_ahead), f) for f in folders]
+        try:
+            for i, job in enumerate(jobs, 1):
+                pics, kinds = job.result()
+                photos += pics
+                found.update(kinds)
+                report(i18n.KO.WAFER_MAP_LOADING_COORDS, i, len(jobs)) if len(jobs) > 1 else None
+        except BaseException:           # [중지] — 줄 선 폴더는 읽지 않는다
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
     report(i18n.KO.WAFER_MAP_LOADING_COORDS)
     coords, owner = map_coords(photos, _coord_progress(report), whole_folder=True, folders=folders)
     data = build_map(coords)
     try:
-        found = mf.facets([p.path for p in data.points], set(photos))
+        found.update(mf.facets([p.path for p in data.points if p.path not in found], set(photos)))
     except Exception:           # noqa: BLE001 — 고르기만 없어진다.  맵은 그대로 보인다
         _LOG.exception("레시피 · Zone 을 읽지 못함")
         return data, owner
@@ -1066,6 +1085,22 @@ def _mark_scan_only(data: MapData, owner: dict) -> MapData:
     points = tuple(replace(p, facet=mf.Facet(shot=mf.GRAY), has_photo=False)
                    if p.path in owner and not (p.has_photo and p.path.is_file()) else p for p in data.points)
     return replace(data, points=points)
+
+
+def _read_ahead(folder: Path) -> tuple[list[Path], dict]:
+    """웨이퍼 폴더 하나의 ``(사진 목록, {점 키: 레시피 · Zone · 사진 종류})`` — 하면서 좌표 · 기록 · die 맵 파일을 읽어 기억시킨다."""
+    from ...coords import resolve, scan_image
+    from ...coords.wafer_map import _kind_of, frame_for_folder
+    photos = _map_photos(folder)
+    kinds: dict = {}
+    try:
+        spots = scan_image.folder_spots(folder)
+        coord = resolve(photos[0]) if photos else None
+        frame_for_folder(folder, "camtek" if coord is None else _kind_of(coord))
+        kinds = mf.facets([_flt_key(folder, s.flt) if s.path is None else s.path for s in spots], set(photos))
+    except Exception:           # noqa: BLE001 — 여기서 못 읽은 것은 본 계산이 다시 읽고 판단한다
+        _LOG.debug("맵 파일을 미리 읽지 못함: %s", folder, exc_info=True)
+    return photos, kinds
 
 
 def _has_records(folder: Path) -> bool:

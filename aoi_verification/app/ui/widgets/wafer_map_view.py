@@ -61,6 +61,7 @@ ZOOM_STEP = 1.25
 ZOOM_MAX = 60.0
 _TOOLTIP_THUMB = 120   # = config.Sizing.MAP_THUMB_PX — 저화질 캐시를 그대로(업스케일 없이)
 _NOTCH_FRAC = 0.03     # 노치 표시 반지름 = 지름의 3% (실물 1 mm 는 보이지 않는다)
+LIVE_PICK = 5000       # 점이 이보다 많으면 네모를 끄는 동안 맵을 다시 그리지 않는다
 BOX_START_PX = 4       # 이만큼 끌어야 네모로 본다(그 아래는 누른 것)
 _DIM = 0.22            # 고르는 동안 고르지 않은 점 · 칸의 진하기
 _PICK_GROW = 1.3       # 고른 점 · 가리킨 점의 크기(점 반지름의 배)
@@ -385,6 +386,9 @@ class WaferMapView(QWidget):
         self._fill_dies = False
         self._unmatched_first = True
         self._dot_r = DOT_R
+        self._picked_pts: tuple = ()    # 고른 점들
+        self._xy = None                 # 점들의 평면 좌표 숫자판(:meth:`point_at` 이 처음 쓸 때 만든다)
+        self._base = None               # 마우스 고리 없이 그린 맵과 그때의 보기 값(:meth:`paintEvent`)
         self._shots = False             # 점을 사진 종류로 가른다(컬러 · 흑백만 · 없음)
         self._pan = QPointF(0, 0)
         self._drag_from: Optional[QPoint] = None
@@ -433,6 +437,7 @@ class WaferMapView(QWidget):
         self._end_rotate()
         self._unpick()
         self._data = data
+        self._xy = None
         self._hover = None
         if keep_view:
             self.update()
@@ -480,12 +485,15 @@ class WaferMapView(QWidget):
         x0, x1 = sorted((a.x(), b.x()))
         y0, y1 = sorted((a.y(), b.y()))
         self._box = (x0, y0, x1, y1)
-        points = tuple(p for p in self._data.points if x0 <= p.x <= x1 and y0 <= p.y <= y1)
-        self._picked = frozenset(p.path for p in points)
-        return points
+        import numpy as np
+        xy, points = self._plane_xy(), self._data.points
+        inside = ((xy >= (x0, y0)) & (xy <= (x1, y1))).all(axis=1)
+        self._picked_pts = tuple(points[i] for i in np.flatnonzero(inside).tolist())
+        self._picked = frozenset(p.path for p in self._picked_pts)
+        return self._picked_pts
 
     def picked_points(self) -> tuple:
-        return () if self._picked is None else tuple(p for p in self._data.points if p.path in self._picked)
+        return () if self._picked is None else self._picked_pts
 
     def point_px(self, p: MapPoint) -> Optional[QPointF]:
         m = self._mapper()
@@ -508,7 +516,7 @@ class WaferMapView(QWidget):
         self._unpick()                      # 도는 그림에 사진 줄이 같이 찍히지 않게
         # 가까운 쪽으로 돈다: +1 = 시계 90°, −1 = 반시계 90°, 2 = 180°.
         steps = (rot - self._rot + 1) % ROTATIONS - 1
-        pix = (self.grab() if motion.enabled() and self.isVisible()
+        pix = (self._map_only() if motion.enabled() and self.isVisible()
                and self._mapper() is not None else None)
         # pan 은 '돌린 뒤' 좌표계라, 회전한 만큼 함께 돌려야 보던 자리가 그대로 남는다.
         self._pan = QPointF(*rotate_xy(self._pan.x(), self._pan.y(),
@@ -522,6 +530,14 @@ class WaferMapView(QWidget):
             self._rot_anim.start()
         self.rotated.emit()
         self.update()
+
+    def _map_only(self) -> QPixmap:
+        """맵만 찍은 그림 — 위에 뜬 작은 맵까지 찍으면 그것도 같이 도는 것처럼 비친다."""
+        dpr = self.devicePixelRatioF()
+        pm = QPixmap(self.size() * dpr)
+        pm.setDevicePixelRatio(dpr)
+        self.render(pm, flags=QWidget.RenderFlag.DrawWindowBackground)
+        return pm
 
     def _on_rot_tick(self, v) -> None:
         self._rot_t = float(v)
@@ -587,12 +603,8 @@ class WaferMapView(QWidget):
                 painter.end()
             return
         try:
-            m = paint_map(painter, QRectF(self.rect()), self._data,
-                          zoom=self._zoom, pan=self._pan, rot=self._rot,
-                          fill_dies=self._fill_dies,
-                          unmatched_first=self._unmatched_first,
-                          dot_r=self._dot_r, shots=self._shots,
-                          picked=self._picked, hot=self._hover)
+            painter.drawPixmap(0, 0, self._map_pixmap())
+            m = self._mapper()
             if m is not None and self._hover is not None:
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
                 painter.setPen(QPen(QColor(theme.INK), 1.5))
@@ -610,11 +622,41 @@ class WaferMapView(QWidget):
         finally:
             painter.end()
 
+    def _map_pixmap(self) -> QPixmap:
+        """마우스 고리와 네모를 뺀 맵 — 보기 값이 그대로면 앞에 그린 것을 다시 쓴다.
+
+        마우스가 점 위를 지날 때마다 점 수만 개를 다시 그리면 움직임이 끊긴다(LOT 2만 개에 36 ms)."""
+        # 점이 아주 많은 LOT 은 네모를 끄는 동안 네모와 수만 바뀐다 — 고른 점의 진하기는 손을 떼면 나온다.
+        picked = None if self._box_from is not None and len(self._data.points if self._data else ()) > LIVE_PICK else self._picked
+        how = dict(zoom=self._zoom, pan=QPointF(self._pan), rot=self._rot, fill_dies=self._fill_dies,
+                   unmatched_first=self._unmatched_first, dot_r=self._dot_r, shots=self._shots,
+                   picked=picked, hot=self._hover if picked is not None else None)
+        dpr = self.devicePixelRatioF()
+        key = (self._data, self.size(), dpr, how)
+        if self._base is not None and self._base[0][0] is key[0] and self._base[0][1:] == key[1:]:
+            return self._base[1]
+        pm = QPixmap(self.size() * dpr)
+        pm.setDevicePixelRatio(dpr)
+        painter = QPainter(pm)
+        try:
+            paint_map(painter, QRectF(self.rect()), self._data, **how)
+        finally:
+            painter.end()
+        self._base = (key, pm)
+        return pm
+
     def _mapper(self) -> Optional[_Mapper]:
         if self._data is None or self._data.frame is None:
             return None
         return _Mapper(QRectF(self.rect()), self._data.frame.radius,
                        self._zoom, self._pan, self._rot)
+
+    def _plane_xy(self):
+        """점들의 평면 좌표 숫자판(N×2) — 자료가 바뀔 때 한 번만 만든다."""
+        if self._xy is None:
+            import numpy as np
+            self._xy = np.array([(p.x, p.y) for p in self._data.points], float).reshape(-1, 2)
+        return self._xy
 
     def point_at(self, pos) -> Optional[MapPoint]:
         """화면 px 위치에서 가장 가까운 점(HIT_PX 이내).  없으면 None.
@@ -631,15 +673,16 @@ class WaferMapView(QWidget):
             q = m.to_px(p.x, p.y)
             return (q.x() - pos.x()) ** 2 + (q.y() - pos.y()) ** 2
 
+        # 마우스가 움직일 때마다 부른다 — 점이 수만 개인 LOT 에서 하나씩 재면 움직임이 끊긴다.
+        points, xy = self._data.points, self._plane_xy()
         hit = max(HIT_PX, self._dot_r)      # 점을 키우면 점 전체가 집히게
-        best, best_d = None, hit * hit
-        for p in self._data.points:
-            d = d2(p)
-            if d <= best_d:
-                best, best_d = p, d
+        um = m.to_plane(pos)
+        far = ((xy - (um.x(), um.y())) ** 2).sum(axis=1) * m.scale ** 2
+        best = None
+        if len(far) and far.min() <= hit * hit:
+            best = points[len(far) - 1 - int(far[::-1].argmin())]      # 같은 자리에 겹쳤으면 맨 뒤(위에 그린) 점
         if best is not None or not self._fill_dies:
             return best
-        um = m.to_plane(pos)
         cell = cell_of(self._data.frame, um.x(), um.y())
         if cell is None:        # pitch 를 모르는 폴더 — 칸이 없으니 점도 안 칠해졌다
             return None
@@ -752,6 +795,7 @@ class WaferMapView(QWidget):
         self._box_from = None
         if boxed and self._picked:
             self.picked.emit(self.picked_points(), True)
+            self.update()
         elif boxed or (not self._moved and self.point_at(event.position()) is None):
             self.clear_pick()               # 아무것도 안 든 네모 · 빈 곳 누름
 

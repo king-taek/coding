@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel,
 
 from ... import i18n
 from ...models.slot import ImageItem
-from .. import theme
+from .. import motion, theme
 from .neon_button import NeonButton
 
 
@@ -604,7 +604,10 @@ class SideBySideViewer(QDialog):
                  row_text: str, first: bool, last: bool, unmatched: bool, same_row: bool = False) -> None:
         """목록의 한 줄을 보인다 — 맨 앞 후보가 지금 짝이다.  ``same_row`` 는 그 줄을 고친 뒤 다시 그릴 때다.
 
-        다른 줄로 넘어갔으면 확대 · 이동을 푼다(앞 사진의 자리라 뜻이 없다)."""
+        다른 줄로 넘어갔으면 확대 · 이동을 푼다(앞 사진의 자리라 뜻이 없다).  이때만 앞 사진이 옅어지며 바뀐다 —
+        후보를 넘기는 것은 두 사진을 견주는 일이라 바로 바꾼다."""
+        fade = not same_row and motion.enabled() and self.isVisible()
+        old = [(p, motion.grab_in_place(p)) for p in (self._ref_pane, self._cand_pane)] if fade else []
         self._ref_path = Path(ref_path)
         self._candidates = list(candidates)
         self._idx = max(0, min(int(start), len(self._candidates) - 1))
@@ -616,6 +619,8 @@ class SideBySideViewer(QDialog):
             self._ref_pane.set_title(ref_caption)
             self._show_photo(self._ref_pane, self._ref_path)
         self._render_candidate()
+        for pane, was in old:
+            motion.crossfade_over(pane, was)
 
     @staticmethod
     def warm(paths) -> None:
