@@ -119,6 +119,9 @@ UNMATCHED_FILL = "FFFDF1EA"
 # 머리 2행은 표의 이름표다 — 스크롤하면 사라지고, 인쇄하면 첫 장에만 있었다.
 FREEZE_AT = "A3"                 # DATA_START_ROW 바로 위까지 얼린다(28안 ③)
 PRINT_TITLE_ROWS = "1:2"         # 인쇄 매 장에 머리 행 반복(28안 ④)
+# 인쇄 — A4 한 장 폭에 모든 열(2026-12-31).  화면에서 보는 엑셀은 바뀌지 않는다.
+PRINT_MARGIN_IN = 0.4
+PRINT_LANDSCAPE_BELOW = 0.6      # 세로로 이보다 작게 줄여야 하면(Recipe 나란히 등) 종이를 눕힌다
 
 
 def _machine_label(raw: str) -> str:
@@ -335,6 +338,7 @@ class ExcelExporter(QThread):
         for c in range(3, len(heads) + 1):
             ws.column_dimensions[get_column_letter(c)].width = 30
         ws.freeze_panes = "C2"
+        fit_print_width(ws, "1:1")
         fills = {multi_val.STATUS_FOUND: PatternFill("solid", fgColor="FFE2F2E6"),
                  multi_val.STATUS_MISSED: PatternFill("solid", fgColor="FFFBE3E1"),
                  multi_val.STATUS_NO_SLOT: PatternFill("solid", fgColor="FFF0F0F0")}
@@ -540,14 +544,14 @@ class ExcelExporter(QThread):
 
     @staticmethod
     def _apply_sheet_view(ws) -> None:
-        """머리 2행 고정(화면) + 반복(인쇄) — openpyxl 기본 API 두 줄 (28안 ③④).
+        """머리 2행 고정(화면) + 반복 · 한 장 폭(인쇄) (28안 ③④, 2026-12-31).  열 폭을 정한 뒤에 부른다.
 
         ★ try/except 로 감싼다.  인쇄 설정이 실패해도 **파일은 저장돼야 한다** —
         이 저장은 사용자가 몇 분을 기다린 결과물이다(깨진 사진 한 장이 저장을 못
         막는 것과 같은 원칙)."""
         try:
             ws.freeze_panes = FREEZE_AT
-            ws.print_title_rows = PRINT_TITLE_ROWS
+            fit_print_width(ws, PRINT_TITLE_ROWS)
         except Exception:
             pass
 
@@ -1475,6 +1479,7 @@ class ExcelExporter(QThread):
         for c in "BC":
             ws.column_dimensions[c].width = px_w / 7.0
         ws.column_dimensions["D"].width = 40
+        fit_print_width(ws, "1:1")
 
         def png(data) -> XLImage:
             xli = XLImage(io.BytesIO(self._map_renderer(data, self._MAP_PX)))
@@ -1667,6 +1672,28 @@ def pair_rows(lists, position, tol: float = PAIR_TOL_UM) -> list[list]:
             if (c, k) not in where:
                 out.append([p if cc == c else None for cc in range(len(lists))])
     return out
+
+
+def fit_print_width(ws, title_rows: str, *, landscape: Optional[bool] = None) -> float:
+    """인쇄 · PDF 에서 모든 열이 A4 **한 장 폭**에 들게 한다 — 세로로는 필요한 만큼 이어진다.
+
+    폭을 정하지 않으면 Scan 열이 뒤쪽 장으로 갈라져 짝을 맞춰 볼 수 없었다(18줄이 14장).
+    엑셀은 줄 하나를 두 쪽에 나누지 않으므로, 줄 안에 든 사진도 쪽 경계에서 잘리지 않는다.
+    한 쪽에 들어가는 줄 높이의 합(pt)을 돌려준다 — 여러 줄이 한 묶음인 시트가 쪽을 나눌 때 쓴다."""
+    from openpyxl.worksheet.page import PageMargins
+
+    m = PRINT_MARGIN_IN
+    width_in = sum(_col_width_to_px(d.width) for d in ws.column_dimensions.values()) / 96
+    if landscape is None:
+        landscape = (8.27 - 2 * m) / max(width_in, 0.1) < PRINT_LANDSCAPE_BELOW
+    ws.page_setup.orientation = "landscape" if landscape else "portrait"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0       # 0 = 길이는 자동
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_margins = PageMargins(left=m, right=m, top=0.5, bottom=0.5, header=0.2, footer=0.2)
+    ws.print_title_rows = title_rows
+    paper_w, paper_h = (11.69, 8.27) if landscape else (8.27, 11.69)
+    return (paper_h - 1.0) * 72 / min(1.0, (paper_w - 2 * m) / max(width_in, 0.1))
 
 
 def save_xlsx_atomic(wb, dst: Path, *, before_replace=None) -> None:
