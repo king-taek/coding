@@ -339,11 +339,11 @@ class ResultPage(QWidget):
         self._summary_layout.addLayout(self._build_stat_tiles(result))
 
         # 견줄 수 없던 웨이퍼와 까닭 — 다시 읽거나 눈으로 견줄 수 있게 바로 옆에 버튼을 둔다.
-        lines = cannot_lines(result)
-        for text in lines:
+        first, *rest = cannot_lines(result) or [""]
+        if first:
+            self._summary_layout.addLayout(self._build_cannot_row(first))
+        for text in rest:
             line(text, role="warn")
-        if lines:
-            self._summary_layout.addLayout(self._build_cannot_actions(result))
 
         # 어느 폴더로 돌린 결과인지 — 타일 아래, 기준·검증 한 줄씩(드래그해 복사할 수 있다).
         if result.ref_root and result.val_root:
@@ -398,9 +398,14 @@ class ResultPage(QWidget):
         dlg.dispose()
 
     # ------------------------------------------------------------------
-    def _build_cannot_actions(self, result: FinalResult) -> QHBoxLayout:
+    def _build_cannot_row(self, text: str) -> QHBoxLayout:
+        """까닭과 버튼을 **한 줄에** — 낮은 창(800×640)에서 위 숫자가 눌려 잘리지 않게 줄을 늘리지 않는다."""
         row = QHBoxLayout()
         row.setSpacing(8)
+        lab = QLabel(text, self._summary_card)
+        lab.setProperty("role", "warn")
+        row.addWidget(lab)
+        row.addSpacing(4)
         self.reread_btn = NeonButton(i18n.KO.BTN_REREAD, role="ghost")
         self.reread_btn.clicked.connect(self.reread_requested.emit)
         self.eye_btn = NeonButton(i18n.KO.BTN_EYE_COMPARE, role="ghost")

@@ -4121,6 +4121,8 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
             self._thumb_pool.stop()
             self._thumb_pool.wait(1000)
         self._stop_lazy_thumb_pools(wait_ms=500)
+        if self._reread is not None:        # 결과 화면의 [다시 읽기] — 늦게 온 답이 닫힌 창을 열지 않게
+            self._cancel_reread()
         # 폴더 스캔 워커 (U-05) — 토큰을 올려 늦은 결과를 무효화하고 멈추라고 알린다.
         # 기다리지는 않는다: `scan` 은 NAS 응답을 기다리는 중일 수 있어 종료가 그만큼
         # 늦어진다.  daemon 이 아니라 QThread 지만 `_LIVE_SCANS` 가 수명을 잡고 있고,

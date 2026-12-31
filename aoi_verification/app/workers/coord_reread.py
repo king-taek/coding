@@ -28,6 +28,7 @@ class Part:
     cannot: dict = field(default_factory=dict)
     pool_unknown: dict = field(default_factory=dict)
     match_coords: dict = field(default_factory=dict)
+    number_risk: tuple = ()
 
 
 @dataclass
@@ -48,9 +49,11 @@ class RereadWorker(QThread):
     progress = pyqtSignal(int, int)
     done = pyqtSignal(object)
 
-    def __init__(self, jobs: List[tuple], cfg, offset_of: Optional[Callable] = None) -> None:
+    def __init__(self, jobs: List[tuple], cfg, offset_of: Optional[Callable] = None,
+                 warm: Optional[Callable] = None) -> None:
+        """``warm`` 은 기억을 버린 뒤 화면이 곧 다시 부를 읽기 — 여기서 먼저 해 두어 화면 스레드가 서버를 읽지 않게 한다."""
         super().__init__()
-        self._jobs, self._cfg, self._offset_of = jobs, cfg, offset_of
+        self._jobs, self._cfg, self._offset_of, self._warm = jobs, cfg, offset_of, warm
         self._sched: Optional[CoordScheduler] = None
         self._stopped = False
 
@@ -80,7 +83,9 @@ class RereadWorker(QThread):
                     out.error = errors[0]
                     continue
                 out.parts[side] = Part(tuple(t[0] for t in tasks), s._results, s.cannot, s.pool_unknown,
-                                       s.match_coords)
+                                       s.match_coords, s.number_risk)
+            if self._warm is not None:
+                self._warm()
         except Exception as exc:
             _LOG.exception("좌표 다시 읽기 실패")
             out.error = str(exc) or exc.__class__.__name__

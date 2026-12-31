@@ -528,6 +528,11 @@ class MatchPage(ProgressRowMixin, QWidget):
         from .. import motion
         motion.reveal(self.risk_banner, bool(text))     # 툭 나타나 화면을 밀지 않게 높이로 펼친다
 
+    def add_number_risk(self, risk) -> None:
+        """결과 화면의 [다시 읽기] 로 새로 읽은 웨이퍼의 번호 경고를 더한다 — 검토로 돌아갈 때 쓴다."""
+        if risk:
+            self._set_number_risk(_number_risk.merge(self._number_risk, risk))
+
     def _on_precompute_progress(self, done: int, total: int) -> None:
         if not self._precompute_signal_is_current():
             return

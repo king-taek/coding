@@ -354,3 +354,24 @@ def test_next_val_machine_is_checked_by_name(styled_qapp, win, tmp_path):
     real_photos(camtek(tmp_path / "kla2/2026-01-01_1", 1))
     _page, bar = go(styled_qapp, win, tmp_path, extra_vals=[(tmp_path / "kla2", "K-1")])
     assert bar.isHidden() or not bar._revealShown             # 이름 규칙이 다르면(KLA) 없다고 말하지 않는다
+
+
+def test_button_comes_back_when_the_recheck_is_dropped(styled_qapp, win, tmp_path, monkeypatch):
+    """[다시 확인] 이 도는 중에 한 장도 안 고르고 끝냈다가 [계속 고르기] — '확인 중' 으로 꺼진 채 남지 않는다."""
+    short_lot(tmp_path)
+    page, bar = go(styled_qapp, win, tmp_path)
+    monkeypatch.setattr(mw.sheets, "ask", lambda *a, **k: mw.QMessageBox.StandardButton.Yes)
+    bar.btn_recheck.click()
+    assert not bar.btn_recheck.isEnabled()
+    page._on_batch_action(page.PANEL_LEFT, "batch_exclude", list(page.get_state().queue))
+    assert win._stack.currentWidget() is page and page.get_state().queue
+    assert bar.btn_recheck.isEnabled() and bar.btn_recheck.text() == KO.BTN_GAP_RECHECK
+
+
+def test_server_gone_is_not_a_missing_folder(tmp_path, monkeypatch):
+    """윈도는 끊긴 서버에도 '파일 없음' 예외를 낸다(winerror 53) — 윗 폴더까지 안 열리면 없다고 하지 않는다."""
+    folder = tmp_path / "gone" / "W1"
+    look = wg.Look("W1", "val", "W1", folder, folder.parent, ())
+    assert [g.kind for g in wg.survey([look], {}, gather=True).gaps] == [wg.UNREAD]
+    folder.parent.mkdir()
+    assert [g.kind for g in wg.survey([look], {}, gather=True).gaps] == [wg.NO_FOLDER]

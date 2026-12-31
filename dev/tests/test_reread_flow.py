@@ -287,3 +287,35 @@ def test_offset_is_measured_only_when_nothing_matched_by_coords(styled_qapp, win
     ctx.fast_results = {("A", Path("a")): [(Path("b"), 0.5)]}
     assert win._reread_offset_of() is None           # 좌표로 맞은 짝이 있으면 그때의 보정을 그대로 쓴다
     win._scan = None
+
+
+def test_after_reread_the_window_thread_reads_no_folder(styled_qapp, win, tmp_path, monkeypatch):
+    """다시 읽기는 기억을 버린다 — 그 뒤 화면이 부르는 카세트 번호까지 일꾼이 먼저 읽어 둔다(서버를 화면 스레드에서 읽지 않는다)."""
+    import threading
+    from aoi_verification.app.models import lot_info
+    hidden = lot(tmp_path)
+    for d in (*(tmp_path / "ref").iterdir(), *(tmp_path / "val").iterdir()):
+        (d / "WaferInfo.ini").write_text("[AutoCycleInfo]\nActiveSlot=3\n", encoding="utf-8")
+    start(styled_qapp, win, tmp_path)
+    for p, text in hidden.items():
+        p.write_text(text, encoding="utf-8")
+    seen, real = [], lot_info.read_ini_text
+    monkeypatch.setattr(lot_info, "read_ini_text", lambda p: (seen.append(threading.current_thread()
+                                                                          is threading.main_thread()), real(p))[1])
+    win._result_page.reread_btn.click()
+    spin(styled_qapp, lambda: win._stack.currentWidget() is win._match_review_page)
+    win._match_review_page._on_done()
+    spin(styled_qapp, lambda: win._stack.currentWidget() is win._result_page)
+    assert seen and not any(seen)
+
+
+def test_closing_while_rereading_does_not_reopen_the_window(styled_qapp, win, tmp_path):
+    lot(tmp_path)
+    start(styled_qapp, win, tmp_path)
+    win._result_page.reread_btn.click()
+    worker = win._reread
+    win.close()
+    worker.wait(5000)
+    end = time.monotonic() + 0.3
+    spin(styled_qapp, lambda: time.monotonic() > end)
+    assert win._reread is None and not win.isVisible() and not win.said

@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .. import i18n
+from ..coords import number_risk
 from ..models import cross_check
 from ..models.result import MatchResult, cannot_lines
 from ..models.slot import ImageItem
@@ -63,7 +64,7 @@ class RereadFlow:
         self._kept_export = self._result_page.export_state()      # 고르신 저장 이름은 그대로
         self._loading.show_overlay(i18n.KO.LOAD_REREAD, cancelable=True)
         self._loading.set_progress(0, 0, i18n.KO.LOAD_REREAD)      # busy — 0 에 멈추지 않는다
-        w = RereadWorker(jobs, self._make_sim_cfg(), self._reread_offset_of())
+        w = RereadWorker(jobs, self._make_sim_cfg(), self._reread_offset_of(), self._slot_numbers)
         w.progress.connect(self._on_reread_progress)
         w.done.connect(self._on_reread_done)
         self._reread = w
@@ -156,8 +157,13 @@ class RereadFlow:
         for slot in part.slots:
             unknown.pop(slot, None)
         unknown.update(part.pool_unknown)
+        # 번호가 틀렸을 수 있는 웨이퍼 — 검토로 돌아가도 큰 경고가 뜨게.
         leg = self._leg_ctx
-        if leg is not None and leg.candidates_by_ref is not None and not first:
+        if leg is None:
+            self._match_page.add_number_risk(part.number_risk)
+            return
+        leg.ctx = replace(leg.ctx, number_risk=number_risk.merge(leg.ctx.number_risk, part.number_risk))
+        if leg.candidates_by_ref is not None and not first:
             leg.candidates_by_ref.update(self._reread_candidates(side, part))
 
     def _reread_candidates(self, side: str, part) -> dict:
@@ -180,7 +186,7 @@ class RereadFlow:
             review_scores=ctx.review_scores,
             candidates_by_ref=self._reread_candidates(side, part),
             coord_mode=ctx.coord_mode, tolerance=ctx.tolerance, coord_failed_count=0,
-            number_risk=(), match_coords=part.match_coords, slot_numbers=self._slot_numbers())
+            number_risk=part.number_risk, match_coords=part.match_coords, slot_numbers=self._slot_numbers())
         self._show_page(page)
 
     def _reread_reviewed(self, kept: list) -> None:

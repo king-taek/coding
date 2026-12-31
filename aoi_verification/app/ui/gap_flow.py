@@ -33,6 +33,7 @@ class GapFlow:
     _gap_known: dict = {}          # {윗 폴더 → 아는 폴더 이름들} — 새 폴더를 알아보는 데 쓴다
     _gap_restart = False
     _gap_call = None               # 도는 확인(`BgCall`) — 늦게 온 답을 가른다
+    _gap_adding = False            # 그것이 [다시 확인] 인가 — 선별에 사진을 더하는 것은 이것뿐이다
     _gap_pool = None               # 새로 온 기준 사진의 썸네일
     _gap_empty: dict = {}          # 추출에서 사진이 없어 빠진 폴더 {이름 → 폴더}
 
@@ -90,7 +91,9 @@ class GapFlow:
         self._show_gaps()                   # 선별로 돌아온 때 — 이미 뺀 웨이퍼는 바로 보인다
 
     def _reset_gaps(self) -> None:
+        self._gaps = []
         self._cancel_gap_recheck()
+        self._gap_call = None
         self._gaps, self._gap_known, self._gap_restart = [], {}, False
         self._select_page.gap_bar.show_state((), (), side_names={})
 
@@ -101,13 +104,13 @@ class GapFlow:
             looks = [k for k in looks if (k.slot, k.side) in said]
         w = BgCall(lambda: wg.survey(looks, known, gather=gather), gen=int(gather))
         w.done.connect(self._on_gap_survey)
-        self._gap_call = w
+        self._gap_call, self._gap_adding = w, gather
         start_detached(w, _LIVE)
 
     def _on_gap_survey(self, gather: int, res, _err: str = "") -> None:
         if self.sender() is not self._gap_call:
             return                          # 그 사이 새로 시작했거나 · 웨이퍼를 뺐거나 · 선별이 끝났다
-        self._gap_call = None
+        self._gap_call, self._gap_adding = None, False
         if res is None or self._scan is None:
             self._show_gaps()
             return
@@ -173,11 +176,15 @@ class GapFlow:
             self._show_gaps()
 
     def _cancel_gap_recheck(self) -> None:
-        """도는 확인을 버린다 — 새로 시작 · 웨이퍼 빼기 · 선별 끝에서."""
-        self._gap_call = None
+        """도는 [다시 확인] 을 버린다 — 새로 시작 · 웨이퍼 빼기 · 선별 끝에서.  들어올 때의 첫 확인은 줄만 고치므로 둔다."""
         pool, self._gap_pool = self._gap_pool, None
         if pool is not None:
             pool.stop()
+        if self._gap_adding:
+            self._gap_call, self._gap_adding = None, False
+        elif pool is None:
+            return
+        self._show_gaps()                   # '확인 중' 으로 꺼 둔 버튼을 되살린다
 
     # -- 줄 ----------------------------------------------------------------
     @staticmethod
@@ -190,8 +197,10 @@ class GapFlow:
         return [g for g in self._gaps if self._gap_wafer(g) not in dropped]
 
     def _show_gaps(self) -> None:
+        if self._cross_stage == "B":        # 2차 선별 화면에는 이 줄이 없다
+            return
         dropped = sorted(self._scan.dropped) if self._scan is not None else []
-        busy = self._gap_pool is not None or (self._gap_call is not None and bool(self._gaps))
+        busy = self._gap_pool is not None or self._gap_adding
         self._select_page.gap_bar.show_state(self._seen_gaps(), dropped, side_names=self._gap_sides(),
                                              restart=self._gap_restart, busy=busy)
 

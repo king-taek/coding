@@ -132,7 +132,12 @@ def _check(look: Look, listing, gather: bool) -> tuple:
                     (look, folder, new))
         return gap, None
     except FileNotFoundError:
-        return Gap(look, NO_FOLDER, open_at=folder.parent), None
+        # 서버가 끊겨도 윈도는 같은 예외를 낸다(winerror 53) — 윗 폴더가 열릴 때만 '없다' 고 말한다.
+        try:
+            with os.scandir(folder.parent):
+                return Gap(look, NO_FOLDER, open_at=folder.parent), None
+        except OSError:
+            return Gap(look, UNREAD, open_at=folder), None
     except OSError:
         return Gap(look, UNREAD, open_at=folder), None
 
