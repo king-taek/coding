@@ -311,3 +311,35 @@ def test_gl_button_turns_off_when_switching_to_color_without_scan(qapp, isolated
     _idle()
     assert not dlg.gl_btn.isEnabled()
     dlg.close()
+
+
+def test_buttons_stay_inside_when_the_app_window_shrinks(styled_qapp, isolated_cache, tmp_path):
+    """왼쪽 메뉴의 Defect 정보 화면 — 창을 줄이면 사진 칸이 줄고 아래 버튼은 창 안에 남는다.
+
+    사진 칸이 지금 크기로 고정돼 화면의 최소 높이가 되는 바람에 화면이 안 줄어 버튼이 창 밖으로 나갔다."""
+    from aoi_verification.app.ui.pages.setup_page import SetupPage
+    page = SetupPage()
+    page.resize(1400, 840)
+    page.show()
+    page.show_page("image_info")
+    dlg = page.tool_dialog("image_info")
+    holder = page._tool_pages["image_info"]
+    color = _wafer(tmp_path)
+    more = color.with_name("1010.2000.c.2.jpeg")
+    Image.new("RGB", (138, 104), (60, 90, 60)).save(more)
+    try:
+        dlg.open_many([str(color), str(more)])
+        assert _wait(lambda: dlg._scan_crop is not None and dlg.strip_bar.isVisible())
+        seen = []
+        for w, h in ((1400, 840), (1280, 740), (1100, 620), (800, 580), (1400, 840)):
+            page.resize(w, h)
+            assert _wait(lambda: dlg.height() == holder.viewport().height()), (w, h, dlg.height())
+            _wait(lambda: False, 60)                  # 줄어든 자리에 사진을 다시 맞춘다
+            bottom = dlg._float.geometry().bottom()
+            assert bottom < dlg.strip_bar.y() <= dlg.height(), (w, h)
+            assert dlg._scan_pane.geometry().bottom() <= dlg.strip_bar.y(), "사진이 띠와 겹친다"
+            seen.append(dlg.preview.height() + dlg.scan_view.height())
+        assert seen[0] > seen[2] and seen[4] == seen[0], "줄였다 늘리면 사진도 처음 크기로 돌아온다"
+    finally:
+        page.close()
+        _idle()

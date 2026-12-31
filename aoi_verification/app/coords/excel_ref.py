@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from .ini_text import cache_reads, is_file, note_read_failure
 from .models import NUMBER_WARN_NO_GRID, DefectCoord
 
@@ -26,7 +27,7 @@ def photo_key(slot: str, stem: str) -> str:
 @cache_reads(8)
 def _load_all(root: str) -> dict:
     try:
-        data = json.loads((Path(root) / SIDECAR_NAME).read_text(encoding="utf-8"))
+        data = json.loads(nas_wait.read_bytes(Path(root) / SIDECAR_NAME).decode("utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError) as e:
         note_read_failure(e)

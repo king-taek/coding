@@ -7,10 +7,12 @@
 
 from __future__ import annotations
 
+from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout
 
 from ... import i18n
 from ...coords import notch
+from ...utils import nas_wait
 from .. import theme
 from ..deferred import call_later
 from ..detached import start_detached
@@ -69,6 +71,9 @@ class NotchDialog(QDialog):
         bar.insertWidget(1, self.status, 1)
         root.addLayout(bar)
         self.setMinimumWidth(460)
+        self._wait_timer = QTimer(self)
+        self._wait_timer.setInterval(500)
+        self._wait_timer.timeout.connect(self._poll_wait)
         if auto_result is not None:
             self._on_auto_done(auto_result)
 
@@ -102,11 +107,19 @@ class NotchDialog(QDialog):
         self._worker.progress.connect(self._on_auto_progress)
         self._worker.done.connect(self._on_auto_done)
         start_detached(self._worker, _LIVE_AUTO)
+        self._wait_timer.start()
+
+    def _poll_wait(self) -> None:
+        """서버가 끊겨 감지가 기다리는 중이면 그렇게 말한다 — 이 창에는 로딩 덮개가 없다."""
+        s = nas_wait.waited()
+        if s >= 1:
+            self.status.setText(i18n.KO.LOADING_WAIT_FMT.format(s=int(s)))
 
     def _on_auto_progress(self, done: int, total: int) -> None:
         self.status.setText(i18n.KO.NOTCH_AUTO_BUSY_FMT.format(done=done, total=total))
 
     def _on_auto_done(self, res) -> None:
+        self._wait_timer.stop()
         w, self._worker = self._worker, None
         if w is not None:
             w.wait()
@@ -122,13 +135,14 @@ class NotchDialog(QDialog):
     def done(self, code: int) -> None:           # type: ignore[override]
         # 감지가 도는 중에 닫으면 멈추라고 알리고 결과는 버린다 — 예전엔 끝날 때까지 기다려 창이 멈췄다(C10③).
         # 스레드는 `_LIVE_AUTO` 가 끝까지 붙든다(실행 중 QThread 파괴 = 앱 종료).
+        self._wait_timer.stop()
         w, self._worker = self._worker, None
         if w is not None:
             try:
                 w.done.disconnect(self._on_auto_done)
             except (TypeError, RuntimeError):
                 pass
-            w.requestInterruption()
+            w.stop()
         super().done(code)
 
     def _row(self, root, side: str, machine: str, opts, current: str) -> OptionGroup:

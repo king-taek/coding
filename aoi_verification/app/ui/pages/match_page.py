@@ -100,6 +100,10 @@ class ReviewContext:
     # 좌표 매칭이 실제로 비교한 좌표 사본 {사진 경로: DefectCoord | None} — 좌표를 안 쓴 실행이면 비어 있다.
     # 매치 없음 검토의 후보 자리와, 거기서 확정한 짝의 거리 표기에만 쓴다(`coords.place`).
     match_coords: dict = field(default_factory=dict)
+    # 상대 쪽을 못 읽어 견줄 수 없던 기준 {(슬롯, 경로): 까닭} · 상대 사진 일부의 좌표를 모르는 슬롯 {슬롯: 장수} —
+    # 결과의 '비교 못 함'(`models.result.CANNOT_*`).  좌표를 안 쓴 실행이면 비어 있다.
+    cannot: dict = field(default_factory=dict)
+    pool_unknown: dict = field(default_factory=dict)
 
 
 # 중지·다음 사진으로 넘길 때 아직 도는 MatcherWorker 의 수명을 잡아 둔다(끝나면 놓음).
@@ -178,6 +182,8 @@ class MatchPage(ProgressRowMixin, QWidget):
         # 좌표 매칭이 비교한 좌표 사본 — 실행마다 새 dict 로 갈아 끼운다(비우지 않는다: 여러 검증 장비면 앞
         # 구간의 `ReviewContext` 가 그 dict 를 들고 있다).
         self._match_coords: dict = {}
+        self._cannot: dict = {}
+        self._pool_unknown: dict = {}
         # col/row 를 확실히 정하지 못한 슬롯 — 좌표 매칭 워커가 알려 준다(`coords.number_risk`).
         self._number_risk: tuple = ()
         # 실패 검토 창이 **그 자리에서 계산한** (ref, val) 점수의 보관처.
@@ -333,6 +339,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._fast_results.clear()
         self._coord_classical_refs = set()
         self._match_coords = {}
+        self._cannot, self._pool_unknown = {}, {}
         self.title.setText(_stage2_title(self._engine_cfg)
                            + i18n.direction_suffix(self._reverse, self._cross))
         self._refresh_skipped_panel()
@@ -521,6 +528,11 @@ class MatchPage(ProgressRowMixin, QWidget):
         from .. import motion
         motion.reveal(self.risk_banner, bool(text))     # 툭 나타나 화면을 밀지 않게 높이로 펼친다
 
+    def add_number_risk(self, risk) -> None:
+        """결과 화면의 [다시 읽기] 로 새로 읽은 웨이퍼의 번호 경고를 더한다 — 검토로 돌아갈 때 쓴다."""
+        if risk:
+            self._set_number_risk(_number_risk.merge(self._number_risk, risk))
+
     def _on_precompute_progress(self, done: int, total: int) -> None:
         if not self._precompute_signal_is_current():
             return
@@ -587,6 +599,8 @@ class MatchPage(ProgressRowMixin, QWidget):
             fs = getattr(self._precompute_worker, "failed_set", set())
             self._coord_failed_set = set(fs)
             self._match_coords = getattr(self._precompute_worker, "match_coords", {})
+            self._cannot = getattr(self._precompute_worker, "cannot", {})
+            self._pool_unknown = getattr(self._precompute_worker, "pool_unknown", {})
         else:
             self._coord_failed_set = set()
         self._take_classical_refs()
@@ -622,7 +636,27 @@ class MatchPage(ProgressRowMixin, QWidget):
                                   else frozenset()),
             number_risk=self._number_risk if coord_mode else (),
             match_coords=self._match_coords,
+            cannot=self._cannot,
+            pool_unknown=self._pool_unknown,
         )
+
+    # 끝낸 검증을 다시 열 때 필요한 것 전부 — ★ 검토 · 결과가 읽는 상태를 더하면 여기에도 적는다.
+    RUN_ATTRS = ("_state", "_threshold", "_engine_cfg", "_slot_numbers", "_reverse", "_cross",
+                 "_fast_mode", "_efficiency_mode", "_coord_mode", "_fast_results",
+                 "_score_cache", "_review_scores", "_coord_classical_refs", "_coord_failed_set",
+                 "_match_coords", "_number_risk", "_precompute_elapsed", "_cannot", "_pool_unknown")
+
+    def run_state(self) -> dict:
+        return {a: getattr(self, a) for a in self.RUN_ATTRS}
+
+    def restore_run(self, state: dict) -> None:
+        """끝낸 검증의 매칭 결과를 되돌려 놓는다 — 계산은 시작하지 않는다."""
+        self._stop_precompute_worker()
+        self._detach_worker()
+        self._worker = None
+        self._current = None
+        for a in self.RUN_ATTRS:
+            setattr(self, a, state[a])
 
     def build_candidates_by_ref(self, matches) -> dict:
         """매치 검토 화면(#7)용 — 각 ref 의 후보 [(ImageItem, score), ...] 산출.
@@ -700,6 +734,7 @@ class MatchPage(ProgressRowMixin, QWidget):
         self._coord_failed_set = set()
         self._coord_classical_refs = set()
         self._match_coords = {}
+        self._cannot, self._pool_unknown = {}, {}
         self._loading.hide_overlay()
 
     def _confirm_cancel(self) -> bool:

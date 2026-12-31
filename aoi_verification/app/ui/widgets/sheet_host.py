@@ -969,17 +969,20 @@ def save_failed(parent, err) -> bool:
                   default="retry") == "retry"
 
 
-def ask_open_saved(parent, path):
-    """'저장 완료' 창 — [파일 열기](기본) / [폴더 열기] / [닫기].  돌려주는 것은 열 경로(닫았으면 None)."""
+def ask_open_saved(parent, path, *, notes=()):
+    """'저장 완료' 창 — [파일 열기](기본) / [폴더 열기](그 파일이 골라진 채) / [닫기].  누르신 것을 연다.
+    ``notes`` 는 빠진 것이 있을 때 경로 아래에 붙는 줄들."""
+    from ..saved_file import open_path, show_in_folder
     # GL 그림 · Overkill HTML 에 '엑셀' 이라고 말하지 않는다.
     fmt = i18n.KO.SAVE_SUCCESS_FMT if path.suffix.lower() == ".xlsx" else i18n.KO.SAVE_SUCCESS_OTHER_FMT
-    choice = choose(parent, i18n.KO.SAVE_SUCCESS_TITLE, fmt.format(path=path),
+    choice = choose(parent, i18n.KO.SAVE_SUCCESS_TITLE, "\n\n".join((fmt.format(path=path), *notes)),
                     [("open_file", i18n.KO.BTN_OPEN_SAVED_FILE, "primary"),
                      ("open_dir", i18n.KO.BTN_OPEN_SAVED_FOLDER, "ghost"),
                      ("close", i18n.KO.MSG_BTN_CLOSE, "ghost")], default="open_file")
     if choice == "open_dir":
-        return path.parent
-    return path if choice == "open_file" else None
+        show_in_folder(path)
+    elif choice == "open_file":
+        open_path(path)
 
 
 def info(parent, title: str, text: str, buttons=_SB.Ok, default=_SB.NoButton):

@@ -269,7 +269,10 @@ def test_info_column_is_written_like_an_unmatched_row(qapp, tmp_path):
                   tmp_path / "ref.xlsx")
     d_ext = load_workbook(str(ext), rich_text=True)["ext"]["D3"].value
     d_ref = load_workbook(str(ref), rich_text=True)["ref"]["D3"].value
-    assert str(d_ext) == str(d_ref)
+    # 짝 없는 줄에는 위에 '매치 없음' · '기준 사진' 두 줄이 더 있다 — 추출은 매칭을 하지 않아 없다.
+    from aoi_verification.app import i18n
+    head = f"{i18n.KO.EXCEL_NO_MATCH}\n{i18n.KO.EXCEL_INFO_OF_REF}\n"
+    assert head + str(d_ext) == str(d_ref)
     assert "a.jpg" in str(d_ext)
 
 

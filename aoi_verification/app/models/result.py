@@ -11,6 +11,10 @@ from .slot import lot_of
 # 이때 ``unmatched_refs`` 가 고른 사진 목록이고 ``matches`` 는 비어 있다.
 EXTRACT_MODE = "extract"
 
+# `MissEntry.cannot` — 짝이 없는 것이 아니라 **견줄 수 없던** 까닭(상대 쪽을 못 읽음).  "" = 견줬는데 짝이 없음.
+CANNOT_NO_COORD = "no_coord"      # 상대 쪽 웨이퍼의 사진 좌표를 하나도 못 읽음
+CANNOT_FRAME = "frame"            # die 크기를 못 읽은 Camtek 웨이퍼 — 상대(KLA · Conder)와 좌표 기준이 다름
+
 
 @dataclass
 class MatchResult:
@@ -38,6 +42,7 @@ class MissEntry:
     path: Path
     note: str = ""
     equip: int = 0       # 검증 장비 번호 — `MatchResult.equip` 과 같다
+    cannot: str = ""     # 견줄 수 없던 까닭(`CANNOT_*`) — "" 이면 '매치 없음', 있으면 '비교 못 함'
 
 
 @dataclass
@@ -52,6 +57,8 @@ class FinalResult:
     matches: list[MatchResult] = field(default_factory=list)
     slot_only_ref: list[str] = field(default_factory=list)
     slot_only_val: list[str] = field(default_factory=list)
+    # 폴더는 있는데 못 읽은 웨이퍼 — [(slot명, "ref"/"val")].  위 두 목록에는 넣지 않는다.
+    unread_slots: list[tuple[str, str]] = field(default_factory=list)
     # Stage 2 에서 매칭을 찾지 못한 (Skip + No-match) 기준 사진들 — 엑셀에
     # ‘기준 이미지 + 빨간 파일명’ 행으로 함께 표기 (#7).
     unmatched_refs: list[MissEntry] = field(default_factory=list)
@@ -66,6 +73,10 @@ class FinalResult:
     slot_images: dict[str, tuple[list[Path], list[Path]]] = field(default_factory=dict)
     # Defect 추출(여러 LOT) — {LOT 이름 → 호기}.  LOT 시트의 머리칸에 쓴다.
     lot_machines: dict[str, str] = field(default_factory=dict)
+    # {(큐 쪽 "ref"|"val", slot명) → 좌표를 모르는 상대 사진 수} — 그 웨이퍼의 '매치 없음' 옆에 장수만 적는다.
+    pool_unknown: dict[tuple[str, str], int] = field(default_factory=dict)
+    # 후보 선별에서 [이 웨이퍼 빼기] 로 뺀 웨이퍼 — 말없이 사라지지 않게 결과 화면 · 엑셀에 이름을 남긴다.
+    dropped: list[str] = field(default_factory=list)
 
 
 def extract_result(machine: str, picked: dict, *, kla_folders=None,
@@ -94,3 +105,41 @@ def extract_result(machine: str, picked: dict, *, kla_folders=None,
                        slot_images=images,
                        lot_machines=dict(lot_machines or {}))
 
+
+
+NAMES_SHOWN = 3        # 한 줄에 이름은 셋까지 — 나머지는 장수로
+
+
+def short_names(names) -> str:
+    """웨이퍼 이름들을 한 줄로 — ``A, B, C 외 2장``."""
+    from ..i18n import KO
+    names = list(names)
+    head = ", ".join(names[:NAMES_SHOWN])
+    more = len(names) - NAMES_SHOWN
+    return KO.NAMES_MORE_FMT.format(names=head, n=more) if more > 0 else head
+
+
+def cannot_reason(side: str, code: str) -> str:
+    """'비교 못 함' 의 까닭 한마디 — 못 읽은 것은 큐의 **상대** 쪽이다."""
+    from ..i18n import KO
+    if code == CANNOT_FRAME:
+        return KO.CANNOT_FRAME
+    return KO.CANNOT_NO_COORD_FMT.format(side=KO.KLA_FOUND_SIDE["val" if side == "ref" else "ref"])
+
+
+def unknown_reason(side: str, n: int) -> str:
+    """상대 사진 일부의 자리를 모르는 웨이퍼의 '매치 없음' 에 붙이는 말 — ``검증 31장 자리 모름``."""
+    from ..i18n import KO
+    return KO.POOL_UNKNOWN_FMT.format(side=KO.KLA_FOUND_SIDE["val" if side == "ref" else "ref"], n=n)
+
+
+def cannot_lines(result: FinalResult) -> list[str]:
+    """결과 화면의 '비교 못 함' 줄들 — ``웨이퍼 · 까닭``.  까닭이 같은 웨이퍼는 한 줄로 모은다."""
+    from ..i18n import KO
+    by_why: dict[str, dict] = {}
+    for u in result.unmatched_refs:
+        if u.cannot:
+            by_why.setdefault(cannot_reason(u.side, u.cannot), {})[u.slot] = None
+    for (side, slot), n in sorted(result.pool_unknown.items()):
+        by_why.setdefault(unknown_reason(side, n), {})[slot] = None
+    return [KO.CANNOT_LINE_FMT.format(names=short_names(sorted(slots)), why=why) for why, slots in by_why.items()]

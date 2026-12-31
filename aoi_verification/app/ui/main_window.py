@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from collections import defaultdict
 from dataclasses import replace
@@ -33,13 +34,13 @@ from ..coords import kla_info
 from ..models import cross_check
 from ..models import session as session_mod
 from ..models.lot_info import slot_numbers_of
-from ..models.result import FinalResult, MatchResult, MissEntry, extract_result
+from ..models.result import FinalResult, MatchResult, MissEntry, extract_result, short_names
 from ..models.slot import (LOT_SEP, ImageItem, ScanResult, drop_empty_unmatched,
                            kla_folder_slot_no, merge_unmatched_by_wafer_id,
                            push_one_sided_to_unmatched,
                            rename_slots_by_wafer_id, scan, scan_lots, typo_pairs,
                            wafer_ids_from_broken_info)
-from ..utils import paths, wafer_id, wakelock
+from ..utils import nas_wait, paths, wafer_id, wakelock
 from ..utils import prefs as _prefs
 from ..utils.prefs import AutomationLevel, EngineMode
 from ..workers import thumb_plan      # 순수 로직(Qt·numpy 없음) — 무거운 썸네일러와 별개
@@ -50,7 +51,10 @@ from .widgets import kla_side_dialog
 from .widgets import sheet_host as sheets
 from .widgets.sheet_host import SheetHost
 from .widgets.window_controls import add_fullscreen_shortcut
+from .finished_flow import FinishedFlow
+from .gap_flow import GapFlow
 from .multi_val_flow import MultiValFlow
+from .reread_flow import RereadFlow
 from .detached import BgCall, start_detached, stop_export
 
 # ★ 무거운 것은 **여기서 import 하지 않는다**(시작 속도).  나머지 네 페이지와
@@ -81,6 +85,15 @@ PHASE_B_MATCH = "B_match"
 # 스캔 워커가 도는 동안 파이썬 참조를 붙잡아 두는 곳 — 지역 변수로만 두면 함수가
 # 끝나는 순간 GC 가 QThread 를 파괴한다(`pages/setup_page.py` 의 `_LIVE_DIE_SCANS`).
 _LIVE_SCANS: set = set()
+_AHEAD_MAX_CANDS = 300          # 후보가 이만큼 많은 웨이퍼는 미리 재지 않는다 — 검토 창이 가까운 것부터 잰다
+
+
+def _read_slot_numbers(folders) -> None:
+    """폴더들의 카세트 번호를 미리 읽어 기억에 둔다(`read_active_slot` 이 폴더마다 기억한다) — 일꾼에서 부른다."""
+    from ..models.lot_info import read_active_slot
+    for d in folders:
+        if d is not None:
+            read_active_slot(Path(d))
 
 
 class _FolderScan(QThread):
@@ -92,7 +105,8 @@ class _FolderScan(QThread):
     **스캔 도중에 재진입**할 수 있었다.  이제 진행은 시그널로만 올라온다.
 
     ``stop()`` 은 협조적 중지다 — `scan` 을 중간에 끊을 수단은 없으므로 진행
-    콜백에서 예외를 던져 빠져나온다(부분 결과는 버린다)."""
+    콜백에서 예외를 던져 빠져나온다(부분 결과는 버린다).
+    서버가 끊기면 웨이퍼를 빼지 않고 이어질 때까지 기다린다(`utils/nas_wait.py`) — 그동안에도 ``stop()`` 은 바로 먹는다."""
 
     class _Stopped(BaseException):
         """중지 신호.
@@ -125,11 +139,11 @@ class _FolderScan(QThread):
             self._only = set(only) if only is not None else None
         self._extract = bool(extract)
         self._roots = list(roots) if roots else [ref_root]
-        self._stop = False
+        self._stop = threading.Event()
         self.signals = self._Signals()
 
     def stop(self) -> None:
-        self._stop = True
+        self._stop.set()
 
     # 진행 보고 최소 간격(ms) — 이보다 촘촘한 신호는 큐만 채운다.
     _PROGRESS_MIN_MS = 50
@@ -145,7 +159,7 @@ class _FolderScan(QThread):
         clock = QElapsedTimer()
 
         def _progress(done: int, total: int) -> None:
-            if self._stop:
+            if self._stop.is_set():
                 raise _FolderScan._Stopped()
             # 첫 보고와 마지막 보고는 무조건 — 시작(busy 탈출)과 완료(100%)는
             # 놓치면 안 되는 두 프레임이다.
@@ -158,19 +172,20 @@ class _FolderScan(QThread):
             self.signals.progress.emit(self._token, done, total)
 
         try:
-            if self._extract:
-                sr = scan_lots(self._roots, progress=_progress, only=self._only)
-            else:
-                sr = scan(self._ref_root, self._val_root, progress=_progress,
-                          only=self._only)
-        except _FolderScan._Stopped:
+            with nas_wait.wait_here(nas_wait.Job(self._stop)):
+                if self._extract:
+                    sr = scan_lots(self._roots, progress=_progress, only=self._only)
+                else:
+                    sr = scan(self._ref_root, self._val_root, progress=_progress,
+                              only=self._only)
+        except (_FolderScan._Stopped, nas_wait.Stopped):
             return                          # 취소 — 아무것도 보고하지 않는다
         except Exception as exc:
             # ★ 실패를 알려야 한다.  예전엔 예외가 나면 오버레이가 **켜진 채** 남아
             #   앱이 잠긴 것처럼 보였다(폴더가 그 사이 사라진 경우 등).
             self.signals.failed.emit(self._token, str(exc))
             return
-        if not self._stop:
+        if not self._stop.is_set():
             self.signals.done.emit(self._token, sr)
 
 
@@ -195,13 +210,26 @@ class _CalibPrepWorker(QThread):
         self._notch_dirs = tuple(notch_dirs or ())
         self._groups = groups
         self._src_is_kla = kla_side == "ref"
+        self._stop = threading.Event()
+
+    def stop(self) -> None:
+        self._stop.set()
 
     def run(self) -> None:  # type: ignore[override]
         try:
+            with nas_wait.wait_here(nas_wait.Job(self._stop)):
+                self._prepare()
+        except nas_wait.Stopped:
+            pass                            # 서버를 기다리다 [중지]
+
+    def _prepare(self) -> None:
+        try:
             from ..coords import calibration as cal
-            from ..coords import resolve_batch
+            from ..coords import keep_die_frame, resolve_batch
             paths = [it.path for refs, vals in self._groups for it in (*refs, *vals)]
-            coords = resolve_batch(paths, self.progress.emit)
+            coords, _off = keep_die_frame(          # 매칭과 같은 좌표 틀
+                resolve_batch(paths, self.progress.emit),
+                [([r.path for r in refs], [v.path for v in vals]) for refs, vals in self._groups])
             if self._notch_dirs:       # 보정 후보도 같은 방향으로 맞춘 좌표로 본다
                 from ..coords import notch
                 coords = notch.apply_notch(
@@ -238,8 +266,19 @@ class _CoordQueryWorker(QThread):
         super().__init__()
         self._slots = slots
         self._query = query
+        self._stop = threading.Event()
+
+    def stop(self) -> None:
+        self._stop.set()
 
     def run(self) -> None:  # type: ignore[override]
+        try:
+            with nas_wait.wait_here(nas_wait.Job(self._stop)):
+                self._search()
+        except nas_wait.Stopped:
+            pass                            # 서버를 기다리다 [중지]
+
+    def _search(self) -> None:
         try:
             from ..coords import coord_query, resolve_batch
             paths_ = [p for ps in self._slots.values() for p in ps]
@@ -251,7 +290,7 @@ class _CoordQueryWorker(QThread):
             self.done.emit(None, str(exc) or exc.__class__.__name__)
 
 
-class MainWindow(MultiValFlow, QMainWindow):
+class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
 
     # 좁은 창에서도 동작하도록 충분히 작게 (#2 — 사용자 요청: 좌우 스크롤
     # 발생하지 않게 상하 스크롤만으로 충분한 상태).  Stage 1/2 페이지는
@@ -887,6 +926,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 검증을 접었는데도 화면보호기가 세션 내내 막힌 채로 남는다.
         wakelock.release()
         self._stop_coord_prefetch()
+        self._cancel_gap_recheck()
         self._show_page(self._setup_page)
 
     def _on_match_cancelled(self) -> None:
@@ -1002,11 +1042,15 @@ class MainWindow(MultiValFlow, QMainWindow):
             _LOG.exception("KLA 정보파일/OCR 해석 실패 — 해석 없이 다음 단계로 진행")
             once()
 
-    def _read_kla_info(self, jobs: list, then, message: Optional[str] = None) -> None:
+    _kla_extra = None            # 정보파일을 읽은 일꾼이 이어서 확인한 값(`_read_kla_info` 의 ``after``)
+
+    def _read_kla_info(self, jobs: list, then, message: Optional[str] = None, *, after=None) -> None:
         """정보파일 읽기를 백그라운드에서 돌리고 끝나면 ``then({(side, 이름): WaferID})`` 를 부른다.
+        ``after`` 는 읽은 뒤 같은 일꾼이 부르는 확인이다(값은 ``_kla_extra``) — 화면 스레드가 서버를 읽지 않게.
 
         UI 스레드에서 폴더마다 읽으면 덮개 애니메이션까지 멈춘다 — 진행은 시그널로 덮개에 보낸다."""
         self._kla_all_camtek = False
+        self._kla_extra = None
         if not jobs:
             then({})
             return
@@ -1015,7 +1059,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._loading.set_progress(0, 0, msg)    # busy → 0 에서 안 멈춤
         # 부모 없이 `_LIVE_SCANS` 가 수명을 잡는다 — 창의 자식이면 읽는 중에 창을 닫을 때 실행 중인
         # QThread 가 같이 파괴돼 Qt 가 앱을 강제 종료했다(Notch 자동 판정 · 폴더 스캔과 같은 방식).
-        worker = KlaInfoReadWorker(jobs, parent=None)
+        worker = KlaInfoReadWorker(jobs, parent=None, after=after)
         self._kla_info_worker = worker
         token = self._scan_token
         worker.signals.progress.connect(
@@ -1026,6 +1070,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                 return                      # [중지] 로 접힌 세션의 늦은 결과
             self._kla_info_worker = None
             self._kla_all_camtek = worker.all_camtek
+            self._kla_extra = worker.extra
             then(read)
 
         worker.signals.done.connect(_done)
@@ -1080,6 +1125,23 @@ class MainWindow(MultiValFlow, QMainWindow):
                 if d:
                     read_jobs.append(("val", n, d))
 
+        kla_is_ref = kla_side == "ref"
+
+        def _match_broken(read: dict) -> tuple:
+            """정보파일이 비어 헤더를 못 읽은 KLA 폴더 — 이름의 WaferID 와 카세트 슬롯 번호로 짝을 찾는다(일꾼에서)."""
+            kla_names, other_names = ((sr.ref_only, sr.val_only) if kla_is_ref
+                                      else (sr.val_only, sr.ref_only))
+            others = {n: dir_of(n, not kla_is_ref) for n in other_names}
+            got = wafer_ids_from_broken_info(
+                {n: dir_of(n, kla_is_ref) for n in kla_names}, others,
+                {n: w for (_side, n), w in read.items()})
+            # 양쪽 다 짝 없는 폴더가 남으면 WaferID 오타를 본다(`_merge_wafer_id_typos`) — 그때 쓸 카세트 번호를 기억해 둔다.
+            ids = {str(w).strip().upper() for w in (*read.values(), *got[0].values())}
+            names = {n.strip().upper() for n in others}
+            if len(ids & names) < len(kla_names):
+                _read_slot_numbers(d for n, d in others.items() if n.strip().upper() not in ids)
+            return got
+
         def _after_info(read: dict) -> None:
             for (side, n), w in read.items():
                 (info_ref if side == "ref" else info_val)[n] = w
@@ -1087,16 +1149,9 @@ class MainWindow(MultiValFlow, QMainWindow):
             # 번호가 **둘 다** 상대 폴더와 맞을 때만 짝짓는다(사용자 결정 2026-10-25).
             # 둘 다 KLA 면 상대에 `ActiveSlot` 이 없어 이 경로를 쓰지 않는다.
             self._kla_broken = []
-            if kla_side in ("ref", "val"):
-                kla_is_ref = kla_side == "ref"
-                known = info_ref if kla_is_ref else info_val
-                ids, self._kla_broken = wafer_ids_from_broken_info(
-                    {n: dir_of(n, kla_is_ref)
-                     for n in (sr.ref_only if kla_is_ref else sr.val_only)},
-                    {n: dir_of(n, not kla_is_ref)
-                     for n in (sr.val_only if kla_is_ref else sr.ref_only)},
-                    known)
-                known.update(ids)
+            if self._kla_extra is not None:
+                ids, self._kla_broken = self._kla_extra
+                (info_ref if kla_is_ref else info_val).update(ids)
                 for n, w, ok in self._kla_broken:
                     _LOG.warning("KLA 정보파일이 비어 있음: %s (이름의 WaferID %s, 슬롯 번호로 짝 %s)",
                                  n, w, "지음" if ok else "못 지음")
@@ -1217,7 +1272,8 @@ class MainWindow(MultiValFlow, QMainWindow):
                 _LOG.exception("KLA 정보파일/OCR 해석 실패 — 해석 없이 다음 단계로 진행")
                 on_done()
 
-        self._read_kla_info(read_jobs, _after_info_safe, message=message)
+        self._read_kla_info(read_jobs, _after_info_safe, message=message,
+                            after=_match_broken if kla_side in ("ref", "val") else None)
 
     def _merge_wafer_id_typos(self, sr: ScanResult) -> str:
         """짝 없는 폴더 중 **WaferID 오타**로 갈라진 같은 웨이퍼를 묶고 알린다(`slot.typo_pairs`).
@@ -1291,7 +1347,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             ]
             # 검증 폴더 경로도 옮긴다 — 빠뜨리면 그 슬롯의 검증 쪽 정보(슬롯 번호·
             # 정보파일)를 나중에 찾을 수 없다(`merge_unmatched_by_wafer_id` 와 같은 규칙).
-            ref_slot.val_dir = val_slot.val_dir
+            ref_slot.val_dir, ref_slot.val_unread = val_slot.val_dir, val_slot.val_unread
             sr.slots.pop(val_name, None)
         sr.ref_only = [s for s in sr.ref_only if s not in ref_used]
         sr.val_only = [s for s in sr.val_only if s not in val_used]
@@ -1336,10 +1392,15 @@ class MainWindow(MultiValFlow, QMainWindow):
 
     def _on_start(self, inp: SetupInput) -> None:
         self._input = inp
+        self._begin_finished_run()
         # 레일 오른쪽의 판정 기준 — 이 세션의 기준은 지금 확정된다.
         self._refresh_rail_criteria()
         # #14 세션 동안 OS 절전/화면보호기 억제.
         wakelock.acquire()
+        self._reread_todo = []
+        self._gap_empty = {}
+        if self._select_page is not None:
+            self._reset_gaps()              # 지난 실행의 줄이 새 선별에 남지 않게
         self._stage1_a_snapshot = None      # 지난 실행의 선별로 돌아가지 않게(선별을 건너뛰는 실행도 있다)
         self._matches_a.clear()
         self._skipped_a.clear()
@@ -1521,7 +1582,10 @@ class MainWindow(MultiValFlow, QMainWindow):
                 return
             then("both" if len(sides) == 2 else next(iter(sides), None))
 
-        self._read_kla_info(jobs, _done, message=i18n.KO.LOAD_KLA_DETECT)
+        # KLA 가 아니면 이어서 WaferID 오타를 본다 — 그때 쓸 카세트 번호를 여기서 읽어 기억해 둔다.
+        self._read_kla_info(jobs, _done, message=i18n.KO.LOAD_KLA_DETECT,
+                            after=lambda read: _read_slot_numbers(
+                                d for _s, _n, d in jobs if not read and sr.ref_only and sr.val_only))
 
     def _on_kla_side_found(self, token: int, sr: ScanResult, found: Optional[str]) -> None:
         if token != self._scan_token:
@@ -1583,6 +1647,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 짝은 찾았지만 한쪽 사진이 0장인 슬롯을 '기준/검증 전용' 으로 되돌려 결과에 남긴다
         # (그대로 두면 common 에도 *_only 에도 없어 결과에서 통째로 사라진다).
         push_one_sided_to_unmatched(sr)
+        self._drop_in_this_leg(sr)
         common = sr.common_slot_names
         if not common:
             self._loading.hide_overlay()
@@ -1678,6 +1743,7 @@ class MainWindow(MultiValFlow, QMainWindow):
     _cross_b_pool = None
     _b_wait_pool = None
     _b_wait_queue: Optional[list] = None
+    _review_ahead = None          # 매치 검토를 하시는 동안 엑셀 · 유사도를 준비하는 스레드(`workers/review_ahead`)
     _coord_prefetch = None        # 고르시는 동안 좌표를 미리 읽는 스레드(`workers/coord_prefetch`)
 
     def _new_thumb_pool(self, **kw):
@@ -1695,6 +1761,46 @@ class MainWindow(MultiValFlow, QMainWindow):
             num_workers=max(1, (os.cpu_count() or 2) // 2), low_priority=True)
         self._mid_pool.enqueue(items)
         self._mid_pool.start()
+
+    def _start_review_ahead(self) -> None:
+        """매치 검토를 하시는 동안 엑셀의 Scan 조각과 매치 없음 후보의 유사도를 뒤에서 — [엑셀로 저장] 뒤 기다림이 준다."""
+        self._stop_review_ahead()
+        try:
+            self._review_ahead = self._make_review_ahead()
+        except Exception:                       # 미리 하는 일이 검토를 막지 않는다 — 저장이 지금처럼 읽는다
+            _LOG.warning("검토하는 동안 미리 읽기를 시작하지 못했습니다", exc_info=True)
+            return
+        self._result_page.set_ahead(self._review_ahead)
+        self._review_ahead.start()
+
+    def _make_review_ahead(self):
+        from ..workers.review_ahead import ReviewAhead
+        if self._multi():
+            results = self._multi_all_results()
+        else:
+            results = [self._build_final_result()]
+        photos = [p for r in results for p in (*(x for m in r.matches for x in (m.ref_path, m.val_path)),
+                                               *(u.path for u in r.unmatched_refs))]
+        pairs, ctx = [], self._review_ctx()
+        if not self._multi() and self._scan is not None:
+            used = {Path(x) for m in results[0].matches for x in (m.ref_path, m.val_path)}
+            for u in results[0].unmatched_refs:
+                slot = self._scan.slots.get(u.slot)
+                pool = () if slot is None else slot.ref_images if u.side == "val" else slot.val_images
+                cands = [it.path for it in pool if it.path not in used]
+                if len(cands) < _AHEAD_MAX_CANDS:
+                    pairs.append((u.slot, Path(u.path), cands))
+
+        def known(slot, a, b):
+            s = ctx.score_cache.get_pair(slot, a, b) if ctx.score_cache is not None else None
+            return s if s is not None else ctx.review_scores.get_pair(slot, a, b)
+        return ReviewAhead(photos, pairs, known, ctx.review_scores.put)
+
+    def _stop_review_ahead(self) -> None:
+        ahead, self._review_ahead = self._review_ahead, None
+        if ahead is not None:
+            ahead.stop()
+            self._result_page.set_ahead(None)
 
     def _start_coord_prefetch(self) -> None:
         """사진을 고르시는 동안 좌표 파일을 뒤에서 미리 읽는다 — [선택 종료] 뒤의 기다림이 그만큼 준다."""
@@ -1792,8 +1898,10 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._show_page(self._select_page)
 
     def _stop_lazy_thumb_pools(self, wait_ms: int = 0) -> None:
-        """뒤에서 도는 썸네일 풀과 좌표 미리 읽기를 멈춘다 — 새 실행·새 세션·종료 때."""
+        """뒤에서 도는 썸네일 풀과 미리 읽기들을 멈춘다 — 새 실행·새 세션·종료 때."""
+        self._stop_review_ahead()
         self._stop_coord_prefetch()
+        self._cancel_gap_recheck()
         for name in ("_cand_pool", "_mid_pool", "_cross_b_pool", "_b_wait_pool"):
             pool = getattr(self, name, None)
             if pool is not None:
@@ -1837,6 +1945,12 @@ class MainWindow(MultiValFlow, QMainWindow):
         ``ThumbnailPool`` 은 QObject(워커만 QThread)라 ``isRunning()`` 이 없다.
         이미 다음 단계로 넘어갔는지는 one-shot 플래그로 판별하고, ``stop()`` 은
         이미 끝난 풀에 호출해도 무해하므로 그 조합으로 가드한다."""
+        if self._reopen_call is not None:
+            self._cancel_reopen()
+            return
+        if self._reread is not None:
+            self._cancel_reread()
+            return
         if self._stage == "scan":
             self._cancel_scan()
             return
@@ -1844,8 +1958,10 @@ class MainWindow(MultiValFlow, QMainWindow):
         if exp is not None and exp.isRunning():
             self._cancel_extract_export(exp)
             return
-        if self.__dict__.get("_kla_info_worker") is not None:
-            self._cancel_scan()             # 정보파일 읽기는 스캔(1/3)의 뒷부분 — 같은 [중지]
+        have = self.__dict__.get
+        if (have("_kla_info_worker") is not None or have("_query_worker") is not None
+                or (have("_bg_check") is not None and self._is_extract())):
+            self._cancel_scan()             # 정보파일 읽기 · KLA 확인 · 좌표로 찾기는 스캔(1/3)의 뒷부분 — 같은 [중지]
             return
         # 멈춤 장치가 있는 워커만 — OCR 은 남은 폴더를 건너뛰고(못 읽은 폴더는 수동 매핑으로).
         w = getattr(self, "_ocr_worker", None)
@@ -1875,12 +1991,18 @@ class MainWindow(MultiValFlow, QMainWindow):
         """L3 — 매칭 직전 준비(Notch 확인 · KLA 폴더 확인 · 좌표 보정 준비)의 [중지].
 
         참조를 끊으면 늦게 온 결과는 기존 확인(sender 비교)이 버린다."""
-        self._bg_check = None
-        self._notch_worker = None
-        self._calib_worker = None
+        self._drop_readers()
         self._calib_next = None
         self._loading.hide_overlay()
         self._on_match_cancelled()
+
+    def _drop_readers(self) -> None:
+        """폴더를 읽는 준비 일꾼들을 버린다 — 멈추라고도 한다.  참조만 끊으면 서버가 끊겼을 때 뒤에서 끝없이 기다린다."""
+        for name in ("_bg_check", "_notch_worker", "_calib_worker", "_query_worker", "_kla_info_worker"):
+            w = self.__dict__.get(name)
+            if w is not None:
+                w.stop()
+            self.__dict__[name] = None
 
     def _cancel_scan(self) -> None:
         """스캔 취소 — 워커를 멈추고 세션 상태를 깨끗이 되돌린다.
@@ -1888,7 +2010,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         ``_scan_token`` 을 올려 두면 늦게 도착한 done/failed 가 옛 세대로 버려지므로
         스레드가 끝나기를 기다릴 필요가 없다(기다리면 그게 곧 멈춤이다)."""
         self._scan_token += 1
-        self._kla_info_worker = None
+        self._drop_readers()
         w = self._scan_worker
         self._scan_worker = None
         self._stage = ""
@@ -1921,6 +2043,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         if self._multi_skip_select():        # 둘째 검증 장비부터 — 선별은 한 번만
             return
         self._phase = PHASE_A_SELECT
+        self._start_gap_check()
         self._start_coord_prefetch()
         self._enter_stage1_phase_a()
 
@@ -1956,6 +2079,9 @@ class MainWindow(MultiValFlow, QMainWindow):
         """MatchReviewPage 의 [검토 완료] 시그널 → 결과 페이지 진입.
 
         교차검증이면 첫 방향(A)의 검토가 끝난 뒤 결과 대신 두 번째 방향(B)으로 간다."""
+        if self._reread_todo:               # 결과 화면의 [다시 읽기] 로 새로 나온 짝만 본 것이다
+            self._reread_reviewed(kept)
+            return
         if self._cross_stage == "B":
             self._store_b_review(kept, unmatched_refs)
             self._finish_session()
@@ -2028,7 +2154,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         #   결과 화면의 실패 검토가 A 쪽 미매칭에도 그 값을 쓰므로 사본을 떠 둔다.
         ctx = self._review_ctx()
         self._ctx_a = (dict(ctx.fast_results), frozenset(ctx.coord_classical_refs),
-                       getattr(ctx, "match_coords", {}))
+                       getattr(ctx, "match_coords", {}),
+                       (getattr(ctx, "cannot", {}), getattr(ctx, "pool_unknown", {})))
         sr = self._scan
         val_by_slot = {n: list(sr.slots[n].val_images) for n in sr.common_slot_names}
         by_slot = cross_check.reverse_queue(val_by_slot, self._a_final_matches())
@@ -2113,6 +2240,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._autosave()
 
     def _on_select_finished(self) -> None:
+        self._cancel_gap_recheck()          # 늦게 온 사진이 끝난 선별에 섞이지 않게
         if self._phase == PHASE_B_SELECT:
             targets = self._collect_panel(self._select_page.get_state().targets)
             queue = [it for slot in sorted(targets) for it in targets[slot]]
@@ -2130,6 +2258,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                 "excluded": self._collect_panel(self._select_page.get_state().excluded),
                 # F2 — 매칭·검토에서 선별로 돌아올 때 [되돌리기] 를 이어 쓸 수 있게.
                 "history": list(getattr(self._select_page.get_state(), "history", ()) or ()),
+                "dropped": dict(getattr(self._select_page.get_state(), "dropped", None) or {}),
             }
             # ★ 한 장도 안 골랐으면 **되돌릴 기회를 준다**(사용자 요청).  기록
             #   (`_save_ref_selection`)보다 **먼저** 물어야 빈 선택이 '다음에 재사용할
@@ -2300,7 +2429,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             return
         self._loading.show_overlay(i18n.KO.KLA_SIDE_CHECKING, cancelable=True)
         self._loading.set_progress(0, 0, i18n.KO.KLA_SIDE_CHECKING)     # busy — 0 에 멈추지 않는다
-        w = BgCall(self._kla_camtek_side)
+        w = BgCall(self._kla_camtek_side, wait_nas=True)
         w.done.connect(self._on_kla_side)
         self._bg_check = w
         start_detached(w, _LIVE_SCANS)
@@ -2337,7 +2466,13 @@ class MainWindow(MultiValFlow, QMainWindow):
         """미리 읽기를 멈추고, 읽은 것을 써도 되는지 확인하는 일을 돌려준다 — 폴더를 다시 보므로 일꾼에서 부른다."""
         pre = self._coord_prefetch
         self._stop_coord_prefetch()         # 남은 폴더는 매칭이 읽는다 — 같은 폴더를 둘이 읽지 않게
-        return pre.finish if pre is not None else (lambda: None)
+        if pre is None:
+            return lambda: None
+
+        def settle() -> None:
+            pre.finish()
+            self._slot_numbers()            # 기억을 버렸으면 곧 화면 스레드가 부른다 — 여기서 먼저 읽어 둔다
+        return settle
 
     def _start_notch_auto(self) -> bool:
         """Notch 방향을 **자동으로** 확인한다(백그라운드) — 시작했으면 True.
@@ -2362,7 +2497,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 덮개가 뜨기도 전에 창이 멈췄다(최적화 검토 6).
         settle = self._finish_coord_prefetch()
         w = BgCall(lambda: (settle(), guess("ref_dir"), guess("val_dir"))[1:],
-                   failed=(notch.DEFAULT, notch.DEFAULT))
+                   failed=(notch.DEFAULT, notch.DEFAULT), wait_nas=True)
         w.done.connect(self._on_notch_guess)
         self._bg_check = w
         start_detached(w, _LIVE_SCANS)
@@ -2599,6 +2734,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             match_coords=getattr(ctx, "match_coords", {}),
             slot_numbers=self._slot_numbers(),
         )
+        self._start_review_ahead()
         self._notify_ready_for_review()
         self._show_page(self._match_review_page)
 
@@ -2616,8 +2752,9 @@ class MainWindow(MultiValFlow, QMainWindow):
         """
         if self._cross_stage:
             self._on_result_edited_cross(matches, unmatched)
-            return
-        self._apply_a_edit(matches, unmatched)
+        else:
+            self._apply_a_edit(matches, unmatched)
+        self._keep_finished()
 
     def _apply_a_edit(self, matches: list, unmatched: list) -> None:
         """첫 방향(A) 보관처를 결과 화면의 편집에 맞춘다(`_on_result_edited`)."""
@@ -2671,6 +2808,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         '매치 없음' 표시까지 복원해서 들어간다."""
         if self._match_review_page is None or self._match_page is None:
             return
+        self._reread_todo = []
         # 고른 저장 이름을 떠 둔다 — 검토를 다녀와 결과가 다시 그려져도 이름 창이
         # **마지막으로 고른 이름**으로 열리게(B3).  '저장했음' 은 결과가 바뀌었을 수
         # 있어 잇지 않는다(`_show_final_result` 끝에서 되살린다).
@@ -2733,6 +2871,8 @@ class MainWindow(MultiValFlow, QMainWindow):
     # 흐름: 설정(추출 모드) → 스캔 → (KLA면 slot명 해석) → 썸네일 → 후보 선별(매칭과
     # 같은 화면) → 요약 → 이름 확인 → 저장 → 설정 화면.  매칭·검토·결과 화면은 거치지
     # 않고, 세션 자동 저장·기준 사진 기록도 하지 않는다(`_autosave` 주석).
+    _extract_unread: list = []       # 이번 추출에서 못 읽은 웨이퍼 폴더(`_extract_after_scan`)
+
     def _is_extract(self) -> bool:
         return bool(getattr(self._input, "extract", False))
 
@@ -2756,8 +2896,9 @@ class MainWindow(MultiValFlow, QMainWindow):
 
     def _extract_after_scan(self, sr: ScanResult) -> None:
         """스캔 직후 — 사진 없는 슬롯을 빼고, KLA 면 slot명을 WaferID 로 바꾼 뒤 썸네일로."""
+        self._extract_unread = [n for n, _side in sr.unread]     # 저장 완료 창이 이름을 말한다
         for name in [n for n, s in sr.slots.items() if not s.ref_images]:
-            sr.slots.pop(name)
+            self._gap_empty[name] = sr.slots.pop(name).ref_dir     # 덜 복사된 것이면 선별 화면이 말한다
         if not sr.slots:
             self._loading.hide_overlay()
             wakelock.release()
@@ -2772,7 +2913,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             return
         # 폴더 헤더 확인은 일꾼에서 — 슬롯마다 NAS 열거 · 헤더 읽기라 화면이 멈췄다(최적화 검토 6).
         self._loading.set_progress(0, 0, i18n.KO.KLA_SIDE_CHECKING)     # busy — 0 에 멈추지 않는다
-        w = BgCall(lambda: (sr, self._has_kla_info(sr)), failed=(sr, False))
+        w = BgCall(lambda: (sr, self._has_kla_info(sr)), failed=(sr, False), wait_nas=True)
         w.done.connect(self._on_extract_kla_checked)
         self._bg_check = w
         start_detached(w, _LIVE_SCANS)
@@ -2801,7 +2942,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             self._continue_start_after_scan(sorted(sr.slots))
             return
         self._loading.show_overlay(i18n.KO.PHASE_COORD_PARSE, step=(2, 4),
-                                   steps=self._journey_steps())
+                                   steps=self._journey_steps(), cancelable=True)
         self._loading.set_progress(0, 0, i18n.KO.PHASE_COORD_PARSE)   # busy — 0 에 멈추지 않는다
         worker = _CoordQueryWorker(
             {name: [it.path for it in s.ref_images] for name, s in sr.slots.items()}, query)
@@ -2947,6 +3088,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             lot_machines=dict(zip(
                 lot_names(getattr(self._input, "extract_roots", None) or []),
                 getattr(self._input, "extract_machines", None) or [])))
+        result.dropped = sorted(getattr(self._scan, "dropped", None) or ())
         from ..workers import exporter as ex
 
         from_select = self._stack.currentWidget() is self._select_page
@@ -2957,6 +3099,8 @@ class MainWindow(MultiValFlow, QMainWindow):
                    (ex.RECIPE_LAYOUT_COLUMNS, i18n.KO.EXTRACT_SAVE_COLUMNS)]
         summary = i18n.KO.EXTRACT_SUMMARY_FMT.format(
             wafers=len(result.slot_images), n=len(result.unmatched_refs))
+        if result.dropped:
+            summary += "\n" + i18n.KO.RESULT_DROPPED_FMT.format(names=short_names(result.dropped))
         dst = choice = None
         while self._working_xlsx is not None:
             from .widgets.save_name_dialog import SaveNameDialog
@@ -3024,13 +3168,11 @@ class MainWindow(MultiValFlow, QMainWindow):
 
     def _offer_open_extract(self) -> None:
         """저장 완료 — 파일/폴더 열기를 권하고 설정 화면(추출 모드 그대로)으로."""
-        from PyQt6.QtCore import QUrl
-        from PyQt6.QtGui import QDesktopServices
-
         path = self._extract_saved
-        target = sheets.ask_open_saved(self, path)
-        if target is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        notes = list(self._extract_exporter.missed_notes())
+        if self._extract_unread:
+            notes.append(i18n.KO.SAVE_UNREAD_FMT.format(names=", ".join(self._extract_unread)))
+        sheets.ask_open_saved(self, path, notes=notes)
         self._new_session()
 
     def _on_extract_export_failed(self, msg: str) -> None:
@@ -3082,7 +3224,9 @@ class MainWindow(MultiValFlow, QMainWindow):
             b_matches, b_misses = self._cross_b_parts()
             merged, unmatched_refs = cross_check.merge(
                 merged, unmatched_refs, b_matches, b_misses)
+        unmatched_refs, pool_unknown = self._mark_cannot(unmatched_refs)
 
+        unread = {n for n, _side in self._scan.unread}      # 못 읽은 웨이퍼는 '한쪽에만 있다' 고 하지 않는다
         result = FinalResult(
             mode=self._input.mode,
             ref_machine=self._input.ref_machine,
@@ -3090,9 +3234,12 @@ class MainWindow(MultiValFlow, QMainWindow):
             ref_root=str(self._input.ref_root),
             val_root=str(self._input.val_root),
             matches=merged,
-            slot_only_ref=list(self._scan.ref_only),
-            slot_only_val=list(self._scan.val_only),
+            slot_only_ref=[n for n in self._scan.ref_only if n not in unread],
+            slot_only_val=[n for n in self._scan.val_only if n not in unread],
+            unread_slots=self._scan.unread,
             unmatched_refs=unmatched_refs,
+            pool_unknown=pool_unknown,
+            dropped=sorted(getattr(self._scan, "dropped", None) or ()),
             kla_folders=dict(getattr(self, "_kla_folders", {})),
             slot_numbers=self._slot_numbers(),
             # Wafer map — 슬롯마다 양쪽 사진 전부(매치 여부는 matches 로 가른다).
@@ -3124,7 +3271,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             #   점수 캐시는 MatchPage 가 같은 객체를 계속 쓰고 키가 방향을 가진다
             #   ((기준, 검증) ↔ (검증, 기준)) — 따로 합칠 것이 없다.
             #   좌표 사본은 **합치지 않는다** — 번호 출발점을 맞추는 쪽이 방향마다 반대라 같은 사진의 값이 다르다.
-            a_fast, a_classical, coords_a = self._ctx_a
+            a_fast, a_classical, coords_a = self._ctx_a[:3]
             fast_results = {**a_fast, **fast_results}
             classical = frozenset(a_classical) | frozenset(classical)
         self._result_page.show_result(
@@ -3145,15 +3292,21 @@ class MainWindow(MultiValFlow, QMainWindow):
         kept, self._kept_export = self._kept_export, None
         if kept is not None and kept[2] is not None:
             self._result_page.restore_export_state((False, None, kept[2]))
+        # 결과 화면에 머문 채 장비만 바꿔 보는 것(`_on_equip_requested`)은 끝낸 때가 아니다.
+        arrived = self._going_to is not self._result_page
         self._show_page(self._result_page)
         self._phase = PHASE_NONE
         self._write_run_log()
+        if arrived:
+            self._keep_finished()
 
     def _write_run_log(self) -> None:
         """검증 1회의 사용 통계를 컴퓨터별 폴더에 기록(캐시 빠른 매치는 제외)."""
         # ★ 결과 ↔ 검토를 오가면 `_finish_session` 이 여러 번 돈다.  사용 통계는
         #   세션당 한 번만 남긴다(오가는 횟수가 검증 건수처럼 쌓이면 안 된다).
         if getattr(self, "_run_log_written", False):
+            if not self._reopened:           # 다시 연 검증은 마치지 못한 다른 검증의 이어하기를 지우지 않는다
+                session_mod.clear()
             return
         self._run_log_written = True
         try:
@@ -3301,8 +3454,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         """매칭 쪽 상태를 버린다 — 새 세션 · 선별로 돌아가기가 같이 쓴다(한쪽만 빠뜨리지 않게).
 
         준비 중인 좌표 보정도 버린다(뒤늦은 ready 는 `_on_calib_ready` 가 무시한다)."""
-        self._calib_worker = None
-        self._notch_worker = None
+        self._reread_todo = []
+        self._drop_readers()
         self._calib_next = None
         self._coord_offset = None
         self._notch_dirs = ()
@@ -3315,9 +3468,9 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._reviewed_all_matches = []
 
     def _new_session(self) -> None:
-        session_mod.clear()
-        self._bg_check = None
-        self._query_worker = None
+        if not self._reopened:               # 다시 연 검증은 이어하기를 쓴 적이 없다 — 남의 것을 지우지 않는다
+            session_mod.clear()
+        self._reopened = False
         self._drop_match_state()
         # #14 세션 종료 — 절전 억제 해제.
         wakelock.release()
@@ -3348,6 +3501,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._title_fields_now = None      # 결과 화면 쪽은 다음 `_prepare_working_file` 이 덮는다
         self._kept_export = None
         self._session_id = ""
+        self._setup_page.refresh_finished()  # 방금 끝낸 검증이 띠에 뜨게
         self._show_page(self._setup_page)
 
     # ==================================================================
@@ -3376,6 +3530,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._setup_page = SetupPage()
         self._stack.addWidget(self._setup_page)
         self._sync_statusbar(self._setup_page)        # 첫 화면도 같은 규칙(크레딧은 한 번만)
+        self._setup_page.set_finished_hooks(self._finished_text, self._reopen_finished)
         self._setup_page.start_requested.connect(self._on_start)
         self._setup_page.excel_ref_requested.connect(self._on_excel_ref_requested)
         self._setup_page.extract_mode_changed.connect(self._on_extract_mode_changed)
@@ -3475,6 +3630,12 @@ class MainWindow(MultiValFlow, QMainWindow):
             for host in (self._rail, self._status_bar)]
 
         self._select_page.finished.connect(self._on_select_finished)
+        bar = self._select_page.gap_bar
+        bar.recheck.connect(self._on_gap_recheck)
+        bar.restart.connect(self._on_gap_restart)
+        bar.drop.connect(self._on_gap_drop)
+        bar.undrop.connect(self._on_gap_undrop)
+        bar.open_folder.connect(self._on_gap_open)
         # Stage 1 [← 설정으로] — Stage 2 의 취소와 같은 자리로 돌아간다.
         self._select_page.cancelled.connect(self._on_select_cancelled)
         self._select_page.state_changed.connect(self._schedule_autosave)
@@ -3490,6 +3651,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 재완료할 때 새 FinalResult 가 만들어지며 사라진다 — 여기로 되돌려 받는다.
         self._result_page.result_edited.connect(self._on_result_edited)
         self._result_page.equip_requested.connect(self._on_equip_requested)
+        self._result_page.saved.connect(self._on_result_saved)
+        self._result_page.reread_requested.connect(self._on_reread_requested)
 
     def _start_backend_import_async(self) -> None:
         """무거운 모듈을 **백그라운드 스레드에서 import 만** 한다.
@@ -3760,6 +3923,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                       ) != QMessageBox.StandardButton.Yes:
             return
         snap = self._stage1_a_snapshot or {}
+        self._reopened = False               # 여기서부터는 새로 매칭하는 보통 실행이다
         # ★ 매칭 계산은 반드시 버린다 — 남기면 다음 매칭이 옛 후보를 재사용한다.
         if self._match_page is not None:
             self._match_page.discard_run()
@@ -3767,17 +3931,18 @@ class MainWindow(MultiValFlow, QMainWindow):
         from .pages.select_page import Stage1State
         st = Stage1State(queue=[], targets={k: list(v) for k, v in snap.get("targets", {}).items()},
                          excluded={k: list(v) for k, v in snap.get("excluded", {}).items()},
-                         history=list(snap.get("history", [])))
-        while st.history and not st.queue:
-            st.undo()
+                         history=list(snap.get("history", [])), dropped=dict(snap.get("dropped", {})))
+        while not st.queue and st.undo():
+            pass
         if not st.queue:        # 기록 없이 고른 것(재사용 등) — 검증 대상 마지막 장
             slot = sorted(k for k, v in st.targets.items() if v)[-1]
             st.queue.append(st.targets[slot].pop())
         self._phase = PHASE_A_SELECT
         self._select_page.load_state(
             queue=st.queue, targets=st.targets, excluded=st.excluded, history=st.history,
-            slot_numbers=self._slot_numbers(),
+            slot_numbers=self._slot_numbers(), dropped=st.dropped,
         )
+        self._start_gap_check()
         self._show_page(self._select_page)
 
     def _refresh_rail_criteria(self) -> None:
@@ -3792,7 +3957,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             self._rail.set_criteria("")
             return
         try:
-            name, value = page.judgement_text()
+            name, value = page.judgement_text(self._input)
         except Exception:                   # 컨트롤이 아직 없을 수 있다
             self._rail.set_criteria("")
             return
@@ -4033,9 +4198,11 @@ class MainWindow(MultiValFlow, QMainWindow):
         if lost is not None:
             if n:                                    # 두 번 묻지 않는다 — 한 물음에 덧붙인다
                 lost += " · " + i18n.KO.TM_CLOSE_LOST_BASKET_FMT.format(n=n)
-            key = sheets.choose(self, i18n.KO.CLOSE_CONFIRM_TITLE,
-                                i18n.KO.CLOSE_CONFIRM_FMT.format(lost=lost)
-                                + MainWindow._close_back_line(self),
+            body = i18n.KO.CLOSE_CONFIRM_FMT.format(lost=lost) + MainWindow._close_back_line(self)
+            if cur is self._result_page and self._result_page.is_kept():   # 이 결과는 닫아도 남는다
+                body = i18n.KO.CLOSE_RESULT_KEPT + (
+                    "\n" + i18n.KO.TM_CLOSE_BASKET_FMT.format(n=n) if n else "")
+            key = sheets.choose(self, i18n.KO.CLOSE_CONFIRM_TITLE, body,
                                 [("quit", i18n.KO.CLOSE_CONFIRM_CLOSE, "danger"),
                                  ("keep", i18n.KO.CLOSE_CONFIRM_KEEP, "primary")],
                                 default="keep")
@@ -4057,17 +4224,21 @@ class MainWindow(MultiValFlow, QMainWindow):
             event.ignore()
             return
         self._save_pending_picks()
+        self._finish_keeping()
         # 종료 직전 마지막 크기/최대화 상태 저장 → 다음 실행에서 그대로 복원.
         self._persist_geometry()
         # ★ 열린 시트의 중첩 루프를 끝낸다.  시트는 창이 숨을 때 저절로 닫히지 않는다
         #   (최소화로 팝업이 사라지지 않게 — `SheetHost.eventFilter`).
         self._sheets.close_all()
+        nas_wait.stop_all()                 # 서버를 기다리는 일이 창보다 오래 살지 않게
         # #14 절전 억제 해제 (남아 있을 경우).
         wakelock.release()
         if self._thumb_pool is not None:
             self._thumb_pool.stop()
             self._thumb_pool.wait(1000)
         self._stop_lazy_thumb_pools(wait_ms=500)
+        if self._reread is not None:        # 결과 화면의 [다시 읽기] — 늦게 온 답이 닫힌 창을 열지 않게
+            self._cancel_reread()
         # 폴더 스캔 워커 (U-05) — 토큰을 올려 늦은 결과를 무효화하고 멈추라고 알린다.
         # 기다리지는 않는다: `scan` 은 NAS 응답을 기다리는 중일 수 있어 종료가 그만큼
         # 늦어진다.  daemon 이 아니라 QThread 지만 `_LIVE_SCANS` 가 수명을 잡고 있고,

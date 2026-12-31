@@ -435,7 +435,8 @@ def test_none_chosen_sheet_is_the_same_in_matching_and_extract(styled_qapp, monk
         get_state=lambda: SimpleNamespace(targets={}, excluded={}, history=[]),
         undo_last=lambda: undone.append(1))
     win = SimpleNamespace(_phase=mw.PHASE_A_SELECT, _is_extract=lambda: False,
-                          _collect_panel=lambda d: dict(d), _select_page=page)
+                          _collect_panel=lambda d: dict(d), _select_page=page,
+                          _cancel_gap_recheck=lambda: None)
     mw.MainWindow._on_select_finished(win)
     mw.MainWindow._on_extract_select_finished(win)
     yes, no = _SB.Yes, _SB.No

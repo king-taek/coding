@@ -25,6 +25,7 @@ from .result import FinalResult, MatchResult, MissEntry
 # 요약 시트의 장비별 상태.
 STATUS_FOUND = "found"          # 이 장비가 짝을 찾았다(검토로 확정)
 STATUS_MISSED = "missed"        # 이 장비 쪽에 짝이 없다
+STATUS_CANNOT = "cannot"        # 이 장비 쪽 좌표를 못 읽어 견줄 수 없었다(`MissEntry.cannot`)
 STATUS_NO_SLOT = "no_slot"      # 이 장비와 짝지은 슬롯이 없다(그 웨이퍼를 비교하지 못함)
 
 
@@ -77,7 +78,7 @@ def summary_rows(results: list[FinalResult]) -> list[tuple[str, Path, list[tuple
     검증 쪽에만 있는 사진(교차검증 2차의 '검증에만 있음')은 기준 사진이 없어 여기
     오르지 않는다 — 그 장비 시트에 있다."""
     slot_of: dict[Path, str] = {}
-    per_leg: list[tuple[dict, set]] = []
+    per_leg: list[tuple[dict, set, set]] = []
     for res in results:
         found: dict[Path, Path] = {}
         for m in res.matches:
@@ -85,21 +86,24 @@ def summary_rows(results: list[FinalResult]) -> list[tuple[str, Path, list[tuple
             found.setdefault(p, Path(m.val_path))
             slot_of.setdefault(p, m.slot)
         missed: set[Path] = set()
+        cannot: set[Path] = set()
         for u in res.unmatched_refs:
             if u.side != "ref":
                 continue
             p = Path(u.path)
-            missed.add(p)
+            (cannot if u.cannot else missed).add(p)
             slot_of.setdefault(p, u.slot)
-        per_leg.append((found, missed))
+        per_leg.append((found, missed, cannot))
     rows = []
     for p in sorted(slot_of, key=lambda q: (slot_of[q], q.name.lower(), str(q))):
         cells: list[tuple[str, Optional[Path]]] = []
-        for found, missed in per_leg:
+        for found, missed, cannot in per_leg:
             if p in found:
                 cells.append((STATUS_FOUND, found[p]))
             elif p in missed:
                 cells.append((STATUS_MISSED, None))
+            elif p in cannot:
+                cells.append((STATUS_CANNOT, None))
             else:
                 cells.append((STATUS_NO_SLOT, None))
         rows.append((slot_of[p], p, cells))

@@ -346,6 +346,7 @@ QLabel[role="statValue"] {
 /* 상태는 색으로도 말한다 — 다만 숫자가 0 이면 중립(없는 문제를 붉게 칠하지 않는다). */
 QLabel[role="statValue"][tone="ok"] { color: $pass; }
 QLabel[role="statValue"][tone="over"] { color: $danger; }
+QLabel[role="statValue"][tone="warn"] { color: $warn; }
 QLabel[role="statValue"][tone="none"] { color: $ink2; }
 /* ★ 통계 타일 캡션은 **읽어야 하는** 글자다 — 12px/regular 로는 실측 대비가
    3.58~3.83:1 로 4.5 를 못 넘겼다(색이 아니라 크기 문제 — theme.Profile.font_caption_lg

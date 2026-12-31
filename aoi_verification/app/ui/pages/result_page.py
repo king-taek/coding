@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QLabel,
 from ... import i18n
 from .. import motion
 from .. import theme
-from ...models.result import FinalResult
+from ...models.result import FinalResult, cannot_lines
 from ...workers.exporter import ExcelExporter
 from ..detached import stop_export
 from ..folder_picker import SavePicker
@@ -66,6 +66,10 @@ class ResultPage(QWidget):
     result_edited = pyqtSignal(list, list)      # (matches, unmatched_refs)
     # 기준 1 ↔ 검증 여러 장비 — 위 장비 버튼(번호)을 눌렀다(`set_equipments`).
     equip_requested = pyqtSignal(int)
+    # 엑셀을 저장했다 — 끝낸 검증 기록이 파일 이름을 따라간다(`ui/finished_flow.py`).
+    saved = pyqtSignal()
+    # '비교 못 함' 웨이퍼의 [다시 읽기] — 스캔 · 설정을 든 창이 한다(`ui/reread_flow.py`).
+    reread_requested = pyqtSignal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -92,6 +96,14 @@ class ResultPage(QWidget):
         self._exporter: ExcelExporter | None = None
         # 이번 결과를 한 번이라도 저장했는가 — [새 검증 시작] 확인의 근거(U-06).
         self._exported = False
+        # 전에 저장한 결과를 다시 열어 아직 고치지 않았다 — 버려도 잃는 것이 없다.
+        self._untouched = False
+        # 이 결과가 끝낸 검증 기록에 남았다 — 같은 폴더를 넣으면 다시 열린다.
+        self._kept = False
+        # 저장한 뒤에 결과가 바뀌었다 — 저장한 파일은 옛 결과다(`mark_changed`).  다시 저장하면 지운다.
+        self._resave = False
+        # 검토하시는 동안 뒤에서 준비한 것(`workers/review_ahead.ReviewAhead`, 없으면 None) — 창이 넣고 뺀다.
+        self._ahead = None
         # 여러 검증 장비 — 엑셀 저장 때 장비마다의 결과를 받아 오는 함수(None = 한 장비).
         self._results_provider = None
         # 세션 없이 결과만 보일 때의 저장 위치 창 — 비동기(`ui/folder_picker.py`).
@@ -216,6 +228,10 @@ class ResultPage(QWidget):
         self._saved_label.setProperty("role", "statusPass")
         self._saved_label.setVisible(False)
         target_row.addWidget(self._saved_label)
+        self._resave_label = QLabel(i18n.KO.RESAVE_NEEDED, self)
+        self._resave_label.setProperty("role", "warn")
+        self._resave_label.setVisible(False)
+        target_row.addWidget(self._resave_label)
         target_row.addStretch(1)
 
         bar = QHBoxLayout()
@@ -278,6 +294,7 @@ class ResultPage(QWidget):
         #   다시 들어오는 경로도 여기를 지나므로 자연히 리셋된다.
         if result is not self._result:
             self._exported = False
+            self._untouched = False
             # ★ 저장 경로도 함께 버린다.  ResultPage 는 세션마다 새로 만들지 않고
             #   하나를 재사용하므로, 남겨 두면 새 검증의 목적지 캡션이 **지난
             #   세션에 저장한 파일**을 가리킨다("다시 저장: 같은 파일에 덮어씀 ·
@@ -323,6 +340,13 @@ class ResultPage(QWidget):
         #   '몇 장이 맞았고 몇 장이 문제인가' 를 스크롤 없이 2초 안에 읽히게 타일로 낸다.
         self._summary_layout.addLayout(self._build_stat_tiles(result))
 
+        # 견줄 수 없던 웨이퍼와 까닭 — 다시 읽거나 눈으로 견줄 수 있게 바로 옆에 버튼을 둔다.
+        first, *rest = cannot_lines(result) or [""]
+        if first:
+            self._summary_layout.addLayout(self._build_cannot_row(first))
+        for text in rest:
+            line(text, role="warn")
+
         # 어느 폴더로 돌린 결과인지 — 타일 아래, 기준·검증 한 줄씩(드래그해 복사할 수 있다).
         if result.ref_root and result.val_root:
             for fmt, root in ((i18n.KO.RESULT_REF_ROOT_FMT, result.ref_root),
@@ -341,12 +365,19 @@ class ResultPage(QWidget):
         if result.slot_only_val:
             line(i18n.KO.RESULT_SLOT_ONLY_VAL_FMT.format(
                 names=", ".join(result.slot_only_val)), role="muted")
+        if result.dropped:
+            line(i18n.KO.RESULT_DROPPED_FMT.format(names=", ".join(result.dropped)), role="muted")
+        for side, fmt in (("ref", i18n.KO.RESULT_UNREAD_REF_FMT), ("val", i18n.KO.RESULT_UNREAD_VAL_FMT)):
+            names = [n for n, s in result.unread_slots if s == side]
+            if names:
+                line(fmt.format(names=", ".join(names)), role="muted")
 
         # 새 결과 — 저장 완료 표시를 비운다.  ★ 저장 성공 시트를 닫고 나면 화면에
         # '내가 저장을 했던가?' 에 답할 것이 아무것도 없었다(_exported 는 내부
         # 플래그였다).  자리는 [엑셀로 저장] 위 목적지 줄에 늘 있다.
         self._saved_label.setText("")
         self._saved_label.setVisible(False)
+        self._resave_label.setVisible(self._resave)
 
         # 검토 가능한 매치 실패 사진이 있을 때만 검토 버튼 활성.
         n_unmatched = len(result.unmatched_refs)
@@ -373,8 +404,42 @@ class ResultPage(QWidget):
         dlg.dispose()
 
     # ------------------------------------------------------------------
+    def _build_cannot_row(self, text: str) -> QHBoxLayout:
+        """까닭과 버튼을 **한 줄에** — 낮은 창(800×640)에서 위 숫자가 눌려 잘리지 않게 줄을 늘리지 않는다."""
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        lab = QLabel(text, self._summary_card)
+        lab.setProperty("role", "warn")
+        row.addWidget(lab)
+        row.addSpacing(4)
+        self.reread_btn = NeonButton(i18n.KO.BTN_REREAD, role="ghost")
+        self.reread_btn.clicked.connect(self.reread_requested.emit)
+        self.eye_btn = NeonButton(i18n.KO.BTN_EYE_COMPARE, role="ghost")
+        self.eye_btn.clicked.connect(self._on_eye_compare)
+        self.eye_btn.setEnabled(self._val_pool is not None)
+        for b in (self.reread_btn, self.eye_btn):
+            b.setProperty("grade", "soft")
+            b.setFocusPolicy(Qt.FocusPolicy.ClickFocus)     # 결과가 뜨자마자 포커스 테두리가 서지 않게
+            row.addWidget(b)
+        row.addStretch(1)
+        return row
+
+    def _on_eye_compare(self) -> None:
+        """[눈으로 비교] — '비교 못 함' 사진만 골라 연다.  일부만 자리를 모르는 웨이퍼뿐이면 그 웨이퍼의 짝 없는 사진."""
+        if self._result is None:
+            return
+        res = self._result
+        self._review_unmatched_photos(
+            [u for u in res.unmatched_refs if u.cannot]
+            or [u for u in res.unmatched_refs if (u.side, u.slot) in res.pool_unknown])
+
+    # ------------------------------------------------------------------
     def _on_review_unmatched(self) -> None:
         """매치 실패 사진을 하나씩 검토 (#8). 신규 매칭이 생기면 result 에 합친다."""
+        self._review_unmatched_photos(None)
+
+    def _review_unmatched_photos(self, only: list | None) -> None:
+        """``only`` 를 주면 그 사진들만 연다(없으면 짝 없는 사진 전부)."""
         if self._result is None:
             return
         from ..widgets.unmatched_review_dialog import UnmatchedReviewDialog
@@ -393,7 +458,7 @@ class ResultPage(QWidget):
             already_used.add(m.val_path)
             already_used.add(m.ref_path)
         dlg = UnmatchedReviewDialog(
-            unmatched=self._result.unmatched_refs,
+            unmatched=self._result.unmatched_refs if only is None else only,
             val_pool=self._val_pool,
             already_used_vals=already_used,
             score_cache=self._score_cache,
@@ -411,7 +476,9 @@ class ResultPage(QWidget):
         # ★ 저장한 뒤에 결과를 바꿨다 — '저장했음' 은 여기서 무효가 된다.
         #   아래 `show_result` 는 **같은 객체**를 그대로 넘기므로(제자리 수정)
         #   그쪽의 `result is not self._result` 리셋에 걸리지 않는다.
+        self.mark_changed()
         self._exported = False
+        self._untouched = False
         # 신규 매칭을 결과에 합치고 미매칭 리스트에서 해당 ref 들을 제거.
         self._result.matches.extend(dlg.new_matches)
         resolved_paths = {Path(r.path) for r in dlg.resolved_refs}
@@ -457,7 +524,8 @@ class ResultPage(QWidget):
           그 수는 `result.matches` 중 좌표 차이가 허용 오차를 넘은 **남긴 매치**의
           부분집합이라 이미 '매치' 에 들어 있다 — 따로 더하거나 빼지 않는다."""
         n_match = len(result.matches)
-        n_miss = len(result.unmatched_refs)
+        n_cannot = sum(1 for u in result.unmatched_refs if u.cannot)
+        n_miss = len(result.unmatched_refs) - n_cannot
         n_slot = len(result.slot_only_ref) + len(result.slot_only_val)
 
         row = QHBoxLayout()
@@ -469,12 +537,14 @@ class ResultPage(QWidget):
         ]
         if result.mode == "cross":
             # 교차검증 — '매치 없음' 을 어느 장비에만 있었는지로 나눠 보인다.
-            n_val = sum(1 for u in result.unmatched_refs if u.side == "val")
+            n_val = sum(1 for u in result.unmatched_refs if u.side == "val" and not u.cannot)
             n_ref = n_miss - n_val
             specs[1:2] = [
                 (n_ref, i18n.KO.STAT_ONLY_REF, "over" if n_ref else "none"),
                 (n_val, i18n.KO.STAT_ONLY_VAL, "over" if n_val else "none"),
             ]
+        if n_cannot:                    # '매치 없음' 바로 옆 — 없으면 안 보인다
+            specs.insert(-1, (n_cannot, i18n.KO.STAT_CANNOT, "warn"))
         for value, caption, tone in specs:
             row.addWidget(self._stat_tile(value, caption, tone))
         row.addStretch(1)
@@ -504,7 +574,8 @@ class ResultPage(QWidget):
             from PyQt6.QtWidgets import QMessageBox
             r = sheets.ask(
                 self, i18n.KO.NEW_SESSION_CONFIRM_TITLE,
-                i18n.KO.NEW_SESSION_CONFIRM_BODY,
+                (i18n.KO.NEW_SESSION_CONFIRM_KEPT_BODY if self._kept
+                 else i18n.KO.NEW_SESSION_CONFIRM_BODY),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
                 labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_START_NEW,
@@ -536,15 +607,45 @@ class ResultPage(QWidget):
 
     def export_state(self) -> tuple:
         """장비를 바꿔 볼 때 '저장했음' 을 이어 가려고 — `restore_export_state` 와 짝."""
-        return (self._exported, self._save_path, self._target_path)
+        return (self._exported, self._save_path, self._target_path, self._untouched)
 
     def restore_export_state(self, state: tuple) -> None:
-        self._exported, self._save_path, self._target_path = state
+        self._exported, self._save_path, self._target_path = state[:3]
+        self._untouched = any(state[3:])
         self._refresh_save_target()
+
+    # -- 끝낸 검증 다시 열기(`ui/finished_flow.py`) ---------------------
+    def saved_state(self) -> dict:
+        return {"target": self._target_path, "fields": self._title_fields,
+                "exported": self._exported or self._untouched,
+                "options": [self.unmatched_original_chk.isChecked(),
+                            self.original_quality_chk.isChecked()]}
+
+    def restore_saved_state(self, state: dict) -> None:
+        """이름 · 옵션을 그때대로.  ★ '저장했음' 은 잇지 않는다 — 이으면 며칠 전에 저장한 파일(손으로 메모를
+        적으셨을 수 있다)을 묻지 않고 덮는다.  이름 창이 그 이름으로 열리고, 같은 파일이 있으면 거기서 묻는다."""
+        self._resave = False
+        self._title_fields = state["fields"]
+        for chk, on in zip((self.unmatched_original_chk, self.original_quality_chk), state["options"]):
+            chk.setChecked(on)
+        self.restore_export_state((False, None, state["target"], state["exported"]))
+
+    def set_ahead(self, ahead) -> None:
+        self._ahead = ahead
+
+    def set_kept(self, on: bool) -> None:
+        self._kept = on
+
+    def is_kept(self) -> bool:
+        return self._kept
+
+    def mark_changed(self, changed: bool = True) -> None:
+        """결과가 바뀌었다 — 이미 저장했으면 '다시 저장 필요' 가 저장 줄에 남는다(다시 저장할 때까지).  새 실행이면 끈다."""
+        self._resave = changed and (self._resave or self._exported)
 
     def has_unsaved_result(self) -> bool:
         """보여 줄 결과가 있는데 아직 한 번도 저장하지 않았는가."""
-        return self._result is not None and not self._exported
+        return self._result is not None and not self._exported and not self._untouched
 
     def _on_export(self) -> None:
         if self._result is None:
@@ -595,6 +696,7 @@ class ResultPage(QWidget):
             unmatched_original_quality=self.unmatched_original_chk.isChecked(),
             map_renderer=render_map_png,          # Wafer Map 시트(화면과 같은 렌더러)
             legs=(self._results_provider() if self._results_provider else None),
+            ahead=self._ahead,
         )
         # ★ 30안 — 워커가 보내는 문구(어느 시트·어느 슬롯)를 **그대로 띄운다**.
         #   예전엔 `msg` 를 버리고 고정 문구만 썼다.  행 수치는 여전히 오버레이의
@@ -638,6 +740,7 @@ class ResultPage(QWidget):
     def set_title_fields(self, fields: dict[str, str] | None) -> None:
         """[검증 시작] 때 정한 제목 칸 추천값 — 저장 창이 이름 아래에 보여 준다."""
         self._title_fields = dict(fields) if fields else None
+        self._resave = False                # 새 검증 — 지난 결과의 표시를 물려받지 않는다
 
     def _ask_save_name(self, target: Path):
         """저장 직전에 이름을 확인받는다 — 취소면 ``None``, 아니면 저장할 경로.
@@ -664,6 +767,8 @@ class ResultPage(QWidget):
     def _on_export_done(self, path: str) -> None:
         self._loading.hide_overlay()
         self._exported = True
+        self._resave = False
+        self._resave_label.setVisible(False)
         # 시트를 닫아도 '저장했다' 는 사실이 화면에 남는다(자리 예약 라벨).
         self._saved_label.setText(i18n.KO.RESULT_SAVED_AT_FMT.format(
             time=datetime.now().strftime("%H:%M")))
@@ -674,6 +779,7 @@ class ResultPage(QWidget):
         # ★ 워커 시그널 슬롯에서 곧바로 모달을 열면 중첩 이벤트 루프가 생긴다 —
         #   한 틱 미뤄 워커가 완전히 빠져나간 뒤에 띄운다.
         self._pending_saved_path = Path(path)
+        self.saved.emit()
         QTimer.singleShot(0, self._offer_open_saved_file)
 
     def _play_saved_tick(self) -> None:
@@ -700,15 +806,8 @@ class ResultPage(QWidget):
         path = getattr(self, "_pending_saved_path", None)
         if path is None:
             return
-        target = sheets.ask_open_saved(self, path)
-        if target is not None:
-            self._open_in_os(target)
-
-    @staticmethod
-    def _open_in_os(target: Path) -> None:
-        from PyQt6.QtCore import QUrl
-        from PyQt6.QtGui import QDesktopServices
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        notes = self._exporter.missed_notes() if self._exporter is not None else ()
+        sheets.ask_open_saved(self, path, notes=notes)
 
     def _on_export_failed(self, msg: str) -> None:
         self._loading.hide_overlay()

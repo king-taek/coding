@@ -65,6 +65,7 @@ from PyQt6.QtWidgets import (QApplication, QGraphicsOpacityEffect, QHBoxLayout,
 from ..teardown import tolerate_teardown
 from .sheet_host import in_top_sheet as _in_top_sheet
 from ... import i18n
+from ...utils import nas_wait
 from .. import theme
 from .. import motion
 from .neon_button import NeonButton
@@ -634,6 +635,13 @@ class LoadingOverlay(QWidget):
         self._cancel_btn.setFixedHeight(self.STOP_BTN_H)
         self._cancel_btn.clicked.connect(self.cancel_requested.emit)
         self._cancel_btn.hide()
+        # 서버가 끊겨 오래 기다릴 때만 [중지] 옆에 보인다(`_poll_wait`).
+        self._retry_btn = NeonButton(i18n.KO.BTN_RETRY_SAVE, role="primary", parent=self._content)
+        self._retry_btn.setFixedWidth(120)
+        self._retry_btn.setProperty("grade", "panel")
+        self._retry_btn.setFixedHeight(self.STOP_BTN_H)
+        self._retry_btn.clicked.connect(self._on_retry)
+        self._retry_btn.hide()
 
         # ── 패널 조립 — 머리줄 → 표제 → 본문(웨이퍼 맵 | 스텝·수치) ─────────
         inner = QVBoxLayout()
@@ -645,6 +653,8 @@ class LoadingOverlay(QWidget):
         head.setContentsMargins(0, 0, 0, 0)
         head.addWidget(self._stage_label)
         head.addStretch(1)
+        head.setSpacing(8)
+        head.addWidget(self._retry_btn)
         head.addWidget(self._cancel_btn)
         inner.addLayout(head)
         inner.addWidget(self._label)
@@ -732,6 +742,11 @@ class LoadingOverlay(QWidget):
         self._reveal_timer.setSingleShot(True)
         self._reveal_timer.timeout.connect(self._reveal)
         self._veiled = False
+        # 서버를 기다리는 중인가 — 떠 있는 동안 0.5초마다 본다(일꾼은 읽기에 매여 있어 스스로 알리지 못한다).
+        self._wait_title = ""
+        self._wait_timer = QTimer(self)
+        self._wait_timer.setInterval(500)
+        self._wait_timer.timeout.connect(self._poll_wait)
 
         # 최소 표시 시간 가드 — 초단타 작업이 '깜빡'하지 않게(C9).
         self._shown_elapsed = QElapsedTimer()
@@ -895,8 +910,7 @@ class LoadingOverlay(QWidget):
         두 줄이 눌려 들어가 맵 아래가 잘린다."""
         self._title_text = _wrap_friendly(message)     # 완료 표시가 꺼지면 돌아올 진짜 제목
         self._count_text = _count_fmt(message)
-        text = (i18n.KO.LOADING_DONE_TITLE if getattr(self, "_done_state", False)
-                else self._title_text)
+        text = self._title_now()
         if self._label.text() != text:
             # P19A — 단계가 넘어가면 옛 제목이 140ms 에 걷힌다.  0.2초 안에 또 바뀌면
             # 그냥 바꾼다(빠른 연속 변경이 깜빡임으로 보이지 않게).  진행 막대 계약은 그대로.
@@ -909,11 +923,45 @@ class LoadingOverlay(QWidget):
                 self._title_xfade_at = now
                 motion.crossfade_from(self._label, before)
             # 레이아웃 캐시가 옛 줄 수라 먼저 무효화해야 새 높이가 나온다.
-            lay = self._panel.layout()
-            if lay is not None:
-                lay.invalidate()
-                lay.activate()
-            self._place_panel()
+            self._refit()
+
+    def _title_now(self) -> str:
+        """지금 보일 표제 — 서버를 기다리는 말 > '완료' > 하던 일."""
+        if self._wait_title:
+            return self._wait_title
+        if getattr(self, "_done_state", False):
+            return i18n.KO.LOADING_DONE_TITLE
+        return getattr(self, "_title_text", self._label.text())
+
+    # -- 서버를 기다리는 동안(`utils/nas_wait.py`) ----------------------
+    def _poll_wait(self) -> None:
+        """기다리는 중이면 표제를 '서버를 기다리는 중 · 12초' 로, 30초가 넘으면 [다시 시도] 를 함께 내어 묻는다.
+
+        일꾼은 그 자리에 멈춰 서버를 계속 두드리고 있다 — 이어지면 표제가 돌아오고 그 자리부터 이어 간다."""
+        s = nas_wait.waited()
+        ask = s >= nas_wait.ASK_S
+        text = (i18n.KO.LOADING_LOST_TITLE if ask
+                else i18n.KO.LOADING_WAIT_FMT.format(s=int(s)) if s >= (0.001 if self._wait_title else 1) else "")
+        if text == self._wait_title:
+            return
+        if self._wait_title and not text:
+            self._reset_eta()              # 멈춰 있던 시간으로 남은 시간을 어림하지 않는다
+        self._wait_title = text
+        self._retry_btn.setVisible(ask)
+        self._label.setText(self._title_now())
+        self._refit()
+
+    def _on_retry(self) -> None:
+        nas_wait.again()
+        self._poll_wait()
+
+    def _refit(self) -> None:
+        """글자가 바뀌어 줄 수가 달라졌을 수 있다 — 패널 높이를 다시 잰다."""
+        lay = self._panel.layout()
+        if lay is not None:
+            lay.invalidate()
+            lay.activate()
+        self._place_panel()
 
     def _settle_progress(self) -> None:
         """돌던 채움 tween 을 **목표값으로 확정한 뒤** 멈춘다 — 퇴장/숨김 직전에 부른다.
@@ -968,6 +1016,7 @@ class LoadingOverlay(QWidget):
             return
         self._active = True
         self.active_changed.emit(True)
+        self._wait_timer.start()
         self._arming = True              # 아래 `show()` 가 부를 showEvent 의 재무장 억제
         self._set_done_state(False)      # 이전 작업의 '완료' 제목이 새 덮개에 남지 않게
         self._set_title(message)
@@ -1206,6 +1255,9 @@ class LoadingOverlay(QWidget):
         #   통하는 구간이 생긴다.  그게 바로 고치려던 그 증상이다.
         #   `_finish_hide` 는 모든 퇴장 경로가 지나는 단 하나의 지점이다.
         self._active = False           # 여기가 유일한 '끝' 이다
+        self._wait_timer.stop()
+        self._wait_title = ""
+        self._retry_btn.hide()
         self.active_changed.emit(False)
         self._reveal_timer.stop()
         self._veiled = False
@@ -1243,15 +1295,10 @@ class LoadingOverlay(QWidget):
         #   경고처럼 커진다.  맵은 아래 `finish_tick` 이 그 한 지점에서만 만진다.
         self._set_state(self._label, "done" if done else "")
         # 100% 면 제목도 '완료' — 끝났는지 글자로 알 수 있게.  꺼지면 진짜 제목으로 되돌린다.
-        title = (i18n.KO.LOADING_DONE_TITLE if done
-                 else getattr(self, "_title_text", self._label.text()))
+        title = self._title_now()
         if self._label.text() != title:
             self._label.setText(title)
-            lay = self._panel.layout()
-            if lay is not None:
-                lay.invalidate()
-                lay.activate()
-            self._place_panel()
+            self._refit()
 
     @staticmethod
     def _set_state(widget, value: str) -> None:

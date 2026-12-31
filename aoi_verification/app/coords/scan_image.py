@@ -36,8 +36,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from . import abs_coord, camtek_ini, pixel_size
-from .ini_text import decode_ini_bytes
+from .ini_text import cache_reads, decode_ini_bytes, note_read_failure, pool_map
 
 __all__ = ["SCAN_LIST_NAME", "CROP_SIDE_UM", "Candidate", "ScanMatch", "ScanHit", "ScanDefects",
            "Spot", "is_scan_name", "defects_in", "folder_spots", "scan_marks", "load_image",
@@ -208,7 +209,7 @@ class ScanMatch:
 # ---------------------------------------------------------------------------
 def _mtime(p: Path) -> int:
     try:
-        return p.stat().st_mtime_ns
+        return nas_wait.stat(p).st_mtime_ns
     except OSError:
         return -1
 
@@ -230,21 +231,22 @@ def _index(folder: str, list_mtime: int, dir_mtime: int):
         return _index_cached(folder, list_mtime, dir_mtime)
 
 
-@lru_cache(maxsize=64)
+@cache_reads(64)
 def _index_cached(folder: str, list_mtime: int, dir_mtime: int):
     if list_mtime < 0:
         return NO_MANIFEST, ()
     try:
-        text = decode_ini_bytes((Path(folder) / SCAN_LIST_NAME).read_bytes())
-    except OSError:
+        text = decode_ini_bytes(nas_wait.read_bytes(Path(folder) / SCAN_LIST_NAME))
+    except OSError as e:
+        note_read_failure(e)
         return NO_MANIFEST, ()
     status, rows = parse_manifest(text)
     if status != OK:
         return status, ()
     try:
-        with os.scandir(folder) as it:
-            real = {e.name.casefold(): e.path for e in it}
-    except OSError:
+        real = dict(nas_wait.listing(folder, lambda e: (e.name.casefold(), e.path)))
+    except OSError as e:
+        note_read_failure(e)
         return NO_MANIFEST, ()
     found = []
     for name, x, y in rows:
@@ -254,7 +256,7 @@ def _index_cached(folder: str, list_mtime: int, dir_mtime: int):
     if not found:
         return OK, ()
     with ThreadPoolExecutor(max_workers=min(_SIZE_WORKERS, len(found))) as pool:
-        sizes = list(pool.map(lambda r: _image_size(str(r[0])), found))
+        sizes = pool_map(pool, nas_wait.inherit(lambda r: _image_size(str(r[0]))), found)
     # 레시피별 픽셀 크기도 여기서 붙인다 — 사진마다 행 전부를 다시 훑지 않게(폴더당 1회).
     return OK, _with_recipe_px(Path(folder), tuple(
         (p, c, wh) for (p, c), wh in zip(found, sizes) if wh is not None))
@@ -262,11 +264,17 @@ def _index_cached(folder: str, list_mtime: int, dir_mtime: int):
 
 def _image_size(path: str) -> Optional[tuple[int, int]]:
     """JPEG 머리만 읽어 (W, H).  전체 디코드하지 않는다."""
-    try:
-        from PIL import Image
+    from PIL import Image
+
+    def head() -> tuple[int, int]:
         with Image.open(path) as im:
             return im.size
-    except Exception:
+
+    try:
+        return nas_wait.retry(head, path)
+    except Exception as e:
+        if nas_wait.is_lost(e, path):       # 깨진 사진은 기억해도 된다 — 서버가 끊긴 것만 다시 읽는다
+            note_read_failure(e)
         _LOG.warning("Scan 이미지 머리를 읽지 못해 후보에서 뺍니다: %s", path, exc_info=True)
         return None
 
@@ -303,7 +311,7 @@ def resolve_xy_many(folder, xys, side_um: float = CROP_SIDE_UM) -> list:
         return []
     key = _tiles_key(folder)
     with ThreadPoolExecutor(max_workers=min(_NEAR_WORKERS, len(xys))) as pool:
-        got = list(pool.map(lambda xy: _try_near(folder, folder, lambda: xy, side_um, key), xys))
+        got = pool_map(pool, nas_wait.inherit(lambda xy: _try_near(folder, folder, lambda: xy, side_um, key)), xys)
     if None in got:
         prep = _prepare(folder, folder)
         got = [m or _rank(prep, folder, folder, lambda xy=xy: xy, side_um) for m, xy in zip(got, xys)]
@@ -322,8 +330,7 @@ _FRAME_PX = (3168, 1024)
 @lru_cache(maxsize=16)
 def _real_names(folder: str, dir_mtime: int) -> dict:
     """{소문자 파일명: 경로} — 폴더 열거 한 번(폴더 mtime 단위)."""
-    with os.scandir(folder) as it:
-        return {e.name.casefold(): e.path for e in it}
+    return dict(nas_wait.listing(folder, lambda e: (e.name.casefold(), e.path)))
 
 
 _NEAR_WORKERS = 8           # 한 폴더의 결함 여럿을 찾을 때 동시에 몇 개 — 결함마다 Scan 몇 장을 여는 왕복이 겹친다
@@ -335,7 +342,7 @@ def _tiles_key(folder: Path) -> tuple[str, int, int]:
     return str(folder), _mtime(folder / SCAN_LIST_NAME), _mtime(folder)
 
 
-@lru_cache(maxsize=32)
+@cache_reads(32)
 def _tiles_cached(folder: str, list_mtime: int, dir_mtime: int) -> tuple[str, dict]:
     """``(목록 상태, {레시피: ([(경로, 중심)], 중심들의 숫자판)})`` — 목록에 있고 폴더에도 있는 Scan(폴더 · mtime 단위)."""
     import numpy as np
@@ -381,7 +388,7 @@ def _near_candidates(folder: Path, xy, side_um: float, k: Optional[int] = None,
     if not near:
         return status, [], sure
     with ThreadPoolExecutor(max_workers=min(_SIZE_WORKERS, len(near))) as pool:   # NAS 는 한 장씩 열면 왕복이 쌓인다
-        sizes = list(pool.map(lambda t: _image_size_cached(t[0]), near))
+        sizes = pool_map(pool, nas_wait.inherit(lambda t: _image_size_cached(t[0])), near)
     entries = [(Path(path), c, wh, px) for (path, c, px), wh in zip(near, sizes) if wh is not None]
     cands = rank_candidates(xy, entries, None, side_um)
     return status, cands, sure and (bool(cands) or len(entries) == len(near))
@@ -556,9 +563,9 @@ def _build_spots(folder: Path, has_ini: bool, has_flt: bool) -> tuple[tuple[Spot
     recipes = camtek_ini.load_recipe_folder(folder)
     types = camtek_ini.load_type_folder(folder)
     try:
-        with os.scandir(folder) as it:
-            real = {Path(e.name).stem.lower(): e.path for e in it
-                    if e.is_file() and Path(e.name).suffix.lower() in (".jpeg", ".jpg")}
+        real = {Path(name).stem.lower(): path
+                for name, path, here in nas_wait.listing(folder, lambda e: (e.name, e.path, e.is_file()))
+                if here and Path(name).suffix.lower() in (".jpeg", ".jpg")}
     except OSError:
         real = {}
     spots: list[Spot] = []
@@ -591,17 +598,18 @@ def _build_spots(folder: Path, has_ini: bool, has_flt: bool) -> tuple[tuple[Spot
     return tuple(spots), sure
 
 
-@lru_cache(maxsize=32)
+@cache_reads(32)
 def _manifest_cached(folder: str, list_mtime: int):
     """``(상태, {소문자 파일명: (X, Y)})`` — 목록 파일 한 번 읽기(폴더 · mtime 단위)."""
     try:
-        status, rows = parse_manifest(decode_ini_bytes((Path(folder) / SCAN_LIST_NAME).read_bytes()))
-    except OSError:
+        status, rows = parse_manifest(decode_ini_bytes(nas_wait.read_bytes(Path(folder) / SCAN_LIST_NAME)))
+    except OSError as e:
+        note_read_failure(e)
         return NO_MANIFEST, {}
     return status, {n.casefold(): (x, y) for n, x, y in rows}
 
 
-@lru_cache(maxsize=4096)
+@cache_reads(4096)
 def _image_size_cached(path: str) -> Optional[tuple[int, int]]:
     return _image_size(path) or _image_size(path)          # 잠깐 못 읽었으면(NAS 순단) 한 번 더
 
@@ -619,7 +627,7 @@ def defects_in(scan_path, side_um: float = CROP_SIDE_UM) -> ScanDefects:
     folder = scan.parent
     try:
         lst = folder / SCAN_LIST_NAME
-        if not lst.exists():
+        if not nas_wait.exists(lst):
             return ScanDefects(NO_MANIFEST, scan)
         # 이 Scan 한 장만 연다 — 폴더 색인(:func:`_index`)은 Scan 전부의 머리를 열어, NAS 에서 3,680장이면 98초다
         # (사용자 실측 2026-12-13, 맵 점 더블클릭이 그만큼 걸렸다).  목록 · 한 장의 크기 · 레시피 픽셀만 읽고 캐시한다.
@@ -730,8 +738,12 @@ def _decode(path: Path):
         if im is not None:
             _decoded.move_to_end(key)
             return im
-    with Image.open(path) as src:
-        im = src.copy()          # EXIF 회전을 적용하지 않는다(raw 규약)
+
+    def read():
+        with Image.open(path) as src:
+            return src.copy()    # EXIF 회전을 적용하지 않는다(raw 규약)
+
+    im = nas_wait.retry(read, path)
     im.load()
     with _decoded_lock:
         _decoded[key] = im
@@ -825,8 +837,11 @@ def crops_from(path, boxes) -> Optional[list]:
                 except Exception:
                     im = None                    # 부분 디코드 실패 — 아래 전체 디코드가 같은 파일을 판정한다
         if im is None:
-            with Image.open(path) as src:
-                im = src.copy()  # EXIF 회전을 적용하지 않는다(raw 규약 — _decode 와 같다)
+            def whole():
+                with Image.open(path) as src:
+                    return src.copy()  # EXIF 회전을 적용하지 않는다(raw 규약 — _decode 와 같다)
+
+            im = nas_wait.retry(whole, path)
             im.load()
         return [cut(im, b) for b in boxes]
     except Exception:

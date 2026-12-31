@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -19,6 +20,7 @@ from ..similarity.pipeline import Feature
 from ..similarity.slot_features import (SlotFeatureCache, SlotScoreCache, _load_slot_scores,
                                         _save_slot_scores, _score_signature, _stat_mtime,
                                         _worker_count)
+from ..utils import nas_wait
 
 _LOG = logging.getLogger("aoi.match")
 
@@ -60,14 +62,18 @@ class SlotPrecomputeWorker(QThread):
         self._score_cache = score_cache
         self._release_after_slot = bool(release_after_slot)
         self._cfg = cfg                 # 강화/KLA 전처리 설정 (extract 에 전달)
-        self._stop = False
+        self._stop = threading.Event()
         self.signals = _PrecomputeSignals()
 
     def stop(self) -> None:
-        self._stop = True
+        self._stop.set()
 
     def run(self) -> None:        # type: ignore[override]
-        self._run_sequential()
+        try:
+            with nas_wait.wait_here(nas_wait.Job(self._stop)):
+                self._run_sequential()
+        except nas_wait.Stopped:
+            return                       # 서버를 기다리다 [중지] — 조용히 끝낸다
 
     # ------------------------------------------------------------------
     def _run_sequential(self) -> None:
@@ -88,7 +94,7 @@ class SlotPrecomputeWorker(QThread):
             score_sig = _score_signature(self._cfg) if persist else ""
             done = 0
             for slot_idx, (slot, refs, vals) in enumerate(self._tasks):
-                if self._stop:
+                if self._stop.is_set():
                     return
                 if not refs or not vals:
                     self.signals.slot_finished.emit(
@@ -113,7 +119,7 @@ class SlotPrecomputeWorker(QThread):
                 # 2) ref features (sim.extract 가 디스크 캐시 자동 사용)
                 ref_feats: Dict[Path, Feature] = {}
                 for ri, r in enumerate(refs, start=1):
-                    if self._stop:
+                    if self._stop.is_set():
                         return
                     try:
                         ref_feats[r.path] = _pipeline.extract(
@@ -237,7 +243,7 @@ class SlotPrecomputeWorker(QThread):
                 except StopIteration:
                     break
             while inflight:
-                if self._stop:
+                if self._stop.is_set():
                     pool.shutdown(wait=False, cancel_futures=True)
                     return out_map
                 finished, inflight = wait(

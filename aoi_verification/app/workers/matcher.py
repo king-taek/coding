@@ -8,6 +8,7 @@ val side 특징을 공유해 큰 폭으로 속도가 빨라진다).
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping, Optional
@@ -17,6 +18,7 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal
 from ..config import CONFIG
 from ..models.slot import ImageItem
 from ..similarity import pipeline as sim
+from ..utils import nas_wait
 
 
 _LOG = logging.getLogger("aoi.match")
@@ -126,12 +128,19 @@ class MatcherWorker(QThread):
         self._slot_cache = slot_cache
         self._cfg = cfg                 # 강화/KLA 전처리 설정
         self.signals = MatcherSignals()
-        self._stop = False
+        self._stop = threading.Event()
 
     def stop(self) -> None:
-        self._stop = True
+        self._stop.set()
 
     def run(self) -> None:        # type: ignore[override]
+        try:
+            with nas_wait.wait_here(nas_wait.Job(self._stop)):
+                self._match()
+        except nas_wait.Stopped:
+            return                       # 서버를 기다리다 [중지] — 조용히 끝낸다
+
+    def _match(self) -> None:
         # 슬롯 캐시에 미적재면 워커 thread 에서 한 번 빌드 (GUI 미블록).
         if self._slot_cache is not None and not self._val_features:
             try:
@@ -148,7 +157,7 @@ class MatcherWorker(QThread):
                 threshold=self._threshold, cfg=self._cfg,
                 val_features=self._val_features,
                 progress_cb=lambda idx, total: self.signals.progress.emit(idx, total),
-                stop_cb=lambda: self._stop,
+                stop_cb=self._stop.is_set,
             )
         except Exception as exc:
             self.signals.failed.emit(str(exc))

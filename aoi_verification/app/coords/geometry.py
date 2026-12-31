@@ -11,6 +11,7 @@ ActualX/ActualY 와 nearest-match 해 해당 레코드의 geometry 를 환산해
     status = "disabled" Surface.flt 스키마 미충전 → 기능 비활성(마커도 표시 안 함)
     status = "no_flt"   폴더에 Surface.flt 자체가 없음 → 측정정보 미지원 자재
     status = "no_data"  Surface.flt 는 있으나 좌표 매칭 실패/데이터 없음 → 측정정보 없음
+    status = "unread"   폴더나 파일을 못 읽었다(서버 끊김 등) — 없는 자재 · 없는 값이라고 하지 않는다
 
 전 구간 fail-safe — 절대 raise 하지 않는다.
 """
@@ -24,7 +25,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from . import abs_coord, camtek_ini, class_names, height_flt, pixel_size, recipe_name, surface_flt, zone_name
+from .ini_text import cache_reads, note_read_failure, read_failures
 from .models import DefectGeometry, KIND_HEIGHT, SURFACE_LEN_FACTOR
 from .surface_flt import RawRecord
 
@@ -41,7 +44,7 @@ GEOMETRY_MATCH_TOL: float = 5.0
 
 @dataclass(frozen=True)
 class GeometryResult:
-    status: str                          # "ok" | "disabled" | "no_flt" | "no_data"
+    status: str                          # "ok" | "disabled" | "no_flt" | "no_data" | "unread"
     geometry: Optional[DefectGeometry]   # status == "ok" 일 때만 채워짐
 
 
@@ -154,7 +157,29 @@ def from_record(folder: Path, rec: RawRecord, photo_type: Optional[int] = _SURFA
     )
 
 
+@cache_reads(256)
+def _folder_opens(folder: Path) -> bool:
+    """폴더가 지금 보이나 — 드라이브째 떨어지면 그 안의 파일은 '원래 없음' 과 같은 오류를 낸다(폴더당 한 번 본다)."""
+    try:
+        nas_wait.stat(folder)
+        return True
+    except OSError as e:
+        note_read_failure(OSError(str(e)))          # 결과 사진이 있던 폴더다 — 없다는 답도 못 읽은 것으로 센다
+        return False
+
+
 def resolve(image_path: Path) -> GeometryResult:
+    """:func:`_resolve` 와 같되, 값이 없는 까닭이 **못 읽어서**면 ``unread`` 로 바꾼다."""
+    before = read_failures()
+    res = _resolve(image_path)
+    if res.status == "no_flt":
+        _folder_opens(Path(image_path).parent)
+    if res.status in ("no_flt", "no_data") and read_failures() != before:
+        return GeometryResult("unread", None)
+    return res
+
+
+def _resolve(image_path: Path) -> GeometryResult:
     """이미지 → GeometryResult.  실패 사유를 status 로 구분.
 
     사진 정보 파일의 ``Type`` 이 결과 파일을 정한다 — 2 면 Height.flt(:func:`_resolve_height`),

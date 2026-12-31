@@ -304,6 +304,8 @@ class MultiValFlow:
             number_risk=self._multi_number_risk(),
             coord_classical_refs=self._multi_coord_classical_refs(),
             slot_numbers=self._multi_slot_numbers())
+        if self._review_ahead is None:           # 결과에서 돌아온 것이면 이미 준비했다
+            self._start_review_ahead()
         self._notify_ready_for_review()
         self._show_page(self._match_review_page)
 

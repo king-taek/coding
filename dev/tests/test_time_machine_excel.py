@@ -73,3 +73,14 @@ def test_uncertain_number_gets_a_warning_line(tmp_path):
     sheet = TX.Sheet("t", [("1. A", True)], [TX.Row("W01", 3, 5, 1.0, 2.0, (TX.Cell(None, "x"),), warn)])
     ws = openpyxl.load_workbook(TX.write_sheet(sheet, tmp_path / "w.xlsx")).active
     assert ws["A4"].value.split("\n") == ["W01", "die (3, 5)", warn, "x 1 · y 2"]
+
+
+def test_print_is_one_page_wide_but_as_long_as_needed(tmp_path):
+    """담은 결함이 많아도 한 장에 줄이지 않는다 — 길이를 안 적으면 엑셀은 1장으로 읽는다."""
+    sheet = _sheet(tmp_path)[0]
+    sheet.rows = sheet.rows * 3
+    ws = openpyxl.load_workbook(TX.write_sheet(sheet, tmp_path / "p.xlsx")).active
+    assert (ws.page_setup.fitToWidth, ws.page_setup.fitToHeight) == (1, 0)
+    assert ws.print_title_rows.replace("$", "") == "1:2"
+    # 쪽은 결함 묶음(5줄) 사이에서만 나눈다 — 사진과 파일 이름이 갈라지지 않게.
+    assert [b.id for b in ws.row_breaks.brk] == [12, 22]

@@ -160,7 +160,7 @@ def test_detect_reads_the_info_header_of_unpaired_folders(styled_qapp, tmp_path)
                                     "s2": SimpleNamespace(ref_dir=None, val_dir=v)})
         got = []
 
-        def read(jobs, then, message=None):
+        def read(jobs, then, **_k):
             then({(sd, n): w for sd, n, d in jobs if (w := kla_info.read_wafer_id(d))})
 
         me = SimpleNamespace(_stage="", _loading=SimpleNamespace(set_progress=lambda *a: None),

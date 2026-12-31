@@ -134,11 +134,11 @@ def test_wafer_folder_becomes_its_lot_and_says_so(page, tmp_path):
     assert page._validate() is True
     assert page.val_path_edit.text() == str(lot)
     assert page.val_path_edit.note() == "웨이퍼 폴더 5개"
-    assert _line(page.val_path_edit) == ("윗 LOT 폴더로 바꿈 · GX57528001", "muted")
+    assert _line(page.val_path_edit) == ("윗 LOT 폴더로 바꿈 · GX57528001\n기준과 같은 웨이퍼 5장", "muted")
     # 같은 LOT 를 직접 넣으면 그 말은 사라진다.
     page._put_folder(page.val_path_edit, str(lot))
     page._validate()
-    assert _line(page.val_path_edit)[0] == ""
+    assert _line(page.val_path_edit)[0] == "기준과 같은 웨이퍼 5장"
 
 
 def test_photo_dropped_on_a_row_ends_at_the_lot(page, tmp_path):

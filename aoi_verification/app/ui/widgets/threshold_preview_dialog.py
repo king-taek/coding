@@ -53,8 +53,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from PyQt6.QtCore import (QBuffer, QCoreApplication, QEvent, QIODevice, QLocale, QObject, QPointF, QPropertyAnimation, QRectF, QSize, Qt,
-                          QThread, QTimer, QUrl, pyqtProperty, pyqtSignal)
-from PyQt6.QtGui import (QColor, QDesktopServices, QDoubleValidator, QFont, QFontMetrics, QImage, QPainter, QPainterPath,
+                          QThread, QTimer, pyqtProperty, pyqtSignal)
+from PyQt6.QtGui import (QColor, QDoubleValidator, QFont, QFontMetrics, QImage, QPainter, QPainterPath,
                          QPen, QPixmap, QPolygonF)
 from PyQt6.QtWidgets import (QAbstractButton, QAbstractSlider, QBoxLayout, QButtonGroup, QDialog, QFrame, QHBoxLayout,
                              QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
@@ -435,7 +435,7 @@ def _in_frame(w: WaferData, frame: dict) -> WaferData:
         return R.Zone(z.zone_id, z.name, {c: tuple(
             R.Filter(f.feature, f.ftype, f.low * f_k.get(f.feature, 1.0), f.high * f_k.get(f.feature, 1.0), f.name)
             for f in fs) for c, fs in z.bundles.items()},
-            {(pol, kind): v * (area if kind == "area" else lin) for (pol, kind), v in z.detect.items()})
+            {(pol, kind): v * (area if kind == "area" else lin) for (pol, kind), v in z.detect.items()}, z.fixed)
 
     def defect(d):
         if d.zone_dir not in ks:
@@ -504,8 +504,12 @@ def _filter_name(f) -> str:
 def misfit_rows(acc_zones: dict, acc_optics: dict, acc_id: tuple, w: WaferData, classes: dict | None = None) -> tuple:
     """기준(모은 것)과 ``w`` 가 **무엇이** 다른가 → ``((묶음, 항목, 기준 값, w 값), …)`` — 칩의 '제외: … 다름' 을 누르면
     보이는 표(현택님 2026-12-08: '레시피 다를 때 뭐가 다른지 보여주도록').  :func:`_misfit` 이 보는 것과 같은 것만,
-    같은 규칙(모르는 칸 · 한쪽만 아는 레시피는 비교하지 않음 · 반올림 차이는 같음)으로 적는다 — 레시피 → 조명 → Zone 순."""
+    같은 규칙(모르는 칸 · 한쪽만 아는 레시피는 비교하지 않음 · 반올림 차이는 같음)으로 적는다 — 레시피 → 조명 → Zone 순.
+
+    하나만 더 있다: 앱이 못 바꾸는 검출 밝기 기준(:attr:`rules.Zone.fixed` — Low_Delta · Bright_Thr …)이 다르면 그 Zone
+    자리에 함께 적는다.  **판정에는 안 쓰므로** 그것만 다르면 빈 표다(예전처럼 합쳐진다)."""
     rows: list = []
+    only_fixed: list = []           # 판정에 안 쓰는 줄 — 이것뿐이면 표를 내지 않는다
     na, nb = dict(acc_id[1]), dict(w.recipe_id[1])
     names = {**nb, **na}
     dirs = {k[0] for k in acc_zones} | {k[0] for k in w.zones} | set(acc_optics) | set(w.optics)
@@ -545,6 +549,9 @@ def misfit_rows(acc_zones: dict, acc_optics: dict, acc_id: tuple, w: WaferData, 
                 rows.append((sec, zname, _KO.OVERKILL_DIFF_HAS if za else _KO.OVERKILL_DIFF_NONE,
                              _KO.OVERKILL_DIFF_HAS if zb else _KO.OVERKILL_DIFF_NONE))
                 continue
+            xa, xb = ({k: R._optic_value(v) for k, v in z.fixed} for z in (za, zb))
+            only_fixed += [(len(rows), (sec, f"{zname} · {k}", _diff_text(xa.get(k)), _diff_text(xb.get(k))))
+                           for k in {**xa, **xb} if xa.get(k) != xb.get(k)]
             if _zone_same(za, zb):
                 continue
             if za.name != zb.name:
@@ -562,6 +569,9 @@ def misfit_rows(acc_zones: dict, acc_optics: dict, acc_id: tuple, w: WaferData, 
                 x, y = za.detect.get((pol, kind)), zb.detect.get((pol, kind))
                 if (x is None) != (y is None) or (x is not None and not _close(x, y)):
                     rows.append((sec, f"{zname} · {ini}", _diff_text(x), _diff_text(y)))
+    if rows:
+        for at, row in reversed(only_fixed):
+            rows.insert(at, row)
     return tuple(rows)
 
 
@@ -4822,9 +4832,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         path = self.saved_line.saved_path()
         if path is None or not self.isVisible():
             return
-        target = sheets.ask_open_saved(self, path)
-        if target is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        sheets.ask_open_saved(self, path)
 
     def export_html(self, path: Path, opts=None) -> None:
         """:meth:`_export_text` 를 그 자리에서 파일로(사진도 그 자리에서 담는다) — 화면의 [HTML로 저장] 은 :meth:`_export_to`."""

@@ -23,6 +23,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from . import excel_ref
 from .models import NUMBER_WARN_KLA_GUESS, DefectCoord
 from .wafer_geometry import KLA_CENTER_SOURCE, kla_geometry
@@ -65,6 +66,8 @@ _DIEPITCH_PAT = re.compile(r'DiePitch\s+([\d.eE+\-]+)\s+([\d.eE+\-]+)', re.IGNOR
 
 # TiffFileName 라인 (파일명 추출)
 _TIFF_PAT = re.compile(r'TiffFileName\s+(\S+)', re.IGNORECASE)
+# 같은 줄에서 이름 전체(``;`` 앞까지) — 파일이 다 왔는지 셀 때.
+_LISTED_PAT = re.compile(r'^TiffFileName[ \t]+([^;\r\n]+);', re.IGNORECASE | re.MULTILINE)
 
 # WaferID "W6459076XYG1";  — 정보파일 **헤더**의 slot명(WaferID) 줄.
 _WAFER_ID_PAT = re.compile(r'Wafer\s*ID\s+"([^"]*)"', re.IGNORECASE)
@@ -76,8 +79,7 @@ _HEAD_BYTES = 65536
 
 def _entries(folder: Path) -> list[os.DirEntry]:
     """폴더 목록 한 번 — 파일인지 폴더인지도 목록에 함께 온다(파일마다 다시 묻지 않는다)."""
-    with os.scandir(folder) as it:
-        return list(it)
+    return nas_wait.listing(folder, lambda e: e)
 
 
 def _other_files(folder: Path, entries: list[os.DirEntry]) -> list[Path]:
@@ -149,8 +151,7 @@ def read_header_ids(folder: Path) -> tuple[Optional[str], Optional[str]]:
         return ids
     for p in _info_candidates(folder):
         try:
-            with p.open("rb") as fh:
-                head = fh.read(_HEAD_BYTES)
+            head = nas_wait.read_head(p, _HEAD_BYTES)
         except OSError as e:
             note_read_failure(e)
             continue
@@ -178,8 +179,7 @@ def read_device_step(folder: Path) -> tuple[Optional[str], Optional[str]]:
     있는 첫 파일의 두 값을 함께 쓴다."""
     for p in _info_candidates(Path(folder)):
         try:
-            with p.open("rb") as fh:
-                text = decode_ini_bytes(fh.read(_HEAD_BYTES))
+            text = decode_ini_bytes(nas_wait.read_head(p, _HEAD_BYTES))
         except OSError as e:
             note_read_failure(e)
             continue
@@ -235,8 +235,7 @@ def read_lot_id(folder: Path) -> Optional[str]:
     :func:`read_header_ids` 처럼 후보를 순서대로 보고 ``LotID`` 가 있는 첫 파일의 값을 쓴다."""
     for p in _info_candidates(Path(folder)):
         try:
-            with p.open("rb") as fh:
-                text = decode_ini_bytes(fh.read(_HEAD_BYTES))
+            text = decode_ini_bytes(nas_wait.read_head(p, _HEAD_BYTES))
         except OSError as e:
             note_read_failure(e)
             continue
@@ -263,8 +262,7 @@ def peek_die_pitch(folder: Path) -> Optional[tuple[float, float]]:
     KLA 정보파일이 없으면 ``None``."""
     for p in _info_candidates(folder):
         try:
-            with p.open("rb") as fh:
-                head = fh.read(_HEAD_BYTES)
+            head = nas_wait.read_head(p, _HEAD_BYTES)
         except OSError as e:
             note_read_failure(e)
             continue
@@ -325,9 +323,34 @@ def load_folder(folder: Path) -> dict[str, DefectCoord]:
     return result
 
 
+def is_adr_name(name: str) -> bool:
+    """KLA 가 Defect 목록에 적지 않는 사진(``FrontSideADRImg_*``)인가 — 좌표가 없는 것이 정상이다(LSU, 관측)."""
+    return name.lower().startswith("frontsideadrimg")
+
+
+def _is_cut(text: str) -> bool:
+    """정보파일이 끝(``EndOfFile``)까지 적히지 않았는가."""
+    return "endoffile" not in text[-4096:].lower()
+
+
+def listed_photos(folder: Path) -> Optional[tuple[list[str], bool]]:
+    """정보파일에 적힌 사진 이름들과 '중간에 끊겼나' — KLA 폴더가 아니면 None.
+
+    빈 ``.001``(0~1 바이트, LSU 25장 중 5장 관측)은 ``([], True)`` 다."""
+    info = _find_info_file(Path(folder))
+    if info is None:
+        return None
+    text = read_ini_text(info)
+    if text is None:
+        return None
+    if not _WAFER_ID_PAT.search(text[:_HEAD_BYTES]):
+        return ([], True) if info.suffix == ".001" and not text.strip() else None
+    return [n.strip() for n in _LISTED_PAT.findall(text)], _is_cut(text)
+
+
 def _parse_info_raw(path: Path) -> dict[str, dict]:
     text = read_ini_text(path) or ""
-    if text and "endoffile" not in text[-4096:].lower():
+    if text and _is_cut(text):
         # 실측(2026-10-24, LSU TB500 RDL4): 44장 중 2장의 .001 이 결함 행 중간에서 끊겨
         # 있었다 — 뒤쪽 사진 58장은 좌표가 없다.  끊긴 이유는 미확인(장비 기록 중 · 복사).
         # 읽은 데까지는 쓰되 조용히 넘어가지 않는다.

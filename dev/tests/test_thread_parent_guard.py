@@ -41,7 +41,7 @@ def _is_self(node) -> bool:
 def test_known_crash_paths_are_detached():
     """세 워커는 부모 없이 만든다 — 아래 가드가 실제로 이 두 곳을 잡는지도 함께 본다."""
     src = (_APP / "ui" / "main_window.py").read_text(encoding="utf-8")
-    assert "KlaInfoReadWorker(jobs, parent=None)" in src
+    assert "KlaInfoReadWorker(jobs, parent=None, " in src
     assert "_CalibPrepWorker(groups, side, None," in src
     assert src.count("WaferIdOcrWorker(jobs, parent=None)") == 2
 

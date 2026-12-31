@@ -17,6 +17,7 @@ import re
 from functools import partial
 from pathlib import Path
 from typing import Optional
+from ..utils import nas_wait
 from .ini_text import cache_reads, scan_id_names
 
 # 우선 탐색 파일(빠른 경로). 못 찾으면 폴더 안 모든 *.ini 로 확대.
@@ -46,11 +47,11 @@ def _zone_dirs(folder: Path) -> list[str]:
     """``Zones`` · ``Recipe2-Zones`` 다음에 ``Recipe3-Zones`` 이상(멀티 레시피 4개, AOI-16 T254 관측 2026-11-23)."""
     extra = []
     try:
-        extra = sorted((d.name for d in folder.iterdir()
+        extra = sorted((d.name for d in nas_wait.iterdir(folder)
                         # 이름부터 본다 — `is_dir()` 은 파일 하나당 stat 이라 사진 수천 장 폴더(NAS)에서 분 단위였다.
                         if ZONE_DIR_RE.match(d.name)
                         and d.name.lower() not in {x.lower() for x in _ZONE_SUBDIRS}
-                        and d.is_dir()),
+                        and nas_wait.is_dir(d)),
                        key=lambda n: int(ZONE_DIR_RE.match(n).group(1)))
     except OSError:
         pass
@@ -77,7 +78,7 @@ def zone_map(folder: Path) -> tuple:
     try:
         for sub in _zone_dirs(folder):
             try:
-                files = sorted((folder / sub).glob("*.ini"))
+                files = sorted(nas_wait.glob(folder / sub, "*.ini"))
             except OSError:
                 files = []
             for zid, nm in _scan(files).items():
@@ -86,7 +87,7 @@ def zone_map(folder: Path) -> tuple:
             out = _scan(folder / fn for fn in _PREFERRED)
         if not out:
             try:
-                out = _scan(sorted(folder.glob("*.ini")))
+                out = _scan(sorted(nas_wait.glob(folder, "*.ini")))
             except OSError:
                 pass
     except Exception:
@@ -97,7 +98,7 @@ def zone_map(folder: Path) -> tuple:
 @cache_reads(256)
 def _recipe_zone_map(folder: Path, recipe: int) -> tuple:
     try:
-        return tuple(sorted(_scan(sorted((folder / _recipe_dir(recipe)).glob("*.ini"))).items()))
+        return tuple(sorted(_scan(sorted(nas_wait.glob(folder / _recipe_dir(recipe), "*.ini"))).items()))
     except Exception:
         return ()
 

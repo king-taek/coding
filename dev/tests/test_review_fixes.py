@@ -194,7 +194,7 @@ def test_editing_after_export_marks_the_result_unsaved(styled_qapp, tmp_path):
     src = (pathlib.Path(__file__).resolve().parents[2]
            / "aoi_verification/app/ui/pages/result_page.py").read_text(encoding="utf-8")
     fn = next(n for n in ast.walk(ast.parse(src))
-              if isinstance(n, ast.FunctionDef) and n.name == "_on_review_unmatched")
+              if isinstance(n, ast.FunctionDef) and n.name == "_review_unmatched_photos")
     assigns = [ast.unparse(n) for n in ast.walk(fn) if isinstance(n, ast.Assign)]
     assert any("_exported = False" in a for a in assigns), \
         "실패 검토가 결과를 바꾸고도 '저장했음' 을 그대로 뒀다"

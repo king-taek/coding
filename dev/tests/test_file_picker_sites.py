@@ -151,7 +151,8 @@ def test_threshold_export_uses_the_shared_save_picker(styled_qapp, tmp_path, mon
     assert d._save_picker.purpose == "threshold_export"
     got: list = []
     monkeypatch.setattr(d, "_export_text", lambda opts, uri: got.append(opts) or "<p>x</p>")
-    monkeypatch.setattr(T.QDesktopServices, "openUrl", lambda *_a: True)
+    from aoi_verification.app.ui import saved_file
+    monkeypatch.setattr(saved_file.QDesktopServices, "openUrl", lambda *_a: True)
     d._save_picker.open("저장", str(tmp_path / "x.html"), "HTML (*.html)", "html")
     _choose(d._save_picker, str(tmp_path / "x.html"))
     import time

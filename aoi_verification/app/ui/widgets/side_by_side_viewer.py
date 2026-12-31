@@ -4,6 +4,10 @@
 원본 파일을 직접 디코드해 ‘최고 화질’ 로 보여준다(팝업이므로 비용 허용).
 선택적으로 하단에 액션 버튼(예: ‘이 후보로 선택/매치’)을 두고, 누르면 현재
 후보 ``ImageItem`` 을 ``action_requested`` 로 내보내고 닫는다.
+
+매치 검토에서는 ``rows=True`` 로 연다 — 창을 닫지 않고 목록의 앞 · 다음 줄로 넘어가고, 고른 것도 창을 닫지
+않는다(현택님 고르심 2026-12-31).  이 창은 줄을 모른다: 넘기라 · 고쳤다고 알리기만 하고, 무엇을 보일지는
+부른 쪽이 :meth:`SideBySideViewer.show_row` 로 준다.
 """
 
 from __future__ import annotations
@@ -13,7 +17,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from PyQt6.QtCore import QPoint, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal
-from PyQt6.QtGui import (QColor, QKeySequence, QPainter, QPixmap, QShortcut)
+from PyQt6.QtGui import (QColor, QKeySequence, QPainter, QPen, QPixmap, QShortcut)
 from PyQt6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel,
                              QSizePolicy, QVBoxLayout, QWidget)
 
@@ -86,6 +90,32 @@ _SCALE_MIN = 0.02
 _SCALE_MAX = 8.0
 
 
+class PairCrossOut(QWidget):
+    """'매치 없음' 으로 표시한 줄의 검증 사진 위에 긋는 빨간 사선(안 A).
+
+    ★ 예전엔 표시해도 검증 사진·화살표·거리가 그대로라 **아직 짝이 있는 것처럼** 보였다
+      (후보만 사라졌다).  사진을 옅게 덮고 사선을 그어 '이 짝은 지웠다' 를 그림으로 말한다.
+    ★ 마우스를 받지 않는다 — 아래 사진의 우클릭 '크게 보기' 를 가리지 않게.
+    """
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def paintEvent(self, event):  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        wash = QColor(theme.PANEL)
+        wash.setAlpha(150)
+        p.fillRect(self.rect(), wash)
+        pen = QPen(QColor(theme.DANGER), 4)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        m = max(6, self.width() // 12)
+        p.drawLine(m, self.height() - m, self.width() - m, m)
+
+
 class _Pane(QWidget):
     """제목 + 비율 유지로 꽉 채우는 이미지 라벨 (원본 화질) + 휠 확대/드래그 이동.
 
@@ -123,6 +153,13 @@ class _Pane(QWidget):
                                 QSizePolicy.Policy.Ignored)
         self._img.setMinimumSize(1, 1)
         lay.addWidget(self._img, stretch=1)
+        self._crossed = PairCrossOut(self._img)
+        over = QVBoxLayout(self._img)           # 사진 칸 크기를 늘 따라가게
+        over.setContentsMargins(0, 0, 0, 0)
+        over.addWidget(self._crossed)
+
+    def set_crossed(self, on: bool) -> None:
+        self._crossed.setVisible(on)
 
     def set_title(self, text: str) -> None:
         self._title.setText(text)
@@ -130,6 +167,11 @@ class _Pane(QWidget):
     def set_pixmap(self, pix: QPixmap) -> None:
         self._pix = pix
         self._redraw()
+
+    def receive(self, _kind: str, pix: Optional[QPixmap]) -> None:
+        """뒤에서 읽은 중간 이미지(`photo_tile.PhotoLoads`) — 못 읽었으면 보이던 대로 둔다."""
+        if pix is not None:
+            self.set_pixmap(pix)
 
     def set_target_box(self, box: QSize) -> None:
         """두 패널이 같은 박스에 맞춰 스케일하도록 공통 목표 크기 주입 (#3)."""
@@ -348,6 +390,7 @@ class SideBySideViewer(QDialog):
     """
 
     action_requested = pyqtSignal(object)        # 현재 후보 ImageItem
+    row_step = pyqtSignal(int)                   # ``rows`` — 앞 줄(-1) · 다음 줄(+1)
 
     def __init__(self,
                  ref_path: Path,
@@ -356,8 +399,12 @@ class SideBySideViewer(QDialog):
                  *,
                  ref_caption: str = "",
                  action_label: Optional[str] = None,
+                 rows: bool = False,
                  parent=None) -> None:
         super().__init__(parent)
+        self._rows = bool(rows)
+        self._row_text = ""             # '줄 12 / 96'
+        self._unmatched = False
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setModal(True)
         # ★ 여기서 `setStyleSheet("background-color: …")` 를 부르면 **자식 전체**가
@@ -404,9 +451,12 @@ class SideBySideViewer(QDialog):
                       activated=self._fire_action)
             QShortcut(QKeySequence(Qt.Key.Key_Enter), self,
                       activated=self._fire_action)
+        if self._rows:
+            # 누르고 있어도 한 줄만 간다 — 훑어 지나간 줄을 본 것으로 여기지 않게.
+            for key, btn in ((Qt.Key.Key_Up, self.btn_row_prev), (Qt.Key.Key_Down, self.btn_row_next)):
+                QShortcut(QKeySequence(key), self, activated=btn.click).setAutoRepeat(False)
 
-        self._ref_pane.set_pixmap(_decode_fast(self._ref_path))
-        self._upgrade_to_original(self._ref_pane, self._ref_path)
+        self._show_photo(self._ref_pane, self._ref_path)
         self._render_candidate()
 
     # ------------------------------------------------------------------
@@ -418,6 +468,13 @@ class SideBySideViewer(QDialog):
         # 상단 바: 위치 · (방향키 안내) · 이전 · 다음 · (액션) · 닫기 (#4).
         # 이전 버튼을 다음 버튼 바로 옆으로 모으고, 방향키 조작 가능을 표기한다.
         bar = QHBoxLayout()
+        if self._rows:
+            self.btn_row_prev = NeonButton(i18n.KO.COMPARE_ROW_PREV, role="ghost")
+            self.btn_row_prev.clicked.connect(lambda: self.row_step.emit(-1))
+            self.btn_row_next = NeonButton(i18n.KO.COMPARE_ROW_NEXT, role="ghost")
+            self.btn_row_next.clicked.connect(lambda: self.row_step.emit(1))
+            bar.addWidget(self.btn_row_prev)
+            bar.addWidget(self.btn_row_next)
         self.pos_label = QLabel("", self)
         self.pos_label.setProperty("role", "mutedStrong")
         bar.addWidget(self.pos_label)
@@ -425,8 +482,12 @@ class SideBySideViewer(QDialog):
         # 액션이 달려 열렸을 때만 'Enter 선택' 을 싣는다 — 보기 전용 호출에는 그 키가
         # 없으므로 없는 조작을 안내하면 안 된다.
         key_hint = QLabel(
-            i18n.KO.COMPARE_HINT_ACTION if action_label else i18n.KO.COMPARE_HINT, self)
+            i18n.KO.COMPARE_HINT_ROWS if self._rows
+            else i18n.KO.COMPARE_HINT_ACTION if action_label else i18n.KO.COMPARE_HINT, self)
         key_hint.setProperty("role", "mutedCaption")
+        if self._rows:
+            for w in (self.pos_label, key_hint):
+                w.setMinimumWidth(1)        # 창이 좁으면 글이 먼저 자리를 내준다(단추가 잘리지 않게)
         bar.addWidget(key_hint)
         self.btn_prev = NeonButton(i18n.KO.VIEWER_BTN_PREV, role="ghost")
         self.btn_prev.clicked.connect(self._prev)
@@ -522,12 +583,74 @@ class SideBySideViewer(QDialog):
             i18n.KO.VIEWER_CAND_TITLE_FMT.format(n=self._idx + 1))
         # ★ 후보를 바꿔도 확대 배율·위치는 **유지한다**(초기화하지 않는다).  같은
         #   자리를 같은 배율로 후보끼리 비교하는 것이 이 화면의 목적이다.
-        self._cand_pane.set_pixmap(_decode_fast(Path(item.path)))
-        self._upgrade_to_original(self._cand_pane, Path(item.path))
-        self.pos_label.setText(f"{self._idx + 1} / {len(self._candidates)}")
+        self._show_photo(self._cand_pane, Path(item.path))
+        at = f"{self._idx + 1} / {len(self._candidates)}"
+        self.pos_label.setText(f"{self._row_text} · {i18n.KO.COMPARE_CAND_AT_FMT.format(at=at)}"
+                               if self._rows else at)
+        if self._rows:
+            # 맨 앞 후보가 지금 짝이다 — 사선은 그 사진에만, [이 후보로 매치] 는 바뀔 것이 있을 때만.
+            now = self._idx == 0
+            self._cand_pane.set_crossed(self._unmatched and now)
+            self.btn_action.setEnabled(self._unmatched or not now)
         self.btn_prev.setEnabled(self._idx > 0)
         self.btn_next.setEnabled(self._idx < len(self._candidates) - 1)
         self._sync_panes()
+
+    # -- 매치 검토의 줄 넘기기 -------------------------------------------
+    #: 넘긴 줄의 중간 이미지를 기다리는 최대 시간(초).  대개 미리 만들어 두어 바로 온다(:meth:`warm`).
+    _WAIT_S = 0.12
+
+    def show_row(self, ref_path: Path, candidates: List[Tuple[ImageItem, str]], start: int = 0, *, ref_caption: str,
+                 row_text: str, first: bool, last: bool, unmatched: bool, same_row: bool = False) -> None:
+        """목록의 한 줄을 보인다 — 맨 앞 후보가 지금 짝이다.  ``same_row`` 는 그 줄을 고친 뒤 다시 그릴 때다.
+
+        다른 줄로 넘어갔으면 확대 · 이동을 푼다(앞 사진의 자리라 뜻이 없다)."""
+        self._ref_path = Path(ref_path)
+        self._candidates = list(candidates)
+        self._idx = max(0, min(int(start), len(self._candidates) - 1))
+        self._row_text, self._unmatched = row_text, bool(unmatched)
+        self.btn_row_prev.setEnabled(not first)
+        self.btn_row_next.setEnabled(not last)
+        if not same_row:
+            self.fit_all()
+            self._ref_pane.set_title(ref_caption)
+            self._show_photo(self._ref_pane, self._ref_path)
+        self._render_candidate()
+
+    @staticmethod
+    def warm(paths) -> None:
+        """곧 볼 사진의 중간 이미지를 뒤에서 만들어 둔다."""
+        from . import photo_tile
+        for p in paths:
+            photo_tile.loads().warm(p, "mid")
+
+    def _show_photo(self, pane, path: Path) -> None:
+        """``rows`` 창은 서버를 화면 스레드에서 기다리지 않는다 — 늦는 사진은 썸네일(없으면 빈 칸)로 두고
+        다 읽히면 바꾼다.  앞 줄 사진을 남겨 두면 다른 사진을 보고 고르게 되므로 반드시 비운다."""
+        if not self._rows or getattr(pane, "_path", None) is None:
+            pane._path = path
+            pane.set_pixmap(_decode_fast(path))
+            self._upgrade_to_original(pane, path)
+            return
+        if pane._path == path:
+            return
+        from concurrent.futures import wait
+        from . import photo_tile
+        loads = photo_tile.loads()
+        loads.drop(pane)                        # 앞 사진의 늦은 답은 받지 않는다
+        pane._path = path
+        made = loads.warm(path, "mid")
+        wait([made], timeout=self._WAIT_S)
+        pix = QPixmap.fromImage(made.result()) if made.done() else QPixmap()
+        if pix.isNull():
+            thumb = photo_tile.image_io.peek_thumb(path)
+            pix = QPixmap(str(thumb)) if thumb else QPixmap()
+            if pix.isNull():
+                pix = QPixmap(800, 600)
+                pix.fill(QColor(theme.PANEL))
+            loads.request(pane, str(path), "mid")
+        pane.set_pixmap(pix)
+        self._upgrade_to_original(pane, path)
 
     def _upgrade_to_original(self, pane, path: Path) -> None:
         """mid 로 먼저 보여 준 뒤, 원본이 준비되면 조용히 바꿔 끼운다.
@@ -552,6 +675,9 @@ class SideBySideViewer(QDialog):
                 return                    # 사용자가 이미 다음 후보로 넘어갔다
             pix = QPixmap.fromImage(img)
             if not pix.isNull():
+                if self._rows:              # 원본이 먼저 왔다 — 늦은 중간 이미지가 덮지 않게
+                    from .photo_tile import loads
+                    loads().drop(pane)
                 pane.set_pixmap(pix)
                 self._sync_panes()
 
@@ -594,6 +720,10 @@ class SideBySideViewer(QDialog):
 
     def _fire_action(self) -> None:
         item = self._current_item()
+        if self._rows:                  # 고른 뒤에도 그 줄에 머문다 — 이어 누른 Enter 가 다음 줄을 고치지 않게
+            if item is not None and self.btn_action.isEnabled():
+                self.action_requested.emit(item)
+            return
         if item is not None:
             self.action_requested.emit(item)
         self.accept()

@@ -8,12 +8,13 @@ KLA 폴더의 파일명에서 WaferID 를 못 읽은(=형식이 아닌, 예: Fro
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import List, Optional, Tuple
 
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
-from ..utils import wafer_id
+from ..utils import nas_wait, wafer_id
 
 
 class _OcrSignals(QObject):
@@ -31,22 +32,26 @@ class WaferIdOcrWorker(QThread):
         super().__init__(parent)
         self._jobs = list(jobs)
         self.signals = _OcrSignals()
-        self._stop = False
+        self._stop = threading.Event()
 
     def stop(self) -> None:
-        self._stop = True
+        self._stop.set()
 
     def run(self) -> None:        # type: ignore[override]
         ocr_ref: dict[str, str] = {}
         ocr_val: dict[str, str] = {}
         total = len(self._jobs)
+        job = nas_wait.Job(self._stop)
         try:
             for i, (side, name, paths) in enumerate(self._jobs):
-                if self._stop:
+                if self._stop.is_set():
                     break
                 self.signals.progress.emit(i, total)
                 try:
-                    wid = wafer_id.read_folder_wafer_id([Path(p) for p in paths])
+                    with nas_wait.wait_here(job):
+                        wid = wafer_id.read_folder_wafer_id([Path(p) for p in paths])
+                except nas_wait.Stopped:
+                    break                   # 서버를 기다리다 [건너뛰기] — 읽은 것까지만 낸다
                 except Exception:
                     wid = None
                 if wid:

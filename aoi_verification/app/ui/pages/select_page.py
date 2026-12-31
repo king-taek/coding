@@ -38,6 +38,7 @@ from ...models.slot import ImageItem, wafer_title
 from ...utils import prefs as _prefs
 from .progress_row import ProgressRowMixin
 from ..widgets.app_logo import build_logo_label
+from ..widgets.gap_bar import GapBar
 from ..widgets.neon_button import NeonButton
 from ..widgets.no_wheel_slider import SizeRow
 from ..widgets.neon_card import NeonCard
@@ -70,6 +71,15 @@ def _put_back(now: list, back: set, before: list) -> None:
     now[:] = after[None] + [x for it in now for x in (it, *after.get(it, ()))]
 
 
+@dataclass(frozen=True)
+class Dropped:
+    """뺀 웨이퍼 하나가 있던 자리 — [다시 넣기] 가 그대로 되돌린다."""
+    queue: list[ImageItem]                       # 큐에 있던 이 웨이퍼 사진
+    before: list[ImageItem]                      # 빼기 전 큐 전체(제자리를 찾는 데 쓴다)
+    targets: list[ImageItem]
+    excluded: list[ImageItem]
+
+
 @dataclass
 class Stage1State:
     """페이지가 들고 있는 상태 (외부에서 주입/회수)."""
@@ -78,14 +88,47 @@ class Stage1State:
     excluded: dict[str, list[ImageItem]] = field(default_factory=lambda: defaultdict(list))
     history: list[tuple] = field(default_factory=list)
     # history: 한 장 = ("verify"|"exclude", item) · 여러 장을 한 번에 = ("move", Moved)
+    # 이번 실행에서 뺀 웨이퍼 — 사진은 위 세 곳 어디에도 없고, 기록은 제자리에 남아 되돌리기가 건너뛴다.
+    dropped: dict[str, Dropped] = field(default_factory=dict)
 
-    def undo(self) -> None:
+    def drop(self, slot: str) -> None:
+        """웨이퍼 하나를 큐 · 검증 · 제외에서 모두 뺀다."""
+        if slot in self.dropped:
+            return
+        before = list(self.queue)
+        self.dropped[slot] = Dropped([it for it in before if it.slot == slot], before,
+                                     self.targets.pop(slot, []), self.excluded.pop(slot, []))
+        self.queue[:] = [it for it in before if it.slot != slot]
+
+    def undrop(self, slot: str) -> None:
+        was = self.dropped.pop(slot)
+        _put_back(self.queue, set(was.queue), was.before)
+        for pool, items in ((self.targets, was.targets), (self.excluded, was.excluded)):
+            if items:
+                pool[slot] = list(items)
+
+    def last(self) -> tuple[int, list[ImageItem]]:
+        """되돌릴 마지막 기록의 ``(자리, 되돌아올 사진들)`` — 뺀 웨이퍼의 것은 건너뛴다.  없으면 ``(-1, [])``."""
+        for at in range(len(self.history) - 1, -1, -1):
+            action, what = self.history[at]
+            live = [it for it in (what.items if action == "move" else [what]) if it.slot not in self.dropped]
+            if live:
+                return at, live
+        return -1, []
+
+    def undo(self) -> bool:
         """마지막 기록 하나를 되돌린다 — 한 장은 큐 맨 앞으로, 한 번에 옮긴 것은 전부 있던 자리로.
+        되돌릴 것이 없으면 False.
 
         사진은 큐 · 검증 · 제외 중 **한 곳에만** 있어야 한다 — 옮긴 뒤 한 장씩 고쳤으면([가운데로] ·
         [제외로]) 기록과 다른 곳에 있으므로 세 곳 모두에서 빼고 넣는다."""
-        action, what = self.history.pop()
-        items = what.items if action == "move" else [what]
+        at, items = self.last()
+        if at < 0:
+            return False
+        action, what = self.history.pop(at)
+        if action == "move" and len(items) < len(what.items):      # 뺀 웨이퍼의 몫은 기록에 남긴다
+            left = [it for it in what.items if it.slot in self.dropped]
+            self.history.insert(at, ("move", Moved(left, what.pool, what.before)))
         back = set(items)
         lists = [self.queue] + [pool[slot] for pool in (self.targets, self.excluded)
                                 for slot in {it.slot for it in items} if slot in pool]
@@ -93,10 +136,13 @@ class Stage1State:
             lst[:] = [x for x in lst if x not in back]
         if action != "move":
             self.queue.insert(0, what)
-            return
+            return True
         for slot, before in what.before.items():
+            if slot in self.dropped:
+                continue
             _put_back(self.queue if what.pool == "queue"
                       else getattr(self, what.pool).setdefault(slot, []), back, before)
+        return True
 
 
 class _SidePanel(QFrame):
@@ -490,6 +536,10 @@ class SelectPage(ProgressRowMixin, QWidget):
         self.progress_bar.setVisible(False)
         root.addWidget(self.progress_bar)
 
+        # 덜 복사된 웨이퍼 — 온전하면 줄이 없다(`ui/gap_flow.py` 가 채운다).
+        self.gap_bar = GapBar(self)
+        root.addWidget(self.gap_bar)
+
         # 중앙 3-pane — QSplitter 로 사용자 조절 + 상태 영속 -------------
         self._h_splitter = QSplitter(Qt.Orientation.Horizontal, self)
         self._h_splitter.setHandleWidth(6)
@@ -806,6 +856,8 @@ class SelectPage(ProgressRowMixin, QWidget):
         ``on`` = 두 번째 방향(검증 → 기준).  큐에는 검증 사진 중 첫 방향에서 짝을
         못 찾은 것만 들어온다(사용자 결정).  ``cross`` 이고 ``on`` 이 아니면 첫 방향."""
         self.title.setText(i18n.KO.STAGE1_TITLE + i18n.direction_suffix(on, cross))
+        if on:                      # 2차에는 짝이 있는 웨이퍼뿐이고 폴더를 다시 읽지 않는다
+            self.gap_bar.show_state((), (), side_names={})
 
     def set_extract_mode(self, on: bool) -> None:
         """Defect 추출 ↔ 매칭 — 같은 선별 화면의 '검증' 문구를 '추출' 로 바꿔 끼운다.
@@ -832,6 +884,7 @@ class SelectPage(ProgressRowMixin, QWidget):
                    history: list[tuple[str, ImageItem]] | None = None,
                    phase_b_already_matched: dict[str, list[ImageItem]] | None = None,
                    slot_numbers: dict[str, str] | None = None,
+                   dropped: dict[str, Dropped] | None = None,
                    ) -> None:
         self._slot_numbers = dict(slot_numbers or {})
         for panel in (self.left_panel, self.right_panel):
@@ -841,6 +894,7 @@ class SelectPage(ProgressRowMixin, QWidget):
             targets=defaultdict(list, {k: list(v) for k, v in (targets or {}).items()}),
             excluded=defaultdict(list, {k: list(v) for k, v in (excluded or {}).items()}),
             history=list(history or []),
+            dropped=dict(dropped or {}),
         )
         self._phase_b_already_matched = phase_b_already_matched or {}
         self._refresh_undo_button()
@@ -849,6 +903,56 @@ class SelectPage(ProgressRowMixin, QWidget):
 
     def get_state(self) -> Stage1State | None:
         return self._state
+
+    # ------------------------------------------------------------------
+    # 덜 복사된 웨이퍼 — 빼기 · 다시 넣기 · 새로 온 사진 더하기(`ui/gap_flow.py`)
+    # ------------------------------------------------------------------
+    def _keep_showing(self, change) -> None:
+        """큐를 고치되 보고 계시던 사진은 가운데에 그대로 둔다 — 없어졌을 때만 다음 사진으로."""
+        change()
+        q, cur = self._state.queue, self._current
+        if cur is not None and cur in q and q[0] is not cur:
+            q.remove(cur)
+            q.insert(0, cur)
+        self._refresh_undo_button()
+        if cur is not None and q and q[0] is cur:
+            self._set_progress(cur.slot, self._already_decided_count(), self._total_count())
+            self._refresh_all()
+        else:
+            self._advance_to_next(finish=False)
+            if not q:                       # 볼 사진이 없어도 끝내지 않는다 — [선택 종료] 를 누르셔야 넘어간다
+                self._refresh_all()
+        self.state_changed.emit()
+
+    def drop_slots(self, slots) -> None:
+        if self._state is not None:
+            self._keep_showing(lambda: [self._state.drop(s) for s in slots])
+
+    def undrop_slots(self, slots) -> None:
+        if self._state is not None:
+            self._keep_showing(lambda: [self._state.undrop(s) for s in slots])
+
+    def add_photos(self, items: list[ImageItem]) -> None:
+        """새로 온 사진을 그 웨이퍼 뒤에 끼운다 — 이미 정하신 것은 그대로다."""
+        st = self._state
+        if st is None:
+            return
+        have = {*st.queue, *(it for pool in (st.targets, st.excluded) for v in pool.values() for it in v)}
+        new = [it for it in items if it not in have]
+
+        def insert() -> None:
+            for it in new:
+                at = next((i + 1 for i in range(len(st.queue) - 1, -1, -1) if st.queue[i].slot == it.slot), None)
+                if at is None:              # 그 웨이퍼 사진이 큐에 없다 — 이름순 자리
+                    at = next((i for i, q in enumerate(st.queue) if q.slot > it.slot), len(st.queue))
+                st.queue.insert(at, it)
+        if new:
+            self._keep_showing(insert)
+
+    def set_slot_numbers(self, numbers: dict[str, str]) -> None:
+        self._slot_numbers = dict(numbers)
+        for panel in (self.left_panel, self.right_panel):
+            panel._slot_numbers = self._slot_numbers
 
     # ------------------------------------------------------------------
     # Internals
@@ -942,13 +1046,17 @@ class SelectPage(ProgressRowMixin, QWidget):
         """큐에 미결정 사진이 남아 있으면 활성, 비면 비활성."""
         n_remaining = len(self._state.queue) if self._state else 0
         # 추출은 저장을 취소하면 0장인 채 남는다 — 저장으로 다시 가는 길이 이 단추다.
-        self.btn_end_selection.setEnabled(
-            n_remaining > 0 or (self._extract and self._state is not None))
+        # 남은 사진이 전부 뺀 웨이퍼의 것이었을 때도 그렇다.
+        self.btn_end_selection.setEnabled(n_remaining > 0 or self._can_end_empty())
+
+    def _can_end_empty(self) -> bool:
+        """큐가 비어 있어도 [선택 종료] 를 누를 수 있는가."""
+        return self._state is not None and (self._extract or bool(self._state.dropped))
 
     def _refresh_undo_button(self) -> None:
         """여러 장을 한 번에 옮긴 직후에는 [되돌리기] 가 몇 장이 돌아오는지 말한다."""
-        history = self._state.history if self._state is not None else None
-        many = len(history[-1][1].items) if history and history[-1][0] == "move" else 0
+        at, items = self._state.last() if self._state is not None else (-1, [])
+        many = len(items) if at >= 0 and self._state.history[at][0] == "move" else 0
         self.btn_undo.setText(i18n.KO.BTN_UNDO_MANY_FMT.format(n=many) if many else i18n.KO.BTN_UNDO)
 
     def _refresh_excluded_button(self) -> None:
@@ -1307,11 +1415,10 @@ class SelectPage(ProgressRowMixin, QWidget):
         # Z 가 MatchPage 가 보일 때도 SelectPage 로 전달되는 것을 차단.
         if not self.isVisible():
             return
-        if self._state is None or not self._state.history:
+        if self._state is None or not self._state.undo():
             return
-        self._state.undo()
-        while until_photo and self._state.history and not self._state.queue:
-            self._state.undo()
+        while until_photo and not self._state.queue and self._state.undo():
+            pass
         self._refresh_undo_button()
         self.state_changed.emit()
         from .. import motion
@@ -1454,7 +1561,7 @@ class SelectPage(ProgressRowMixin, QWidget):
             return
         n_remaining = len(self._state.queue)
         if n_remaining == 0:
-            if self._extract:
+            if self._can_end_empty():
                 self.finished.emit()
             return
         from PyQt6.QtWidgets import QMessageBox

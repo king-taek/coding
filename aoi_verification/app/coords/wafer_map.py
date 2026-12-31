@@ -31,6 +31,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from . import kla_info, wafer_geometry as wg, wafer_txt
 from .ini_text import cache_reads, note_read_failure
 from .models import (NUMBER_WARN_PITCH_UNCHECKED, NUMBER_WARN_SHIFT_DOUBT, NUMBER_WARN_SHIFT_UNKNOWN,
@@ -182,7 +183,7 @@ def _folder_lot_key(folder: Path):
 def _folder_lot_key_cached(folder: Path):
     """폴더 목록은 슬롯마다 형제 전부를 비교할 때 다시 읽혀(슬롯²) 폴더 단위로 기억한다."""
     from .camtek_live import lot_key
-    for f in folder.iterdir():
+    for f in nas_wait.iterdir(folder):
         k = lot_key(f.stem)
         if k is not None:
             return k
@@ -197,13 +198,13 @@ def _lot_extent(parent: Path, key) -> Optional[tuple[float, float]]:
     xs: list[float] = []
     ys: list[float] = []
     try:
-        dirs = sorted(d for d in parent.iterdir() if d.is_dir())[:_MAX_SIBLINGS]
+        dirs = sorted(d for d in nas_wait.iterdir(parent) if nas_wait.is_dir(d))[:_MAX_SIBLINGS]
     except OSError as e:
         note_read_failure(e)
         return None
     for d in dirs:
         try:
-            names = [f.stem for f in d.iterdir()]
+            names = [f.stem for f in nas_wait.iterdir(d)]
         except OSError as e:
             note_read_failure(e)
             continue
@@ -315,7 +316,7 @@ def _lot_txt_cells(folder: Path, wt: "wafer_txt.WaferTxt") -> frozenset:
     if key is None:
         return frozenset(cells)
     try:
-        dirs = sorted(d for d in folder.parent.iterdir() if d.is_dir())[:_MAX_SIBLINGS]
+        dirs = sorted(d for d in nas_wait.iterdir(folder.parent) if nas_wait.is_dir(d))[:_MAX_SIBLINGS]
     except OSError as e:
         note_read_failure(e)
         return frozenset(cells)
@@ -410,8 +411,7 @@ def _kla(folder: Path) -> Optional[_Kla]:
     try:
         info = kla_info._find_info_file(folder)
         if info is not None:
-            with info.open("rb") as fh:
-                head = fh.read(kla_info._HEAD_BYTES).decode("utf-8", errors="replace")
+            head = nas_wait.read_head(info, kla_info._HEAD_BYTES).decode("utf-8", errors="replace")
             sm = wg._SAMPLE_SIZE_PAT.search(head)
             if sm:
                 d = float(sm.group(1)) * 1000.0

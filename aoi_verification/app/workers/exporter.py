@@ -26,9 +26,10 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
 from .. import i18n
 from ..models import multi_val
-from ..models.result import EXTRACT_MODE, FinalResult, MatchResult, MissEntry
+from ..models.result import (EXTRACT_MODE, FinalResult, MatchResult, MissEntry, cannot_reason,
+                             unknown_reason)
 from ..models.slot import lot_of, slot_label
-from ..utils import image_io
+from ..utils import image_io, nas_wait
 
 # 저장 단계별 소요 시간(app.log) — 느린 단계를 실측으로 가리기 위해.  화면에는 안 나간다.
 _LOG = logging.getLogger("aoi.export")
@@ -119,6 +120,9 @@ UNMATCHED_FILL = "FFFDF1EA"
 # 머리 2행은 표의 이름표다 — 스크롤하면 사라지고, 인쇄하면 첫 장에만 있었다.
 FREEZE_AT = "A3"                 # DATA_START_ROW 바로 위까지 얼린다(28안 ③)
 PRINT_TITLE_ROWS = "1:2"         # 인쇄 매 장에 머리 행 반복(28안 ④)
+# 인쇄 — A4 한 장 폭에 모든 열(2026-12-31).  화면에서 보는 엑셀은 바뀌지 않는다.
+PRINT_MARGIN_IN = 0.4
+PRINT_LANDSCAPE_BELOW = 0.6      # 세로로 이보다 작게 줄여야 하면(Recipe 나란히 등) 종이를 눕힌다
 
 
 def _machine_label(raw: str) -> str:
@@ -159,6 +163,7 @@ class ExcelExporter(QThread):
                  map_renderer=None,
                  recipe_layout: str = RECIPE_LAYOUT_SINGLE,
                  legs: Optional[list] = None,
+                 ahead=None,
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._result = result
@@ -207,6 +212,14 @@ class ExcelExporter(QThread):
         self._path_side: dict[str, set[str]] = {}
         # 경로 → (상태, Crop JPEG, Scan 파일명).  파일명은 셀 값으로 적는다(사진 뒤에 숨는다).
         self._scan_cache: dict[str, tuple[str, Optional[bytes], str]] = {}
+        # 검토하시는 동안 미리 만든 Scan 조각(`review_ahead.ReviewAhead`) — `_do_export` 가 확인한 것만 `_ready` 로.
+        self._ahead = ahead
+        self._ready: dict = {}
+        self._missed: set[str] = set()       # 칸에 넣지 못한 사진(파일이 깨졌거나 그것만 읽히지 않음)
+
+    def missed_notes(self) -> list[str]:
+        """저장 완료 창에 덧붙일 말 — 다 넣었으면 빈 목록."""
+        return [i18n.KO.SAVE_MISSED_FMT.format(n=len(self._missed))] if self._missed else []
 
     def stop(self) -> None:
         """진행 중인 저장을 취소한다 — 파일을 쓰기 **전에** 멈춘다."""
@@ -215,8 +228,9 @@ class ExcelExporter(QThread):
     # ------------------------------------------------------------------
     def run(self) -> None:        # type: ignore[override]
         try:
-            self._do_export()
-        except _Cancelled:
+            with nas_wait.wait_here(nas_wait.Job(self._stop)):
+                self._do_export()
+        except (_Cancelled, nas_wait.Stopped):
             return                       # 사용자가 앱을 닫았다 — 조용히 끝낸다
         except Exception as exc:
             self.signals.failed.emit(str(exc))
@@ -228,6 +242,8 @@ class ExcelExporter(QThread):
         from openpyxl import Workbook, load_workbook
 
         t_start = time.perf_counter()
+        if self._ahead is not None:
+            self._ready = self._ahead.finish()
 
         # 양식이 있으면 그대로 로드해서 셀 서식을 모두 보존.
         # 없으면 동일 컬럼 구조의 워크북을 빈 상태로 만든다.
@@ -335,11 +351,14 @@ class ExcelExporter(QThread):
         for c in range(3, len(heads) + 1):
             ws.column_dimensions[get_column_letter(c)].width = 30
         ws.freeze_panes = "C2"
+        fit_print_width(ws, "1:1")
         fills = {multi_val.STATUS_FOUND: PatternFill("solid", fgColor="FFE2F2E6"),
                  multi_val.STATUS_MISSED: PatternFill("solid", fgColor="FFFBE3E1"),
+                 multi_val.STATUS_CANNOT: PatternFill("solid", fgColor="FFF0F0F0"),
                  multi_val.STATUS_NO_SLOT: PatternFill("solid", fgColor="FFF0F0F0")}
         words = {multi_val.STATUS_FOUND: i18n.KO.MULTI_VAL_STATUS_FOUND,
                  multi_val.STATUS_MISSED: i18n.KO.MULTI_VAL_STATUS_MISSED,
+                 multi_val.STATUS_CANNOT: i18n.KO.MULTI_VAL_STATUS_CANNOT,
                  multi_val.STATUS_NO_SLOT: i18n.KO.MULTI_VAL_STATUS_NO_SLOT}
         wrap = Alignment(wrap_text=True, vertical="center")
         base = self._prog_done
@@ -427,7 +446,8 @@ class ExcelExporter(QThread):
             self._build_summary_sheet(wb, rows_input, index=0)
 
         # Slot 불일치 ---------------------------------------------------
-        if self._result.slot_only_ref or self._result.slot_only_val:
+        r = self._result
+        if r.slot_only_ref or r.slot_only_val or r.dropped or r.unread_slots:
             self._write_slot_mismatch_sheet(wb)
 
         # Wafer map — 슬롯별 + LOT 합산 PNG.  그림 한 장의 실패가 저장 전체를
@@ -540,14 +560,14 @@ class ExcelExporter(QThread):
 
     @staticmethod
     def _apply_sheet_view(ws) -> None:
-        """머리 2행 고정(화면) + 반복(인쇄) — openpyxl 기본 API 두 줄 (28안 ③④).
+        """머리 2행 고정(화면) + 반복 · 한 장 폭(인쇄) (28안 ③④, 2026-12-31).  열 폭을 정한 뒤에 부른다.
 
         ★ try/except 로 감싼다.  인쇄 설정이 실패해도 **파일은 저장돼야 한다** —
         이 저장은 사용자가 몇 분을 기다린 결과물이다(깨진 사진 한 장이 저장을 못
         막는 것과 같은 원칙)."""
         try:
             ws.freeze_panes = FREEZE_AT
-            ws.print_title_rows = PRINT_TITLE_ROWS
+            fit_print_width(ws, PRINT_TITLE_ROWS)
         except Exception:
             pass
 
@@ -732,26 +752,14 @@ class ExcelExporter(QThread):
         for p in seen.values():
             folder = p.parent
             if folder not in has_list:
-                has_list[folder] = (folder / scan_image.SCAN_LIST_NAME).is_file()
+                has_list[folder] = nas_wait.is_file(folder / scan_image.SCAN_LIST_NAME)
             if has_list[folder]:
                 out.append(p)
         return out
 
     def _scan_one(self, path: Path) -> tuple[str, Optional[bytes], str]:
-        """사진 한 장 → (상태, Crop JPEG 바이트, Scan 파일명).  화면과 같은 `scan_image` 계산이다."""
-        import io
-        from ..coords import scan_image
-        m = scan_image.resolve(path)
-        if not m.ok:
-            return m.status, None, ""
-        res = scan_image.load_crop(m)
-        if res is None:
-            return scan_image.UNREADABLE, None, m.best.path.name
-        buf = io.BytesIO()
-        crop, cand = res
-        (crop if crop.mode in ("L", "RGB") else crop.convert("RGB")).save(
-            buf, format="JPEG", quality=SCAN_JPEG_QUALITY)
-        return scan_image.OK, buf.getvalue(), cand.path.name
+        """사진 한 장 → (상태, Crop JPEG 바이트, Scan 파일명)."""
+        return self._ready.get(str(path)) or scan_crop(path)[0]
 
     def _scan_prepass(self, paths: list[Path]) -> None:
         """모든 사진의 Scan 을 미리 확인하고 Crop 을 만든다 → Scan 열을 넣을지 결정.
@@ -766,7 +774,8 @@ class ExcelExporter(QThread):
         t0 = time.perf_counter()
         workers = max(2, min(4, (os.cpu_count() or 2) - 1))
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(self._scan_one, p): p for p in paths}
+            one = nas_wait.inherit(self._scan_one)
+            futures = {pool.submit(one, p): p for p in paths}
             for done, f in enumerate(as_completed(futures), start=1):
                 if self._stop.is_set():
                     for g in futures:
@@ -890,7 +899,9 @@ class ExcelExporter(QThread):
             path = self._embed_image_path(Path(src), force_original=original)
             if self._original_quality or original:
                 # 원본은 장당 수 MB 라 바이트로 쥐고 있으면 메모리가 폭증한다 — 경로로 둔다.
-                xli = XLImage(str(path))
+                xli = nas_wait.retry(lambda: XLImage(str(path)), path)
+                read = xli._data                    # openpyxl 은 결과 파일을 쓸 때 이 경로를 다시 연다
+                xli._data = lambda: nas_wait.retry(read, path)
             else:
                 # ★ 중간 화질 캐시(이미 축소된 작은 JPEG)는 **지금** 읽어 둔다.  경로로 넘기면
                 #   openpyxl 이 저장 시점에야 다시 열어서, 그 사이 사라진 사진 한 장이
@@ -901,6 +912,7 @@ class ExcelExporter(QThread):
             return True
         except Exception:
             _LOG.warning("사진 삽입 실패(파일명 글자로 대체): %s", src, exc_info=True)
+            self._missed.add(str(src))
             return False
 
     @staticmethod
@@ -1052,8 +1064,13 @@ class ExcelExporter(QThread):
                 t1 = time.perf_counter()
                 self._write_info_cell(ws, info_col, row, u.path,
                                       unmatched_note=not self._extract,
-                                      note=(i18n.KO.NOTE_ONLY_VAL if on_val
-                                            else i18n.KO.NOTE_UNMATCHED))
+                                      note=(self._miss_word(u) if u.cannot
+                                            else i18n.KO.NOTE_ONLY_VAL if on_val
+                                            else i18n.KO.NOTE_UNMATCHED),
+                                      head=(() if self._extract else
+                                            (self._miss_word(u),
+                                             i18n.KO.EXCEL_INFO_OF_VAL if on_val
+                                             else i18n.KO.EXCEL_INFO_OF_REF)))
                 # 미매칭·추출 행의 Scan 은 **그 사진의 것**만, 그 장비의 Scan 열에 둔다
                 # (열이 없는 쪽 — KLA 등 — 은 건너뛴다).  짝 사진 칸은 비워 둔다.
                 side = "val" if on_val else "ref"
@@ -1095,6 +1112,7 @@ class ExcelExporter(QThread):
 
         workers = max(2, (os.cpu_count() or 2) - 1)
         with ThreadPoolExecutor(max_workers=workers) as pool:
+            one = nas_wait.inherit(one)
             futures = [pool.submit(one, p) for p in paths]
             for done, _f in enumerate(as_completed(futures), start=1):
                 if self._stop.is_set():
@@ -1281,9 +1299,24 @@ class ExcelExporter(QThread):
                   time.perf_counter() - t_sheet, placed, t_info, t_img)
         self._prog_done = base + placed
 
+    def _miss_word(self, u: MissEntry) -> str:
+        """짝 없는 줄의 정보 칸 맨 위 낱말 — 고르는 곳은 여기 하나다.
+
+        견줄 수 없던 사진은 ``비교 못 함 · 까닭``, 상대 사진 일부의 자리를 모르는 웨이퍼면 장수를 덧붙인다."""
+        if u.cannot:
+            return i18n.KO.CANNOT_LINE_FMT.format(names=i18n.KO.STAT_CANNOT, why=cannot_reason(u.side, u.cannot))
+        n = self._result.pool_unknown.get((u.side, u.slot), 0)
+        if n:
+            return i18n.KO.CANNOT_LINE_FMT.format(names=i18n.KO.EXCEL_NO_MATCH, why=unknown_reason(u.side, n))
+        return i18n.KO.EXCEL_NO_MATCH
+
     def _write_info_cell(self, ws, col: str, row: int, path, *,
-                         unmatched_note: bool, note: str = "") -> None:
+                         unmatched_note: bool, note: str = "",
+                         head: tuple = ()) -> None:
         """미매칭 행의 정보 칸 — 파일명 + 계측·좌표 줄을 **보이는 글자**로.
+
+        ``head`` = (낱말, 누구의 사진인가) 두 줄을 파일명 위에 적는다.  이 칸은 **상대 장비의 열**이라
+        파일명부터 적으면 그 장비가 잡은 것으로 읽혔다.  메모는 인쇄 · PDF 에 안 나온다.
 
         Defect 추출의 D열(정보)과 Recipe 나란히 배치의 정보 열도 같은 모양이다
         (사용자 결정: '마치 미매칭 사진 정보 출력하듯이')."""
@@ -1306,12 +1339,14 @@ class ExcelExporter(QThread):
         #   ★ 색은 **검정**이다(사용자 결정) — 시안은 회색(#808080)이었지만
         #   인쇄물에서 8pt 회색은 실제로 읽기 어려웠다.  크기로 등급을
         #   낮추되 명도는 본문 그대로 둔다.
-        if blocks:
+        if blocks or head:
             from openpyxl.cell.rich_text import CellRichText, TextBlock
             from openpyxl.cell.text import InlineFont
             name_inline = InlineFont(sz=8, color="FF000000")
+            top = ([TextBlock(InlineFont(sz=11, b=True, color="FF000000"), head[0]),
+                    TextBlock(name_inline, f"\n{head[1]}\n")] if head else [])
             cell_val.value = CellRichText(
-                TextBlock(name_inline, name), *blocks,
+                *top, TextBlock(name_inline, name), *blocks,
             )
         else:
             cell_val.value = name
@@ -1460,6 +1495,7 @@ class ExcelExporter(QThread):
         for c in "BC":
             ws.column_dimensions[c].width = px_w / 7.0
         ws.column_dimensions["D"].width = 40
+        fit_print_width(ws, "1:1")
 
         def png(data) -> XLImage:
             xli = XLImage(io.BytesIO(self._map_renderer(data, self._MAP_PX)))
@@ -1520,6 +1556,14 @@ class ExcelExporter(QThread):
             r += 1
         for s in self._result.slot_only_val:
             ws.cell(row=r, column=1, value="검증 전용")
+            ws.cell(row=r, column=2, value=s)
+            r += 1
+        for s in self._result.dropped:          # 후보 선별에서 뺀 웨이퍼 — 말없이 사라지지 않게
+            ws.cell(row=r, column=1, value=i18n.KO.DROPPED_WORD)
+            ws.cell(row=r, column=2, value=s)
+            r += 1
+        for s, side in self._result.unread_slots:
+            ws.cell(row=r, column=1, value=i18n.KO.SLOT_MISMATCH_UNREAD[side])
             ws.cell(row=r, column=2, value=s)
             r += 1
         # 다른 시트와 같은 모양(현택님 2026-11-25 Q4): 남색 머리 · 흰 굵은 글자 · 가는 격자 ·
@@ -1652,6 +1696,47 @@ def pair_rows(lists, position, tol: float = PAIR_TOL_UM) -> list[list]:
             if (c, k) not in where:
                 out.append([p if cc == c else None for cc in range(len(lists))])
     return out
+
+
+def fit_print_width(ws, title_rows: str, *, landscape: Optional[bool] = None) -> float:
+    """인쇄 · PDF 에서 모든 열이 A4 **한 장 폭**에 들게 한다 — 세로로는 필요한 만큼 이어진다.
+
+    폭을 정하지 않으면 Scan 열이 뒤쪽 장으로 갈라져 짝을 맞춰 볼 수 없었다(18줄이 14장).
+    엑셀은 줄 하나를 두 쪽에 나누지 않으므로, 줄 안에 든 사진도 쪽 경계에서 잘리지 않는다.
+    한 쪽에 들어가는 줄 높이의 합(pt)을 돌려준다 — 여러 줄이 한 묶음인 시트가 쪽을 나눌 때 쓴다."""
+    from openpyxl.worksheet.page import PageMargins
+
+    m = PRINT_MARGIN_IN
+    width_in = sum(_col_width_to_px(d.width) for d in ws.column_dimensions.values()) / 96
+    if landscape is None:
+        landscape = (8.27 - 2 * m) / max(width_in, 0.1) < PRINT_LANDSCAPE_BELOW
+    ws.page_setup.orientation = "landscape" if landscape else "portrait"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0       # 0 = 길이는 자동
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_margins = PageMargins(left=m, right=m, top=0.5, bottom=0.5, header=0.2, footer=0.2)
+    ws.print_title_rows = title_rows
+    paper_w, paper_h = (11.69, 8.27) if landscape else (8.27, 11.69)
+    return (paper_h - 1.0) * 72 / min(1.0, (paper_w - 2 * m) / max(width_in, 0.1))
+
+
+def scan_crop(path: Path) -> tuple[tuple[str, Optional[bytes], str], bool]:
+    """``((상태, Crop JPEG 바이트, Scan 파일명), 첫 후보에서 바로 됐는가)``.  화면과 같은 `scan_image` 계산이다.
+
+    둘째 값이 거짓이면 다음에 다시 보면 달라질 수 있는 답이다(없음 · 못 읽음 · 첫 후보를 못 읽어 다음 것을 씀)."""
+    import io
+    from ..coords import scan_image
+    m = scan_image.resolve(path)
+    if not m.ok:
+        return (m.status, None, ""), False
+    res = scan_image.load_crop(m)
+    if res is None:
+        return (scan_image.UNREADABLE, None, m.best.path.name), False
+    buf = io.BytesIO()
+    crop, cand = res
+    (crop if crop.mode in ("L", "RGB") else crop.convert("RGB")).save(
+        buf, format="JPEG", quality=SCAN_JPEG_QUALITY)
+    return (scan_image.OK, buf.getvalue(), cand.path.name), cand is m.best
 
 
 def save_xlsx_atomic(wb, dst: Path, *, before_replace=None) -> None:

@@ -7,6 +7,7 @@
 엑셀에 남는 것 (``workers/exporter.py``):
   · B열 = 슬롯명(+ 아래 줄 ``(#N)`` · KLA 하위폴더명)
   · 기준 사진 = C열 그림(축소본) — 사진 칸의 셀 글자 또는 옆 '정보' 칸 = 파일명 + 계측 + 좌표 줄
+  · 짝 없는 줄의 정보 칸은 그 위에 ``매치 없음`` · ``기준 사진`` 두 줄이 더 있다(2026-12-31부터) → 건너뛴다
   · 원본 경로 · 원본 해상도 · 레시피 화면 번호 시프트는 남지 않는다.
 
 ⚠ ``col / row`` 줄은 **화면 번호(시프트 적용)** 다.  화면 번호와 실제 die 번호가 다른 사진(레시피 화면 시프트 ·
@@ -178,6 +179,18 @@ def _slot_of(cell_text: str) -> str:
     return _BAD_CHARS.sub("_", first).strip(" .") or "slot"
 
 
+def _cell_lines(v) -> list[str]:
+    """사진 · 정보 칸의 글자 → 빈 줄을 뺀 줄들(첫 줄 = 파일 이름).
+
+    짝 없는 줄의 머리(``매치 없음`` · ``기준 사진``)는 뺀다.  낱말이 아니라 둘째 줄로 알아본다 —
+    첫 줄의 낱말이 늘어도 파일 이름으로 읽지 않게."""
+    lines = [s for s in _text(v).replace("\r", "").split("\n") if s.strip()]
+    if len(lines) > 1 and lines[1].strip() in (i18n.KO.EXCEL_INFO_OF_REF,
+                                               i18n.KO.EXCEL_INFO_OF_VAL):
+        return lines[2:]
+    return lines
+
+
 def _photo_cols(ws) -> list[tuple[int, Optional[int]]]:
     """[(사진 열, 정보 열 또는 None)] (0-based).  2행 머리가 '정보' 인 열의 왼쪽이 사진 열.
     없으면 C 하나(매칭 요약 · 미매칭 · 한 시트 추출)."""
@@ -261,14 +274,12 @@ def load_excel_ref(xlsx, progress: Optional[Callable] = None,
     per_sheet: dict = {}                       # 시트 → 슬롯 → {파일명}
     for n, (ws, img, r, c, info_c) in enumerate(jobs, start=1):
         slot = _slot_of(_text(ws.cell(row=r, column=2).value))
-        body = _text(ws.cell(row=r, column=c + 1).value)
-        lines = [s for s in body.replace("\r", "").split("\n") if s.strip()]
+        lines = _cell_lines(ws.cell(row=r, column=c + 1).value)
         coord = parse_coord_lines(lines[1:])
         if info_c is None and not lines and (r, c + 1) not in anchors[ws.title]:
             info_c = c + 1                               # 미매칭 행: 사진 옆 칸이 정보다
         if coord is None and info_c is not None:         # 추출 · 미매칭: 옆 '정보' 칸
-            lines = [s for s in _text(ws.cell(row=r, column=info_c + 1).value)
-                     .replace("\r", "").split("\n") if s.strip()]
+            lines = _cell_lines(ws.cell(row=r, column=info_c + 1).value)
             coord = parse_coord_lines(lines[1:])
         name = _BAD_CHARS.sub("_", lines[0].strip()) if lines else ""
         if not name:

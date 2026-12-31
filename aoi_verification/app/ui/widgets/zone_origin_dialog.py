@@ -28,8 +28,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QDesktopServices, QDoubleValidator, QImage, QIntValidator, QPixmap
+from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtGui import QDoubleValidator, QImage, QIntValidator, QPixmap
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
                              QLabel, QLayout, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QTableWidget,
                              QTableWidgetItem, QVBoxLayout, QWidget)
@@ -1847,9 +1847,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
 
     def _offer_open(self) -> None:
         path = self._saved
-        target = sheets.ask_open_saved(self, path)
-        if target is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+        sheets.ask_open_saved(self, path, notes=self._exporter.missed_notes())
 
     def _on_excel_failed(self, msg: str) -> None:
         if not self._overlay_on:

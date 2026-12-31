@@ -22,6 +22,7 @@ np = pytest.importorskip("numpy")
 from PyQt6.QtWidgets import QApplication                  # noqa: E402
 
 from aoi_verification.app import i18n                     # noqa: E402
+from aoi_verification.app.ui import saved_file            # noqa: E402
 
 
 def _pump():
@@ -187,7 +188,7 @@ def test_save_buttons_are_named_blue_and_top_right(styled_qapp, tmp_path):
 def test_saved_line_shows_time_and_opens_the_folder(styled_qapp, tmp_path, monkeypatch):
     from aoi_verification.app.ui.widgets import tool_open_save as T
     opened = []
-    monkeypatch.setattr(T.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
+    monkeypatch.setattr(saved_file.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
     line = T.SavedLine()
     assert not line.isVisibleTo(line.parentWidget() or line) or line.isHidden()
     line.show_saved(tmp_path / "a.xlsx", when=datetime(2026, 11, 24, 15, 30))
@@ -226,7 +227,7 @@ def test_overkill_export_shows_the_saved_line(styled_qapp, tmp_path, monkeypatch
     dlg = T.ThresholdPreviewDialog()
     try:
         monkeypatch.setattr(dlg, "_export_text", lambda opts, uri: "<p>x</p>")
-        monkeypatch.setattr(T.QDesktopServices, "openUrl", lambda url: True)
+        monkeypatch.setattr(saved_file.QDesktopServices, "openUrl", lambda url: True)
         dlg._export_to(str(tmp_path / "o.html"))
         import time
         t0 = time.perf_counter()
@@ -290,7 +291,7 @@ def _save_once(app, monkeypatch, tmp_path, tool: str, choice: str, *, hide: bool
         dlg = _show(M.ThresholdPreviewDialog())
         monkeypatch.setattr(dlg, "_export_text", lambda opts, uri: "<p>x</p>")
         out, save = tmp_path / "o.html", dlg._export_to
-    monkeypatch.setattr(M.QDesktopServices, "openUrl", lambda url: opened.append(Path(url.toLocalFile())))
+    monkeypatch.setattr(saved_file.QDesktopServices, "openUrl", lambda url: opened.append(Path(url.toLocalFile())))
     try:
         save(str(out))
         if hide:

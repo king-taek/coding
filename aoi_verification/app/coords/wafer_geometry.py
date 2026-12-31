@@ -37,6 +37,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from .ini_text import decode_ini_bytes, is_file, read_ini_text, cache_reads, note_read_failure
 from .models import (CAMTEK_COL_OFFSET, CAMTEK_PITCH_X, CAMTEK_PITCH_Y,
                      DEFAULT_WAFER_DIAMETER, KLA_ZERO_X, KLA_ZERO_Y)
@@ -388,7 +389,7 @@ def _ini_text(path: Path) -> Optional[str]:
 
 @lru_cache(maxsize=1024)
 def _ini_text_cached(path: Path) -> str:
-    return decode_ini_bytes(path.read_bytes())      # OSError 는 캐시되지 않고 위로
+    return decode_ini_bytes(nas_wait.read_bytes(path))      # OSError 는 캐시되지 않고 위로
 
 
 def _search_dirs(folder: Path) -> list[Path]:
@@ -718,7 +719,7 @@ def _dielut_by_recipe(folder: Path) -> dict[Optional[int], frozenset[tuple[int, 
     """``DieLut.dat`` 칸을 레시피(``RecipeNum``)별로 — 번호가 없는 레코드는 키 ``None``.  없으면 빈 dict."""
     p = folder / _DIELUT_FILE
     try:
-        st = p.stat()
+        st = nas_wait.stat(p)
     except OSError as e:
         note_read_failure(e)
         return {}
@@ -733,7 +734,7 @@ def _dielut_by_recipe(folder: Path) -> dict[Optional[int], frozenset[tuple[int, 
 @lru_cache(maxsize=256)
 def _dielut_records(p: Path, _mtime_ns: int, _size: int
                     ) -> tuple[tuple[Optional[int], frozenset[tuple[int, int]]], ...]:
-    txt = p.read_bytes().decode("utf-8", "replace")     # OSError 는 위로 — 캐시하지 않는다
+    txt = nas_wait.read_bytes(p).decode("utf-8", "replace")     # OSError 는 위로 — 캐시하지 않는다
     by: dict[Optional[int], set[tuple[int, int]]] = {}
     for m in _DIELUT_REC.finditer(txt):
         kv = dict(_DIELUT_ATTR.findall(m.group(1)))
@@ -783,7 +784,7 @@ def _int_key(path: Path, key: str) -> Optional[int]:
 @cache_reads(256)
 def _recipe_label_shifts(folder: Path) -> tuple[tuple[int, tuple[int, int]], ...]:
     # 폴더를 못 읽으면(OSError) 위로 올린다 — 빈 값을 캐시하면 순단 한 번이 실행 내내 굳는다(A4).
-    names = sorted(f.name for f in folder.iterdir() if _RECIPE_PI.match(f.name))
+    names = sorted(f.name for f in nas_wait.iterdir(folder) if _RECIPE_PI.match(f.name))
     if not names:
         return ()
     base = folder / _EXPORT_FILE
@@ -1219,7 +1220,7 @@ def _lot_cells(folder: Path, px: float, py: float
         return own
     dia, (cx, cy), _ = key
     r = dia / 2.0
-    siblings = sorted(p for p in folder.parent.iterdir()     # OSError 는 캐시하지 않고 위로
+    siblings = sorted(p for p in nas_wait.iterdir(folder.parent)     # OSError 는 캐시하지 않고 위로
                       if p != folder and is_file(p / _DIE_MAP_FILE))
     union: set[tuple[int, int]] = set()
     for sib in siblings:
@@ -1295,8 +1296,8 @@ def die_map_cells(folder: Path, px: float, py: float
     for base in _search_dirs(folder):
         dat = base / _DIE_MAP_FILE
         try:
-            st = dat.stat()
-            md = Path(str(dat) + ".md").stat()
+            st = nas_wait.stat(dat)
+            md = nas_wait.stat(Path(str(dat) + ".md"))
         except OSError as e:
             note_read_failure(e)
             continue
@@ -1321,7 +1322,7 @@ def _dat_cells(dat: Path, _mtime_ns: int, _size: int, _md_mtime_ns: int,
     if vt_x != _VT_DOUBLE or vt_y != _VT_DOUBLE:
         return None
     try:
-        data = dat.read_bytes()
+        data = nas_wait.read_bytes(dat)
     except OSError as e:
         note_read_failure(e)
         return None
@@ -1454,8 +1455,7 @@ def kla_geometry(folder: Path) -> KlaGeometry:
     try:
         info = kla_info._find_info_file(folder)
         if info is not None:
-            with info.open("rb") as fh:
-                head = fh.read(kla_info._HEAD_BYTES)
+            head = nas_wait.read_head(info, kla_info._HEAD_BYTES)
             geom = parse_kla_header(head.decode("utf-8", errors="replace"))
             if geom is not None:
                 if geom.source == "DiePitch":

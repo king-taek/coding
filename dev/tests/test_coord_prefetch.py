@@ -236,7 +236,7 @@ def test_selection_done_checks_what_was_read_before_anything_uses_it(_mw, monkey
     class _Call:
         done = SimpleNamespace(connect=lambda _f: None)
 
-        def __init__(self, fn, failed=None):
+        def __init__(self, fn, failed=None, **_k):
             self.fn = fn
     from aoi_verification.app.coords import notch
     monkeypatch.setattr(notch, "detect", lambda d: order.append("read") or "아래")
@@ -247,9 +247,10 @@ def test_selection_done_checks_what_was_read_before_anything_uses_it(_mw, monkey
     win._coord_prefetch = _Pre()
     win._loading = SimpleNamespace(show_overlay=lambda *a, **k: None, set_progress=lambda *a: None)
     win._on_notch_guess = None
+    win._slot_numbers = lambda: order.append("slots")
     for name in ("_stop_coord_prefetch", "_finish_coord_prefetch", "_start_notch_auto"):
         setattr(win, name, getattr(_mw.MainWindow, name).__get__(win))
     _mw.MainWindow._calibrate_then(win, [], {})
-    assert order == ["stop", "worker", "finish", "read", "read", ("아래", "아래")]
+    assert order == ["stop", "worker", "finish", "slots", "read", "read", ("아래", "아래")]
     assert win._coord_prefetch is None
     win._stop_coord_prefetch()                         # 없으면 아무 일도 없다

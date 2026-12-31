@@ -17,7 +17,7 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from ..utils import paths
+from ..utils import nas_wait, paths
 from .scan_image import CROP_SIDE_UM, SCAN_LIST_NAME
 
 __all__ = ["manifest_sig", "get", "put"]
@@ -28,7 +28,7 @@ _VERSION = "2"   # 2: 다중 레시피 Scan 이 레시피별 픽셀 크기로 �
 
 def _sig_of(path) -> Optional[str]:
     try:
-        st = os.stat(path)
+        st = nas_wait.stat(path)
     except OSError:
         return None
     return f"{st.st_mtime_ns}:{st.st_size}"

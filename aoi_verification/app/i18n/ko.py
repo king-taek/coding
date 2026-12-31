@@ -27,6 +27,9 @@ BTN_STOP = "중지"
 BTN_SKIP = "건너뛰기"
 BTN_KEEP_READ = "여기까지만"
 LOADING_DONE_TITLE = "완료"
+# 서버가 끊겨 기다리는 동안(`utils/nas_wait.py`) — 표제 자리에 뜬다.  30초가 넘으면 아래 말과 [다시 시도] · [중지].
+LOADING_WAIT_FMT = "서버를 기다리는 중 · {s}초"
+LOADING_LOST_TITLE = "서버에 연결되지 않습니다"
 CANDIDATES_FAILED = "차순위 후보를 만들지 못했습니다"
 
 # ── 로딩 오버레이(타이틀블록) ─────────────────────────────────────────────
@@ -97,6 +100,25 @@ MATCH_CANCEL_CONFIRM_FMT = (
     "\n"
     "계산한 결과는 저장되지 않습니다."
 )
+# 덜 복사된 웨이퍼 — 선별 화면 위 한 줄(온전하면 없다)과 그 버튼(2026-12-31).
+GAP_SHORT_FMT = "{name} {total}장 중 {have}장만 있음"
+GAP_CUT_FMT = "{name} 정보파일 끊김"
+GAP_NO_FOLDER_FMT = "{name} 폴더 없음"
+GAP_NO_PHOTO_FMT = "{name} 사진 없음"
+GAP_UNREAD_FMT = "{name} 못 읽음"
+GAP_MORE_FMT = " 외 {n}개"
+GAP_DROPPED_FMT = "뺀 웨이퍼 {names}"
+BTN_GAP_RECHECK = "다시 확인"
+BTN_GAP_RECHECKING = "확인 중"
+BTN_GAP_RESTART = "처음부터 다시 읽기"
+BTN_GAP_DROP = "이 웨이퍼 빼기"
+BTN_GAP_DROP_SOME = "웨이퍼 빼기"
+BTN_GAP_UNDROP = "다시 넣기"
+BTN_GAP_OPEN = "폴더 열기"
+GAP_ADDED_FMT = "사진 {n}장을 더함"
+GAP_NOTHING_NEW = "새로 온 사진 없음"
+GAP_RESTART_CONFIRM_FMT = "지금까지 정하신 {n}장은 지워집니다."
+GAP_RESTART_KEEP_FMT = "검증으로 고르신 {n}장은 다시 쓸지 여쭙습니다."
 SELECT_BACK_CONFIRM_TITLE = "설정으로 돌아가기"
 SELECT_BACK_CONFIRM_FMT = (
     "지금까지 결정한 {n}장이 사라지고 설정 화면으로 돌아갑니다.\n"
@@ -116,6 +138,11 @@ BTN_NEW_SESSION = "새 검증 시작"
 NEW_SESSION_CONFIRM_TITLE = "새 검증 시작"
 NEW_SESSION_CONFIRM_BODY = (
     "아직 엑셀로 저장하지 않았습니다.  지금 새 검증을 시작하면 이번 결과가 사라집니다.\n"
+    "계속할까요?"
+)
+# 끝낸 검증 기록이 남은 결과 — 버려도 같은 폴더로 다시 열린다(`ui/finished_flow.py`).
+NEW_SESSION_CONFIRM_KEPT_BODY = (
+    "아직 엑셀로 저장하지 않았습니다.  같은 폴더를 넣으시면 이 결과를 다시 열 수 있습니다.\n"
     "계속할까요?"
 )
 # 결과 화면 → 전용 검토 화면으로 되돌아가기(검토 결과는 그대로 보존된다).
@@ -148,6 +175,7 @@ MULTI_VAL_SUMMARY_COL_REF_FMT = "기준 사진 ({machine})"
 MULTI_VAL_STATUS_FOUND = "찾음"
 MULTI_VAL_STATUS_MISSED = "놓침"
 MULTI_VAL_STATUS_NO_SLOT = "비교 못 함(짝 슬롯 없음)"
+MULTI_VAL_STATUS_CANNOT = "비교 못 함(좌표 못 읽음)"
 MULTI_VAL_DUPLICATE_FMT = "같은 폴더가 두 번 들어 있습니다:\n{path}"
 SETUP_FOLDER_LABEL = "최상위 폴더"
 SETUP_MACHINE_LABEL = "호기 번호"
@@ -171,12 +199,29 @@ RESULT_REF_ROOT_FMT = "기준  {path}"
 RESULT_VAL_ROOT_FMT = "검증  {path}"
 RESULT_SLOT_ONLY_REF_FMT = "슬롯 불일치(기준): {names}"
 RESULT_SLOT_ONLY_VAL_FMT = "슬롯 불일치(검증): {names}"
+# 폴더는 있는데 못 읽은 웨이퍼 — '한쪽에만 있다' 고 하지 않는다.
+RESULT_UNREAD_REF_FMT = "폴더를 못 읽음(기준): {names}"
+RESULT_UNREAD_VAL_FMT = "폴더를 못 읽음(검증): {names}"
 # ★ 결과 타일은 '매치' / '매치 없음' 둘만 쓴다(현택님 2026-11-24 — '일치'·'미매칭' 안 씀).
 #   검토가 끝난 뒤에는 '허용 초과' 도 사람이 남긴 매치라 '매치' 에 들어 있다 — 따로 세지 않는다.
 #   낱말 규약: **매칭 = 과정/기능**(설정·중단·엔진), **매치 = 결과 한 건**(검토·확정).
 STAT_MATCHED = "매치"
 STAT_NO_MATCH = "매치 없음"
 STAT_SLOT_MISMATCH = "슬롯 불일치"
+# 상대 쪽을 못 읽어 **견줄 수 없던** 사진 — '매치 없음'(견줬는데 짝이 없음)과 따로 센다(2026-12-31).
+STAT_CANNOT = "비교 못 함"
+CANNOT_LINE_FMT = "{names} · {why}"
+CANNOT_NO_COORD_FMT = "{side} 좌표 없음"
+CANNOT_FRAME = "좌표 기준이 다름"
+POOL_UNKNOWN_FMT = "{side} {n}장 자리 모름"
+NAMES_MORE_FMT = "{names} 외 {n}장"
+BTN_REREAD = "다시 읽기"
+BTN_EYE_COMPARE = "눈으로 비교"
+LOAD_REREAD = "좌표 다시 읽는 중"
+REREAD_NONE = "새로 맞은 사진 없음"
+RESAVE_NEEDED = "다시 저장 필요"
+RESULT_DROPPED_FMT = "뺀 웨이퍼: {names}"
+DROPPED_WORD = "뺀 웨이퍼"
 # 교차검증(양방향) — '매치 없음' 을 어느 장비에만 있었는지로 나눈다.
 STAT_ONLY_REF = "매치 없음(기준)"
 STAT_ONLY_VAL = "매치 없음(검증)"
@@ -455,6 +500,7 @@ CLOSE_LOST_SELECT_FMT = "선별 결정 {n}장"
 CLOSE_LOST_MATCH = "매칭 진행"
 CLOSE_LOST_REVIEW = "검토 결과"
 CLOSE_LOST_RESULT = "저장 안 한 결과"
+CLOSE_RESULT_KEPT = "아직 엑셀로 저장하지 않았습니다.  같은 폴더를 넣으시면 이 결과를 다시 열 수 있습니다."
 CLOSE_LOST_CROSS_FIRST = "1차 검토 결과"
 CLOSE_CONFIRM_CLOSE = "닫기"
 CLOSE_CONFIRM_KEEP = "계속 작업"
@@ -634,6 +680,12 @@ COMPARE_HINT = "← → 후보 · 휠 확대 · F 맞춤 · 드래그 이동 · 
 # 크게 보기 창이 이미 ←/→ + Enter + Esc 문법을 쓰므로,
 # 같은 목적의 이 화면만 키가 다르면 손이 마지막에만 마우스로 옮겨 간다.
 COMPARE_HINT_ACTION = "← → 후보 · Enter 선택 · 휠 확대 · F 맞춤 · 드래그 이동 · 우클릭 메뉴"
+# 매치 검토에서 연 비교 창 — 창을 닫지 않고 목록의 앞 · 다음 줄로(현택님 고르심 2026-12-31).
+COMPARE_HINT_ROWS = "↑ ↓ 줄 · ← → 후보 · Enter 매치"
+COMPARE_ROW_PREV = "▲ 이전 줄"
+COMPARE_ROW_NEXT = "다음 줄 ▼"
+COMPARE_ROW_AT_FMT = "줄 {n} / {total}"
+COMPARE_CAND_AT_FMT = "후보 {at}"
 # 단일 풀스크린 뷰어 — 화면에 사진 말고는 아무 표시가 없어 확대가 되는 줄 모른다.
 VIEWER_HINT = "휠 확대 · F 맞춤 · 드래그 이동 · Ctrl+C 복사 · Esc 닫기"
 # Scan 범위 박스가 있는 뷰어 — 박스 밑 결함을 보려고 끄는 버튼.
@@ -766,6 +818,10 @@ SETUP_WAFER_COUNT_FMT = "웨이퍼 폴더 {n}개"
 SETUP_WAFER_FOLDER = "웨이퍼 한 장 폴더 · 한 칸 위 LOT 폴더가 필요합니다"
 SETUP_LOTS_FMT = "LOT 폴더 {n}개가 들어 있음 · 그중 하나를 넣으세요"
 SETUP_LIFTED_FMT = "윗 LOT 폴더로 바꿈 · {name}"
+# 맞는 짝인지 시작 전에 말한다(현택님 고르심 2026-12-31) — 검증 칸 아래 한 줄.
+SETUP_PAIR_LAYER_FMT = "기준 {ref} · 검증 {val} — 공정이 다릅니다"
+SETUP_PAIR_NONE = "기준과 같은 웨이퍼 없음"
+SETUP_PAIR_SAME_FMT = "기준과 같은 웨이퍼 {n}장"
 START_BLOCKED_HINT = "기준·검증 폴더를 먼저 지정하세요."
 # 폴더 존재 확인이 아직 안 끝났을 때 — 네트워크 폴더는 응답이 느릴 수 있다 (P-15).
 START_CHECKING_HINT = "폴더를 확인하는 중"
@@ -853,6 +909,8 @@ SAVE_SUCCESS_TITLE = "저장 완료"
 SAVE_FAIL_TITLE = "저장 실패"
 SAVE_SUCCESS_FMT = "엑셀 저장 완료:\n{path}"
 SAVE_SUCCESS_OTHER_FMT = "저장 완료:\n{path}"       # 그림 · HTML
+SAVE_MISSED_FMT = "사진 {n}장 못 넣음"                 # 파일이 깨졌거나 그것만 읽히지 않은 사진
+SAVE_UNREAD_FMT = "폴더를 못 읽은 웨이퍼: {names}"      # Defect 추출
 SAVE_FAIL_FMT = "저장 실패 · {error}"
 # ★ 가장 흔한 실패는 결과 파일이 엑셀에서 열려 있는 경우다.  OS 원문만 보여 주면
 #   무엇을 해야 할지 알 수 없으므로 **다음 행동을 먼저** 말한다.
@@ -869,11 +927,13 @@ SAVE_FAIL_LOCKED_FMT = (
 #   '매치 없음' 으로 바꿨다(현택님 2026-11-24) — 시트 이름·메모는 되읽는 곳이 없다
 #   (`utils/excel_ref` 는 시트 이름 대신 머리줄로 배치를 고르고, 메모는 읽지 않는다).
 SLOT_MISMATCH_SHEET = "Slot 불일치 목록"
+SLOT_MISMATCH_UNREAD = {"ref": "기준 못 읽음", "val": "검증 못 읽음"}
 SHEET_UNMATCHED = "매치 없음 사진"
 # 미매칭 행 D열 — 결함 geometry(area/width/length/contrast) 표기.  Surface.flt 에서
 # 환산해 파일명 아래 회색 글씨로 덧붙인다.  값을 못 얻을 때의 명시적 마커:
 GEOM_NOT_SUPPORTED = "측정정보 미지원 자재"   # Surface.flt 자체가 없는 자재(예: KLA)
 GEOM_NO_DATA = "측정정보 없음"               # Surface.flt 는 있으나 매칭 실패
+GEOM_UNREAD = "측정정보를 못 읽음"            # 폴더나 파일을 못 읽었다(서버 끊김 등)
 # KLA 결함 — 변환값(Camtek 좌표계) 아래에 KLA 자체 원본 좌표(XREL/YREL)도 표기.
 # ★ 줄바꿈은 붙이지 않는다 — 줄을 잇는 쪽(엑셀 exporter)이 "\n" 을 앞에 붙인다.
 EXPORT_KLA_NATIVE_FMT = "KLA원본 x {x:.0f} / y {y:.0f} ㎛"
@@ -1447,6 +1507,11 @@ EXTRACT_SLOT_NEED_FOLDER = "먼저 이 줄의 폴더를 선택하세요."
 CROSS_SWITCH = "교차검증 (양방향)"
 # 엑셀 — 검증에만 있는 사진 행의 메모.  기준 쪽은 NOTE_UNMATCHED.
 NOTE_ONLY_VAL = "매치 없음 (검증에만 있음)"
+# 엑셀 — 짝 없는 줄의 정보 칸 맨 위 두 줄(2026-12-31).  둘째 줄은 아래 이름 · 좌표가 어느 쪽 사진의 것인지다.
+# 이전 결과 엑셀 읽기(`utils/excel_ref`)가 둘째 줄을 보고 그 아래부터 읽는다.
+EXCEL_NO_MATCH = "매치 없음"
+EXCEL_INFO_OF_REF = "기준 사진"
+EXCEL_INFO_OF_VAL = "검증 사진"
 EXTRACT_WAFER_MAP_SWITCH = "Wafer Map 시트 넣기"
 BTN_EXTRACT_START = "추출 시작"
 # 선별 화면을 추출에 쓸 때 바꿔 끼우는 문구(`SelectPage.set_extract_mode`) — 키는 매칭
@@ -1920,6 +1985,18 @@ SLOT_MAP_NOTES_HEAD = "스캔 확인"
 RESUME_BAR_TEXT = "마치지 못한 검증이 있습니다 — 이전 입력값(폴더·호기·판정 기준)을 불러올 수 있습니다."
 RESUME_BAR_LOAD = "이전 입력값 불러오기"
 RESUME_BAR_CLEAR = "지우기"
+# 끝낸 검증 다시 열기 — 위와 같은 띠
+REOPEN_BAR_FMT = "{when} 에 끝낸 검증 · 매치 {matches} · 매치 없음 {misses}"
+REOPEN_BAR_CANNOT_FMT = " · 비교 못 함 {n}"
+REOPEN_BAR_OPEN = "다시 열기"
+LOAD_REOPEN = "그때 파일이 그대로인지 확인 중"
+REOPEN_FAILED_TITLE = "다시 열 수 없습니다"
+REOPEN_FILES_FMT = "끝낸 뒤에 폴더의 파일이 바뀌었습니다.\n{counts}\n예: {name}"
+REOPEN_GONE_FMT = "없어짐 {n}"
+REOPEN_CHANGED_FMT = "바뀜 {n}"
+REOPEN_ADDED_FMT = "새로 생김 {n}"
+REOPEN_UNREACHABLE_FMT = "폴더를 읽지 못했습니다.  서버 연결을 확인하신 뒤 다시 눌러 주세요.\n{path}"
+REOPEN_BROKEN = "저장해 둔 결과를 읽지 못했습니다.  [검증 시작] 으로 새로 하셔야 합니다."
 # P21 — 크게 보기 실패
 PHOTO_OPEN_FAILED = "사진을 열지 못했습니다 (파일이 옮겨졌거나 손상됨)"
 

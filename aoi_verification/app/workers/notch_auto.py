@@ -19,6 +19,7 @@ Kendall RDL4 Notch Right: 90° 돌린 뒤 약 635 µm) — 그대로 tol 로 세
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
@@ -28,6 +29,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 from ..coords import calibration as _calib
 from ..coords import notch
 from ..coords.models import gate_cells
+from ..utils import nas_wait
 from .coord_matcher import _match_neighbors
 
 __all__ = ["AutoNotch", "score_directions", "NotchAutoWorker", "MAX_SLOTS"]
@@ -140,10 +142,12 @@ def score_directions(groups: Sequence[Tuple[Sequence, Sequence]],
 
     ``stop()`` 이 참이면 다음 방향을 세기 전에 그만두고 '판단 안 함' 을 돌려준다 — Notch 창을 닫으면
     결과를 버리므로 끝까지 셀 까닭이 없다(C10③).  멈추지 않으면 결과는 예전과 같다."""
-    if resolve is None:
-        from ..coords import resolve_batch as resolve
     paths = [p for refs, vals in groups for p in (*refs, *vals)]
-    coords = resolve(paths)
+    if resolve is None:
+        from ..coords import keep_die_frame, resolve_batch
+        coords, _off = keep_die_frame(resolve_batch(paths), groups)      # 매칭과 같은 좌표 틀
+    else:
+        coords = resolve(paths)
     total = sum(1 for refs, _v in groups for p in refs if coords.get(p) is not None)
     scores: Dict[str, int] = {}
     offsets: Dict[str, Tuple[float, float]] = {}
@@ -208,11 +212,19 @@ class NotchAutoWorker(QThread):
                  parent=None) -> None:
         super().__init__(parent)
         self._args = (groups, ref_root, val_root, ref_dir, tol)
+        self._stop = threading.Event()
+
+    def stop(self) -> None:
+        """그만둔다 — 서버를 기다리던 중이어도 바로.  결과는 받는 쪽이 버린다."""
+        self._stop.set()
 
     def run(self) -> None:  # type: ignore[override]
         try:
-            self.done.emit(score_directions(*self._args, progress=self.progress.emit,
-                                            stop=self.isInterruptionRequested))
+            with nas_wait.wait_here(nas_wait.Job(self._stop)):
+                res = score_directions(*self._args, progress=self.progress.emit, stop=self._stop.is_set)
+            self.done.emit(res)
+        except nas_wait.Stopped:
+            return
         except Exception:
             _LOG.exception("Notch 자동 감지 실패")
             self.done.emit(AutoNotch(None, 0, 0, 0))

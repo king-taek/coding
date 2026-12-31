@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Optional
 
 from ..coords import kla_info
-from ..coords.ini_text import cache_reads, read_ini_text
+from ..coords.ini_text import cache_reads, is_file, read_ini_text
 
 __all__ = ["TitleParts", "parse_title_parts", "read_title_parts", "read_active_slot",
            "slot_numbers_of", "WaferIds", "read_wafer_ids"]
@@ -143,6 +143,16 @@ def _read_folder(folder: Path) -> TitleParts:
     return TitleParts(material=tp.material, layer=tp.layer, sm=sm)
 
 
+def read_layer(folder: Path) -> tuple[str, bool]:
+    """웨이퍼 폴더 하나의 ``(Layer, KLA 인가)`` — 두 폴더가 맞는 짝인지 볼 때 쓴다.  여는 파일은 한둘이다."""
+    text = read_ini_text(folder / "Params_WaferInfo.ini") or ""
+    m = _SETUP_PATH.search(text) or _RESULT_PATH.search(text)
+    if m:
+        return parse_title_parts(job=m.group(1).strip()).layer, False
+    device, step = kla_info.read_device_step(folder)
+    return parse_title_parts(step=step or "").layer, bool(device)
+
+
 def read_title_parts(root: Path) -> TitleParts:
     """``root`` 자신과 **첫 슬롯** 폴더에서 자재·Layer·S/M 추천값을 읽는다.
 
@@ -190,7 +200,7 @@ def read_active_slot(folder: Path) -> Optional[str]:
     """
     try:
         ini = Path(folder) / _INI_NAME
-        if not ini.is_file():
+        if not is_file(ini):
             return None
         m = _ACTIVE_SLOT.search(read_ini_text(ini) or "")
         return m.group(1) if m else None

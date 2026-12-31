@@ -19,6 +19,7 @@ import re
 from functools import partial
 from pathlib import Path
 from typing import Optional
+from ..utils import nas_wait
 from .ini_text import cache_reads, read_ini_text, scan_id_names
 
 # RecipesInfo.ini 의 [Recipe-<N>] 섹션 + 그 안의 Name=
@@ -72,7 +73,7 @@ def recipe_map(folder: Path) -> tuple:
             out = _scan(folder / fn for fn in _PREFERRED)
         if not out:
             try:
-                out = _scan(sorted(folder.glob("*.ini")))
+                out = _scan(sorted(nas_wait.glob(folder, "*.ini")))
             except OSError:
                 pass
         if not out:

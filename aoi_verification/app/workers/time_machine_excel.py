@@ -21,7 +21,7 @@ from PyQt6.QtCore import QThread
 
 from .. import i18n
 from ..utils import image_io
-from .exporter import ExporterSignals, save_xlsx_atomic
+from .exporter import ExporterSignals, fit_print_width, save_xlsx_atomic
 
 _LOG = logging.getLogger("aoi.time_machine")
 _KO = i18n.KO
@@ -33,6 +33,7 @@ LINE = "BFBFBF"
 LINK = "0563C1"
 PHOTO_ROW_PT = 120          # 사진 줄 높이(pt)
 PHOTO_PX = (168, 156)       # 사진 칸에 맞춘 긴 변(px) — 열 폭 24 · 줄 높이 120 에 든다
+ROW_PT = 16                 # 높이를 정하지 않은 줄(기본 15 pt 남짓) — 쪽 나누기 계산에만 쓴다
 COL_W = 24
 CORNER_W = 16
 CORNER_WARN_W = 26          # ⚠ 번호 줄이 있으면 A 열을 넓혀 사진 줄 높이 안에 다 보이게
@@ -94,6 +95,7 @@ def write_sheet(sheet: Sheet, dst: Path, progress=None, stop=None) -> Path:
     from openpyxl.drawing.image import Image as XLImage
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.pagebreak import Break
 
     wb = Workbook()
     ws = wb.active
@@ -146,9 +148,11 @@ def write_sheet(sheet: Sheet, dst: Path, progress=None, stop=None) -> Path:
             for c in (st, fn, ws.cell(top + 1, col)):
                 c.border = box
         top += BLOCK
-    ws.page_setup.orientation = "landscape"
-    ws.page_setup.fitToWidth = 1
-    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    page_pt = fit_print_width(ws, "1:2", landscape=True)
+    # 결함 하나(5줄)의 사진과 이름이 두 쪽으로 갈라지지 않게 묶음 사이에서만 쪽을 나눈다.
+    per_page = max(1, int((page_pt - 2 * ROW_PT) // (PHOTO_ROW_PT + (BLOCK - 1) * ROW_PT)))
+    for k in range(per_page, len(sheet.rows), per_page):
+        ws.row_breaks.append(Break(id=2 + k * BLOCK))
     if stop is not None and stop():
         raise InterruptedError
     dst = Path(dst)
