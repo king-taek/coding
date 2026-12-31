@@ -59,10 +59,28 @@ class ScanResult:
     slots: dict[str, Slot]
     ref_only: list[str]
     val_only: list[str]
+    # 이번 실행에서 뺀 웨이퍼 {이름 → 되돌릴 것}(:meth:`drop`) — 모든 단계가 위 셋만 보므로 뺀 것은 어디에도 안 나온다.
+    dropped: dict[str, tuple] = field(default_factory=dict)
 
     @property
     def common_slot_names(self) -> list[str]:
         return sorted(name for name, s in self.slots.items() if s.has_both)
+
+    def drop(self, name: str) -> None:
+        """웨이퍼 하나를 이번 실행에서 뺀다 — :meth:`undrop` 으로 그대로 돌아온다."""
+        if name in self.dropped:
+            return
+        only = next((k for k in ("ref_only", "val_only") if name in getattr(self, k)), None)
+        self.dropped[name] = (self.slots.pop(name, None), only)
+        if only:
+            getattr(self, only).remove(name)
+
+    def undrop(self, name: str) -> None:
+        slot, only = self.dropped.pop(name)
+        if slot is not None:
+            self.slots[name] = slot
+        if only:
+            getattr(self, only).append(name)
 
 
 # ---------------------------------------------------------------------------

@@ -433,7 +433,7 @@ class ExcelExporter(QThread):
             self._build_summary_sheet(wb, rows_input, index=0)
 
         # Slot 불일치 ---------------------------------------------------
-        if self._result.slot_only_ref or self._result.slot_only_val:
+        if self._result.slot_only_ref or self._result.slot_only_val or self._result.dropped:
             self._write_slot_mismatch_sheet(wb)
 
         # Wafer map — 슬롯별 + LOT 합산 PNG.  그림 한 장의 실패가 저장 전체를
@@ -1542,6 +1542,10 @@ class ExcelExporter(QThread):
             r += 1
         for s in self._result.slot_only_val:
             ws.cell(row=r, column=1, value="검증 전용")
+            ws.cell(row=r, column=2, value=s)
+            r += 1
+        for s in self._result.dropped:          # 후보 선별에서 뺀 웨이퍼 — 말없이 사라지지 않게
+            ws.cell(row=r, column=1, value=i18n.KO.DROPPED_WORD)
             ws.cell(row=r, column=2, value=s)
             r += 1
         # 다른 시트와 같은 모양(현택님 2026-11-25 Q4): 남색 머리 · 흰 굵은 글자 · 가는 격자 ·

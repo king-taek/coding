@@ -319,7 +319,7 @@ def test_back_from_matching_undoes_the_last_move_like_z(styled_qapp, tmp_path, m
     def back(snapshot):
         win = SimpleNamespace(_can_back_to_select=lambda: True, _stage1_a_snapshot=snapshot, _match_page=None,
                               _drop_match_state=lambda: None, _select_page=page, _slot_numbers=lambda: {},
-                              _show_page=lambda _p: None)
+                              _show_page=lambda _p: None, _start_gap_check=lambda: None)
         mw.MainWindow._back_to_select(win)
         return page._state
 

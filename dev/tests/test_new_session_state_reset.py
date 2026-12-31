@@ -27,6 +27,9 @@ from aoi_verification.app.ui.pages.setup_page import SetupInput  # noqa: E402
 class _NoState:
     """페이지 대역 — ``_autosave`` 는 두 페이지의 ``get_state()`` 만 부른다."""
 
+    class gap_bar:                           # `_on_start` 가 지난 실행의 '덜 복사된 웨이퍼' 줄을 치운다
+        show_state = staticmethod(lambda *a, **k: None)
+
     def get_state(self):
         return None
 

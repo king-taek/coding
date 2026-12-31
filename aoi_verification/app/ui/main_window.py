@@ -33,7 +33,7 @@ from ..coords import kla_info
 from ..models import cross_check
 from ..models import session as session_mod
 from ..models.lot_info import slot_numbers_of
-from ..models.result import FinalResult, MatchResult, MissEntry, extract_result
+from ..models.result import FinalResult, MatchResult, MissEntry, extract_result, short_names
 from ..models.slot import (LOT_SEP, ImageItem, ScanResult, drop_empty_unmatched,
                            kla_folder_slot_no, merge_unmatched_by_wafer_id,
                            push_one_sided_to_unmatched,
@@ -51,6 +51,7 @@ from .widgets import sheet_host as sheets
 from .widgets.sheet_host import SheetHost
 from .widgets.window_controls import add_fullscreen_shortcut
 from .finished_flow import FinishedFlow
+from .gap_flow import GapFlow
 from .multi_val_flow import MultiValFlow
 from .reread_flow import RereadFlow
 from .detached import BgCall, start_detached, stop_export
@@ -255,7 +256,7 @@ class _CoordQueryWorker(QThread):
             self.done.emit(None, str(exc) or exc.__class__.__name__)
 
 
-class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, QMainWindow):
+class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
 
     # 좁은 창에서도 동작하도록 충분히 작게 (#2 — 사용자 요청: 좌우 스크롤
     # 발생하지 않게 상하 스크롤만으로 충분한 상태).  Stage 1/2 페이지는
@@ -891,6 +892,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, QMainWindow):
         # 검증을 접었는데도 화면보호기가 세션 내내 막힌 채로 남는다.
         wakelock.release()
         self._stop_coord_prefetch()
+        self._cancel_gap_recheck()
         self._show_page(self._setup_page)
 
     def _on_match_cancelled(self) -> None:
@@ -1346,6 +1348,9 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, QMainWindow):
         # #14 세션 동안 OS 절전/화면보호기 억제.
         wakelock.acquire()
         self._reread_todo = []
+        self._gap_empty = {}
+        if self._select_page is not None:
+            self._reset_gaps()              # 지난 실행의 줄이 새 선별에 남지 않게
         self._stage1_a_snapshot = None      # 지난 실행의 선별로 돌아가지 않게(선별을 건너뛰는 실행도 있다)
         self._matches_a.clear()
         self._skipped_a.clear()
@@ -1589,6 +1594,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, QMainWindow):
         # 짝은 찾았지만 한쪽 사진이 0장인 슬롯을 '기준/검증 전용' 으로 되돌려 결과에 남긴다
         # (그대로 두면 common 에도 *_only 에도 없어 결과에서 통째로 사라진다).
         push_one_sided_to_unmatched(sr)
+        self._drop_in_this_leg(sr)
         common = sr.common_slot_names
         if not common:
             self._loading.hide_overlay()
@@ -1800,6 +1806,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, QMainWindow):
     def _stop_lazy_thumb_pools(self, wait_ms: int = 0) -> None:
         """뒤에서 도는 썸네일 풀과 좌표 미리 읽기를 멈춘다 — 새 실행·새 세션·종료 때."""
         self._stop_coord_prefetch()
+        self._cancel_gap_recheck()
         for name in ("_cand_pool", "_mid_pool", "_cross_b_pool", "_b_wait_pool"):
             pool = getattr(self, name, None)
             if pool is not None:
@@ -1933,6 +1940,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, QMainWindow):
         if self._multi_skip_select():        # 둘째 검증 장비부터 — 선별은 한 번만
             return
         self._phase = PHASE_A_SELECT
+        self._start_gap_check()
         self._start_coord_prefetch()
         self._enter_stage1_phase_a()
 
@@ -2129,6 +2137,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, QMainWindow):
         self._autosave()
 
     def _on_select_finished(self) -> None:
+        self._cancel_gap_recheck()          # 늦게 온 사진이 끝난 선별에 섞이지 않게
         if self._phase == PHASE_B_SELECT:
             targets = self._collect_panel(self._select_page.get_state().targets)
             queue = [it for slot in sorted(targets) for it in targets[slot]]
@@ -2146,6 +2155,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, QMainWindow):
                 "excluded": self._collect_panel(self._select_page.get_state().excluded),
                 # F2 — 매칭·검토에서 선별로 돌아올 때 [되돌리기] 를 이어 쓸 수 있게.
                 "history": list(getattr(self._select_page.get_state(), "history", ()) or ()),
+                "dropped": dict(getattr(self._select_page.get_state(), "dropped", None) or {}),
             }
             # ★ 한 장도 안 골랐으면 **되돌릴 기회를 준다**(사용자 요청).  기록
             #   (`_save_ref_selection`)보다 **먼저** 물어야 빈 선택이 '다음에 재사용할
@@ -2775,7 +2785,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, QMainWindow):
     def _extract_after_scan(self, sr: ScanResult) -> None:
         """스캔 직후 — 사진 없는 슬롯을 빼고, KLA 면 slot명을 WaferID 로 바꾼 뒤 썸네일로."""
         for name in [n for n, s in sr.slots.items() if not s.ref_images]:
-            sr.slots.pop(name)
+            self._gap_empty[name] = sr.slots.pop(name).ref_dir     # 덜 복사된 것이면 선별 화면이 말한다
         if not sr.slots:
             self._loading.hide_overlay()
             wakelock.release()
@@ -2965,6 +2975,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, QMainWindow):
             lot_machines=dict(zip(
                 lot_names(getattr(self._input, "extract_roots", None) or []),
                 getattr(self._input, "extract_machines", None) or [])))
+        result.dropped = sorted(getattr(self._scan, "dropped", None) or ())
         from ..workers import exporter as ex
 
         from_select = self._stack.currentWidget() is self._select_page
@@ -2975,6 +2986,8 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, QMainWindow):
                    (ex.RECIPE_LAYOUT_COLUMNS, i18n.KO.EXTRACT_SAVE_COLUMNS)]
         summary = i18n.KO.EXTRACT_SUMMARY_FMT.format(
             wafers=len(result.slot_images), n=len(result.unmatched_refs))
+        if result.dropped:
+            summary += "\n" + i18n.KO.RESULT_DROPPED_FMT.format(names=short_names(result.dropped))
         dst = choice = None
         while self._working_xlsx is not None:
             from .widgets.save_name_dialog import SaveNameDialog
@@ -3108,6 +3121,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, QMainWindow):
             slot_only_val=list(self._scan.val_only),
             unmatched_refs=unmatched_refs,
             pool_unknown=pool_unknown,
+            dropped=sorted(getattr(self._scan, "dropped", None) or ()),
             kla_folders=dict(getattr(self, "_kla_folders", {})),
             slot_numbers=self._slot_numbers(),
             # Wafer map — 슬롯마다 양쪽 사진 전부(매치 여부는 matches 로 가른다).
@@ -3501,6 +3515,12 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, QMainWindow):
             for host in (self._rail, self._status_bar)]
 
         self._select_page.finished.connect(self._on_select_finished)
+        bar = self._select_page.gap_bar
+        bar.recheck.connect(self._on_gap_recheck)
+        bar.restart.connect(self._on_gap_restart)
+        bar.drop.connect(self._on_gap_drop)
+        bar.undrop.connect(self._on_gap_undrop)
+        bar.open_folder.connect(self._on_gap_open)
         # Stage 1 [← 설정으로] — Stage 2 의 취소와 같은 자리로 돌아간다.
         self._select_page.cancelled.connect(self._on_select_cancelled)
         self._select_page.state_changed.connect(self._schedule_autosave)
@@ -3796,17 +3816,18 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, QMainWindow):
         from .pages.select_page import Stage1State
         st = Stage1State(queue=[], targets={k: list(v) for k, v in snap.get("targets", {}).items()},
                          excluded={k: list(v) for k, v in snap.get("excluded", {}).items()},
-                         history=list(snap.get("history", [])))
-        while st.history and not st.queue:
-            st.undo()
+                         history=list(snap.get("history", [])), dropped=dict(snap.get("dropped", {})))
+        while not st.queue and st.undo():
+            pass
         if not st.queue:        # 기록 없이 고른 것(재사용 등) — 검증 대상 마지막 장
             slot = sorted(k for k, v in st.targets.items() if v)[-1]
             st.queue.append(st.targets[slot].pop())
         self._phase = PHASE_A_SELECT
         self._select_page.load_state(
             queue=st.queue, targets=st.targets, excluded=st.excluded, history=st.history,
-            slot_numbers=self._slot_numbers(),
+            slot_numbers=self._slot_numbers(), dropped=st.dropped,
         )
+        self._start_gap_check()
         self._show_page(self._select_page)
 
     def _refresh_rail_criteria(self) -> None:

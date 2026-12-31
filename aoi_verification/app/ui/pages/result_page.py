@@ -408,6 +408,7 @@ class ResultPage(QWidget):
         self.eye_btn.setEnabled(self._val_pool is not None)
         for b in (self.reread_btn, self.eye_btn):
             b.setProperty("grade", "soft")
+            b.setFocusPolicy(Qt.FocusPolicy.ClickFocus)     # 결과가 뜨자마자 포커스 테두리가 서지 않게
             row.addWidget(b)
         row.addStretch(1)
         return row
