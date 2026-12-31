@@ -419,9 +419,7 @@ def test_action_grade_controls_actually_render_at_44(qapp):
         page.show()
         for _ in range(14):
             qapp.processEvents()
-        for name, w in (("검증 시작", page.start_btn),
-                        ("업데이트 확인", page.update_btn)):
-            assert w.height() >= 44, f"{name} 실측 {w.height()}px < 44"
+        assert page.start_btn.height() >= 44, f"검증 시작 실측 {page.start_btn.height()}px < 44"
     finally:
         page.deleteLater()
 

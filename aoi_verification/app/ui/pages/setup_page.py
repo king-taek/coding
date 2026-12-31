@@ -122,7 +122,6 @@ class SetupPage(QWidget):
 
     start_requested = pyqtSignal(object)             # SetupInput
     excel_ref_requested = pyqtSignal(str)            # 이전 결과 엑셀을 기준으로 (경로)
-    update_check_requested = pyqtSignal()            # '업데이트 확인' 버튼
     extract_mode_changed = pyqtSignal(bool)          # Defect 추출 ↔ 매칭 (레일 단계 이름)
     cross_mode_changed = pyqtSignal(bool)            # 교차검증 스위치 (레일 단계 이름)
     auto_all_changed = pyqtSignal(bool)              # 모든 사진 자동 (레일에서 후보 선별을 뺀다)
@@ -1716,8 +1715,6 @@ class SetupPage(QWidget):
         # Defect 타임머신 — 기준 Defect 자리를 같은 웨이퍼의 다른 공정 사진에서 찾는 도구.
         self.time_machine_btn = NeonButton(i18n.KO.TM_BUTTON, role="ghost")
         self.time_machine_btn.clicked.connect(lambda: self.show_page("time_machine"))
-        self.update_btn = NeonButton(i18n.KO.MENU_CHECK_UPDATE, role="ghost")
-        self.update_btn.clicked.connect(self.update_check_requested.emit)
         self._nav_buttons = {"match": self.match_btn, "image_info": self.image_info_btn,
                                  "wafer_map": self.wafer_map_btn, "extract": self.extract_btn,
                                  "gl": self.gl_btn, "threshold": self.threshold_btn,
@@ -1742,8 +1739,7 @@ class SetupPage(QWidget):
         for b, icon in ((self.image_info_btn, "camera"), (self.wafer_map_btn, "globe"),
                         (self.extract_btn, "doc"), (self.gl_btn, "bars"),
                         (self.threshold_btn, "sliders"), (self.zone_origin_btn, "search"),
-                        (self.time_machine_btn, "hourglass"),
-                        (self.update_btn, "refresh")):
+                        (self.time_machine_btn, "hourglass")):
             b.setIcon(rail_icon(icon))
         if not config.GL_HISTOGRAM_READY:
             # 누를 수 없게 하되 아이콘은 회색으로 바꾸지 않는다(사용자 요청 '아이콘은 그대로').
@@ -1751,13 +1747,13 @@ class SetupPage(QWidget):
             icon.addPixmap(icon.pixmap(QSize(20, 20)), QIcon.Mode.Disabled)
             self.gl_btn.setIcon(icon)
             self.gl_btn.setEnabled(False)
-        for b in (*self._nav_buttons.values(), self.update_btn):
+        for b in self._nav_buttons.values():
             b.setIconSize(QSize(20, 20))
             b.setProperty("_railText", b.text())
             b.setProperty("_railTip", b.toolTip())
         # 접힌 메뉴의 짧은 이름 — 버튼 맨 아래에 얹는다.  버튼 높이·아이콘 자리는 그대로(아이콘은
         # 위아래 가운데, 이름은 그 아래 빈 자리)라 접힘·펼침에서 아이콘 y 가 달라지지 않는다.
-        for key, b in (*self._nav_buttons.items(), ("update", self.update_btn)):
+        for key, b in self._nav_buttons.items():
             lay = QVBoxLayout(b)
             lay.setContentsMargins(0, 0, 0, self._RAIL_SHORT_BOTTOM)
             lay.addStretch(1)
@@ -1771,14 +1767,11 @@ class SetupPage(QWidget):
             b.setProperty("_railShort", lb)
             b.toggled.connect(self._rail_style_short_names)
         col.addStretch(1)
-        # 업데이트 확인 + 크레딧은 유틸리티라 도구 목록과 떨어진 메뉴 맨 아래.
-        self.update_btn.setProperty("grade", "rail")
-        self.update_btn.setFixedHeight(self._RAIL_ROW_H)
-        col.addWidget(self.update_btn)
+        # 크레딧은 도구 목록과 떨어진 메뉴 맨 아래.
         self._rail_credit = QLabel(i18n.KO.CREDIT, host)
         self._rail_credit.setProperty("role", "muted")
         col.addWidget(self._rail_credit)
-        # 레일 순서 계약(test_setup_controls) — 매칭 + 도구 넷.  업데이트는 맨 아래 따로.
+        # 레일 순서 계약(test_setup_controls) — 매칭 + 도구 넷.
         self._tool_buttons = [self.match_btn, self.image_info_btn, self.wafer_map_btn,
                               self.extract_btn, self.gl_btn, self.threshold_btn, self.zone_origin_btn]
         self._tool_rail = host
@@ -1787,17 +1780,11 @@ class SetupPage(QWidget):
         self._rail_t = 1.0
         # 서랍이 좁아지는 동안 버튼·글자가 칸을 밀어내지 않고 **가려지게** — 최소 폭을
         # 글자 폭이 아니라 아이콘 칸으로 낮춘다.
-        for b in (*self._nav_buttons.values(), self.update_btn):
+        for b in self._nav_buttons.values():
             b.setMinimumWidth(self._RAIL_ICON_W)
         for lb in (self._title_label, self._rail_credit):
             lb.setMinimumWidth(1)
             lb.setSizePolicy(QSizePolicy.Policy.Ignored, lb.sizePolicy().verticalPolicy())
-        # 접힌 메뉴는 크레딧을 숨기지만 자리는 남긴다 — 자리가 사라지면 [업데이트 확인] 이
-        # 그만큼 아래로 내려가 접힘·펼침에서 높이가 달랐다.  (위 setSizePolicy 가 이 표시를
-        # 지우므로 그 뒤에 둔다.)
-        keep = self._rail_credit.sizePolicy()
-        keep.setRetainSizeWhenHidden(True)
-        self._rail_credit.setSizePolicy(keep)
         self._rail_user_folded = False
         self._rail_tool_open = False         # 도구 화면에서 사용자가 펼쳤나(들어갈 때마다 접힘)
         self._rail_narrow_open = False       # 좁은 창에서 사용자가 펼쳤나(폭이 바뀌면 접힘)
@@ -1962,7 +1949,7 @@ class SetupPage(QWidget):
 
     def _rail_show_labels(self, on: bool) -> None:
         """이름 ↔ 아이콘만.  접힌 동안 이름은 툴팁으로 옮긴다(아이콘만으로는 뜻을 모른다)."""
-        for b in (*self._nav_buttons.values(), self.update_btn):
+        for b in self._nav_buttons.values():
             text, tip = b.property("_railText") or "", b.property("_railTip") or ""
             b.setText(text if on else "")
             lb = b.property("_railShort")
@@ -1977,7 +1964,7 @@ class SetupPage(QWidget):
 
     def _rail_geometry(self, on: bool) -> None:
         """줄 높이·간격·묶음 머리 여백 — 접기는 시작에, 펴기도 시작에 한 번에 바꾼다(끝에서 아이콘이 흔들리지 않게)."""
-        for b in (*self._nav_buttons.values(), self.update_btn):
+        for b in self._nav_buttons.values():
             self._rail_set_compact(b, not on)
         # 묶음 제목은 접히면 숨고(첫 묶음은 선도), 다음 묶음의 선만 남는다.  줄 간격(8)이 접히면 0 이 되므로
         # 그만큼을 머리줄 아래 여백에 얹어 아래 줄들의 세로 위치를 지킨다.
@@ -2027,7 +2014,7 @@ class SetupPage(QWidget):
     def _rail_style_short_names(self) -> None:
         """접힌 이름 색 — 선택된 메뉴는 accent, 나머지는 보조색(버튼 글자색과 같은 규칙)."""
         C = theme.TOKENS
-        for b in (*self._nav_buttons.values(), self.update_btn):
+        for b in self._nav_buttons.values():
             lb = b.property("_railShort")
             if lb is not None:
                 color = C["accent"] if b.isChecked() else C["ink2"]

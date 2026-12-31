@@ -36,7 +36,7 @@ def _icon_y(page, b) -> float:
 def test_folded_icons_keep_vertical_position_and_names_fit(styled_qapp):
     page = _page(styled_qapp)
     try:
-        btns = [*page._nav_buttons.values(), page.update_btn]
+        btns = list(page._nav_buttons.values())
         page._set_rail_folded(False, animate=False)
         for _ in range(5):
             styled_qapp.processEvents()
@@ -47,7 +47,7 @@ def test_folded_icons_keep_vertical_position_and_names_fit(styled_qapp):
         # 세로 위치 불변 — 접힌 칸은 아이콘을 칸 위에서 22(펼친 칸 44 의 가운데)에 둔다.
         assert [b.mapTo(page, QPoint(0, 0)).y() + 22 for b in btns] == open_y
         assert page._tool_rail.width() == 76
-        for key, b in zip([*page._nav_buttons, "update"], btns):
+        for key, b in zip(page._nav_buttons, btns):
             lb = b.property("_railShort")
             assert lb.isVisible() and lb.text() == i18n.KO.RAIL_SHORT_NAMES[key]
             assert lb.sizeHint().width() <= b.width()          # 76px 칸 안에서 안 잘림

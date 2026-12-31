@@ -442,12 +442,8 @@ UPDATE_FAILED = "업데이트에 실패했습니다. 잠시 후 다시 시도해
 # git 작업 폴더(개발)에서의 업데이트 — 덮어쓰지 않고 git pull 만 한다.
 UPDATE_GIT_FAILED = ("받지 못했습니다. 올리지 않은 커밋이나 수정한 파일이 있는지 "
                      "터미널에서 git status 로 확인해 주세요.")
-UPDATE_GIT_CHECK_FAILED = ("받을 커밋을 확인하지 못했습니다. 인터넷 연결과 지금 브랜치의 "
-                           "원격 연결을 확인해 주세요.")
 UPDATE_GIT_NO_INSTALL = "git 작업 폴더에는 다른 브랜치를 설치하지 않습니다."
 UPDATE_GIT_DEPS = "\n\n필요한 패키지 목록이 바뀌었습니다. requirements.txt 를 다시 설치해 주세요."
-UPDATE_CHECKING = "업데이트 확인 중"
-UPDATE_LATEST = "최신 버전입니다."
 CLOSE_CONFIRM_TITLE = "진행 중인 검증이 있습니다"
 CLOSE_CONFIRM_FMT = "지금 닫으면 사라지는 것: {lost}"
 # 다음에 켰을 때 실제로 돌아오는 것 — 폴더·호기는 이어하기 띠, 고른 사진은 [그대로 쓰기] 로(`_close_back_line`).
@@ -462,10 +458,6 @@ CLOSE_LOST_RESULT = "저장 안 한 결과"
 CLOSE_LOST_CROSS_FIRST = "1차 검토 결과"
 CLOSE_CONFIRM_CLOSE = "닫기"
 CLOSE_CONFIRM_KEEP = "계속 작업"
-UPDATE_CONNECT_FAILED = "업데이트 서버에 연결하지 못했습니다. 인터넷·프록시를 확인하세요."
-UPDATE_BTN_CHECKING = "확인 중"
-# 첫 화면 '업데이트 확인' 버튼 라벨(좌상단 도움말 메뉴 대체).
-MENU_CHECK_UPDATE = "업데이트 확인"
 # 접힌 왼쪽 메뉴 — 아이콘 아래에 붙는 짧은 이름(76px 폭 안에 들어가야 한다).
 # 왼쪽 메뉴 묶음 제목(현택님 2026-12-13 — 같은 기능끼리 묶고 선으로 가른다)
 RAIL_GROUP_WORK = "작업"
@@ -475,7 +467,6 @@ RAIL_SHORT_NAMES = {
     "match": "매칭", "image_info": "Defect 정보", "wafer_map": "Map",
     "extract": "추출", "gl": "GL", "threshold": "Overkill", "zone_origin": "Zone",
     "time_machine": "타임머신",
-    "update": "업데이트",
 }
 SETUP_SECTION_FOLDER = "1  폴더"
 SETUP_SECTION_MODE = "2  방식"
