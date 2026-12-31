@@ -56,6 +56,7 @@ BTN_EXCLUDE = "제외"
 # 되돌리기 키는 앱 어디서나 Z(Ctrl+Z 도 받음, `ui/undo_keys.py`) — 라벨에도 같은 꼴로 적는다
 #   (현택님 결정 2026-11-24).  선별·매칭·Overkill·Zone 이 이 라벨을 함께 쓴다.
 BTN_UNDO = "되돌리기 (Z)"
+BTN_UNDO_MANY_FMT = "{n}장 되돌리기 (Z)"      # 여러 장을 한 번에 옮긴 직후(후보 선별)
 BTN_SELECT_MODE = "여러 장 고르기"
 # Stage 1 좌측 패널 — 사진을 여러 장 고르면 헤더에 나타나는 일괄 액션.
 # ★ 예전엔 클릭 선택이 아무 데도 연결되지 않아 '테두리만 생기고 할 수 있는 게 없는'
@@ -70,6 +71,7 @@ BULK_SELECT_SUMMARY_FMT = "선택됨: {n}장"
 #   훨씬 많은 사진이 함께 처리될 수 있다.  실행 직전에 그 간극을 화면이 말한다.
 BULK_SELECT_SUMMARY_OFFPAGE_FMT = "선택됨: {n}장 (이 페이지 밖 {m}장 포함)"
 BULK_SELECT_EMPTY = "표시할 사진이 없습니다."
+BULK_GROUP_COUNT_FMT = " · {n} / {total}장"        # 웨이퍼 이름 옆 — 고른 장수 / 그 웨이퍼 전체(다른 쪽까지)
 BULK_SELECT_ALL = "전체 선택"
 BULK_DESELECT_ALL = "선택 해제"
 # 사진 크기 슬라이더 / 페이지네이션 / 우클릭 확대 (대량 표시 대응)

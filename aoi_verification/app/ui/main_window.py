@@ -3784,7 +3784,7 @@ class MainWindow(MultiValFlow, QMainWindow):
     def _back_to_select(self) -> None:
         """F2 — 매칭·검토 결과를 버리고 선별 결정을 그대로 둔 채 선별 화면으로.
 
-        스캔·썸네일은 그대로다.  마지막 결정 한 장을 가운데로 되돌려 큐가 비지
+        스캔·썸네일은 그대로다.  마지막 결정(Z 한 번과 같은 만큼)을 되돌려 큐가 비지
         않게 한다 — 빈 큐로 `load_state` 하면 곧바로 finished 가 나 매칭으로 간다."""
         if not self._can_back_to_select():
             return
@@ -3804,21 +3804,18 @@ class MainWindow(MultiValFlow, QMainWindow):
         if self._match_page is not None:
             self._match_page.discard_run()
         self._drop_match_state()
-        targets = {k: list(v) for k, v in snap.get("targets", {}).items()}
-        excluded = {k: list(v) for k, v in snap.get("excluded", {}).items()}
-        history = list(snap.get("history", []))
-        if history:
-            _act, item = history.pop()
-        else:                   # 기록 없이 고른 것(재사용 등) — 검증 대상 마지막 장
-            slot = sorted(k for k, v in targets.items() if v)[-1]
-            item = targets[slot][-1]
-        for pool in (targets, excluded):
-            lst = pool.get(item.slot)
-            if lst and item in lst:
-                lst.remove(item)
+        from .pages.select_page import Stage1State
+        st = Stage1State(queue=[], targets={k: list(v) for k, v in snap.get("targets", {}).items()},
+                         excluded={k: list(v) for k, v in snap.get("excluded", {}).items()},
+                         history=list(snap.get("history", [])))
+        while st.history and not st.queue:
+            st.undo()
+        if not st.queue:        # 기록 없이 고른 것(재사용 등) — 검증 대상 마지막 장
+            slot = sorted(k for k, v in st.targets.items() if v)[-1]
+            st.queue.append(st.targets[slot].pop())
         self._phase = PHASE_A_SELECT
         self._select_page.load_state(
-            queue=[item], targets=targets, excluded=excluded, history=history,
+            queue=st.queue, targets=st.targets, excluded=st.excluded, history=st.history,
             slot_numbers=self._slot_numbers(),
         )
         self._show_page(self._select_page)
