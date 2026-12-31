@@ -94,7 +94,7 @@ def geometry_measures(image_path: Path) -> tuple[str, list[Measure]]:
     """(status, 계측 목록).
 
     status 는 :func:`coords.geometry.resolve` 의 것을 그대로 넘긴다 —
-    ``ok`` / ``disabled`` / ``no_flt`` / ``no_data``.  ``ok`` 가 아니면 목록은 빈다.
+    ``ok`` / ``disabled`` / ``no_flt`` / ``no_data`` / ``unread``.  ``ok`` 가 아니면 목록은 빈다.
     """
     try:
         res = geometry.resolve(Path(image_path))
@@ -275,7 +275,7 @@ def geometry_lines(image_path: Path) -> list[str]:
     """Surface.flt 계측 줄.
 
     status 별 동작은 엑셀 표기와 동일하다: ``disabled`` → 빈 목록(마커도 안 띄움) /
-    ``no_flt`` → 미지원 자재 마커 / ``no_data`` → 데이터 없음 마커.
+    ``no_flt`` → 미지원 자재 마커 / ``no_data`` → 데이터 없음 마커 / ``unread`` → 못 읽음 마커.
     """
     status, ms = geometry_measures(Path(image_path))
     if status == "ok":
@@ -287,6 +287,8 @@ def geometry_lines(image_path: Path) -> list[str]:
         return []
     if status == "no_flt":
         return [i18n.KO.GEOM_NOT_SUPPORTED]
+    if status == "unread":
+        return [i18n.KO.GEOM_UNREAD]
     return [i18n.KO.GEOM_NO_DATA]        # "no_data"
 
 
@@ -358,6 +360,9 @@ def describe(image_path: Path) -> list[InfoGroup]:
                                    cluster=CLUSTER_STAMP))
     elif status == "no_data":
         defect_rows.append(InfoRow("", i18n.KO.GEOM_NO_DATA, stamp="none",
+                                   cluster=CLUSTER_STAMP))
+    elif status == "unread":
+        defect_rows.append(InfoRow("", i18n.KO.GEOM_UNREAD, stamp="none",
                                    cluster=CLUSTER_STAMP))
     # status == "disabled" 는 스탬프도 띄우지 않는다(엑셀과 같은 규칙).
 
