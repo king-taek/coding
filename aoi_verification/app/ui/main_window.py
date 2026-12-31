@@ -200,9 +200,11 @@ class _CalibPrepWorker(QThread):
     def run(self) -> None:  # type: ignore[override]
         try:
             from ..coords import calibration as cal
-            from ..coords import resolve_batch
+            from ..coords import keep_die_frame, resolve_batch
             paths = [it.path for refs, vals in self._groups for it in (*refs, *vals)]
-            coords = resolve_batch(paths, self.progress.emit)
+            coords, _off = keep_die_frame(          # 매칭과 같은 좌표 틀
+                resolve_batch(paths, self.progress.emit),
+                [([r.path for r in refs], [v.path for v in vals]) for refs, vals in self._groups])
             if self._notch_dirs:       # 보정 후보도 같은 방향으로 맞춘 좌표로 본다
                 from ..coords import notch
                 coords = notch.apply_notch(

@@ -140,10 +140,12 @@ def score_directions(groups: Sequence[Tuple[Sequence, Sequence]],
 
     ``stop()`` 이 참이면 다음 방향을 세기 전에 그만두고 '판단 안 함' 을 돌려준다 — Notch 창을 닫으면
     결과를 버리므로 끝까지 셀 까닭이 없다(C10③).  멈추지 않으면 결과는 예전과 같다."""
-    if resolve is None:
-        from ..coords import resolve_batch as resolve
     paths = [p for refs, vals in groups for p in (*refs, *vals)]
-    coords = resolve(paths)
+    if resolve is None:
+        from ..coords import keep_die_frame, resolve_batch
+        coords, _off = keep_die_frame(resolve_batch(paths), groups)      # 매칭과 같은 좌표 틀
+    else:
+        coords = resolve(paths)
     total = sum(1 for refs, _v in groups for p in refs if coords.get(p) is not None)
     scores: Dict[str, int] = {}
     offsets: Dict[str, Tuple[float, float]] = {}

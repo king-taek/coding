@@ -15,9 +15,13 @@ from typing import Optional
 from . import camtek_ini, camtek_live, excel_ref, kla_info
 from .models import DefectCoord
 
-__all__ = ["resolve", "resolve_batch", "clear_caches", "DefectCoord"]
+__all__ = ["resolve", "resolve_batch", "keep_die_frame", "clear_caches", "DefectCoord"]
 
 _LOG = logging.getLogger("aoi.coords")
+
+# die-내부 좌표를 내는 소스 중 **절대좌표로 되돌릴 수 없는** 것들.
+# (``camtek_ini`` 는 원시 X/Y 가 INI 에 남아 있어 :func:`resolve_batch` 가 되돌린다.)
+_DIE_ONLY = frozenset({"camtek_live", "kla"})
 
 
 def clear_caches() -> None:
@@ -83,9 +87,7 @@ def resolve_batch(paths, progress=None) -> dict:
 
     sources = {c.source for c in result.values() if c is not None}
 
-    # die-내부 좌표를 내는 소스 중 **절대좌표로 되돌릴 수 없는** 것들.
-    # (``camtek_ini`` 는 원시 X/Y 가 INI 에 남아 있어 아래에서 되돌린다.)
-    stuck = {"camtek_live", "kla"} & sources
+    stuck = _DIE_ONLY & sources
     if stuck and "camtek_abs" in sources:
         _LOG.warning(
             "이 실행에 die-내부 좌표(%s)와 절대 wafer 좌표가 섞여 있습니다. "
@@ -106,3 +108,40 @@ def resolve_batch(paths, progress=None) -> dict:
         raw = camtek_ini.load_raw_folder(p.parent).get(p.stem.lower())
         result[p] = camtek_ini.abs_coord(*raw) if raw is not None else None
     return result
+
+
+def keep_die_frame(coords: dict, slots) -> tuple[dict, frozenset]:
+    """:func:`resolve_batch` 의 결과에서 **상대가 KLA · Conder 뿐인 슬롯**만 die-내부 좌표로 둔다 → (새 좌표, 뺀 사진).
+
+    ``slots`` 는 슬롯마다 ``(기준 경로들, 검증 경로들)``.  :func:`resolve_batch` 는 die 크기를 못 읽은 Camtek 폴더가
+    하나라도 있으면 실행 전체를 절대좌표로 내린다.  KLA · Conder 에는 절대좌표가 없어, 그러면 멀쩡한 웨이퍼까지
+    모두 매치 0 이 됐다(2026-12-31 재현).  절대좌표로는 어차피 하나도 맞을 수 없는 그 슬롯에서만:
+
+    · die 크기를 아는 폴더의 사진은 원래 die-내부 좌표로 되돌리고
+    · 모르는 폴더의 사진은 좌표를 ``None`` 으로 비워 비교에서 뺀다(둘째 값 — '좌표 기준이 다름').
+
+    짝짓기는 슬롯 안에서만 하므로 한 슬롯의 Camtek 좌표 틀은 여전히 하나다.  양쪽 다 Camtek 사진이 있는 슬롯은
+    손대지 않는다 — 결과가 한 값도 달라지지 않는다."""
+    def source(p):
+        return getattr(coords.get(p), "source", None)
+
+    out, off = coords, set()
+    for sides in slots:
+        for mine, other in (sides, reversed(sides)):
+            absolute = [p for p in mine if source(p) == "camtek_abs"]
+            theirs = {source(p) for p in other} - {None}
+            if not absolute or not theirs or not theirs <= _DIE_ONLY:
+                continue
+            if out is coords:
+                out = dict(coords)
+            for p in absolute:
+                c = resolve(p)                  # 폴더마다 기억한 값 — 다시 읽지 않는다
+                if c is not None and c.source == "camtek_ini":
+                    out[p] = c
+                else:
+                    out[p] = None
+                    off.add(p)
+    if out is not coords:
+        _LOG.warning("상대가 KLA · Conder 인 웨이퍼는 die 단위 좌표로 비교합니다 — die 크기를 못 읽은 사진 %d장만 뺍니다",
+                     len(off))
+    return out, frozenset(off)

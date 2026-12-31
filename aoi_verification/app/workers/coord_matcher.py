@@ -47,14 +47,17 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
+from ..coords import keep_die_frame as _keep_die_frame
 from ..coords import resolve_batch as _resolve_batch
 from ..coords import number_risk as _number_risk
 from ..coords import calibration as _calib
 from ..coords import notch as _notch
 from ..coords import scan_start as _scan_start
 from ..coords.models import gate_cells
+from ..coords.kla_info import is_adr_name
 from ..coords.place import distance_score
 from .. import i18n
+from ..models.result import CANNOT_FRAME, CANNOT_NO_COORD
 from ..models.slot import ImageItem
 from .matcher import score_ref_classical
 from .. import config as _config
@@ -164,6 +167,10 @@ class CoordScheduler(QThread):
         # 매칭이 실제로 비교한 좌표 사본(번호 출발점 · notch · 보정까지) — 매치 없음 검토가 후보의 자리를
         # 말할 때 쓴다(`coords.place`).  화면 · 엑셀 번호로 쓰지 마라.
         self.match_coords: dict = {}
+        # 상대 쪽을 못 읽어 **견줄 수 없던** ref → 까닭(``CANNOT_*``).  짝이 없다는 뜻(`failed_set`)과 다르다.
+        self.cannot: Dict[Tuple[str, Path], str] = {}
+        # 상대 사진 **일부**의 좌표를 모르는 슬롯 → 그 장수.  짝 없는 사진은 '매치 없음' 그대로 두고 장수만 말한다.
+        self.pool_unknown: Dict[str, int] = {}
         # 두 Scanresult 스캔의 번호 출발점이 달라 매칭에서만 맞춘 슬롯 → (dc, dr)(`_scan_start`).
         self.start_shifts: Dict[str, Tuple[int, int]] = {}
 
@@ -267,6 +274,9 @@ class CoordScheduler(QThread):
             all_paths,
             lambda done, total: self.signals.progress.emit(done, total),
         )
+        # 상대가 KLA · Conder 인 슬롯은 die 단위 좌표로 — die 크기를 못 읽은 웨이퍼만 ``frame_off`` 로 빠진다.
+        coord_cache, frame_off = _keep_die_frame(
+            coord_cache, [([r.path for r in refs], [v.path for v in vals]) for _s, refs, vals in self._tasks])
         # 번호 경고는 **원래 좌표**로 센다 — 아래 보정 사본은 매칭 전용이다.
         self.number_risk = _number_risk.count_by_slot(
             ((slot, [it.path for it in (*refs, *vals)]) for slot, refs, vals in self._tasks),
@@ -295,7 +305,7 @@ class CoordScheduler(QThread):
         total_refs = sum(len(refs) for _, refs, _ in self._tasks)
         coords_ok = sum(
             1 for _, refs, _ in self._tasks
-            for r in refs if coord_cache.get(r.path) is not None
+            for r in refs if coord_cache.get(r.path) is not None or r.path in frame_off
         )
         if total_refs > 0 and coords_ok == 0:
             self.signals.failed.emit(i18n.KO.COORD_NO_DATA_MSG)
@@ -322,6 +332,15 @@ class CoordScheduler(QThread):
                     key = (coord.col, coord.row)
                     val_coord_map.setdefault(key, []).append((v.path, coord.x, coord.y))
 
+            # 상대 쪽을 못 읽었나 — KLA 의 ``FrontSideADRImg_*`` 는 원래 좌표가 없어 세지 않는다.
+            defects = [v for v in vals if not is_adr_name(v.path.name)]
+            unknown = [v for v in defects if coord_cache.get(v.path) is None]
+            blocked = ""
+            if unknown and len(unknown) == len(defects):
+                blocked = CANNOT_FRAME if any(v.path in frame_off for v in unknown) else CANNOT_NO_COORD
+            elif unknown:
+                self.pool_unknown[slot] = len(unknown)
+
             fallback_refs: List[ImageItem] = []
 
             for ref in refs:
@@ -329,6 +348,13 @@ class CoordScheduler(QThread):
                     break
 
                 ref_coord = coord_cache.get(ref.path)
+
+                if ref.path in frame_off:       # die 크기를 몰라 상대와 좌표 기준이 다르다
+                    self._results[(slot, ref.path)] = []
+                    self.failed_set.add((slot, ref.path))
+                    self.cannot[(slot, ref.path)] = CANNOT_FRAME
+                    done_pairs += len(vals)
+                    continue
 
                 if ref_coord is None:
                     # ★ 여기서 진행분을 **미리 빼지 않는다**.  폴백(유사도 계산)은 이
@@ -346,6 +372,8 @@ class CoordScheduler(QThread):
                 self._results[(slot, ref.path)] = result
                 if not result:
                     self.failed_set.add((slot, ref.path))
+                    if blocked:
+                        self.cannot[(slot, ref.path)] = blocked
 
                 done_pairs += len(vals)
                 self.signals.progress.emit(done_pairs, total_pairs)

@@ -11,6 +11,10 @@ from .slot import lot_of
 # 이때 ``unmatched_refs`` 가 고른 사진 목록이고 ``matches`` 는 비어 있다.
 EXTRACT_MODE = "extract"
 
+# `MissEntry.cannot` — 짝이 없는 것이 아니라 **견줄 수 없던** 까닭(상대 쪽을 못 읽음).  "" = 견줬는데 짝이 없음.
+CANNOT_NO_COORD = "no_coord"      # 상대 쪽 웨이퍼의 사진 좌표를 하나도 못 읽음
+CANNOT_FRAME = "frame"            # die 크기를 못 읽은 Camtek 웨이퍼 — 상대(KLA · Conder)와 좌표 기준이 다름
+
 
 @dataclass
 class MatchResult:
@@ -38,6 +42,7 @@ class MissEntry:
     path: Path
     note: str = ""
     equip: int = 0       # 검증 장비 번호 — `MatchResult.equip` 과 같다
+    cannot: str = ""     # 견줄 수 없던 까닭(`CANNOT_*`) — "" 이면 '매치 없음', 있으면 '비교 못 함'
 
 
 @dataclass
@@ -66,6 +71,10 @@ class FinalResult:
     slot_images: dict[str, tuple[list[Path], list[Path]]] = field(default_factory=dict)
     # Defect 추출(여러 LOT) — {LOT 이름 → 호기}.  LOT 시트의 머리칸에 쓴다.
     lot_machines: dict[str, str] = field(default_factory=dict)
+    # {(큐 쪽 "ref"|"val", slot명) → 좌표를 모르는 상대 사진 수} — 그 웨이퍼의 '매치 없음' 옆에 장수만 적는다.
+    pool_unknown: dict[tuple[str, str], int] = field(default_factory=dict)
+    # 후보 선별에서 [이 웨이퍼 빼기] 로 뺀 웨이퍼 — 말없이 사라지지 않게 결과 화면 · 엑셀에 이름을 남긴다.
+    dropped: list[str] = field(default_factory=list)
 
 
 def extract_result(machine: str, picked: dict, *, kla_folders=None,
