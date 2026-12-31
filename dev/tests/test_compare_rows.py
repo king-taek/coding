@@ -126,16 +126,16 @@ def test_changes_go_to_the_row_on_screen(page, monkeypatch):
         assert _names(v) == ("r0", "w0", "줄 1 / 4 · 후보 1 / 2") and not v.btn_action.isEnabled()
         v._fire_action()                                      # 이어 누른 Enter 는 아무것도 바꾸지 않는다
         v.btn_row_next.click()
-        v.btn_no_match.click()                                # 둘째 줄: 매치 없음
-        assert v.btn_no_match.text() == "↩ 되돌리기" and v._cand_pane._crossed.isVisible()
+        assert v._cand_pane._crossed.isVisible()              # 둘째 줄은 목록에서 '매치 없음' 으로 둔 줄
         v.btn_row_next.click()
-        assert v.btn_no_match.text() == "✕ 매치 없음" and not v._cand_pane._crossed.isVisible()
+        assert not v._cand_pane._crossed.isVisible()
         v._next()
         v._fire_action()                                      # 셋째 줄: 후보 w2 로
         v.btn_row_prev.click()
         assert v._cand_pane._crossed.isVisible()
         v.btn_row_prev.click()
         assert _names(v)[:2] == ("r0", "w0"), "바꾼 줄로 돌아오면 바꾼 짝이 보인다"
+    page._on_toggle(page._visible_rows()[1].match)
     _in_window(monkeypatch, page, 0, script)
     assert [m.val_path.stem for m in page.all_matches()] == ["w0", "v1", "w2", "v3"]
     assert {k[0] for k in page.unmatched_keys()} == {"W1"}
@@ -145,13 +145,13 @@ def test_changes_go_to_the_row_on_screen(page, monkeypatch):
     assert rows[0]._val_img.path.stem == "w0"
 
 
-def test_no_match_row_can_be_restored_or_rematched(page, monkeypatch):
+def test_no_match_row_comes_back_when_a_candidate_is_matched(page, monkeypatch):
     for r in page._visible_rows()[:2]:
         page._on_toggle(r.match)
 
     def script(v):
-        assert v._cand_pane._crossed.isVisible()
-        v.btn_no_match.click()                                # 되돌리기
+        assert v._cand_pane._crossed.isVisible() and v.btn_action.isEnabled()
+        v._fire_action()                                      # 지금 짝 그대로 되살린다
         assert not v._cand_pane._crossed.isVisible()
         v.btn_row_next.click()
         assert v._cand_pane._crossed.isVisible()
@@ -255,7 +255,7 @@ def test_other_users_of_the_window_are_unchanged(styled_qapp):
     v = S.SideBySideViewer(Path("/tmp/r.png"), cands, 0, ref_caption="기준", action_label="이 후보로 선택")
     got = []
     v.action_requested.connect(got.append)
-    assert not hasattr(v, "btn_row_next") and not hasattr(v, "btn_no_match")
+    assert not hasattr(v, "btn_row_next")
     assert v.pos_label.text() == "1 / 2" and v.btn_action.isEnabled()
     v.show()
     v._fire_action()
@@ -265,8 +265,4 @@ def test_other_users_of_the_window_are_unchanged(styled_qapp):
 def test_top_bar_fits_the_smallest_window(page, monkeypatch):
     def script(v):
         assert v.minimumSizeHint().width() <= 800 - 16, v.minimumSizeHint().width()
-        w, x = v.btn_no_match.width(), v.btn_next.x()
-        v.btn_no_match.click()
-        QApplication.processEvents()
-        assert (v.btn_no_match.width(), v.btn_next.x()) == (w, x), "눌렀더니 옆 단추가 밀렸다"
     _in_window(monkeypatch, page, 0, script)

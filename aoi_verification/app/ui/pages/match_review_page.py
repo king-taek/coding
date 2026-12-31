@@ -1598,7 +1598,7 @@ class MatchReviewPage(QWidget):
     def _open_compare(self, row: "_MatchRow", start: int, origin) -> None:
         """좌우 비교 창 — 닫지 않고 목록 순서대로 앞 · 다음 줄로 간다(현택님 고르심 2026-12-31).
 
-        줄을 지나가는 것만으로는 아무 판정도 바뀌지 않는다.  '매치 없음' 줄도 지나가고(사선 · [되돌리기]),
+        줄을 지나가는 것만으로는 아무 판정도 바뀌지 않는다.  '매치 없음' 줄도 사선을 그은 채 지나가고,
         양 끝에서는 멈춘다 — 처음으로 돌아가면 다 본 줄 모른다."""
         viewer = SideBySideViewer(
             row.match.ref_path, row.compare_candidates(), start,
@@ -1635,13 +1635,8 @@ class MatchReviewPage(QWidget):
             if opened is row:
                 opened = new
             show(new, same_row=True)
-
-        def toggle() -> None:
-            self._on_toggle(row.match)
-            show(row, same_row=True)
         viewer.row_step.connect(step)
         viewer.action_requested.connect(take)
-        viewer.no_match_toggled.connect(toggle)
         show(row, start)
         sheets.set_origin(viewer, origin)       # 누른 사진 자리에서 커져 나온다(11안)
         sheets.run(viewer, full_bleed=True)

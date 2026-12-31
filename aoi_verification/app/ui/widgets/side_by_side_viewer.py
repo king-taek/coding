@@ -391,7 +391,6 @@ class SideBySideViewer(QDialog):
 
     action_requested = pyqtSignal(object)        # 현재 후보 ImageItem
     row_step = pyqtSignal(int)                   # ``rows`` — 앞 줄(-1) · 다음 줄(+1)
-    no_match_toggled = pyqtSignal()              # ``rows`` — 보고 있는 줄을 '매치 없음' 으로 · 되돌리기
 
     def __init__(self,
                  ref_path: Path,
@@ -496,18 +495,6 @@ class SideBySideViewer(QDialog):
         self.btn_next = NeonButton(i18n.KO.VIEWER_BTN_NEXT, role="ghost")
         self.btn_next.clicked.connect(self._next)
         bar.addWidget(self.btn_next)
-        if self._rows:
-            self.btn_no_match = NeonButton(i18n.KO.BTN_RESTORE_COMPACT, role="ghost")
-            self.btn_no_match.setProperty("compact", True)
-            for w in (self.btn_no_match, self.btn_next):
-                w.ensurePolished()
-            width = self.btn_no_match.sizeHint().width()
-            self.btn_no_match.setText(i18n.KO.BTN_NO_MATCH_COMPACT)
-            # 글자가 바뀌어도 옆 단추가 밀리지 않게 긴 쪽에 맞춘다.
-            self.btn_no_match.setFixedSize(max(width, self.btn_no_match.sizeHint().width()),
-                                           self.btn_next.sizeHint().height())
-            self.btn_no_match.clicked.connect(self.no_match_toggled)
-            bar.addWidget(self.btn_no_match)
         if action_label:
             self.btn_action = NeonButton(action_label, role="primary")
             self.btn_action.clicked.connect(self._fire_action)
@@ -624,10 +611,6 @@ class SideBySideViewer(QDialog):
         self._row_text, self._unmatched = row_text, bool(unmatched)
         self.btn_row_prev.setEnabled(not first)
         self.btn_row_next.setEnabled(not last)
-        self.btn_no_match.setText(i18n.KO.BTN_RESTORE_COMPACT if unmatched else i18n.KO.BTN_NO_MATCH_COMPACT)
-        self.btn_no_match.setProperty("intent", "" if unmatched else "reject")
-        self.btn_no_match.style().unpolish(self.btn_no_match)
-        self.btn_no_match.style().polish(self.btn_no_match)
         if not same_row:
             self.fit_all()
             self._ref_pane.set_title(ref_caption)
