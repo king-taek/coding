@@ -634,6 +634,12 @@ COMPARE_HINT = "← → 후보 · 휠 확대 · F 맞춤 · 드래그 이동 · 
 # 크게 보기 창이 이미 ←/→ + Enter + Esc 문법을 쓰므로,
 # 같은 목적의 이 화면만 키가 다르면 손이 마지막에만 마우스로 옮겨 간다.
 COMPARE_HINT_ACTION = "← → 후보 · Enter 선택 · 휠 확대 · F 맞춤 · 드래그 이동 · 우클릭 메뉴"
+# 매치 검토에서 연 비교 창 — 창을 닫지 않고 목록의 앞 · 다음 줄로(현택님 고르심 2026-12-31).
+COMPARE_HINT_ROWS = "↑ ↓ 줄 · ← → 후보 · Enter 매치"
+COMPARE_ROW_PREV = "▲ 이전 줄"
+COMPARE_ROW_NEXT = "다음 줄 ▼"
+COMPARE_ROW_AT_FMT = "줄 {n} / {total}"
+COMPARE_CAND_AT_FMT = "후보 {at}"
 # 단일 풀스크린 뷰어 — 화면에 사진 말고는 아무 표시가 없어 확대가 되는 줄 모른다.
 VIEWER_HINT = "휠 확대 · F 맞춤 · 드래그 이동 · Ctrl+C 복사 · Esc 닫기"
 # Scan 범위 박스가 있는 뷰어 — 박스 밑 결함을 보려고 끄는 버튼.

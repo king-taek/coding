@@ -36,6 +36,7 @@ from ..widgets.loading_overlay import LoadingOverlay
 from ..widgets.no_wheel_slider import SizeRow
 from ..widgets import photo_menu, photo_tile
 from ..widgets.photo_tile import PhotoClicks, PhotoLabel
+from ..widgets.side_by_side_viewer import PairCrossOut, SideBySideViewer
 from ..widgets import sheet_host as sheets
 from ... import config as _config
 from ...coords import number_risk as _number_risk
@@ -199,33 +200,6 @@ class _LazyThumb(PhotoLabel):
         super().mousePressEvent(event)
 
 
-class _PairCrossOut(QWidget):
-    """'매치 없음' 으로 표시한 줄의 검증 사진 위에 긋는 빨간 사선(안 A).
-
-    ★ 예전엔 표시해도 검증 사진·화살표·거리가 그대로라 **아직 짝이 있는 것처럼** 보였다
-      (후보만 사라졌다).  사진을 옅게 덮고 사선을 그어 '이 짝은 지웠다' 를 그림으로 말한다.
-    ★ 마우스를 받지 않는다 — 아래 사진의 우클릭 '크게 보기' 를 가리지 않게.
-    """
-
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.hide()
-
-    def paintEvent(self, event):  # noqa: N802
-        from PyQt6.QtGui import QPainter, QPen
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        wash = QColor(theme.PANEL)
-        wash.setAlpha(150)
-        p.fillRect(self.rect(), wash)
-        pen = QPen(QColor(theme.DANGER), 4)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        p.setPen(pen)
-        m = max(6, self.width() // 12)
-        p.drawLine(m, self.height() - m, self.width() - m, m)
-
-
 class _RunnerUpTile(PhotoClicks, QFrame):
     """클릭 가능한 차순위 후보 썸네일.  클릭 시 swap_requested(item, score).
 
@@ -287,6 +261,7 @@ class _MatchRow(QFrame):
     swap_requested = pyqtSignal(object, object, float)     # (old_match, new_val_item, new_score)
     more_clicked = pyqtSignal(object)                      # self — ‘후보 한 줄 더 보기’ 후 스크롤 보정
     less_clicked = pyqtSignal(object)                      # self — ‘접기’ 후 스크롤 복귀
+    compare_requested = pyqtSignal(object, int, object)    # (self, 처음 볼 후보, 커져 나올 자리)
 
     def __init__(self,
                  match: MatchResult,
@@ -430,7 +405,7 @@ class _MatchRow(QFrame):
         self._val_img = self._make_thumb(match.val_path, size=self._thumb_px,
                                          on_view=lambda: self._open_compare(0))
         _val_col.addWidget(self._val_img, alignment=Qt.AlignmentFlag.AlignCenter)
-        self._slash = _PairCrossOut(self._val_img)
+        self._slash = PairCrossOut(self._val_img)
         self._slash.setGeometry(self._val_img.rect())
         self._val_score_label = QLabel(
             self._format_score(match.score, verbose=False), self._val_host)
@@ -674,37 +649,23 @@ class _MatchRow(QFrame):
                 return i
         return 0
 
-    @staticmethod
-    def _set_view_origin(viewer, src: QWidget) -> None:
-        """뷰어가 ``src``(행의 사진) 자리에서 커져 나오게 알린다(11안 — 공용 ``sheets.set_origin``)."""
-        sheets.set_origin(viewer, src)
-
     def _primary_val_item(self) -> ImageItem:
         """현재 1위 매치 val 의 ImageItem — runners_up 엔 없으므로 즉석 생성 (#5)."""
         return ImageItem(slot=self.match.slot, path=self.match.val_path,
                          side="val")
 
     def _open_compare(self, start: int = 0, origin: QWidget | None = None) -> None:
-        """slot 아래 ‘크게 보기’ 버튼 / 기준·1위 썸네일 우클릭 — 좌(기준)·우(후보)
-        비교 뷰어. 1위 매치를 후보 맨 앞에 포함해 실제 비교가 되도록 한다 (#2/#5)."""
-        from ..widgets.side_by_side_viewer import SideBySideViewer
-        candidates = [(self._primary_val_item(),
-                       self._format_score(self.match.score))]
-        candidates += [(it, self._format_score(s, path=it.path))
-                       for it, s in self._runners_up]
-        viewer = SideBySideViewer(
-            self.match.ref_path, candidates, max(0, int(start)),
-            ref_caption=self._ref_caption_fmt.format(
-                name=self.match.ref_path.name),
-            action_label=i18n.KO.BTN_MATCH_THIS,
-            parent=self.window(),
-        )
-        viewer.action_requested.connect(
-            lambda it: self.swap_requested.emit(
-                self.match, it, self._score_for(it))
-        )
-        self._set_view_origin(viewer, origin or self._ref_img)
-        sheets.run(viewer, full_bleed=True)
+        """slot 아래 ‘크게 보기’ 버튼 / 기준·1위 썸네일 우클릭 — 좌우 비교 창은 페이지가 연다
+        (창 안에서 다른 줄로 넘어가므로)."""
+        self.compare_requested.emit(self, int(start), origin or self._ref_img)
+
+    def compare_candidates(self) -> list[tuple]:
+        """비교 창의 오른쪽 ``[(ImageItem, 거리 글)]`` — 1위 매치를 맨 앞에 넣어 실제 비교가 되게 한다 (#2/#5)."""
+        return ([(self._primary_val_item(), self._format_score(self.match.score))]
+                + [(it, self._format_score(s, path=it.path)) for it, s in self._runners_up])
+
+    def compare_caption(self) -> str:
+        return self._ref_caption_fmt.format(name=self.match.ref_path.name)
 
     def _score_for(self, item: ImageItem) -> float:
         for it, s in self._runners_up:
@@ -1603,6 +1564,7 @@ class MatchReviewPage(QWidget):
         row.swap_requested.connect(self._on_swap)
         row.more_clicked.connect(self._on_row_more)
         row.less_clicked.connect(self._on_row_less)
+        row.compare_requested.connect(self._open_compare)
         self._list_layout.addWidget(row)
         self._rows.append(row)
         self._rows_by_key[match.key] = row
@@ -1633,11 +1595,66 @@ class MatchReviewPage(QWidget):
         """주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진의 줄인가(좌표: 좌표 없음 · 고효율: 기본 방식)."""
         return _classical_hit(self._no_coord_refs, match)
 
+    def _open_compare(self, row: "_MatchRow", start: int, origin) -> None:
+        """좌우 비교 창 — 닫지 않고 목록 순서대로 앞 · 다음 줄로 간다(현택님 고르심 2026-12-31).
+
+        줄을 지나가는 것만으로는 아무 판정도 바뀌지 않는다.  '매치 없음' 줄도 지나가고(사선 · [되돌리기]),
+        양 끝에서는 멈춘다 — 처음으로 돌아가면 다 본 줄 모른다."""
+        viewer = SideBySideViewer(
+            row.match.ref_path, row.compare_candidates(), start,
+            ref_caption=row.compare_caption(), action_label=i18n.KO.BTN_MATCH_THIS, rows=True,
+            parent=self.window())
+        opened, changed = row, False
+
+        def show(to: "_MatchRow", start: int = 0, same_row: bool = False) -> None:
+            nonlocal row
+            row = to
+            order = self._visible_rows()
+            at = order.index(row)
+            lane = self._lane_label(row.match.equip)
+            where = i18n.KO.COMPARE_ROW_AT_FMT.format(n=at + 1, total=len(order))
+            viewer.show_row(
+                row.match.ref_path, row.compare_candidates(), start, ref_caption=row.compare_caption(),
+                row_text=f"{lane} · {where}" if lane else where,
+                first=at == 0, last=at == len(order) - 1,
+                unmatched=row.match.key in self._unmatched_keys, same_row=same_row)
+            if not same_row:
+                viewer.warm(p for r in order[at + 1:at + 2] for p in (r.match.ref_path, r.match.val_path))
+
+        def step(by: int) -> None:
+            order = self._visible_rows()
+            at = order.index(row) + by
+            if 0 <= at < len(order):
+                show(order[at])
+
+        # 고친 것은 **지금 창에 있는 줄**에 — 후보로 바꾸면 줄이 새로 만들어지므로 새 줄을 이어받는다.
+        def take(item: ImageItem) -> None:
+            nonlocal opened, changed
+            new = self._on_swap(row.match, item, row._score_for(item))
+            changed = True
+            if opened is row:
+                opened = new
+            show(new, same_row=True)
+
+        def toggle() -> None:
+            self._on_toggle(row.match)
+            show(row, same_row=True)
+        viewer.row_step.connect(step)
+        viewer.action_requested.connect(take)
+        viewer.no_match_toggled.connect(toggle)
+        show(row, start)
+        sheets.set_origin(viewer, origin)       # 누른 사진 자리에서 커져 나온다(11안)
+        sheets.run(viewer, full_bleed=True)
+        if row is not opened:                   # 목록은 마지막에 보던 줄에
+            self._set_current(row)
+        if row is not opened or changed:
+            motion.flash_outline(row, theme.ACCENT)
+
     def _on_swap(self,
                  old_match: MatchResult,
                  new_val_item,
-                 new_score: float) -> None:
-        """차순위 후보 클릭 시 매치 교체.  엔트리/행을 in-place 갱신."""
+                 new_score: float) -> "_MatchRow | None":
+        """차순위 후보 클릭 시 매치 교체.  엔트리/행을 in-place 갱신 — 새로 만든 행을 돌려준다."""
         from ...models.result import MatchResult as _M
         new_match = _M(
             slot=old_match.slot,
@@ -1681,6 +1698,7 @@ class MatchReviewPage(QWidget):
             new_row.swap_requested.connect(self._on_swap)
             new_row.more_clicked.connect(self._on_row_more)
             new_row.less_clicked.connect(self._on_row_less)
+            new_row.compare_requested.connect(self._open_compare)
             if old_row._visible_lines > 1:      # 펼쳐 고른 줄은 펼친 채 — 접히면 아래 줄이 튄다
                 new_row._visible_lines = old_row._visible_lines
                 new_row._layout_runner_tiles()
@@ -1701,6 +1719,7 @@ class MatchReviewPage(QWidget):
             motion.settle_layout()
             motion.flash_outline(new_row, theme.ACCENT)
         self._update_summary()
+        return new_row if old_row is not None else None
 
     def _lookup_runners_up(self, match: MatchResult, score_cache, val_pool) -> list:
         """주어진 매치의 ref 와 같은 slot 내 다른 val 들을 점수 내림차순으로 (자기 자신 제외).
