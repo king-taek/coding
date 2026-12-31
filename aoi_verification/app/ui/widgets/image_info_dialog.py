@@ -61,7 +61,7 @@ from ...config import CONFIG
 from ...coords import scan_image, single_info
 from ...gl import loader as gl_loader
 from ...models import lot_info
-from ...models.slot import wafer_title
+from ...models.slot import wafer_title, wafer_titles
 from ...utils import image_io as _io
 from .. import motion, theme
 from ..drop_overlay import DropTarget, dropped_paths
@@ -222,7 +222,8 @@ class _PhotoGroup(NamedTuple):
     folder: Path
     photos: list
     lot: Optional[Path] = None      # 끌어다 놓은 LOT 폴더(그 아래 웨이퍼 폴더에서 나온 묶음일 때만)
-    slot: Optional[str] = None      # 장비 슬롯 번호(WaferInfo.ini ActiveSlot) — 여러 폴더일 때만 읽는다
+    slot: Optional[str] = None      # 카세트 슬롯 번호 — 여러 폴더일 때만 읽는다
+    wafer: str = ""                 # 화면에 적을 이름 ``WaferID(#N)`` — 읽지 않았으면 빈 글자(폴더 이름을 쓴다)
 
 
 def _dir_photos(d) -> list[str]:
@@ -316,12 +317,14 @@ def list_groups_with_slots(paths) -> list[_PhotoGroup]:
     groups = _list_groups(paths)
     if len(groups) < 2:
         return groups
-    return [g._replace(slot=lot_info.read_active_slot(g.folder)) for g in groups]
+    names = [lot_info.wafer_name(g.folder) for g in groups]
+    shown = wafer_titles({i: (g.folder.name, *names[i]) for i, g in enumerate(groups)})
+    return [g._replace(slot=names[i][1], wafer=shown[i]) for i, g in enumerate(groups)]
 
 
 def group_label(g: _PhotoGroup) -> str:
-    """고르기 목록 · 버튼의 한 줄 — ``폴더 이름 · 슬롯 #N · N장`` (슬롯을 모르면 번호 없이)."""
-    return i18n.KO.IMAGE_INFO_GROUP_FMT.format(name=wafer_title(g.folder.name, g.slot),
+    """고르기 목록 · 버튼의 한 줄 — ``WaferID(#N) · N장`` (WaferID 를 모르면 폴더 이름, 슬롯을 모르면 번호 없이)."""
+    return i18n.KO.IMAGE_INFO_GROUP_FMT.format(name=g.wafer or wafer_title(g.folder.name, g.slot),
                                                n=len(g.photos))
 
 

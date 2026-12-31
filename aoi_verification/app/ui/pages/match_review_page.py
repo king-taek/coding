@@ -587,7 +587,7 @@ class _MatchRow(QFrame):
         if tail:
             tail = fm.elidedText(tail, Qt.TextElideMode.ElideMiddle, avail)
         lines = [head, tail] if tail else [head]
-        if self._slot_no and str(self._slot_no).strip():      # 이름 아래 한 줄 — `이름 · 슬롯 #N` 을 세 줄로 푼 모양
+        if self._slot_no and str(self._slot_no).strip():      # 이름 아래 한 줄 — `이름(#N)` 을 세 줄로 푼 모양
             lines.append("")
             # 장비마다 번호가 달라 열 폭을 넘으면 줄을 바꾼다 — 그냥 두면 끝이 잘려 12 가 1 로 읽힌다.
             for word in i18n.KO.WAFER_SLOT_NO_FMT.format(no=str(self._slot_no).strip()).split(" "):

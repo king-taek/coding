@@ -37,7 +37,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFrame, Q
 from ... import i18n
 from ...coords import scan_image as SI
 from ...coords.single_info import fmt_value
-from ...models.slot import wafer_title
+from ...models.slot import wafer_title, wafer_titles
 from ...threshold import browse as B
 from ...utils import image_io, paths
 from .. import motion, theme
@@ -56,7 +56,7 @@ from ..deferred import call_later
 from ..detached import BgCall, start_detached, stop_export
 from ..teardown import tolerate_teardown
 from .threshold_preview_dialog import (_CountBar, _OnMark, _ThumbBus, _Tile, _clear_folder_caches, _mid_key,
-                                       _tile_key, expand_root, next_sort, no_flt_dirs, scan_crops)
+                                       _tile_key, expand_root, named_no_flt, next_sort, scan_crops)
 
 _LOG = logging.getLogger("aoi.zone_origin")
 _KO = i18n.KO
@@ -101,7 +101,7 @@ class _Load(QThread):
     class _Signals(QObject):
         progress = pyqtSignal(int, int, int, str)     # token, done, total, msg
         expanded = pyqtSignal(int, object, object)    # token, 고른 폴더, [웨이퍼 폴더]
-        no_flt = pyqtSignal(int, object, object)      # token, 고른 폴더, [(분류 정보 없는 폴더, 사진만인가)]
+        no_flt = pyqtSignal(int, object, object)      # token, 고른 폴더, [(분류 정보 없는 폴더, 사진만인가, 이름)]
         wafer = pyqtSignal(int, object, object)       # token, 웨이퍼 폴더, WaferItems
         done = pyqtSignal(int, bool)
 
@@ -123,7 +123,7 @@ class _Load(QThread):
                 if r not in self._expand:
                     self._expand[r] = [d for d, _real in expand_root(r)]
                     self.signals.expanded.emit(t, r, self._expand[r])
-                    self.signals.no_flt.emit(t, r, no_flt_dirs(r))
+                    self.signals.no_flt.emit(t, r, named_no_flt(r))
                 todo += [d for d in self._expand[r] if d not in self._ids and d not in todo]
             n = len(todo)
             if n:
@@ -331,6 +331,8 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         install_paste(self, self._add_dropped, self._on_paste_no_path)
         self._roots: list = []            # 고른 폴더(칩 하나씩)
         self._expand: dict = {}           # 고른 폴더 → [웨이퍼 폴더]
+        self._titles: tuple = (None, {})  # (무엇으로 만들었나, 폴더 → 화면에 적을 이름) — `_name_of`
+        self._no_flt_names: dict = {}     # 그 폴더 → 화면에 적을 이름(일꾼이 읽어 온다)
         self._no_flt: dict = {}           # 고른 폴더 → [(분류 정보 없는 폴더, 사진만인가)]
         self._data: dict = {}             # 웨이퍼 폴더 → WaferItems (빼고 다시 더해도 다시 읽지 않는다)
         self._ids: dict = {}              # 웨이퍼 폴더 → 번호(Item.wafer)
@@ -623,14 +625,14 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         new = [f for f in dict.fromkeys(map(Path, folders)) if f not in have]
         dup = [f for f in map(Path, folders) if f in have]
         if dup:
-            self._show_notice(_KO.OVERKILL_NOTICE_DUP.format(name=dup[0].name))
+            self._show_notice(_KO.OVERKILL_NOTICE_DUP.format(name=self._name_of(dup[0])))
         if new:
             remember_folder(new[-1])
             self._roots += new
             self._start_load()
 
     def remove_folder(self, folder: Path) -> None:
-        self._remove_roots([folder], folder.name)
+        self._remove_roots([folder], self._name_of(folder))
 
     def _remove_roots(self, folders: list, name: str) -> None:
         """고른 폴더 여럿을 한 번에 뺀다 — [되돌리기] 한 번으로 다 돌아온다."""
@@ -760,7 +762,8 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         self._expand[root] = list(folders)
 
     def _on_no_flt(self, _token: int, root, dirs) -> None:
-        self._no_flt[root] = list(dirs)
+        self._no_flt[root] = [(d, only) for d, only, _n in dirs]
+        self._no_flt_names.update({d: n for d, _o, n in dirs})
 
     def _on_wafer(self, _token: int, folder, data) -> None:
         """웨이퍼 하나를 다 읽었다 — 번호를 붙여 둔다(끊겨도 버리지 않는다)."""
@@ -804,13 +807,19 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
 
     def wafer_label(self, n: int) -> str:
         folder = self._folder_of.get(n)
-        if folder is None:
-            return _KO.ZO_NO_SLOT
-        w = self._data.get(folder)
-        if w is None:
+        return _KO.ZO_NO_SLOT if folder is None else self._name_of(folder)
+
+    def _name_of(self, folder: Path) -> str:
+        """화면에 적을 폴더 이름 — 읽은 웨이퍼면 ``WaferID(#N)``, 아니면(LOT) 폴더 이름."""
+        if folder not in self._data:
             return folder.name
-        name = w.wafer_id or folder.name
-        return wafer_title(name, w.slot)
+        # 타일마다 묻는다 — 읽은 웨이퍼나 담은 폴더가 바뀔 때만 다시 만든다.
+        key = (tuple(self._roots), tuple(map(id, self._data.values())))
+        if self._titles[0] != key:
+            live = {f: self._data[f] for f in self._wafer_folders() if f in self._data}
+            self._titles = (key, wafer_titles({f: (f.name, w.wafer_id, w.slot) for f, w in live.items()}))
+        w = self._data[folder]
+        return self._titles[1].get(folder) or wafer_title(w.wafer_id or folder.name, w.slot)
 
     def wafer_of(self, n: int) -> Optional[B.WaferItems]:
         return self._data.get(self._folder_of.get(n))
@@ -908,14 +917,14 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
 
     def _render_alert(self) -> None:
         lines = []
-        conder = [d.name for r in self._roots for d, _only in self._no_flt.get(r, ())]
+        conder = [self._no_flt_names.get(d, d.name) for r in self._roots for d, _only in self._no_flt.get(r, ())]
         if conder:
             lines.append(_KO.ZO_NO_INFO_FMT.format(n=len(conder), names=" · ".join(conder[:6])
                                                    + (" …" if len(conder) > 6 else "")))
         cut = [self._data[d] for d in self._wafer_folders() if d in self._data and self._data[d].cap]
         if cut:
             lines.append(_KO.ZO_CAP_FMT.format(cap=cut[0].cap, n=len(cut)))
-        notes = [f"{d.name}: {self._data[d].note}" for d in self._wafer_folders()
+        notes = [f"{self._name_of(d)}: {self._data[d].note}" for d in self._wafer_folders()
                  if d in self._data and self._data[d].note]
         lines += notes[:3]
         self.alert_label.setText("\n".join(lines))

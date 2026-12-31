@@ -803,8 +803,8 @@ SLOT_SELECT_TILE_COUNT_PENDING = "확인 중"
 SLOT_SELECT_TILE_COUNT_ONE_FMT = "사진 {n}장"
 SLOT_SELECT_TILE_COUNT_NONE = "—"      # 검증 폴더에 그 슬롯이 없다
 # 웨이퍼 이름 표시의 한 모양 — models.slot.wafer_title (번호를 모르면 이름만).
-WAFER_SLOT_NO_FMT = "슬롯 #{no}"
-WAFER_TITLE_FMT = "{name} · " + WAFER_SLOT_NO_FMT
+WAFER_SLOT_NO_FMT = "(#{no})"                 # 엑셀 B열의 `(#6)` 과 같은 표기(현택님 2026-12-31)
+WAFER_TITLE_FMT = "{name}" + WAFER_SLOT_NO_FMT
 SLOT_MAP_FOLDER_TIP_FMT = "폴더: {folder}"
 # 진행 범위 타일 — 상태를 옆 라벨이 아니라 타일 자신이 말한다.
 SCOPE_TITLE = "진행 범위"

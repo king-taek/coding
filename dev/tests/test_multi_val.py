@@ -505,7 +505,7 @@ def test_many_slot_numbers_wrap_instead_of_losing_their_end(styled_qapp):
     styled_qapp.processEvents()
     label = row._slot_label
     lines = label.text().split("\n")
-    assert " ".join(lines[2:]) == "슬롯 #6 / 3 / 12 / 25 / 14 / 9"
+    assert " ".join(lines[2:]) == "(#6 / 3 / 12 / 25 / 14 / 9)"
     assert max(label.fontMetrics().horizontalAdvance(s) for s in lines) <= label.width()
     row.close()
     row.deleteLater()

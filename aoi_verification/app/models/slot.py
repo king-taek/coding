@@ -52,12 +52,23 @@ class Slot:
 
 
 def wafer_title(name: str, slot_no: Optional[str]) -> str:
-    """웨이퍼 이름 표시의 한 모양 — ``이름 · 슬롯 #N``.  번호를 모르면 이름만(거짓 번호 금지)."""
+    """웨이퍼 이름 표시의 한 모양 — ``이름(#N)``.  번호를 모르면 이름만(거짓 번호 금지)."""
     no = str(slot_no).strip() if slot_no is not None else ""
     if not no:
         return name
     from ..i18n import KO
     return KO.WAFER_TITLE_FMT.format(name=name, no=no)
+
+
+def wafer_titles(items: dict) -> dict:
+    """``{키 → (폴더 이름, WaferID, 슬롯 번호)}`` → ``{키 → 화면에 적을 이름}``.
+
+    같은 웨이퍼를 두 번 찍은 폴더는 WaferID 로 가를 수 없다 — 그것만 뒤에 폴더 이름을 붙인다."""
+    from collections import Counter
+    shown = {k: wafer_title(wid or folder, no) for k, (folder, wid, no) in items.items()}
+    many = Counter(shown.values())
+    return {k: f"{t} · {items[k][0]}" if many[t] > 1 and items[k][1] and items[k][0] != items[k][1] else t
+            for k, t in shown.items()}
 
 
 @dataclass

@@ -277,7 +277,7 @@ class MultiValFlow:
         return frozenset(out)
 
     def _multi_slot_numbers(self) -> dict:
-        """장비 구간마다 읽은 카세트 슬롯 번호를 합친다 — 합친 검토 화면의 '슬롯 #N' 용(다르면 함께 적는다)."""
+        """장비 구간마다 읽은 카세트 슬롯 번호를 합친다 — 합친 검토 화면의 '(#N)' 용(다르면 함께 적는다)."""
         out: dict = {}
         for leg in self._legs:
             st = leg["state"] or {}

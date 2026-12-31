@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .slot import lot_of
+from .slot import lot_of, wafer_title
 
 # `FinalResult.mode` 값 — Defect 추출(매칭 없이 한쪽 폴더에서 고른 사진만 엑셀로).
 # 이때 ``unmatched_refs`` 가 고른 사진 목록이고 ``matches`` 는 비어 있다.
@@ -77,6 +77,11 @@ class FinalResult:
     pool_unknown: dict[tuple[str, str], int] = field(default_factory=dict)
     # 후보 선별에서 [이 웨이퍼 빼기] 로 뺀 웨이퍼 — 말없이 사라지지 않게 결과 화면 · 엑셀에 이름을 남긴다.
     dropped: list[str] = field(default_factory=list)
+    # 화면 · 엑셀에 slot명 대신 적을 {slot명 → ``WaferID(#N)``} — 짝 없는 KLA 웨이퍼는 slot명이 폴더 이름이다.
+    names: dict[str, str] = field(default_factory=dict)
+
+    def title(self, slot: str) -> str:
+        return self.names.get(slot) or wafer_title(slot, self.slot_numbers.get(slot))
 
 
 def extract_result(machine: str, picked: dict, *, kla_folders=None,
@@ -142,4 +147,4 @@ def cannot_lines(result: FinalResult) -> list[str]:
             by_why.setdefault(cannot_reason(u.side, u.cannot), {})[u.slot] = None
     for (side, slot), n in sorted(result.pool_unknown.items()):
         by_why.setdefault(unknown_reason(side, n), {})[slot] = None
-    return [KO.CANNOT_LINE_FMT.format(names=short_names(sorted(slots)), why=why) for why, slots in by_why.items()]
+    return [KO.CANNOT_LINE_FMT.format(names=short_names(map(result.title, sorted(slots))), why=why) for why, slots in by_why.items()]

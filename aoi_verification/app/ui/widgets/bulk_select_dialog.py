@@ -30,7 +30,7 @@ from ..teardown import tolerate_teardown
 from ... import config, i18n
 from .. import motion
 from .. import theme
-from ...models.slot import ImageItem
+from ...models.slot import ImageItem, wafer_title
 from .neon_button import NeonButton
 from . import popup_layout
 from .check_box import CheckBox
@@ -64,7 +64,7 @@ class _SlotHead(QFrame):
 
     picked = pyqtSignal(str, bool)          # (웨이퍼, 전부 고름 / 전부 풀기)
 
-    def __init__(self, slot: str, parent=None) -> None:
+    def __init__(self, slot: str, parent=None, *, title: str = "") -> None:
         super().__init__(parent)
         self.setProperty("role", "groupHead")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -75,7 +75,7 @@ class _SlotHead(QFrame):
         self.check = CheckBox(self)
         self.check.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.check.clicked.connect(lambda on: self.picked.emit(slot, on))
-        name = QLabel(slot, self)
+        name = QLabel(title or slot, self)
         name.setProperty("role", "paneTitle")
         self.count = QLabel(self)
         self.count.setProperty("role", "muted")
@@ -214,8 +214,9 @@ class BulkSelectDialog(QDialog):
                  title: str,
                  data: dict[str, list[ImageItem]],
                  actions: list[tuple[str, str, str]],
-                 parent=None) -> None:
+                 parent=None, *, slot_numbers: Optional[dict] = None) -> None:
         super().__init__(parent)
+        self._slot_numbers = dict(slot_numbers or {})
         # 닫는 즉시 C++ 위젯 해제 — 매번 열 때마다 부모에 누적되지 않도록.
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(title)
@@ -406,7 +407,7 @@ class BulkSelectDialog(QDialog):
             by_slot.setdefault(slot, []).append(item)
 
         for slot, items in by_slot.items():
-            head = _SlotHead(slot, host)
+            head = _SlotHead(slot, host, title=wafer_title(slot, self._slot_numbers.get(slot)))
             head.picked.connect(self._on_slot_picked)
             self._heads[slot] = head
             group = QVBoxLayout()

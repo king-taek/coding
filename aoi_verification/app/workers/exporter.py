@@ -652,6 +652,9 @@ class ExcelExporter(QThread):
         여기 한 곳에서 만든다.  여러 줄이 되므로 호출부는 wrap_text 를 줘야 한다.
         ``shown`` 은 화면에 쓸 이름(기본은 ``slot`` 그대로) — 번호는 ``slot`` 으로 찾는다.
         """
+        named = self._result.names.get(slot) if shown is None else None
+        if named:                               # 짝 없는 KLA 웨이퍼는 slot명이 폴더 이름이다 — WaferID 로
+            return named.replace("(#", "\n(#", 1)
         text = shown or slot
         num = (self._result.slot_numbers or {}).get(slot)
         return f"{text}\n{SLOT_NUMBER_FMT.format(num=num)}" if num else text
@@ -1555,19 +1558,19 @@ class ExcelExporter(QThread):
         r = 2
         for s in self._result.slot_only_ref:
             ws.cell(row=r, column=1, value="기준 전용")
-            ws.cell(row=r, column=2, value=s)
+            ws.cell(row=r, column=2, value=self._result.title(s))
             r += 1
         for s in self._result.slot_only_val:
             ws.cell(row=r, column=1, value="검증 전용")
-            ws.cell(row=r, column=2, value=s)
+            ws.cell(row=r, column=2, value=self._result.title(s))
             r += 1
         for s in self._result.dropped:          # 후보 선별에서 뺀 웨이퍼 — 말없이 사라지지 않게
             ws.cell(row=r, column=1, value=i18n.KO.DROPPED_WORD)
-            ws.cell(row=r, column=2, value=s)
+            ws.cell(row=r, column=2, value=self._result.title(s))
             r += 1
         for s, side in self._result.unread_slots:
             ws.cell(row=r, column=1, value=i18n.KO.SLOT_MISMATCH_UNREAD[side])
-            ws.cell(row=r, column=2, value=s)
+            ws.cell(row=r, column=2, value=self._result.title(s))
             r += 1
         # 다른 시트와 같은 모양(현택님 2026-11-25 Q4): 남색 머리 · 흰 굵은 글자 · 가는 격자 ·
         # 가운데 정렬 · 열 너비 15 · 머리 줄 고정.  값은 그대로다.
@@ -1584,6 +1587,8 @@ class ExcelExporter(QThread):
                     cell.fill = PatternFill("solid", fgColor=HEADER_NAVY)
         for col in "AB":
             ws.column_dimensions[col].width = COL_WIDTHS["B"]
+        # ``34155087EWC0(#20)`` 은 15 칸에서 앞뒤가 잘린다 — 긴 이름이 있으면 그만큼 넓힌다.
+        ws.column_dimensions["B"].width = max(COL_WIDTHS["B"], *(len(str(c.value or "")) * 1.2 + 2 for c in ws["B"]))
         ws.freeze_panes = "A2"
 
 

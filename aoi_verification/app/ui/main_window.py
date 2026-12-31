@@ -33,13 +33,14 @@ from . import deferred, theme
 from ..coords import kla_info
 from ..models import cross_check
 from ..models import session as session_mod
+from ..coords.ini_text import read_failures
 from ..models.lot_info import slot_numbers_of
 from ..models.result import FinalResult, MatchResult, MissEntry, extract_result, short_names
 from ..models.slot import (LOT_SEP, ImageItem, ScanResult, drop_empty_unmatched,
                            kla_folder_slot_no, merge_unmatched_by_wafer_id,
                            push_one_sided_to_unmatched,
                            rename_slots_by_wafer_id, scan, scan_lots, typo_pairs,
-                           wafer_ids_from_broken_info)
+                           wafer_ids_from_broken_info, wafer_titles)
 from ..utils import nas_wait, paths, wafer_id, wakelock
 from ..utils import prefs as _prefs
 from ..utils.prefs import AutomationLevel, EngineMode
@@ -1399,6 +1400,8 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
         wakelock.acquire()
         self._reread_todo = []
         self._gap_empty = {}
+        self._gap_empty_names, self._gap_empty_ids = {}, {}
+        self._shown_nos = {}
         if self._select_page is not None:
             self._reset_gaps()              # 지난 실행의 줄이 새 선별에 남지 않게
         self._stage1_a_snapshot = None      # 지난 실행의 선별로 돌아가지 않게(선별을 건너뛰는 실행도 있다)
@@ -1627,6 +1630,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
             # 깨진 .001 에는 결함 좌표도 없다 — 짝을 지었어도 좌표 매칭이 안 되므로 알린다.
             notes.append(i18n.KO.KLA_INFO_BROKEN_FMT.format(
                 n=len(broken), k=sum(1 for _n, _w, ok in broken if ok),
+                # 폴더 이름을 그대로 — 고칠 폴더를 찾아야 하고, 여기 WaferID 는 파일 이름에서 본 것이라 확실하지 않다.
                 names=", ".join(f"{n}({w})" for n, w, _ok in broken)))
         # 사진이 한 장도 없는데 짝도 못 찾은 폴더는 손댈 게 없으므로 제외(그냥 넘어감).
         drop_empty_unmatched(sr)
@@ -2113,6 +2117,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
     _ctx_a = None
     # 결과 → 검토 왕복 동안 고른 저장 이름(`ResultPage.export_state`) — B3.
     _kept_export = None
+    _shown_nos: dict = {}           # `_wafer_names` 가 읽어 둔 카세트 번호 — 새 실행이면 비운다
     _result_page = None             # 결과 화면을 만들기 전(`__init__` 이 다시 채운다) — B3 가 먼저 읽어도 안전하게
     _a_reviewed = False
 
@@ -3089,6 +3094,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
                 lot_names(getattr(self._input, "extract_roots", None) or []),
                 getattr(self._input, "extract_machines", None) or [])))
         result.dropped = sorted(getattr(self._scan, "dropped", None) or ())
+        result.names = self._gap_titles()          # 사진이 없어 빠진 폴더를 뺐을 수도 있다
         from ..workers import exporter as ex
 
         from_select = self._stack.currentWidget() is self._select_page
@@ -3100,7 +3106,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
         summary = i18n.KO.EXTRACT_SUMMARY_FMT.format(
             wafers=len(result.slot_images), n=len(result.unmatched_refs))
         if result.dropped:
-            summary += "\n" + i18n.KO.RESULT_DROPPED_FMT.format(names=short_names(result.dropped))
+            summary += "\n" + i18n.KO.RESULT_DROPPED_FMT.format(names=short_names(map(result.title, result.dropped)))
         dst = choice = None
         while self._working_xlsx is not None:
             from .widgets.save_name_dialog import SaveNameDialog
@@ -3242,6 +3248,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
             dropped=sorted(getattr(self._scan, "dropped", None) or ()),
             kla_folders=dict(getattr(self, "_kla_folders", {})),
             slot_numbers=self._slot_numbers(),
+            names=self._wafer_names(),
             # Wafer map — 슬롯마다 양쪽 사진 전부(매치 여부는 matches 로 가른다).
             slot_images={
                 name: ([it.path for it in s.ref_images],
@@ -3397,6 +3404,35 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
         결과↔검토를 오가며 이 함수가 다시 돌아도 왕복이 늘지 않는다.
         """
         return slot_numbers_of(self._scan, getattr(self, "_kla_folders", None))
+
+    def _wafer_names(self, more: dict | None = None) -> dict:
+        """화면에 slot명 대신 적을 ``{slot명 → WaferID(#카세트 슬롯 번호)}``.
+
+        ``more`` = 스캔 결과에 없는 폴더 ``{이름 → (폴더 이름, WaferID, 번호)}`` — 같은 웨이퍼인지 함께 견준다.
+        짝을 찾은 KLA 웨이퍼는 slot명이 이미 WaferID 지만, 짝 없는 것은 slot명이 폴더 이름(검사 시각)이다."""
+        sr = self._scan
+        if sr is None:
+            return {}
+        from types import SimpleNamespace
+        gone = {n: s for n, (s, _only) in getattr(sr, "dropped", {}).items() if s is not None}
+        kla = getattr(self, "_kla_folders", None) or {}
+        # ★ 번호를 여기 들고 있는다 — Overkill · Zone 이 폴더를 읽으며 기억을 비우면 [웨이퍼 빼기] 한 번에 화면
+        #   스레드가 모든 웨이퍼를 다시 읽었다(100 ms 서버에서 4초).
+        nums: dict = {}
+        for n, s in {**gone, **sr.slots}.items():
+            key = (n, s.ref_dir, s.val_dir, n in kla)
+            nums[n] = self._shown_nos.get(key)
+            if nums[n] is None:
+                before = read_failures()
+                nums[n] = slot_numbers_of(SimpleNamespace(slots={n: s}), kla).get(n, "")
+                if read_failures() == before:       # 끊긴 순간의 '번호 없음' 은 들고 있지 않는다
+                    self._shown_nos[key] = nums[n]
+        out = {**(more or {}), **{n: (n, n, nums.get(n, "")) for n in (*sr.slots, *gone)}}
+        for metas in (getattr(self, "_slot_meta_ref", None), getattr(self, "_slot_meta_val", None)):
+            for n, m in (metas or {}).items():
+                if m.get("slot") and (n in sr.slots or n in gone):
+                    out[n] = (n, str(m["slot"]).strip().upper(), m.get("slot_no") or nums.get(n, ""))
+        return wafer_titles(out)
 
     @staticmethod
     def _title_fields(inp: SetupInput) -> dict[str, str]:

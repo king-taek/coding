@@ -39,6 +39,7 @@ from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayou
 from ... import i18n
 from ...config import CONFIG
 from ...coords import clear_caches
+from ...coords.ini_text import read_failures
 from ...coords.models import NUMBER_WARN_NO_GRID
 from ...coords.single_info import number_warn_line
 from ...models import time_machine as TM
@@ -165,6 +166,11 @@ def _num_text(c: TM.Candidate) -> str:
         return _KO.DEFECT_COL_UNKNOWN_VALUE
     num = _KO.TM_NUM_FMT.format(c=c.screen_col, r=c.screen_row)
     return f"{_KO.TM_WARN_MARK} {num}" if c.number_warn else num
+
+
+def _no_slot(name: str) -> str:
+    """``WaferID(#N)`` → ``WaferID``."""
+    return name.rsplit("(#", 1)[0]
 
 
 class _ThumbJob(QThread):
@@ -651,7 +657,7 @@ class _FilmDelegate(QStyledItemDelegate):
             painter.translate(div.left() + 5, div.bottom())
             painter.rotate(-90)
             txt = QRectF(0, 0, div.height(), div.width() - 5)
-            name = QFontMetrics(f).elidedText(TM.wafer_label(w) if w else "", Qt.TextElideMode.ElideLeft,
+            name = QFontMetrics(f).elidedText(self._dlg.plain_name(w) if w else "", Qt.TextElideMode.ElideLeft,
                                               int(txt.width()))
             painter.drawText(txt, Qt.AlignmentFlag.AlignCenter, name)
             painter.restore()
@@ -711,6 +717,9 @@ class TimeMachineDialog(DropTarget, QDialog):
         self._wafer: Optional[Path] = None
         self._start_photo: Optional[Path] = None
         self._session: Optional[TM.Session] = None
+        self._open_names: dict = {}
+        self._reread_names: dict = {}
+        self._shown_names: dict = {}         # 웨이퍼 폴더 → 화면에 적을 이름(`_shown_name`)
         self._sess_cache: Dict[tuple, TM.Session] = {}   # (기준 key, 웨이퍼) → 준비한 세션(같은 LOT 동안)
         # 아래 줄 — 기준 단위의 웨이퍼를 차례로 이어 붙인 결함 (웨이퍼, 사진).  웨이퍼마다 사진 목록은 일꾼이 읽는다.
         self._strip: List[Tuple[Path, Path]] = []
@@ -1137,7 +1146,15 @@ class TimeMachineDialog(DropTarget, QDialog):
         self._loading.set_progress(0, 0, _KO.TM_OPENING)
         clear_caches()                    # 못 읽은 답이 잠깐 기억돼 있다
         self._reread_lot = Path(lot)
-        bg = BgCall(lambda: TM.units_of_lot(lot), gen=self._add_gen)
+        shown, names = [*self._shown_names], {}
+        self._reread_names = names
+
+        def work():
+            units = TM.units_of_lot(lot)
+            for w in shown:                          # 화면 스레드가 다시 읽지 않게
+                self._shown_name(w, names)
+            return units
+        bg = BgCall(work, gen=self._add_gen)
         bg.done.connect(self._on_reread)
         self._bg = bg
         start_detached(bg, _LIVE)
@@ -1151,6 +1168,7 @@ class TimeMachineDialog(DropTarget, QDialog):
             self._say(_KO.TM_FAILED_FMT.format(detail=err or "—"), kind="warn")
             self._resume_prepare()
             return
+        self._shown_names = dict(self._reread_names)
         here = self._here()
         old = {u.key: u for u in self._units}
         fresh = {u.key: u for u in units if u.wafer_dirs or u.unread}
@@ -1230,7 +1248,15 @@ class TimeMachineDialog(DropTarget, QDialog):
         if not CONFIG.is_image(p.name):
             remember_folder(p)
 
-        bg = BgCall(lambda: TM.open_path(p), gen=self._gen)
+        names: dict = {}
+        self._open_names = names
+
+        def work():
+            op = TM.open_path(p)
+            if op is not None and op.wafer is not None:
+                self._shown_name(op.wafer, names)
+            return op
+        bg = BgCall(work, gen=self._gen)
         bg.done.connect(self._on_opened)
         self._bg = bg
         start_detached(bg, _LIVE)
@@ -1250,6 +1276,8 @@ class TimeMachineDialog(DropTarget, QDialog):
             else:
                 self._say(_KO.TM_NOTHING, kind="warn")
             return
+        # 첫 그림은 여는 일꾼이 읽은 이름으로(비운 뒤 화면 스레드가 다시 읽지 않게) — 기준 웨이퍼를 읽고 나면 새 값으로 바꾼다.
+        self._shown_names = dict(self._open_names)
         clear_caches()                    # 새 LOT — 폴더 단위 캐시를 비운다(좌표 규칙: 검증을 새로 시작할 때)
         self._sess_cache.clear()
         self._manual_offsets.clear()
@@ -1484,6 +1512,7 @@ class TimeMachineDialog(DropTarget, QDialog):
             return
         if not self._overlay_taken():
             self._loading.hide_overlay()
+        self._shown_names.pop(sess.base_wafer, None)          # 일꾼이 방금 새로 읽었다(`TM.prepare`)
         # 일꾼이 계속 채우는 표와 섞이지 않게 화면 몫은 따로 둔다(표는 시그널로 하나씩 받는다).
         self._use_session(dataclasses.replace(sess, units=list(sess.units), tables={}))
         self._sess_cache[(sess.base_unit.key, str(sess.base_wafer))] = self._session
@@ -1758,11 +1787,27 @@ class TimeMachineDialog(DropTarget, QDialog):
         if self._mixed_tools() and res.tool:
             bits.append(res.tool)
         if not res.is_target and self._session is not None:
-            base_name = TM.wafer_label(self._session.base_wafer)
-            other = [TM.wafer_label(d) for d in res.wafer_dirs if TM.wafer_label(d) != base_name]
+            base_name = self.plain_name(self._session.base_wafer)
+            names = map(_no_slot, res.wafer_names) if res.wafer_names else map(self.plain_name, res.wafer_dirs)
+            other = [n for n in names if n != base_name]
             if other:
                 bits.append(", ".join(other))
         return " · ".join(bits)
+
+    def _shown_name(self, wafer: Path, names: Optional[dict] = None) -> str:
+        """화면에 적을 ``WaferID(#N)`` — 한 번 읽으면 들고 있는다(다른 화면이 기억을 비워도 다시 그릴 때 서버를 읽지 않게)."""
+        names = self._shown_names if names is None else names
+        name = names.get(wafer)
+        if name is None:
+            before = read_failures()
+            name = TM.wafer_shown(wafer)
+            if read_failures() == before:           # 끊긴 순간에 읽은 이름은 들고 있지 않는다 — 다시 그릴 때 되살아나게
+                names[wafer] = name
+        return name
+
+    def plain_name(self, wafer: Path) -> str:
+        """슬롯 번호를 뗀 이름 — 칸이 좁은 곳 · 엑셀 · 같은 웨이퍼인지 견줄 때."""
+        return _no_slot(self._shown_name(wafer))
 
     def tile_details(self, res: TM.StepResult) -> List[str]:
         """칸 툴팁에만 넣는 자세한 정보 — 장비 · 웨이퍼 · 보정."""
@@ -1770,7 +1815,7 @@ class TimeMachineDialog(DropTarget, QDialog):
         if res.tool:
             out.append(res.tool)
         if res.wafer_dirs:
-            out.append(", ".join(TM.wafer_label(d) for d in res.wafer_dirs))
+            out.append(", ".join(res.wafer_names or map(self._shown_name, res.wafer_dirs)))
         if res.offset_applied:
             out.append(_KO.TM_OFFSET_FMT.format(dx=res.offset[0], dy=res.offset[1]))
         return out
@@ -1823,7 +1868,7 @@ class TimeMachineDialog(DropTarget, QDialog):
         self.base_combo.setCurrentIndex(k)
         self.base_combo.blockSignals(False)
         order = self._wafer_order()
-        name = TM.wafer_label(self._wafer)
+        name = self._shown_name(self._wafer)
         self.wafer_label.setText(_KO.TM_WAFER_POS_FMT.format(name=name, k=order.index(self._wafer) + 1, n=len(order))
                                  if len(order) > 1 else name)
 
@@ -2095,7 +2140,7 @@ class TimeMachineDialog(DropTarget, QDialog):
 
         def work():
             for w in order:
-                TM.wafer_label(w)                        # 화면 스레드가 처음 읽지 않게
+                self._shown_name(w)                        # 화면 스레드가 처음 읽지 않게
             return [(w, TM.list_photos(w)) for w in order]
         bg = BgCall(work, gen=self._strip_gen, failed=[])
         bg.done.connect(self._on_strip)
@@ -2149,7 +2194,7 @@ class TimeMachineDialog(DropTarget, QDialog):
         self.film.clear()
         for w, ph in self._strip[:FILM_MAX]:
             it = QListWidgetItem()
-            it.setToolTip(f"{TM.wafer_label(w)}\n{ph.name}")
+            it.setToolTip(f"{self._shown_name(w)}\n{ph.name}")
             icon = self._film_icons.get(ph)
             if icon is not None and not icon.isNull():
                 it.setIcon(icon)                          # 다시 그려도 읽은 그림은 그대로(다시 읽지 않는다)
@@ -2416,7 +2461,7 @@ class TimeMachineDialog(DropTarget, QDialog):
                 else:                                           # 못 본 Step 을 '짝 없음' 으로 적으면 '다음에 생겼다' 로 읽힌다
                     cells.append(TX.Cell(None, miss_text(s) or _KO.TM_EXCEL_ST_NONE))
             tc = res.target_coord
-            label = TM.wafer_label(ws.base_wafer)
+            label = self.plain_name(ws.base_wafer)
             if label not in wafers:
                 wafers.append(label)
             known = tc is not None and tc.number_warn != NUMBER_WARN_NO_GRID

@@ -47,7 +47,8 @@ from ..coords.ini_text import cache_reads, note_read_failure, read_failures
 from ..coords.models import DefectCoord, gate_cells
 from ..coords.scan_image import is_scan_name
 from ..coords.wafer_geometry import is_alignment_photo
-from .slot import is_overview_name
+from .lot_info import wafer_name
+from .slot import is_overview_name, wafer_title
 
 _LOG = logging.getLogger("aoi.time_machine")
 
@@ -557,6 +558,11 @@ def wafer_label(wafer_dir: Path) -> str:
     return wafer_dir.name
 
 
+def wafer_shown(wafer_dir: Path) -> str:
+    """:func:`wafer_label` 에 카세트 슬롯 번호까지 — **표시 전용**(같은 웨이퍼인지는 이름으로만 견준다)."""
+    return wafer_title(wafer_label(wafer_dir), wafer_name(wafer_dir)[1])
+
+
 def pair_wafer_dirs(ids: Sequence[str], candidates: Sequence[Path]) -> List[Path]:
     """``ids`` 와 짝이 되는 웨이퍼 폴더들(여럿이면 모호 — 부르는 쪽이 표시)."""
     out = []
@@ -645,6 +651,7 @@ class StepResult:
     unit: Optional[Unit] = None
     info_file: Optional[Path] = None                 # W_KLA_INFO_EMPTY 일 때 빈 정보파일
     unread: bool = False                             # 폴더 · 사진 · 좌표를 읽다 실패했다 — 짝이 없어도 '없음' 이 아니다
+    wafer_names: List[str] = field(default_factory=list)      # ``wafer_dirs`` 를 화면에 적을 이름 — 준비하는 일꾼이 읽는다
 
 
 @dataclass
@@ -713,7 +720,7 @@ def prepare(base_unit: Unit, base_wafer: Path, units: Sequence[Unit], *, tol: Op
     before = read_failures()
     ids = wafer_ids(base_wafer)
     ids_unread = read_failures() != before           # 기준 웨이퍼가 어느 웨이퍼인지 못 읽었다 — 짝 폴더를 찾을 수 없다
-    wafer_label(base_wafer)                          # 화면 스레드가 처음 읽지 않게
+    wafer_shown(base_wafer)                          # 화면 스레드가 처음 읽지 않게
     photos = list_photos(base_wafer)
     own_wafers = list(base_unit.wafer_dirs) or [base_wafer]
     if base_wafer not in own_wafers:
@@ -766,8 +773,7 @@ def _prepare_unit(u: Unit, base_photos: Sequence[Path], own_wafers: Sequence[Pat
     wafers = list(u.wafer_dirs)
     matched = pair_wafer_dirs(ids, wafers)
     res.wafer_dirs = matched
-    for d in matched:
-        wafer_label(d)                               # 화면 스레드가 처음 읽지 않게
+    res.wafer_names = [wafer_shown(d) for d in matched]      # 화면 스레드가 읽지 않게
     if not matched:
         res.warnings.append(W_NO_WAFER)
         res.unread = u.unread                        # 못 읽은 폴더가 이 웨이퍼였을 수 있다
@@ -966,7 +972,7 @@ def locate(sess: Session, photo: Path) -> SearchResult:
         b = tab.base
         res = StepResult(b.step_dir, b.name, b.number, False, b.tool, list(b.wafer_dirs), b.offset,
                          b.offset_applied, b.offset_confident, [], False, b.n_photos, b.n_no_coord,
-                         list(b.warnings), u, unread=b.unread)
+                         list(b.warnings), u, unread=b.unread, wafer_names=list(b.wafer_names))
         t = tab.target_coords.get(photo)
         if t is None:
             if b.wafer_dirs and W_TARGET_NO_COORD not in res.warnings:

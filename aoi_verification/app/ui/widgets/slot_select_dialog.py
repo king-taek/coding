@@ -52,8 +52,9 @@ from .option_group import reflow_into_grid, _grid_cols
 
 # 타일 최소 폭 — 실제 폭은 열 수 계산이 늘려 준다.  슬롯명은 'PI_Opening_A1' 처럼
 # 길 수 있어 가운데 생략(…)으로 줄이고 전체 이름은 툴팁에 둔다.
-_TILE_MIN_W = 168
+_TILE_MIN_W = 200          # ``34155087EWC0(#20)`` 옆에 고름 표시(✓)까지 들어가는 폭
 _GRID_SPACING = 8
+_BADGE_ROOM = 30           # ✓ 표시 20 + 오른쪽 6 + 틈 4
 
 # 개수를 세는 워커가 도는 동안 파이썬 참조를 붙잡아 두는 곳 — 지역 변수로만 두면
 # 함수가 끝나는 순간 GC 가 QThread 를 파괴한다(`pages/setup_page._LIVE_DIE_SCANS`
@@ -100,7 +101,7 @@ class _SlotCountScan(QThread):
             if wid:
                 self.signals.labeled.emit(self._token, name, wid, slot_no or "")
             else:
-                # KLA 가 아니면 WaferInfo.ini 의 ActiveSlot — 같은 `이름 · 슬롯 #N` 으로 보인다.
+                # KLA 가 아니면 WaferInfo.ini 의 ActiveSlot — 같은 `이름(#N)` 으로 보인다.
                 no = read_active_slot(Path(folder))
                 if no:
                     self.signals.labeled.emit(self._token, name, name, no)
@@ -137,7 +138,7 @@ class _SlotTile(NeonButton):
     def __init__(self, name: str, *, selected: bool = False, parent=None) -> None:
         super().__init__("", role="slotTile", parent=parent)
         self.name = name
-        # 타일에 보이는 이름 — 보통은 폴더명, KLA 면 'WaferID · 슬롯 #N'(`set_display`).
+        # 타일에 보이는 이름 — 보통은 폴더명, KLA 면 'WaferID(#N)'(`set_display`).
         self.display = name
         self.setCheckable(True)
         self.setChecked(bool(selected))
@@ -209,7 +210,7 @@ class _SlotTile(NeonButton):
         self._badge.raise_()
 
     def set_display(self, text: str) -> None:
-        """타일 이름을 바꾼다(`이름 · 슬롯 #N`).  폴더명은 툴팁에 남긴다."""
+        """타일 이름을 바꾼다(`이름(#N)`).  폴더명은 툴팁에 남긴다."""
         self.display = text
         self.setAccessibleName(text)
         self.setToolTip(f"{text}\n{self.name}" if text != self.name else self.name)
@@ -246,7 +247,7 @@ class _SlotTile(NeonButton):
 
         앞/뒤 생략을 쓰면 'PI_Opening_A1' 과 'PI_Opening_A2' 를 구분할 수 없다."""
         fm = QFontMetrics(self.font())
-        avail = max(40, self.width() - 28)
+        avail = max(40, self.width() - 10 - _BADGE_ROOM)      # 고르면 오른쪽 위에 ✓ 가 앉는다 — 이름 끝을 가리지 않게
         self.setText(fm.elidedText(getattr(self, "display", self.name),
                                    Qt.TextElideMode.ElideMiddle, avail))
 
@@ -268,6 +269,7 @@ class SlotSelectDialog(QDialog):
                  title: Optional[str] = None,
                  hint: Optional[str] = None,
                  notes: Optional[dict] = None,
+                 titles: Optional[dict] = None,
                  search_placeholder: Optional[str] = None,
                  parent=None) -> None:
         """``ref_dirs``·``val_root`` 를 주면 슬롯마다 사진 수를 **워커가** 채운다.
@@ -302,6 +304,9 @@ class SlotSelectDialog(QDialog):
         self._count_token = 0
         self._count_scan: Optional[_SlotCountScan] = None
         self._build()
+        for name, text in (titles or {}).items():
+            if name in self._tiles:
+                self._tiles[name].set_display(text)
         lines = min(2, max((t.count("\n") + 1 for t in (notes or {}).values()), default=1))
         for name, text in (notes or {}).items():
             if name in self._tiles:
@@ -328,7 +333,7 @@ class SlotSelectDialog(QDialog):
         self._apply_count(slot)
 
     def _on_labeled(self, token: int, slot: str, wafer_id: str, slot_no: str) -> None:
-        """타일 이름을 `이름 · 슬롯 #N` 으로(KLA: 정보파일, 그 밖: WaferInfo.ini — 최신 세대만)."""
+        """타일 이름을 `이름(#N)` 으로(KLA: 정보파일, 그 밖: WaferInfo.ini — 최신 세대만)."""
         if token != self._count_token:
             return
         tile = self._tiles.get(slot)
