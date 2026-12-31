@@ -163,6 +163,7 @@ class GapFlow:
         self._gaps = res.gaps
         self._gap_restart = self._gap_restart or res.strangers
         if res.added:
+            self._finished_reread({look.slot for look, _f, _p in res.added})   # 더한 사진이 '바뀐 폴더' 로 걸리지 않게
             self._select_page.set_slot_numbers(self._slot_numbers())
             self._select_page.add_photos(photos)
         self._show_gaps()
@@ -234,6 +235,7 @@ class GapFlow:
             self._scan.undrop(n)
         self._select_page.undrop_slots(names)
         self._show_gaps()
+        self._run_gap_survey(False)         # 빼 둔 동안은 보지 않았다 — 덜 온 웨이퍼면 다시 말한다
 
     def _on_gap_open(self, folder) -> None:
         open_path(folder)

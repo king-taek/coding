@@ -624,6 +624,7 @@ class ResultPage(QWidget):
     def restore_saved_state(self, state: dict) -> None:
         """이름 · 옵션을 그때대로.  ★ '저장했음' 은 잇지 않는다 — 이으면 며칠 전에 저장한 파일(손으로 메모를
         적으셨을 수 있다)을 묻지 않고 덮는다.  이름 창이 그 이름으로 열리고, 같은 파일이 있으면 거기서 묻는다."""
+        self._resave = False
         self._title_fields = state["fields"]
         for chk, on in zip((self.unmatched_original_chk, self.original_quality_chk), state["options"]):
             chk.setChecked(on)
@@ -638,9 +639,9 @@ class ResultPage(QWidget):
     def is_kept(self) -> bool:
         return self._kept
 
-    def mark_changed(self) -> None:
-        """결과가 바뀌었다 — 이미 저장했으면 '다시 저장 필요' 가 저장 줄에 남는다(다시 저장할 때까지)."""
-        self._resave = self._resave or self._exported
+    def mark_changed(self, changed: bool = True) -> None:
+        """결과가 바뀌었다 — 이미 저장했으면 '다시 저장 필요' 가 저장 줄에 남는다(다시 저장할 때까지).  새 실행이면 끈다."""
+        self._resave = changed and (self._resave or self._exported)
 
     def has_unsaved_result(self) -> bool:
         """보여 줄 결과가 있는데 아직 한 번도 저장하지 않았는가."""

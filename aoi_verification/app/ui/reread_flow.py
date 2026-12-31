@@ -64,7 +64,8 @@ class RereadFlow:
         self._kept_export = self._result_page.export_state()      # 고르신 저장 이름은 그대로
         self._loading.show_overlay(i18n.KO.LOAD_REREAD, cancelable=True)
         self._loading.set_progress(0, 0, i18n.KO.LOAD_REREAD)      # busy — 0 에 멈추지 않는다
-        w = RereadWorker(jobs, self._make_sim_cfg(), self._reread_offset_of(), self._slot_numbers)
+        w = RereadWorker(jobs, self._make_sim_cfg(), self._reread_offset_of(),
+                         self._multi_slot_numbers if self._multi() else self._slot_numbers)
         w.progress.connect(self._on_reread_progress)
         w.done.connect(self._on_reread_done)
         self._reread = w
@@ -155,8 +156,9 @@ class RereadFlow:
         fast.update(part.results)
         coords.update(part.match_coords)
         cannot, unknown = self._cannot_of(side)
-        for key in part.results:
-            cannot.pop(key, None)
+        for key, cands in part.results.items():
+            if not cands:                   # 새 짝이 나온 사진은 검토하실 때까지 까닭을 둔다 — 검토하다 나가도 '비교 못 함'
+                cannot.pop(key, None)
         cannot.update(part.cannot)
         for slot in part.slots:
             unknown.pop(slot, None)
@@ -195,7 +197,10 @@ class RereadFlow:
 
     def _reread_reviewed(self, kept: list) -> None:
         """새 짝 검토가 끝났다 — 남기신 짝만 결과에 더한다('매치 없음' 으로 바꾸신 것은 짝 없는 사진 그대로)."""
-        side, _new, _part = self._reread_todo.pop(0)
+        side, _new, part = self._reread_todo.pop(0)
+        cannot, _unknown = self._cannot_of(side)
+        for key in part.results:
+            cannot.pop(key, None)
         new = [cross_check.swap(m) for m in kept] if side == "val" else list(kept)
         before = self._build_final_result()
         matches = before.matches + new

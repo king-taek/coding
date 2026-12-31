@@ -76,7 +76,7 @@ class RereadWorker(QThread):
     def _work(self) -> None:
         out = Reread()
         try:
-            coords.clear_caches()
+            coords.clear_caches(slot_numbers=False)
             cfg = self._cfg
             if self._offset_of is not None:
                 out.offset, out.undecided = self._offset_of()

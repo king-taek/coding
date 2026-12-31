@@ -42,11 +42,11 @@ def _types() -> dict:
     from ..models.slot import ImageItem, ScanResult, Slot
     from ..similarity.slot_features import SlotScoreCache
     from .pages.match_page import ReviewContext, Stage2State
-    from .pages.select_page import Moved
+    from .pages.select_page import Dropped, Moved
     from .pages.setup_page import SetupInput
     return {c.__name__: c for c in (
         SetupInput, ScanResult, Slot, ImageItem, MatchResult, MissEntry, ReviewContext, Stage2State,
-        Moved, DefectCoord, config.SimilarityConfig, SlotScoreCache)}
+        Moved, Dropped, DefectCoord, config.SimilarityConfig, SlotScoreCache)}
 
 
 def _keys() -> list:
@@ -71,6 +71,8 @@ class FinishedFlow:
     def _begin_finished_run(self) -> None:
         self._reopened = False
         self._finished_run = {"prints": None, "when": 0.0}
+        if self._result_page is not None:
+            self._result_page.mark_changed(False)
 
     # -- 남기기 ----------------------------------------------------------
     def _keep_finished(self, *, touched: bool = True) -> None:
@@ -87,6 +89,7 @@ class FinishedFlow:
             _LOG.info("끝낸 검증 담기: %.2f초(화면 스레드)", time.perf_counter() - t0)
         except Exception:
             _LOG.warning("끝낸 검증을 남기지 못했습니다 — 다시 열기 띠가 뜨지 않습니다", exc_info=True)
+            self._forget_finished()
             return
         self._keep_next = job
         if self._keep_call is None:
@@ -101,6 +104,12 @@ class FinishedFlow:
                 for it in (*sr.slots[n].ref_images, *sr.slots[n].val_images)}
         dirs |= {str(d) for n in slots if n in sr.slots for d in (sr.slots[n].ref_dir, sr.slots[n].val_dir) if d}
         run["prints"] = {d: p for d, p in run["prints"].items() if d not in dirs}
+
+    def _forget_finished(self) -> None:
+        """이번 결과를 못 남겼다 — 같은 폴더의 **옛 기록**이 이번 것인 양 다시 열리지 않게 지운다."""
+        inp = self._legs[0]["input"] if self._multi() and self._legs else self._input
+        if inp is not None:
+            session_mod.forget_finished(_roots_of(inp))
 
     def _on_result_saved(self) -> None:
         self._keep_finished(touched=False)
@@ -147,7 +156,14 @@ class FinishedFlow:
             session_mod.save_finished(job.roots, job.head, job.pack, job.state, job.run["prints"], job.keys)
             return job
 
-        call = self._keep_call = BgCall(work)
+        def keep() -> SimpleNamespace:
+            try:
+                return work()
+            except Exception:                  # 옛 기록이 이번 것인 양 다시 열리지 않게
+                session_mod.forget_finished(job.roots)
+                raise
+
+        call = self._keep_call = BgCall(keep)
         call.done.connect(self._on_kept)
         start_detached(call, _LIVE_KEEPS)
 

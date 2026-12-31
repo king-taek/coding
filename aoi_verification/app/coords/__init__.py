@@ -24,12 +24,15 @@ _LOG = logging.getLogger("aoi.coords")
 _DIE_ONLY = frozenset({"camtek_live", "kla"})
 
 
-def clear_caches() -> None:
+def clear_caches(*, slot_numbers: bool = True) -> None:
     """폴더 단위 캐시를 전부 비운다 — **검증을 새로 시작할 때**와 Overkill · Zone 이 **폴더를 읽을 때** 부른다.
 
     캐시 키가 폴더 경로뿐이라, 앱을 켠 채 장비가 INI·``.001``·die 맵을 다시 쓰거나
     첫 읽기가 NAS 오류로 실패하면(빈 결과가 캐시된다) 앱을 다시 켤 때까지 옛 값·빈 값을
-    썼다.  한 실행 안에서는 캐시가 그대로 효과를 낸다(폴더당 1회 파싱)."""
+    썼다.  한 실행 안에서는 캐시가 그대로 효과를 낸다(폴더당 1회 파싱).
+
+    ``slot_numbers=False`` 면 카세트 슬롯 번호는 남긴다 — 실행 도중에 비울 때 쓴다(화면 스레드가 그 값을 바로 다시
+    묻는데, 비어 있으면 끊긴 서버를 읽다 창이 멈춘다)."""
     import importlib
     import pkgutil
     import sys
@@ -44,7 +47,8 @@ def clear_caches() -> None:
         for obj in vars(mod).values():
             if callable(getattr(obj, "cache_clear", None)) and \
                     getattr(obj, "__module__", None) == mod.__name__:
-                obj.cache_clear()
+                if slot_numbers or obj.__name__ != "read_active_slot":
+                    obj.cache_clear()
 
 
 def resolve(image_path: Path) -> Optional[DefectCoord]:

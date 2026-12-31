@@ -286,6 +286,13 @@ def save_finished(roots, head: dict, pack: Pack, state, prints: dict, keys: list
     _prune_finished(out)
 
 
+def forget_finished(roots) -> None:
+    try:
+        finished_path(roots).unlink(missing_ok=True)
+    except OSError as exc:
+        _LOG.warning("끝낸 검증의 옛 기록을 지우지 못했습니다: %s", exc)
+
+
 def _prune_finished(newest: Path) -> None:
     """최근 :data:`KEEP_FINISHED` 개 · 모두 합쳐 :data:`KEEP_FINISHED_BYTES` 까지만 둔다(방금 쓴 것은 늘 둔다)."""
     try:

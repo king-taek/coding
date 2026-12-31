@@ -291,7 +291,7 @@ def test_offset_is_measured_only_when_nothing_matched_by_coords(styled_qapp, win
 
 
 def test_after_reread_the_window_thread_reads_no_folder(styled_qapp, win, tmp_path, monkeypatch):
-    """다시 읽기는 기억을 버린다 — 그 뒤 화면이 부르는 카세트 번호까지 일꾼이 먼저 읽어 둔다(서버를 화면 스레드에서 읽지 않는다)."""
+    """다시 읽기는 좌표 기억을 버린다 — 화면이 바로 부르는 카세트 번호는 남긴다(서버를 화면 스레드에서 읽지 않는다)."""
     import threading
     from aoi_verification.app.models import lot_info
     hidden = lot(tmp_path)
@@ -307,7 +307,7 @@ def test_after_reread_the_window_thread_reads_no_folder(styled_qapp, win, tmp_pa
     spin(styled_qapp, lambda: win._stack.currentWidget() is win._match_review_page)
     win._match_review_page._on_done()
     spin(styled_qapp, lambda: win._stack.currentWidget() is win._result_page)
-    assert seen and not any(seen)
+    assert not any(seen)
 
 
 def test_closing_while_rereading_does_not_reopen_the_window(styled_qapp, win, tmp_path):
