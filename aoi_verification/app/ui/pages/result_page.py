@@ -66,6 +66,8 @@ class ResultPage(QWidget):
     result_edited = pyqtSignal(list, list)      # (matches, unmatched_refs)
     # 기준 1 ↔ 검증 여러 장비 — 위 장비 버튼(번호)을 눌렀다(`set_equipments`).
     equip_requested = pyqtSignal(int)
+    # 엑셀을 저장했다 — 끝낸 검증 기록이 파일 이름을 따라간다(`ui/finished_flow.py`).
+    saved = pyqtSignal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -92,6 +94,10 @@ class ResultPage(QWidget):
         self._exporter: ExcelExporter | None = None
         # 이번 결과를 한 번이라도 저장했는가 — [새 검증 시작] 확인의 근거(U-06).
         self._exported = False
+        # 전에 저장한 결과를 다시 열어 아직 고치지 않았다 — 버려도 잃는 것이 없다.
+        self._untouched = False
+        # 이 결과가 끝낸 검증 기록에 남았다 — 같은 폴더를 넣으면 다시 열린다.
+        self._kept = False
         # 여러 검증 장비 — 엑셀 저장 때 장비마다의 결과를 받아 오는 함수(None = 한 장비).
         self._results_provider = None
         # 세션 없이 결과만 보일 때의 저장 위치 창 — 비동기(`ui/folder_picker.py`).
@@ -278,6 +284,7 @@ class ResultPage(QWidget):
         #   다시 들어오는 경로도 여기를 지나므로 자연히 리셋된다.
         if result is not self._result:
             self._exported = False
+            self._untouched = False
             # ★ 저장 경로도 함께 버린다.  ResultPage 는 세션마다 새로 만들지 않고
             #   하나를 재사용하므로, 남겨 두면 새 검증의 목적지 캡션이 **지난
             #   세션에 저장한 파일**을 가리킨다("다시 저장: 같은 파일에 덮어씀 ·
@@ -412,6 +419,7 @@ class ResultPage(QWidget):
         #   아래 `show_result` 는 **같은 객체**를 그대로 넘기므로(제자리 수정)
         #   그쪽의 `result is not self._result` 리셋에 걸리지 않는다.
         self._exported = False
+        self._untouched = False
         # 신규 매칭을 결과에 합치고 미매칭 리스트에서 해당 ref 들을 제거.
         self._result.matches.extend(dlg.new_matches)
         resolved_paths = {Path(r.path) for r in dlg.resolved_refs}
@@ -504,7 +512,8 @@ class ResultPage(QWidget):
             from PyQt6.QtWidgets import QMessageBox
             r = sheets.ask(
                 self, i18n.KO.NEW_SESSION_CONFIRM_TITLE,
-                i18n.KO.NEW_SESSION_CONFIRM_BODY,
+                (i18n.KO.NEW_SESSION_CONFIRM_KEPT_BODY if self._kept
+                 else i18n.KO.NEW_SESSION_CONFIRM_BODY),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
                 labels={QMessageBox.StandardButton.Yes: i18n.KO.BTN_START_NEW,
@@ -536,15 +545,37 @@ class ResultPage(QWidget):
 
     def export_state(self) -> tuple:
         """장비를 바꿔 볼 때 '저장했음' 을 이어 가려고 — `restore_export_state` 와 짝."""
-        return (self._exported, self._save_path, self._target_path)
+        return (self._exported, self._save_path, self._target_path, self._untouched)
 
     def restore_export_state(self, state: tuple) -> None:
-        self._exported, self._save_path, self._target_path = state
+        self._exported, self._save_path, self._target_path = state[:3]
+        self._untouched = any(state[3:])
         self._refresh_save_target()
+
+    # -- 끝낸 검증 다시 열기(`ui/finished_flow.py`) ---------------------
+    def saved_state(self) -> dict:
+        return {"target": self._target_path, "fields": self._title_fields,
+                "exported": self._exported or self._untouched,
+                "options": [self.unmatched_original_chk.isChecked(),
+                            self.original_quality_chk.isChecked()]}
+
+    def restore_saved_state(self, state: dict) -> None:
+        """이름 · 옵션을 그때대로.  ★ '저장했음' 은 잇지 않는다 — 이으면 며칠 전에 저장한 파일(손으로 메모를
+        적으셨을 수 있다)을 묻지 않고 덮는다.  이름 창이 그 이름으로 열리고, 같은 파일이 있으면 거기서 묻는다."""
+        self._title_fields = state["fields"]
+        for chk, on in zip((self.unmatched_original_chk, self.original_quality_chk), state["options"]):
+            chk.setChecked(on)
+        self.restore_export_state((False, None, state["target"], state["exported"]))
+
+    def set_kept(self, on: bool) -> None:
+        self._kept = on
+
+    def is_kept(self) -> bool:
+        return self._kept
 
     def has_unsaved_result(self) -> bool:
         """보여 줄 결과가 있는데 아직 한 번도 저장하지 않았는가."""
-        return self._result is not None and not self._exported
+        return self._result is not None and not self._exported and not self._untouched
 
     def _on_export(self) -> None:
         if self._result is None:
@@ -674,6 +705,7 @@ class ResultPage(QWidget):
         # ★ 워커 시그널 슬롯에서 곧바로 모달을 열면 중첩 이벤트 루프가 생긴다 —
         #   한 틱 미뤄 워커가 완전히 빠져나간 뒤에 띄운다.
         self._pending_saved_path = Path(path)
+        self.saved.emit()
         QTimer.singleShot(0, self._offer_open_saved_file)
 
     def _play_saved_tick(self) -> None:

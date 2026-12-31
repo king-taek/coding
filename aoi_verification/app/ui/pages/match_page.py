@@ -624,6 +624,24 @@ class MatchPage(ProgressRowMixin, QWidget):
             match_coords=self._match_coords,
         )
 
+    # 끝낸 검증을 다시 열 때 필요한 것 전부 — ★ 검토 · 결과가 읽는 상태를 더하면 여기에도 적는다.
+    RUN_ATTRS = ("_state", "_threshold", "_engine_cfg", "_slot_numbers", "_reverse", "_cross",
+                 "_fast_mode", "_efficiency_mode", "_coord_mode", "_fast_results",
+                 "_score_cache", "_review_scores", "_coord_classical_refs", "_coord_failed_set",
+                 "_match_coords", "_number_risk", "_precompute_elapsed")
+
+    def run_state(self) -> dict:
+        return {a: getattr(self, a) for a in self.RUN_ATTRS}
+
+    def restore_run(self, state: dict) -> None:
+        """끝낸 검증의 매칭 결과를 되돌려 놓는다 — 계산은 시작하지 않는다."""
+        self._stop_precompute_worker()
+        self._detach_worker()
+        self._worker = None
+        self._current = None
+        for a in self.RUN_ATTRS:
+            setattr(self, a, state[a])
+
     def build_candidates_by_ref(self, matches) -> dict:
         """매치 검토 화면(#7)용 — 각 ref 의 후보 [(ImageItem, score), ...] 산출.
 

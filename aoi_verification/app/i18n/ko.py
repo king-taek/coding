@@ -118,6 +118,11 @@ NEW_SESSION_CONFIRM_BODY = (
     "아직 엑셀로 저장하지 않았습니다.  지금 새 검증을 시작하면 이번 결과가 사라집니다.\n"
     "계속할까요?"
 )
+# 끝낸 검증 기록이 남은 결과 — 버려도 같은 폴더로 다시 열린다(`ui/finished_flow.py`).
+NEW_SESSION_CONFIRM_KEPT_BODY = (
+    "아직 엑셀로 저장하지 않았습니다.  같은 폴더를 넣으시면 이 결과를 다시 열 수 있습니다.\n"
+    "계속할까요?"
+)
 # 결과 화면 → 전용 검토 화면으로 되돌아가기(검토 결과는 그대로 보존된다).
 BTN_BACK_TO_REVIEW = "← 검토 화면으로"
 # 교차검증 결과에서는 2차 검토로만 돌아간다 — 이름이 그 사실을 말한다(B2).
@@ -455,6 +460,7 @@ CLOSE_LOST_SELECT_FMT = "선별 결정 {n}장"
 CLOSE_LOST_MATCH = "매칭 진행"
 CLOSE_LOST_REVIEW = "검토 결과"
 CLOSE_LOST_RESULT = "저장 안 한 결과"
+CLOSE_RESULT_KEPT = "아직 엑셀로 저장하지 않았습니다.  같은 폴더를 넣으시면 이 결과를 다시 열 수 있습니다."
 CLOSE_LOST_CROSS_FIRST = "1차 검토 결과"
 CLOSE_CONFIRM_CLOSE = "닫기"
 CLOSE_CONFIRM_KEEP = "계속 작업"
@@ -1930,6 +1936,17 @@ SLOT_MAP_NOTES_HEAD = "스캔 확인"
 RESUME_BAR_TEXT = "마치지 못한 검증이 있습니다 — 이전 입력값(폴더·호기·판정 기준)을 불러올 수 있습니다."
 RESUME_BAR_LOAD = "이전 입력값 불러오기"
 RESUME_BAR_CLEAR = "지우기"
+# 끝낸 검증 다시 열기 — 위와 같은 띠
+REOPEN_BAR_FMT = "{when} 에 끝낸 검증 · 매치 {matches} · 매치 없음 {misses}"
+REOPEN_BAR_OPEN = "다시 열기"
+LOAD_REOPEN = "그때 파일이 그대로인지 확인 중"
+REOPEN_FAILED_TITLE = "다시 열 수 없습니다"
+REOPEN_FILES_FMT = "끝낸 뒤에 폴더의 파일이 바뀌었습니다.\n{counts}\n예: {name}"
+REOPEN_GONE_FMT = "없어짐 {n}"
+REOPEN_CHANGED_FMT = "바뀜 {n}"
+REOPEN_ADDED_FMT = "새로 생김 {n}"
+REOPEN_UNREACHABLE_FMT = "폴더를 읽지 못했습니다.  서버 연결을 확인하신 뒤 다시 눌러 주세요.\n{path}"
+REOPEN_BROKEN = "저장해 둔 결과를 읽지 못했습니다.  [검증 시작] 으로 새로 하셔야 합니다."
 # P21 — 크게 보기 실패
 PHOTO_OPEN_FAILED = "사진을 열지 못했습니다 (파일이 옮겨졌거나 손상됨)"
 

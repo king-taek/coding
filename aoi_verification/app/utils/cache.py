@@ -47,6 +47,11 @@ def memo_mtime(src) -> float:
     return v
 
 
+def remember_mtime(src, mtime: float) -> None:
+    """폴더 목록에서 이미 읽은 고친 때를 넣어 둔다 — 사진마다 다시 묻지 않게."""
+    _mtime_cache[_abspath(src)] = mtime
+
+
 def _hash_key(absolute_path: str, mtime: float, size_option: SizeOption,
               extra: str = "") -> str:
     h = hashlib.sha1()

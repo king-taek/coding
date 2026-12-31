@@ -145,6 +145,7 @@ class SetupPage(QWidget):
         self._die_scanning_for: Optional[str] = None
         self._die_result: tuple = (None, "", False)
         self._die_scan: Optional[BgCall] = None
+        self._folders_ok = False             # 넣은 폴더를 모두 확인했고 쓸 수 있다(`_validate`)
         # 폴더 존재 확인(P-15) — {경로 문자열: '' | 'missing'}.  네트워크 폴더에서
         # `is_dir()` 이 초 단위로 걸리기 때문에 워커가 채우고 UI 는 읽기만 한다.
         self._probe_token = 0
@@ -409,22 +410,28 @@ class SetupPage(QWidget):
         self._mode_badge_card = card
         return card
 
-    def judgement_text(self) -> tuple[str, str]:
-        """판정 기준을 (이름, 수치) 로 — **단일 출처**.
+    def judgement_text(self, inp: Optional[SetupInput] = None) -> tuple[str, str]:
+        """판정 기준을 (이름, 수치) 로 — **단일 출처**.  ``inp`` 를 주면 그 실행의 기준이다(다시 연
+        검증은 지금 화면의 값과 다를 수 있다).
 
         ★ 배지와 C안 요약이 각자 문장을 만들어 같은 사실을 서로 다른 말로 했다
         (배지 '구형 고효율 · 유사도 임계치 55 %' vs 요약 '구형 유사도 엔진 (임계치 55 %)').
         판정 기준은 하나이므로 문장도 하나에서 나와야 한다."""
-        if self.legacy_switch.isChecked():
-            sub = (i18n.KO.ENGINE_MODE_EFFICIENCY_SHORT
-                   if self.legacy_group.current_key() == EngineMode.EFFICIENCY
+        if inp is None:
+            legacy = self.legacy_switch.isChecked()
+            eff = self.legacy_group.current_key() == EngineMode.EFFICIENCY
+            th, tol = self.slider.value(), self.coord_tol_spin.value()
+        else:
+            legacy = not EngineMode.is_coordinate(inp.engine_mode)
+            eff = EngineMode.is_efficiency(inp.engine_mode)
+            th, tol = round(inp.threshold * 100), inp.coord_tolerance
+        if legacy:
+            sub = (i18n.KO.ENGINE_MODE_EFFICIENCY_SHORT if eff
                    else i18n.KO.ENGINE_MODE_BASIC_SHORT)
             return (i18n.KO.JUDGE_NAME_LEGACY_FMT.format(sub=sub),
-                    i18n.KO.JUDGE_VALUE_LEGACY_FMT.format(
-                        th=float(self.slider.value())))
+                    i18n.KO.JUDGE_VALUE_LEGACY_FMT.format(th=float(th)))
         return (i18n.KO.JUDGE_NAME_COORD,
-                i18n.KO.JUDGE_VALUE_COORD_FMT.format(
-                    tol=float(self.coord_tol_spin.value())))
+                i18n.KO.JUDGE_VALUE_COORD_FMT.format(tol=float(tol)))
 
     def _refresh_mode_badge(self) -> None:
         badge = getattr(self, "_mode_badge", None)
@@ -950,9 +957,13 @@ class SetupPage(QWidget):
         m, gap = theme.PROFILE.page_margin, theme.PROFILE.section_gap
         h.setContentsMargins(gap, 8, m, 8)
         h.setSpacing(10)
-        txt = QLabel(i18n.KO.RESUME_BAR_TEXT, bar)
-        txt.setWordWrap(True)
-        h.addWidget(txt, 1)
+        self._resume_text = txt = QLabel(i18n.KO.RESUME_BAR_TEXT, bar)
+        h.addWidget(txt)
+        # 끝낸 검증 — 같은 띠, 글 바로 옆에 단추 하나(`refresh_finished`).
+        self._reopen_btn = NeonButton(i18n.KO.REOPEN_BAR_OPEN, role="ghost", parent=bar)
+        self._reopen_btn.clicked.connect(self._on_reopen)
+        h.addWidget(self._reopen_btn)
+        h.addStretch(1)
         self._resume_load_btn = NeonButton(i18n.KO.RESUME_BAR_LOAD, role="primary", parent=bar)
         self._resume_clear_btn = NeonButton(i18n.KO.RESUME_BAR_CLEAR, role="ghost", parent=bar)
         self._resume_load_btn.clicked.connect(lambda: self._resume_pick(True))
@@ -962,15 +973,55 @@ class SetupPage(QWidget):
         bar.hide()
         self._resume_bar = bar
         self._resume_cbs = None
+        self._finished_look = self._finished_open = None
+        self._finished_roots: list[str] = []
+        self._finished_text = ""
         return bar
 
     def show_resume_offer(self, on_load, on_clear) -> None:
         self._resume_cbs = (on_load, on_clear)
-        motion.reveal(self._resume_bar, True)       # 화면 전체를 툭 밀지 않게 높이로 펼친다
+        self._sync_resume_bar()
 
     def hide_resume_offer(self) -> None:
         self._resume_cbs = None
-        motion.reveal(self._resume_bar, False)
+        self._sync_resume_bar()
+
+    def _sync_resume_bar(self) -> None:
+        """띠는 하나다 — 넣은 폴더로 끝낸 검증이 있으면 그것, 아니면 마치지 못한 검증.  폴더를 바꾸면 되돌아온다."""
+        done = bool(self._finished_text)
+        on = done or self._resume_cbs is not None
+        if on:
+            self._resume_text.setText(self._finished_text or i18n.KO.RESUME_BAR_TEXT)
+            self._resume_text.setWordWrap(not done)        # 짧은 글은 단추가 바로 옆에 오게
+            lay = self._resume_bar.layout()
+            lay.setStretch(0, 0 if done else 1)
+            lay.setStretch(2, 1 if done else 0)
+            self._reopen_btn.setVisible(done)
+            self._resume_load_btn.setVisible(not done)
+            self._resume_clear_btn.setVisible(not done)
+        motion.reveal(self._resume_bar, on)       # 화면 전체를 툭 밀지 않게 높이로 펼친다
+
+    # -- 끝낸 검증 다시 열기(`ui/finished_flow.py`) ---------------------
+    def set_finished_hooks(self, look, open_) -> None:
+        """``look(폴더들)`` = 띠에 쓸 글(없으면 ``""``), ``open_(폴더들)`` = [다시 열기]."""
+        self._finished_look, self._finished_open = look, open_
+
+    def _match_roots(self) -> list[str]:
+        """매칭에 넣은 폴더들 — 기준 · 검증 · 추가 검증(빈 줄은 뺀다)."""
+        edits = (self.ref_path_edit, self.val_path_edit, *(r["edit"] for r in self._val_rows))
+        return [t for t in (e.text().strip() for e in edits) if t]
+
+    def refresh_finished(self) -> None:
+        """넣은 폴더로 끝낸 검증이 있는지 다시 본다 — 폴더가 확인된 뒤에만(확인 중이면 곧 다시 불린다)."""
+        ready = not self._extract_mode and self._folders_ok and self._backend_ready
+        self._finished_roots = roots = self._match_roots() if ready else []
+        self._finished_text = self._finished_look(roots) if roots and self._finished_look else ""
+        self._sync_resume_bar()
+
+    def _on_reopen(self) -> None:
+        # 폴더를 고치고 확인이 끝나기 전에 누르면 띠는 아직 앞 폴더의 것이다 — 열지 않는다(곧 바뀐다).
+        if self._finished_text and self._finished_open and self._finished_roots == self._match_roots():
+            self._finished_open(self._finished_roots)
 
     def _resume_pick(self, load: bool) -> None:
         cbs = self._resume_cbs
@@ -2640,6 +2691,8 @@ class SetupPage(QWidget):
                     if ok and not self.start_btn.isEnabled()
                     and motion.enabled() and self.start_btn.isVisible() else None)
         self.start_btn.setEnabled(ok)
+        self._folders_ok = dirs_ok
+        self.refresh_finished()
         if ready_pm is not None:
             motion.crossfade_over(self.start_btn, ready_pm)
         if hasattr(self, "_start_hint"):

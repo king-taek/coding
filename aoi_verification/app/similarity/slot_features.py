@@ -317,3 +317,19 @@ class SlotScoreCache:
     def size(self) -> int:
         with self._lock:
             return self._total
+
+    # -- 끝낸 검증 다시 열기(`models/session.py`) — 슬롯마다 (기준들, 검증들, 점수들) --
+    def dump(self, max_pairs: int) -> list:
+        with self._lock:
+            if self._total > max_pairs:
+                raise ValueError(f"점수 쌍이 너무 많음: {self._total}")
+            return [[slot, [r for r, _v in d], [v for _r, v in d], list(d.values())]
+                    for slot, d in self._scores.items()]
+
+    @classmethod
+    def load(cls, data: list) -> "SlotScoreCache":
+        out = cls()
+        for slot, refs, vals, scores in data:
+            out._scores[slot] = dict(zip(zip(refs, vals), scores))
+            out._total += len(scores)
+        return out

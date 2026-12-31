@@ -50,6 +50,7 @@ from .widgets import kla_side_dialog
 from .widgets import sheet_host as sheets
 from .widgets.sheet_host import SheetHost
 from .widgets.window_controls import add_fullscreen_shortcut
+from .finished_flow import FinishedFlow
 from .multi_val_flow import MultiValFlow
 from .detached import BgCall, start_detached, stop_export
 
@@ -251,7 +252,7 @@ class _CoordQueryWorker(QThread):
             self.done.emit(None, str(exc) or exc.__class__.__name__)
 
 
-class MainWindow(MultiValFlow, QMainWindow):
+class MainWindow(FinishedFlow, MultiValFlow, QMainWindow):
 
     # 좁은 창에서도 동작하도록 충분히 작게 (#2 — 사용자 요청: 좌우 스크롤
     # 발생하지 않게 상하 스크롤만으로 충분한 상태).  Stage 1/2 페이지는
@@ -1336,6 +1337,7 @@ class MainWindow(MultiValFlow, QMainWindow):
 
     def _on_start(self, inp: SetupInput) -> None:
         self._input = inp
+        self._begin_finished_run()
         # 레일 오른쪽의 판정 기준 — 이 세션의 기준은 지금 확정된다.
         self._refresh_rail_criteria()
         # #14 세션 동안 OS 절전/화면보호기 억제.
@@ -1837,6 +1839,9 @@ class MainWindow(MultiValFlow, QMainWindow):
         ``ThumbnailPool`` 은 QObject(워커만 QThread)라 ``isRunning()`` 이 없다.
         이미 다음 단계로 넘어갔는지는 one-shot 플래그로 판별하고, ``stop()`` 은
         이미 끝난 풀에 호출해도 무해하므로 그 조합으로 가드한다."""
+        if self._reopen_call is not None:
+            self._cancel_reopen()
+            return
         if self._stage == "scan":
             self._cancel_scan()
             return
@@ -2616,8 +2621,9 @@ class MainWindow(MultiValFlow, QMainWindow):
         """
         if self._cross_stage:
             self._on_result_edited_cross(matches, unmatched)
-            return
-        self._apply_a_edit(matches, unmatched)
+        else:
+            self._apply_a_edit(matches, unmatched)
+        self._keep_finished()
 
     def _apply_a_edit(self, matches: list, unmatched: list) -> None:
         """첫 방향(A) 보관처를 결과 화면의 편집에 맞춘다(`_on_result_edited`)."""
@@ -3140,15 +3146,21 @@ class MainWindow(MultiValFlow, QMainWindow):
         kept, self._kept_export = self._kept_export, None
         if kept is not None and kept[2] is not None:
             self._result_page.restore_export_state((False, None, kept[2]))
+        # 결과 화면에 머문 채 장비만 바꿔 보는 것(`_on_equip_requested`)은 끝낸 때가 아니다.
+        arrived = self._going_to is not self._result_page
         self._show_page(self._result_page)
         self._phase = PHASE_NONE
         self._write_run_log()
+        if arrived:
+            self._keep_finished()
 
     def _write_run_log(self) -> None:
         """검증 1회의 사용 통계를 컴퓨터별 폴더에 기록(캐시 빠른 매치는 제외)."""
         # ★ 결과 ↔ 검토를 오가면 `_finish_session` 이 여러 번 돈다.  사용 통계는
         #   세션당 한 번만 남긴다(오가는 횟수가 검증 건수처럼 쌓이면 안 된다).
         if getattr(self, "_run_log_written", False):
+            if not self._reopened:           # 다시 연 검증은 마치지 못한 다른 검증의 이어하기를 지우지 않는다
+                session_mod.clear()
             return
         self._run_log_written = True
         try:
@@ -3310,7 +3322,9 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._reviewed_all_matches = []
 
     def _new_session(self) -> None:
-        session_mod.clear()
+        if not self._reopened:               # 다시 연 검증은 이어하기를 쓴 적이 없다 — 남의 것을 지우지 않는다
+            session_mod.clear()
+        self._reopened = False
         self._bg_check = None
         self._query_worker = None
         self._drop_match_state()
@@ -3343,6 +3357,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._title_fields_now = None      # 결과 화면 쪽은 다음 `_prepare_working_file` 이 덮는다
         self._kept_export = None
         self._session_id = ""
+        self._setup_page.refresh_finished()  # 방금 끝낸 검증이 띠에 뜨게
         self._show_page(self._setup_page)
 
     # ==================================================================
@@ -3371,6 +3386,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._setup_page = SetupPage()
         self._stack.addWidget(self._setup_page)
         self._sync_statusbar(self._setup_page)        # 첫 화면도 같은 규칙(크레딧은 한 번만)
+        self._setup_page.set_finished_hooks(self._finished_text, self._reopen_finished)
         self._setup_page.start_requested.connect(self._on_start)
         self._setup_page.excel_ref_requested.connect(self._on_excel_ref_requested)
         self._setup_page.extract_mode_changed.connect(self._on_extract_mode_changed)
@@ -3485,6 +3501,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 재완료할 때 새 FinalResult 가 만들어지며 사라진다 — 여기로 되돌려 받는다.
         self._result_page.result_edited.connect(self._on_result_edited)
         self._result_page.equip_requested.connect(self._on_equip_requested)
+        self._result_page.saved.connect(self._on_result_saved)
 
     def _start_backend_import_async(self) -> None:
         """무거운 모듈을 **백그라운드 스레드에서 import 만** 한다.
@@ -3755,6 +3772,7 @@ class MainWindow(MultiValFlow, QMainWindow):
                       ) != QMessageBox.StandardButton.Yes:
             return
         snap = self._stage1_a_snapshot or {}
+        self._reopened = False               # 여기서부터는 새로 매칭하는 보통 실행이다
         # ★ 매칭 계산은 반드시 버린다 — 남기면 다음 매칭이 옛 후보를 재사용한다.
         if self._match_page is not None:
             self._match_page.discard_run()
@@ -3787,7 +3805,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             self._rail.set_criteria("")
             return
         try:
-            name, value = page.judgement_text()
+            name, value = page.judgement_text(self._input)
         except Exception:                   # 컨트롤이 아직 없을 수 있다
             self._rail.set_criteria("")
             return
@@ -4028,9 +4046,11 @@ class MainWindow(MultiValFlow, QMainWindow):
         if lost is not None:
             if n:                                    # 두 번 묻지 않는다 — 한 물음에 덧붙인다
                 lost += " · " + i18n.KO.TM_CLOSE_LOST_BASKET_FMT.format(n=n)
-            key = sheets.choose(self, i18n.KO.CLOSE_CONFIRM_TITLE,
-                                i18n.KO.CLOSE_CONFIRM_FMT.format(lost=lost)
-                                + MainWindow._close_back_line(self),
+            body = i18n.KO.CLOSE_CONFIRM_FMT.format(lost=lost) + MainWindow._close_back_line(self)
+            if cur is self._result_page and self._result_page.is_kept():   # 이 결과는 닫아도 남는다
+                body = i18n.KO.CLOSE_RESULT_KEPT + (
+                    "\n" + i18n.KO.TM_CLOSE_BASKET_FMT.format(n=n) if n else "")
+            key = sheets.choose(self, i18n.KO.CLOSE_CONFIRM_TITLE, body,
                                 [("quit", i18n.KO.CLOSE_CONFIRM_CLOSE, "danger"),
                                  ("keep", i18n.KO.CLOSE_CONFIRM_KEEP, "primary")],
                                 default="keep")
@@ -4052,6 +4072,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             event.ignore()
             return
         self._save_pending_picks()
+        self._finish_keeping()
         # 종료 직전 마지막 크기/최대화 상태 저장 → 다음 실행에서 그대로 복원.
         self._persist_geometry()
         # ★ 열린 시트의 중첩 루프를 끝낸다.  시트는 창이 숨을 때 저절로 닫히지 않는다

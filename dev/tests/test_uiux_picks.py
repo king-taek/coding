@@ -182,7 +182,7 @@ def test_close_says_what_really_comes_back(monkeypatch, where, phase, auto, extr
     from aoi_verification.app.utils.prefs import AutomationLevel
     asked = []
     monkeypatch.setattr(mw.sheets, "choose", lambda *a, **k: asked.append(a[2]) or "keep")
-    page = SimpleNamespace(_already_decided_count=lambda: 5, has_unsaved_result=lambda: True,
+    page = SimpleNamespace(_already_decided_count=lambda: 5, has_unsaved_result=lambda: True, is_kept=lambda: False,
                            get_state=lambda: SimpleNamespace(targets={"S1": [1, 2], "S2": []}))
     stub = SimpleNamespace(
         _close_without_asking=False, _stack=SimpleNamespace(currentWidget=lambda: page),
