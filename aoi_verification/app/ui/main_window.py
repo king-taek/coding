@@ -1729,6 +1729,7 @@ class MainWindow(MultiValFlow, QMainWindow):
     _cross_b_pool = None
     _b_wait_pool = None
     _b_wait_queue: Optional[list] = None
+    _coord_prefetch = None        # 고르시는 동안 좌표를 미리 읽는 스레드(`workers/coord_prefetch`)
 
     def _new_thumb_pool(self, **kw):
         from ..workers.thumbnailer import ThumbnailPool
@@ -1745,6 +1746,22 @@ class MainWindow(MultiValFlow, QMainWindow):
             num_workers=max(1, (os.cpu_count() or 2) // 2), low_priority=True)
         self._mid_pool.enqueue(items)
         self._mid_pool.start()
+
+    def _start_coord_prefetch(self) -> None:
+        """사진을 고르시는 동안 좌표 파일을 뒤에서 미리 읽는다 — [선택 종료] 뒤의 기다림이 그만큼 준다."""
+        engine = getattr(self._input, "engine_mode", EngineMode.COORDINATE)
+        if not EngineMode.is_coordinate(engine) or self._is_extract() or self._scan is None:
+            return
+        from ..workers import coord_prefetch
+        slots = [self._scan.slots[n] for n in self._scan.common_slot_names]
+        self._coord_prefetch = coord_prefetch.CoordPrefetch(
+            [it.path for s in slots for it in (*s.ref_images, *s.val_images)])
+        self._coord_prefetch.start()
+
+    def _stop_coord_prefetch(self) -> None:
+        pre, self._coord_prefetch = self._coord_prefetch, None
+        if pre is not None:
+            pre.stop()
 
     def _on_coord_candidates(self, _slot: str, items: list) -> None:
         """좌표 매칭이 슬롯 하나를 끝냈다 — 그 슬롯의 후보 사진 썸네일을 뒤에서 만든다.
@@ -1826,7 +1843,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._show_page(self._select_page)
 
     def _stop_lazy_thumb_pools(self, wait_ms: int = 0) -> None:
-        """뒤에서 도는 썸네일 풀을 멈춘다 — 새 실행·새 세션·종료 때."""
+        """뒤에서 도는 썸네일 풀과 좌표 미리 읽기를 멈춘다 — 새 실행·새 세션·종료 때."""
+        self._stop_coord_prefetch()
         for name in ("_cand_pool", "_mid_pool", "_cross_b_pool", "_b_wait_pool"):
             pool = getattr(self, name, None)
             if pool is not None:
@@ -1954,6 +1972,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         if self._multi_skip_select():        # 둘째 검증 장비부터 — 선별은 한 번만
             return
         self._phase = PHASE_A_SELECT
+        self._start_coord_prefetch()
         self._enter_stage1_phase_a()
 
     # ==================================================================
@@ -2313,6 +2332,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         엑셀·화면 좌표는 바뀌지 않는다(사용자 지시).  사용자 결정: 평행이동만·실행
         전체 1회·저장 안 함.  좌표 읽기는 백그라운드에서 하고 진행을 오버레이로 보인다
         (CLAUDE.md 로딩 규칙)."""
+        self._stop_coord_prefetch()         # 남은 폴더는 매칭이 읽는다 — 같은 폴더를 둘이 읽지 않게
         self._coord_offset = None
         self._calib_next = (queue, pool)
         self._notch_dirs = ()
