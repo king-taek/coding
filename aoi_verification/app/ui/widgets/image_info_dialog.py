@@ -906,8 +906,13 @@ class ImageInfoDialog(DropTarget, QDialog):
         꺼져 있는 동안 단추 이름이 까닭을 말하고, 자세한 이유는 툴팁에 둔다(기능 UI 검토 C2)."""
         name, tip = i18n.KO.IMAGE_INFO_GL, ""
         if not ok:
-            key = "IMAGE_INFO_GL_" + ("CHECKING" if ok is None else why)
-            name, tip = getattr(i18n.KO, key + "_BTN"), getattr(i18n.KO, key)
+            k = i18n.KO
+            name, tip = {
+                "CHECKING": (k.IMAGE_INFO_GL_CHECKING_BTN, k.IMAGE_INFO_GL_CHECKING),
+                "NO_SCAN": (k.IMAGE_INFO_GL_NO_SCAN_BTN, k.IMAGE_INFO_GL_NO_SCAN),
+                "UNREAD": (k.IMAGE_INFO_GL_UNREAD_BTN, k.IMAGE_INFO_GL_UNREAD),
+                "COLOR": (k.IMAGE_INFO_GL_COLOR_BTN, k.IMAGE_INFO_GL_COLOR),
+            }["CHECKING" if ok is None else why]
         self.gl_btn.setEnabled(bool(ok))
         self.gl_btn.setText(name)
         self.gl_btn.setToolTip(tip)
