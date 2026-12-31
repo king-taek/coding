@@ -454,6 +454,10 @@ QFrame[role="infoBox"] {
     border: none;
     border-radius: $radius_sm;
 }
+QLabel[role="warnWhy"] {        /* 번호 경고의 둘째 줄(까닭) */
+    color: $ink2;
+    font-size: $font_caption_sz;
+}
 QLabel[role="infoGroupTitle"] {
     color: $ink;
     font-weight: 700;

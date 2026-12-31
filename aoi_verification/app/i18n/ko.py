@@ -950,6 +950,9 @@ DEFECT_NUMBER_WARN_SHIFT_UNKNOWN = "화면 번호 시프트를 쓴 적 있는 �
 DEFECT_NUMBER_WARN_SHIFT_DOUBT = "Conder 맵 불량 칸과 맞지 않는 col / row — 몇 칸 어긋났을 수 있음, 장비 화면으로 확인"
 DEFECT_NUMBER_WARN_PITCH_UNCHECKED = "정보파일 없이 정한 col / row — 장비 화면으로 확인"
 DEFECT_NUMBER_WARN_FMT = "⚠ {text}"
+# Defect 정보 화면은 결론(`ZO_ROW_NUMBER_WARN`)을 첫 줄에 따로 적으므로 까닭 줄에서만 이 되풀이를 뺀다.  위 문장은 그대로 —
+# 이전 엑셀을 다시 읽을 때 글자 그대로 견준다(`utils/excel_ref`).
+DEFECT_NUMBER_WARN_TAILS = (" — 장비 화면으로 확인", ", 장비 화면으로 확인")
 # 매칭·검토 화면 위 큰 경고 — col / row 를 장비 번호표 없이 계산한 웨이퍼(`coords.number_risk`).
 # 좌표 매칭 중 좌표를 못 읽어 사진 모양(유사도)으로 짝을 찾은 사진 — 검토 화면.  {side} 는 왼쪽 열
 # (교차검증 2차는 검증 사진이다).
@@ -1604,6 +1607,13 @@ GL_BUTTON = "GL 히스토그램"
 IMAGE_INFO_GL = GL_BUTTON          # 이 화면을 여는 버튼 = 메뉴 이름
 IMAGE_INFO_GL_CHECKING = "짝 Scan 을 찾는 중입니다 — 찾으면 켜집니다"
 IMAGE_INFO_GL_NO_SCAN = "짝 Scan 을 못 찾아 GL 로 볼 수 없습니다"
+IMAGE_INFO_GL_UNREAD = "사진을 읽지 못해 GL 로 볼 수 없습니다"
+IMAGE_INFO_GL_COLOR = "컬러 사진은 GL 로 볼 수 없습니다"
+# 못 누르는 동안 단추가 스스로 말하는 까닭(현택님이 고르신 안 2026-12-31).
+IMAGE_INFO_GL_CHECKING_BTN = "Scan 찾는 중"
+IMAGE_INFO_GL_NO_SCAN_BTN = "Scan 없음"
+IMAGE_INFO_GL_UNREAD_BTN = "사진 못 읽음"
+IMAGE_INFO_GL_COLOR_BTN = "컬러 Scan"
 GL_COMING_SOON = "Coming soon"
 GL_COMING_SOON_TOOLTIP = "GL 히스토그램 — 준비 중입니다"
 GL_TITLE = GL_BUTTON

@@ -77,6 +77,7 @@ from .neon_button import NeonButton
 from .tool_open_save import EmptyOpen, remember_folder
 
 _BOX_PAD_H = 10          # 정보 상자 안 좌우 여백
+_ROW_PAD_V = 5           # 행 위아래 여백 — 1280×800 창에서 표가 떠 있는 버튼 위에서 끝나게(공통 row_pad_v 8 은 넘친다)
 # 여러 장 넘겨 보기(현택님 2026-11-24 안 A) — 아래 사진 띠.  사진이 수천 장이어도 위젯은 지금 사진
 # 앞뒤 _STRIP_HALF 장씩만 만든다.
 _STRIP_PX = 40
@@ -401,6 +402,7 @@ class _ScanSheet:
         self.color_ok: dict[int, bool] = {}   # Defect 번호 → Color 사진 사용 가능 여부(없으면 아직 모름)
         self.file_group = None
         self.gl_ok = False
+        self.gl_why = "UNREAD"          # GL 로 볼 수 없을 때의 까닭(`ImageInfoDialog._set_gl`)
 
     def crop_pix(self, i: int) -> Optional[QPixmap]:
         """Defect ``i`` 의 Crop 픽스맵(없으면 None).  메인 스레드에서 한 번만 만든다.
@@ -426,6 +428,7 @@ def _describe_scan(path: Path) -> _ScanSheet:
     sheet.file_group = single_info.scan_file_group(path)
     try:
         sheet.gl_ok = gl_loader.is_color(path) is False
+        sheet.gl_why = "COLOR"
     except Exception:
         sheet.gl_ok = False
     m = scan_image.defects_in(path)
@@ -814,6 +817,8 @@ class ImageInfoDialog(DropTarget, QDialog):
         self.gl_btn.setMinimumHeight(theme.PROFILE.control_h_lg)
         self.gl_btn.setEnabled(False)     # 사진을 열면 `_set_gl` 이 정한다
         self.gl_btn.clicked.connect(self._on_open_gl)
+        # 글자가 바뀌어도(찾는 중 → 이름) 폭이 튀지 않게 가장 긴 이름에 맞춘다.
+        self.gl_btn.setMinimumWidth(self.gl_btn.sizeHint().width())
         bar.addWidget(self.gl_btn)
         self.gl_btn.setVisible(config.GL_HISTOGRAM_READY)   # 준비 전에는 숨긴다
         self.copy_btn = NeonButton(i18n.KO.IMAGE_INFO_COPY, role="ghost", parent=self._float)
@@ -895,11 +900,17 @@ class ImageInfoDialog(DropTarget, QDialog):
             f" border-radius: {theme.PROFILE.radius_sm}px; color: {theme.MUTE};")
 
     # ------------------------------------------------------------------
-    def _set_gl(self, ok) -> None:
-        """[GL 히스토그램] 단추 — ``None`` = 아직 확인 중.  꺼질 때 이유를 툴팁으로 단다(기능 UI 검토 C2)."""
+    def _set_gl(self, ok, why: str = "NO_SCAN") -> None:
+        """[GL 히스토그램] 단추 — ``None`` = 아직 확인 중, ``why`` = 볼 수 없는 까닭(``NO_SCAN`` · ``UNREAD`` · ``COLOR``).
+
+        꺼져 있는 동안 단추 이름이 까닭을 말하고, 자세한 이유는 툴팁에 둔다(기능 UI 검토 C2)."""
+        name, tip = i18n.KO.IMAGE_INFO_GL, ""
+        if not ok:
+            key = "IMAGE_INFO_GL_" + ("CHECKING" if ok is None else why)
+            name, tip = getattr(i18n.KO, key + "_BTN"), getattr(i18n.KO, key)
         self.gl_btn.setEnabled(bool(ok))
-        self.gl_btn.setToolTip("" if ok else (i18n.KO.IMAGE_INFO_GL_CHECKING if ok is None
-                                              else i18n.KO.IMAGE_INFO_GL_NO_SCAN))
+        self.gl_btn.setText(name)
+        self.gl_btn.setToolTip(tip)
 
     def _on_open_gl(self) -> None:
         if self._path is None:
@@ -1119,7 +1130,7 @@ class ImageInfoDialog(DropTarget, QDialog):
         focus, self._focus = self._focus, None          # 처음 연 사진에만
         if isinstance(groups, _ScanSheet):
             self._sheet = groups
-            self._set_gl(groups.gl_ok)
+            self._set_gl(groups.gl_ok, groups.gl_why)       # 이 사진이 Scan 이다 — '없음' 이 아니다
             self._show_hit(focus_index(groups.hits, focus))
             self._start_scan_full()
             return
@@ -1246,8 +1257,8 @@ class ImageInfoDialog(DropTarget, QDialog):
             self._scan_others = list(boxes or [])
 
     def _on_gl_known(self, gen: int, ok: bool) -> None:
-        if gen == self._scan_gen:
-            self._set_gl(ok)
+        if gen == self._scan_gen and ok:       # 아니면 Scan 을 다 찾아본 뒤 `_on_scan_done` 이 까닭을 정한다
+            self._set_gl(True)
 
     def _on_scan_found(self, gen: int) -> None:
         if gen != self._scan_gen:
@@ -1294,8 +1305,8 @@ class ImageInfoDialog(DropTarget, QDialog):
         if gen != self._scan_gen:
             return                      # 이미 다른 사진으로 넘어갔다
         self._scan_dots.stop()
-        if not self.gl_btn.isEnabled():  # 판정 없이 끝났다(못 읽음 등) — '찾는 중' 툴팁이 남지 않게
-            self._set_gl(False)
+        if not self.gl_btn.isEnabled():  # 판정 없이 끝났다(못 읽음 등) — '찾는 중' 이 남지 않게
+            self._set_gl(False, "UNREAD" if status in (scan_image.OK, scan_image.UNREADABLE) else "NO_SCAN")
         if status == scan_image.OK and crop is not None:
             self._scan_crop, self._scan_full = crop, full
             self._scan_box, self._scan_name = box, name
@@ -1504,6 +1515,8 @@ class ImageInfoDialog(DropTarget, QDialog):
             col.addWidget(self._notice(host, i18n.KO.IMAGE_INFO_NO_FILE))
         else:
             self._maybe_warn_pitch()
+            # 떠 있는 버튼만큼 아래를 비운다 — 낮은 창에서도 끝까지 내리면 마지막 줄이 버튼 위로 올라온다.
+            col.setContentsMargins(0, 0, 0, self._float.sizeHint().height() + 8)
             label_w = self._label_col_w(host)
             for group in self._groups:
                 col.addWidget(self._group_block(host, group, label_w))
@@ -1599,8 +1612,7 @@ class ImageInfoDialog(DropTarget, QDialog):
         frame = QFrame(parent)
         frame.setProperty("role", "row")
         grid = QGridLayout(frame)
-        grid.setContentsMargins(0, theme.PROFILE.row_pad_v,
-                                0, theme.PROFILE.row_pad_v)
+        grid.setContentsMargins(0, _ROW_PAD_V, 0, _ROW_PAD_V)
         grid.setHorizontalSpacing(theme.PROFILE.card_pad)
         _shape_columns(grid, label_w)
 
@@ -1623,6 +1635,10 @@ class ImageInfoDialog(DropTarget, QDialog):
             grid.addLayout(holder, 0, 0, 1, 2)
             return frame
 
+        if row.label == i18n.KO.DEFECT_NUMBER_WARN_LABEL:
+            grid.addLayout(self._warn_lines(frame, row.value), 0, 1)
+            return frame
+
         value = _ElidingValue(row.value, frame)
         value.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
@@ -1635,6 +1651,22 @@ class ImageInfoDialog(DropTarget, QDialog):
             value.setProperty("role", "mono")
         grid.addWidget(value, 0, 1)
         return frame
+
+    @staticmethod
+    def _warn_lines(parent: QWidget, text: str) -> QVBoxLayout:
+        """번호 경고 — 첫 줄 결론, 둘째 줄 까닭.  한 줄로 두면 창 폭 1280 에서 '확실' 이 잘려 나갔다."""
+        for tail in i18n.KO.DEFECT_NUMBER_WARN_TAILS:
+            text = text.removesuffix(tail)
+        lines = QVBoxLayout()
+        lines.setContentsMargins(0, 0, 0, 0)
+        lines.setSpacing(2)
+        for part, role in ((i18n.KO.ZO_ROW_NUMBER_WARN, "warn"), (text, "warnWhy")):
+            line = ImageInfoDialog._notice(parent, part)         # 좁은 창에서는 자르지 않고 줄을 바꾼다
+            line.setProperty("role", role)
+            line.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
+                                         | Qt.TextInteractionFlag.TextSelectableByKeyboard)
+            lines.addWidget(line)
+        return lines
 
     # ------------------------------------------------------------------
     def as_text(self) -> str:

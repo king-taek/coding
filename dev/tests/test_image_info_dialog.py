@@ -587,15 +587,110 @@ def test_gl_button_and_preview_menu_agree(qapp, isolated_cache, monkeypatch):
     try:
         dlg._set_gl(None)
         assert not dlg.gl_btn.isEnabled() and dlg.gl_btn.toolTip() == i18n.KO.IMAGE_INFO_GL_CHECKING
+        assert dlg.gl_btn.text() == "Scan 찾는 중"
         dlg._set_gl(False)
         assert not dlg.gl_btn.isEnabled() and dlg.gl_btn.toolTip() == i18n.KO.IMAGE_INFO_GL_NO_SCAN
+        assert dlg.gl_btn.text() == "Scan 없음"
         from PyQt6.QtGui import QPixmap
         dlg.preview.setPixmap(QPixmap(8, 8))
         dlg.preview._on_context_menu(dlg.preview.rect().center())
         assert "gl" in hides[-1] and "info" in hides[-1]
         dlg._set_gl(True)
         assert dlg.gl_btn.isEnabled() and dlg.gl_btn.toolTip() == ""
+        assert dlg.gl_btn.text() == i18n.KO.IMAGE_INFO_GL
         dlg.preview._on_context_menu(dlg.preview.rect().center())
         assert "gl" not in hides[-1]
+    finally:
+        dlg.deleteLater()
+
+
+# ---------------------------------------------------------------------------
+# 까닭이 먼저 보인다(현택님 2026-12-31 — Defect 정보 A안)
+# ---------------------------------------------------------------------------
+_WARNS = ("NO_TABLE", "KLA_GUESS", "TABLE_EDGE", "SHIFT_UNKNOWN", "SHIFT_DOUBT", "PITCH_UNCHECKED")
+
+
+def _warn_groups(text: str) -> list:
+    """Camtek 사진 한 장만큼의 표(파일 5줄 · 계측 13줄) — 번호 경고 한 줄이 든다."""
+    from aoi_verification.app.coords.single_info import InfoGroup, InfoRow
+    K = i18n.KO
+    file_rows = tuple(InfoRow(n, "27125535EWA5", mono=True, cluster="f") for n in ("파일명", "LOT", "웨이퍼", "슬롯", "폴더"))
+    rows = [InfoRow(K.DEFECT_COLROW_LABEL, "4 / 1", mono=True, cluster="w"),
+            InfoRow(K.DEFECT_NUMBER_WARN_LABEL, text, mono=False, cluster="w")]
+    rows += [InfoRow(f"값 {i}", "9.06 µm", mono=True, cluster="wwrrrsssss"[i]) for i in range(10)]
+    return [InfoGroup("파일", file_rows), InfoGroup("Defect 계측", tuple(rows))]
+
+
+def _warn_dialog(qapp, tmp_path, text: str, size) -> ImageInfoDialog:
+    """앱 창 ``size`` 안에 끼워진 만큼의 화면 — 왼쪽 메뉴 76 · 위 줄 42 를 뺀 크기, 여러 장이라 아래 띠도 있다."""
+    dlg = ImageInfoDialog()
+    dlg.resize(size[0] - 76, size[1] - 42)
+    dlg.show()
+    dlg._path = tmp_path / "a.jpg"
+    dlg._paths = [dlg._path, tmp_path / "b.jpg"]
+    dlg._groups = _warn_groups(text)
+    dlg._render_strip()
+    dlg._render()
+    for _ in range(4):
+        qapp.processEvents()
+    return dlg
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (800, 600)])
+@pytest.mark.parametrize("code", _WARNS)
+def test_number_warning_says_the_conclusion_first_and_is_never_cut(styled_qapp, isolated_cache, tmp_path, monkeypatch,
+                                                                   code, size):
+    """번호 경고는 두 줄 — 첫 줄 결론(Zone 화면과 같은 글), 둘째 줄 까닭.  창이 좁아도 말줄임표로 자르지 않는다.
+    복사하는 글과 엑셀 문장은 ko 의 한 문장 그대로다(옛 엑셀이 그 문장으로 경고를 되살린다)."""
+    from aoi_verification.app.ui.widgets import image_info_dialog as M
+    monkeypatch.setattr(M.sheets, "warn", lambda *a, **k: None)      # '정보파일 없이' 는 팝업도 뜬다 — 여기서는 표만 본다
+    text = getattr(i18n.KO, "DEFECT_NUMBER_WARN_" + code)
+    dlg = _warn_dialog(styled_qapp, tmp_path, text, size)
+    try:
+        labels = {w.text(): w for w in dlg._scroll.widget().findChildren(QLabel)}
+        head = labels[i18n.KO.ZO_ROW_NUMBER_WARN]
+        why = next(w for t, w in labels.items() if t and text.startswith(t) and w is not head)
+        assert why.text() == text[:-len("— 장비 화면으로 확인")].rstrip(" ,")       # 끝의 되풀이만 뺀다
+        assert why.mapTo(dlg, why.rect().topLeft()).y() > head.mapTo(dlg, head.rect().topLeft()).y()
+        for w in (head, why):
+            assert w.height() >= w.heightForWidth(w.width())       # 줄이 바뀌면 칸도 늘어난다
+        assert dlg._scroll.widget().width() <= dlg._scroll.viewport().width()
+        assert text in dlg.as_text()
+    finally:
+        dlg.deleteLater()
+
+
+@pytest.mark.parametrize("size", [(1400, 900), (1280, 800), (1024, 640)])
+def test_floating_buttons_do_not_cover_the_table(styled_qapp, isolated_cache, tmp_path, size):
+    """떠 있는 [GL 히스토그램]·[전체 복사] 가 표를 덮지 않는다 — 1280×800 부터는 처음 보이는 그대로, 더 낮은 창은
+    끝까지 내리면 마지막 줄이 단추 위로 올라온다."""
+    dlg = _warn_dialog(styled_qapp, tmp_path, i18n.KO.DEFECT_NUMBER_WARN_NO_TABLE, size)
+    try:
+        bar = dlg._scroll.verticalScrollBar()
+        if size[1] >= 800:
+            assert bar.maximum() == 0
+        bar.setValue(bar.maximum())
+        styled_qapp.processEvents()
+        boxes = [f for f in dlg._scroll.widget().findChildren(QFrame) if f.property("role") == "infoBox"]
+        bottom = max(f.mapTo(dlg, f.rect().bottomLeft()).y() for f in boxes)
+        assert bottom < dlg._float.geometry().top()
+    finally:
+        dlg.deleteLater()
+
+
+def test_gl_button_names_an_unreadable_photo_and_keeps_its_place(styled_qapp, isolated_cache, tmp_path):
+    """Scan 이 있는데 못 읽은 것까지 'Scan 없음' 이라고 하지 않는다.  글자가 바뀌어도 단추 폭 · 자리는 그대로다."""
+    from aoi_verification.app.coords import scan_image
+    dlg = _warn_dialog(styled_qapp, tmp_path, i18n.KO.DEFECT_NUMBER_WARN_NO_TABLE, (1280, 800))
+    try:
+        dlg._set_gl(True)
+        at = dlg._float.geometry()
+        dlg._set_gl(None)
+        assert dlg._float.geometry() == at
+        dlg._on_scan_done(dlg._scan_gen, scan_image.UNREADABLE, None, None, None, "")
+        assert not dlg.gl_btn.isEnabled() and dlg.gl_btn.text() == i18n.KO.IMAGE_INFO_GL_UNREAD_BTN
+        dlg._set_gl(None)
+        dlg._on_scan_done(dlg._scan_gen, scan_image.NO_CANDIDATE, None, None, None, "")
+        assert dlg.gl_btn.text() == "Scan 없음" and dlg._float.geometry() == at
     finally:
         dlg.deleteLater()
