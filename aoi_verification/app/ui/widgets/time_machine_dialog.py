@@ -168,6 +168,11 @@ def _num_text(c: TM.Candidate) -> str:
     return f"{_KO.TM_WARN_MARK} {num}" if c.number_warn else num
 
 
+def _no_slot(name: str) -> str:
+    """``WaferID(#N)`` → ``WaferID``."""
+    return name.rsplit("(#", 1)[0]
+
+
 class _ThumbJob(QThread):
     """사진들을 줄여 읽어 하나씩 올린다."""
     ready = pyqtSignal(int, str, int, QImage)       # 세대, 경로, 긴 변 px, 그림
@@ -652,7 +657,7 @@ class _FilmDelegate(QStyledItemDelegate):
             painter.translate(div.left() + 5, div.bottom())
             painter.rotate(-90)
             txt = QRectF(0, 0, div.height(), div.width() - 5)
-            name = QFontMetrics(f).elidedText(TM.wafer_label(w) if w else "", Qt.TextElideMode.ElideLeft,
+            name = QFontMetrics(f).elidedText(self._dlg.plain_name(w) if w else "", Qt.TextElideMode.ElideLeft,
                                               int(txt.width()))
             painter.drawText(txt, Qt.AlignmentFlag.AlignCenter, name)
             painter.restore()
@@ -1782,8 +1787,9 @@ class TimeMachineDialog(DropTarget, QDialog):
         if self._mixed_tools() and res.tool:
             bits.append(res.tool)
         if not res.is_target and self._session is not None:
-            base_name = TM.wafer_label(self._session.base_wafer)
-            other = [TM.wafer_label(d) for d in res.wafer_dirs if TM.wafer_label(d) != base_name]
+            base_name = self.plain_name(self._session.base_wafer)
+            names = map(_no_slot, res.wafer_names) if res.wafer_names else map(self.plain_name, res.wafer_dirs)
+            other = [n for n in names if n != base_name]
             if other:
                 bits.append(", ".join(other))
         return " · ".join(bits)
@@ -1798,6 +1804,10 @@ class TimeMachineDialog(DropTarget, QDialog):
             if read_failures() == before:           # 끊긴 순간에 읽은 이름은 들고 있지 않는다 — 다시 그릴 때 되살아나게
                 names[wafer] = name
         return name
+
+    def plain_name(self, wafer: Path) -> str:
+        """슬롯 번호를 뗀 이름 — 칸이 좁은 곳 · 엑셀 · 같은 웨이퍼인지 견줄 때."""
+        return _no_slot(self._shown_name(wafer))
 
     def tile_details(self, res: TM.StepResult) -> List[str]:
         """칸 툴팁에만 넣는 자세한 정보 — 장비 · 웨이퍼 · 보정."""
@@ -2451,7 +2461,7 @@ class TimeMachineDialog(DropTarget, QDialog):
                 else:                                           # 못 본 Step 을 '짝 없음' 으로 적으면 '다음에 생겼다' 로 읽힌다
                     cells.append(TX.Cell(None, miss_text(s) or _KO.TM_EXCEL_ST_NONE))
             tc = res.target_coord
-            label = TM.wafer_label(ws.base_wafer)
+            label = self.plain_name(ws.base_wafer)
             if label not in wafers:
                 wafers.append(label)
             known = tc is not None and tc.number_warn != NUMBER_WARN_NO_GRID

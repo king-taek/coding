@@ -359,3 +359,11 @@ def test_time_machine_steps_carry_their_names(tmp_path):
     clear_caches()
     step = next(s for s in TM.locate(sess, sess.photos[0]).steps if not s.is_target)
     assert step.wafer_names == ["S3RNW098XMC5(#3)"]
+
+
+def test_time_machine_screen_reads_names_from_one_place():
+    """화면이 이름을 읽는 자리는 `_shown_name` 하나다 — 둘이면 하나는 기억이 비었을 때 그리면서 서버를 읽는다."""
+    from aoi_verification.app.ui.widgets import time_machine_dialog as D
+    src = Path(D.__file__).read_text(encoding="utf-8")
+    assert src.count("TM.wafer_shown(") == 1 and "TM.wafer_label(" not in src
+    assert D._no_slot("34155087EWC0(#20)") == "34155087EWC0" == D._no_slot("34155087EWC0")
