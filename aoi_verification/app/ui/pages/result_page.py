@@ -102,6 +102,8 @@ class ResultPage(QWidget):
         self._kept = False
         # 저장한 뒤에 결과가 바뀌었다 — 저장한 파일은 옛 결과다(`mark_changed`).  다시 저장하면 지운다.
         self._resave = False
+        # 검토하시는 동안 뒤에서 준비한 것(`workers/review_ahead.ReviewAhead`, 없으면 None) — 창이 넣고 뺀다.
+        self._ahead = None
         # 여러 검증 장비 — 엑셀 저장 때 장비마다의 결과를 받아 오는 함수(None = 한 장비).
         self._results_provider = None
         # 세션 없이 결과만 보일 때의 저장 위치 창 — 비동기(`ui/folder_picker.py`).
@@ -627,6 +629,9 @@ class ResultPage(QWidget):
             chk.setChecked(on)
         self.restore_export_state((False, None, state["target"], state["exported"]))
 
+    def set_ahead(self, ahead) -> None:
+        self._ahead = ahead
+
     def set_kept(self, on: bool) -> None:
         self._kept = on
 
@@ -690,6 +695,7 @@ class ResultPage(QWidget):
             unmatched_original_quality=self.unmatched_original_chk.isChecked(),
             map_renderer=render_map_png,          # Wafer Map 시트(화면과 같은 렌더러)
             legs=(self._results_provider() if self._results_provider else None),
+            ahead=self._ahead,
         )
         # ★ 30안 — 워커가 보내는 문구(어느 시트·어느 슬롯)를 **그대로 띄운다**.
         #   예전엔 `msg` 를 버리고 고정 문구만 썼다.  행 수치는 여전히 오버레이의

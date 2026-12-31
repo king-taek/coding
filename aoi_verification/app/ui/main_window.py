@@ -85,6 +85,7 @@ PHASE_B_MATCH = "B_match"
 # 스캔 워커가 도는 동안 파이썬 참조를 붙잡아 두는 곳 — 지역 변수로만 두면 함수가
 # 끝나는 순간 GC 가 QThread 를 파괴한다(`pages/setup_page.py` 의 `_LIVE_DIE_SCANS`).
 _LIVE_SCANS: set = set()
+_AHEAD_MAX_CANDS = 300          # 후보가 이만큼 많은 웨이퍼는 미리 재지 않는다 — 검토 창이 가까운 것부터 잰다
 
 
 def _read_slot_numbers(folders) -> None:
@@ -1742,6 +1743,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
     _cross_b_pool = None
     _b_wait_pool = None
     _b_wait_queue: Optional[list] = None
+    _review_ahead = None          # 매치 검토를 하시는 동안 엑셀 · 유사도를 준비하는 스레드(`workers/review_ahead`)
     _coord_prefetch = None        # 고르시는 동안 좌표를 미리 읽는 스레드(`workers/coord_prefetch`)
 
     def _new_thumb_pool(self, **kw):
@@ -1759,6 +1761,46 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
             num_workers=max(1, (os.cpu_count() or 2) // 2), low_priority=True)
         self._mid_pool.enqueue(items)
         self._mid_pool.start()
+
+    def _start_review_ahead(self) -> None:
+        """매치 검토를 하시는 동안 엑셀의 Scan 조각과 매치 없음 후보의 유사도를 뒤에서 — [엑셀로 저장] 뒤 기다림이 준다."""
+        self._stop_review_ahead()
+        try:
+            self._review_ahead = self._make_review_ahead()
+        except Exception:                       # 미리 하는 일이 검토를 막지 않는다 — 저장이 지금처럼 읽는다
+            _LOG.warning("검토하는 동안 미리 읽기를 시작하지 못했습니다", exc_info=True)
+            return
+        self._result_page.set_ahead(self._review_ahead)
+        self._review_ahead.start()
+
+    def _make_review_ahead(self):
+        from ..workers.review_ahead import ReviewAhead
+        if self._multi():
+            results = self._multi_all_results()
+        else:
+            results = [self._build_final_result()]
+        photos = [p for r in results for p in (*(x for m in r.matches for x in (m.ref_path, m.val_path)),
+                                               *(u.path for u in r.unmatched_refs))]
+        pairs, ctx = [], self._review_ctx()
+        if not self._multi() and self._scan is not None:
+            used = {Path(x) for m in results[0].matches for x in (m.ref_path, m.val_path)}
+            for u in results[0].unmatched_refs:
+                slot = self._scan.slots.get(u.slot)
+                pool = () if slot is None else slot.ref_images if u.side == "val" else slot.val_images
+                cands = [it.path for it in pool if it.path not in used]
+                if len(cands) < _AHEAD_MAX_CANDS:
+                    pairs.append((u.slot, Path(u.path), cands))
+
+        def known(slot, a, b):
+            s = ctx.score_cache.get_pair(slot, a, b) if ctx.score_cache is not None else None
+            return s if s is not None else ctx.review_scores.get_pair(slot, a, b)
+        return ReviewAhead(photos, pairs, known, ctx.review_scores.put)
+
+    def _stop_review_ahead(self) -> None:
+        ahead, self._review_ahead = self._review_ahead, None
+        if ahead is not None:
+            ahead.stop()
+            self._result_page.set_ahead(None)
 
     def _start_coord_prefetch(self) -> None:
         """사진을 고르시는 동안 좌표 파일을 뒤에서 미리 읽는다 — [선택 종료] 뒤의 기다림이 그만큼 준다."""
@@ -1856,7 +1898,8 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
         self._show_page(self._select_page)
 
     def _stop_lazy_thumb_pools(self, wait_ms: int = 0) -> None:
-        """뒤에서 도는 썸네일 풀과 좌표 미리 읽기를 멈춘다 — 새 실행·새 세션·종료 때."""
+        """뒤에서 도는 썸네일 풀과 미리 읽기들을 멈춘다 — 새 실행·새 세션·종료 때."""
+        self._stop_review_ahead()
         self._stop_coord_prefetch()
         self._cancel_gap_recheck()
         for name in ("_cand_pool", "_mid_pool", "_cross_b_pool", "_b_wait_pool"):
@@ -2685,6 +2728,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
             match_coords=getattr(ctx, "match_coords", {}),
             slot_numbers=self._slot_numbers(),
         )
+        self._start_review_ahead()
         self._notify_ready_for_review()
         self._show_page(self._match_review_page)
 

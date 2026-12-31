@@ -163,6 +163,7 @@ class ExcelExporter(QThread):
                  map_renderer=None,
                  recipe_layout: str = RECIPE_LAYOUT_SINGLE,
                  legs: Optional[list] = None,
+                 ahead=None,
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._result = result
@@ -211,6 +212,9 @@ class ExcelExporter(QThread):
         self._path_side: dict[str, set[str]] = {}
         # 경로 → (상태, Crop JPEG, Scan 파일명).  파일명은 셀 값으로 적는다(사진 뒤에 숨는다).
         self._scan_cache: dict[str, tuple[str, Optional[bytes], str]] = {}
+        # 검토하시는 동안 미리 만든 Scan 조각(`review_ahead.ReviewAhead`) — `_do_export` 가 확인한 것만 `_ready` 로.
+        self._ahead = ahead
+        self._ready: dict = {}
         self._missed: set[str] = set()       # 칸에 넣지 못한 사진(파일이 깨졌거나 그것만 읽히지 않음)
 
     def missed_notes(self) -> list[str]:
@@ -238,6 +242,8 @@ class ExcelExporter(QThread):
         from openpyxl import Workbook, load_workbook
 
         t_start = time.perf_counter()
+        if self._ahead is not None:
+            self._ready = self._ahead.finish()
 
         # 양식이 있으면 그대로 로드해서 셀 서식을 모두 보존.
         # 없으면 동일 컬럼 구조의 워크북을 빈 상태로 만든다.
@@ -752,20 +758,8 @@ class ExcelExporter(QThread):
         return out
 
     def _scan_one(self, path: Path) -> tuple[str, Optional[bytes], str]:
-        """사진 한 장 → (상태, Crop JPEG 바이트, Scan 파일명).  화면과 같은 `scan_image` 계산이다."""
-        import io
-        from ..coords import scan_image
-        m = scan_image.resolve(path)
-        if not m.ok:
-            return m.status, None, ""
-        res = scan_image.load_crop(m)
-        if res is None:
-            return scan_image.UNREADABLE, None, m.best.path.name
-        buf = io.BytesIO()
-        crop, cand = res
-        (crop if crop.mode in ("L", "RGB") else crop.convert("RGB")).save(
-            buf, format="JPEG", quality=SCAN_JPEG_QUALITY)
-        return scan_image.OK, buf.getvalue(), cand.path.name
+        """사진 한 장 → (상태, Crop JPEG 바이트, Scan 파일명)."""
+        return self._ready.get(str(path)) or scan_crop(path)[0]
 
     def _scan_prepass(self, paths: list[Path]) -> None:
         """모든 사진의 Scan 을 미리 확인하고 Crop 을 만든다 → Scan 열을 넣을지 결정.
@@ -1724,6 +1718,25 @@ def fit_print_width(ws, title_rows: str, *, landscape: Optional[bool] = None) ->
     ws.print_title_rows = title_rows
     paper_w, paper_h = (11.69, 8.27) if landscape else (8.27, 11.69)
     return (paper_h - 1.0) * 72 / min(1.0, (paper_w - 2 * m) / max(width_in, 0.1))
+
+
+def scan_crop(path: Path) -> tuple[tuple[str, Optional[bytes], str], bool]:
+    """``((상태, Crop JPEG 바이트, Scan 파일명), 첫 후보에서 바로 됐는가)``.  화면과 같은 `scan_image` 계산이다.
+
+    둘째 값이 거짓이면 다음에 다시 보면 달라질 수 있는 답이다(없음 · 못 읽음 · 첫 후보를 못 읽어 다음 것을 씀)."""
+    import io
+    from ..coords import scan_image
+    m = scan_image.resolve(path)
+    if not m.ok:
+        return (m.status, None, ""), False
+    res = scan_image.load_crop(m)
+    if res is None:
+        return (scan_image.UNREADABLE, None, m.best.path.name), False
+    buf = io.BytesIO()
+    crop, cand = res
+    (crop if crop.mode in ("L", "RGB") else crop.convert("RGB")).save(
+        buf, format="JPEG", quality=SCAN_JPEG_QUALITY)
+    return (scan_image.OK, buf.getvalue(), cand.path.name), cand is m.best
 
 
 def save_xlsx_atomic(wb, dst: Path, *, before_replace=None) -> None:
