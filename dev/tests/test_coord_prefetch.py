@@ -6,7 +6,10 @@ import io
 import os
 import pathlib
 import shutil
+import threading
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -39,6 +42,7 @@ def _prefetch(paths) -> CoordPrefetch:
     p.start()
     p._thread.join(60)
     assert not p._thread.is_alive()
+    p.finish()                               # [선택 종료]
     return p
 
 
@@ -99,6 +103,70 @@ def test_one_failed_read_throws_everything_away(tmp_path, monkeypatch):
     assert any(str(folders[0]) in s for s in seen)      # 먼저 잘 읽은 폴더도 다시 읽었다
 
 
+def _copies(tmp_path, n: int) -> tuple:
+    src = sorted(f for f in CAMTEK.iterdir() if f.is_dir())[:n]
+    folders = [Path(shutil.copytree(f, tmp_path / "nas" / f.name)) for f in src]
+    paths = [p for f in folders for p in _names(f)]
+    want = coords.resolve_batch(paths)
+    assert sum(c is not None for c in want.values()) > 10
+    coords.clear_caches()
+    return folders, paths, want
+
+
+@pytest.mark.parametrize("nth", [0, 1, 2])
+def test_folder_gone_for_a_moment_is_read_again(tmp_path, monkeypatch, nth):
+    """'파일 없음' 은 읽기 실패로 세지 않는다 — 폴더가 잠깐 안 보인 동안의 빈 좌표가 매칭까지 가면 안 된다(2026-12-31)."""
+    folders, paths, want = _copies(tmp_path, 3)
+    root, gone, real = tmp_path / "nas", tmp_path / "gone", coords.resolve
+
+    def drop(path):
+        if path.parent == folders[nth] and root.exists():
+            os.rename(root, gone)
+        return real(path)
+    monkeypatch.setattr(coords, "resolve", drop)
+    p = CoordPrefetch(paths)
+    p.start()
+    p._thread.join(60)
+    monkeypatch.setattr(coords, "resolve", real)
+    os.rename(gone, root)                    # 서버가 돌아온 뒤 [선택 종료]
+    p.finish()
+    assert coords.resolve_batch(paths) == want
+
+
+@pytest.mark.parametrize("name", ["ColorImageGrabingInfo.ini", "Params_WaferInfo.ini"])
+def test_info_file_written_while_choosing_is_read_again(tmp_path, name):
+    """장비가 아직 쓰는 폴더 — 고르는 사이에 생긴 정보파일을 매칭이 쓴다."""
+    folders, paths, want = _copies(tmp_path, 1)
+    hold = tmp_path / "hold.ini"
+    os.rename(folders[0] / name, hold)
+    p = CoordPrefetch(paths)
+    p.start()
+    p._thread.join(60)
+    os.rename(hold, folders[0] / name)
+    p.finish()
+    assert coords.resolve_batch(paths) == want
+
+
+def test_failed_answer_never_reaches_matching(tmp_path, monkeypatch):
+    """끊긴 채 [선택 종료] — 읽던 것이 끝나기를 기다렸다가 매칭이 읽는다(두 번 못 읽은 답은 잠깐 기억된다)."""
+    folders, paths, want = _copies(tmp_path, 1)
+    real, down, hit = pathlib.Path.read_bytes, [True], []
+
+    def flaky(self):
+        if threading.current_thread().name == "coord-prefetch" and down[0] and self.name == "ProductInfo.ini":
+            hit.append(self)
+            time.sleep(0.05)
+            raise OSError(errno.EIO, "순단", str(self))
+        return real(self)
+    monkeypatch.setattr(pathlib.Path, "read_bytes", flaky)
+    p = CoordPrefetch(paths)
+    p.start()
+    time.sleep(0.12)
+    down[0] = False
+    p.finish()
+    assert hit and not p._thread.is_alive() and coords.resolve_batch(paths) == want
+
+
 def test_stop_reads_no_further_folder(monkeypatch):
     folders = [f for f in sorted(CAMTEK.iterdir()) if f.is_dir()]
     p = CoordPrefetch([x for f in folders for x in _names(f)])
@@ -128,7 +196,7 @@ class _Win:
     _coord_prefetch = None
 
     def __init__(self, mw, engine="", extract=False):
-        from types import SimpleNamespace as NS
+        NS = SimpleNamespace
         slot = NS(ref_images=[NS(path=Path("r/a.jpg"))], val_images=[NS(path=Path("v/b.jpg"))])
         self._input = NS(engine_mode=engine or mw.EngineMode.COORDINATE)
         self._scan = NS(common_slot_names=["S1"], slots={"S1": slot})
@@ -154,17 +222,34 @@ def test_only_coordinate_matching_reads_ahead(_mw, monkeypatch, engine, extract,
     assert made == ([[Path("r/a.jpg"), Path("v/b.jpg")], "start"] if starts else [])
 
 
-def test_selection_done_stops_reading_ahead_before_matching_starts(_mw):
-    """[선택 종료] · 새 검증 · 앱 닫기 — 미리 읽기를 멈춘다(같은 폴더를 둘이 읽지 않게)."""
+def test_selection_done_checks_what_was_read_before_anything_uses_it(_mw, monkeypatch):
+    """[선택 종료] — 멈추고, 일꾼에서 확인한 **뒤에** 폴더를 읽는다(화면 스레드에서 폴더를 보지 않는다)."""
     order: list = []
 
     class _Pre:
         def stop(self):
             order.append("stop")
+
+        def finish(self):
+            order.append("finish")
+
+    class _Call:
+        done = SimpleNamespace(connect=lambda _f: None)
+
+        def __init__(self, fn, failed=None):
+            self.fn = fn
+    from aoi_verification.app.coords import notch
+    monkeypatch.setattr(notch, "detect", lambda d: order.append("read") or "아래")
+    monkeypatch.setattr(_mw, "BgCall", _Call)
+    monkeypatch.setattr(_mw, "start_detached", lambda w, _live: order.append("worker") or order.append(w.fn()))
     win = _Win(_mw)
+    win._scan.slots["S1"].ref_dir = win._scan.slots["S1"].val_dir = Path("r")
     win._coord_prefetch = _Pre()
-    win._start_notch_auto = lambda: order.append("notch") or True
-    win._stop_coord_prefetch = lambda: _mw.MainWindow._stop_coord_prefetch(win)
+    win._loading = SimpleNamespace(show_overlay=lambda *a, **k: None, set_progress=lambda *a: None)
+    win._on_notch_guess = None
+    for name in ("_stop_coord_prefetch", "_finish_coord_prefetch", "_start_notch_auto"):
+        setattr(win, name, getattr(_mw.MainWindow, name).__get__(win))
     _mw.MainWindow._calibrate_then(win, [], {})
-    assert order == ["stop", "notch"] and win._coord_prefetch is None
-    _mw.MainWindow._stop_coord_prefetch(win)          # 없으면 아무 일도 없다
+    assert order == ["stop", "worker", "finish", "read", "read", ("아래", "아래")]
+    assert win._coord_prefetch is None
+    win._stop_coord_prefetch()                         # 없으면 아무 일도 없다

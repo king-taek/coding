@@ -938,6 +938,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 설정으로 돌아가는 다른 경로들과 같게 절전 억제를 푼다 — 빠뜨리면
         # 검증을 접었는데도 화면보호기가 세션 내내 막힌 채로 남는다.
         wakelock.release()
+        self._stop_coord_prefetch()
         self._show_page(self._setup_page)
 
     def _on_match_cancelled(self) -> None:
@@ -2333,7 +2334,6 @@ class MainWindow(MultiValFlow, QMainWindow):
         엑셀·화면 좌표는 바뀌지 않는다(사용자 지시).  사용자 결정: 평행이동만·실행
         전체 1회·저장 안 함.  좌표 읽기는 백그라운드에서 하고 진행을 오버레이로 보인다
         (CLAUDE.md 로딩 규칙)."""
-        self._stop_coord_prefetch()         # 남은 폴더는 매칭이 읽는다 — 같은 폴더를 둘이 읽지 않게
         self._coord_offset = None
         self._calib_next = (queue, pool)
         self._notch_dirs = ()
@@ -2385,6 +2385,12 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._calib_worker = worker
         start_detached(worker, _LIVE_SCANS)
 
+    def _finish_coord_prefetch(self):
+        """미리 읽기를 멈추고, 읽은 것을 써도 되는지 확인하는 일을 돌려준다 — 폴더를 다시 보므로 일꾼에서 부른다."""
+        pre = self._coord_prefetch
+        self._stop_coord_prefetch()         # 남은 폴더는 매칭이 읽는다 — 같은 폴더를 둘이 읽지 않게
+        return pre.finish if pre is not None else (lambda: None)
+
     def _start_notch_auto(self) -> bool:
         """Notch 방향을 **자동으로** 확인한다(백그라운드) — 시작했으면 True.
 
@@ -2406,7 +2412,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._loading.set_progress(0, 0, i18n.KO.NOTCH_CHECKING)
         # 폴더의 Notch 표기(KLA 정보파일 헤더)도 일꾼에서 읽는다 — 슬롯마다 폴더 전체 열거라
         # 덮개가 뜨기도 전에 창이 멈췄다(최적화 검토 6).
-        w = BgCall(lambda: (guess("ref_dir"), guess("val_dir")),
+        settle = self._finish_coord_prefetch()
+        w = BgCall(lambda: (settle(), guess("ref_dir"), guess("val_dir"))[1:],
                    failed=(notch.DEFAULT, notch.DEFAULT))
         w.done.connect(self._on_notch_guess)
         self._bg_check = w

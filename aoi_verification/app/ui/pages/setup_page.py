@@ -796,6 +796,7 @@ class SetupPage(QWidget):
         rec["label"].setText("")    # 접히는 동안 같은 번호가 둘 보이지 않게
         self._refresh_val_add_btn()
         self._close_row(rec["host"])
+        self._schedule_validate()       # 지운 줄이 빨간 줄이었으면 [검증 시작] 이 다시 켜져야 한다
 
     def _refresh_val_add_btn(self) -> None:
         n = len(self._val_rows) + 1

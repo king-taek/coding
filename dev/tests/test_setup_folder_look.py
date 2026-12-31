@@ -239,6 +239,19 @@ def test_extra_machine_rows_answer_too(page, tmp_path):
     assert _line(row)[0] == KO.SETUP_WAFER_FOLDER
 
 
+def test_removing_the_red_row_turns_start_back_on(page, tmp_path):
+    """빨간 검증 줄을 ✕ 로 지웠는데 [검증 시작] 이 꺼진 채 까닭도 안 나왔다(따로 검토에서 찾음, 2026-12-31)."""
+    from PyQt6.QtTest import QTest
+    lot = _lot(tmp_path / "LOT", 3)
+    page._put_folder(page.ref_path_edit, str(lot))
+    page._put_folder(page.val_path_edit, str(lot))
+    page._add_val_row(str(tmp_path / "없는 폴더"))
+    assert page._validate() is False and not page.start_btn.isEnabled()
+    page._remove_val_row(page._val_rows[0])
+    QTest.qWait(400)                         # 250 ms 뒤 다시 본다
+    assert page.start_btn.isEnabled()
+
+
 def test_worker_answer_swaps_and_counts(page, tmp_path):
     """실제 앱의 길 — 폴더를 읽는 일은 뒤 일꾼이 하고, 답이 오면 바꾼다."""
     import time
