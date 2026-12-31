@@ -98,14 +98,16 @@ def repo(tmp_path, monkeypatch):
             self.git("add", "-A")
             self.git("commit", "-qm", "x")
 
+        def run(self, *args):
+            r = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=work, capture_output=True, text=True, encoding="utf-8")
+            return r.returncode == 0, r.stdout + r.stderr
+
         def check(self, *because, review="없음"):
             told = []
             if review is not None:
                 (tmp_path / "검토.txt").write_text(review, encoding="utf-8")
                 told = ["--review", str(tmp_path / "검토.txt")]
-            r = subprocess.run([sys.executable, str(SCRIPT), *told, *(x for b in because for x in ("--because", b))], cwd=work,
-                               capture_output=True, text=True, encoding="utf-8")
-            return r.returncode == 0, r.stdout + r.stderr
+            return self.run(*told, *(x for b in because for x in ("--because", b)))
 
         def push(self):
             r = self.git("push", "origin", "HEAD:work", ok=False)
@@ -144,6 +146,21 @@ def test_only_what_was_checked_goes_up(repo):
     repo.write({"main.py": "열기 닫기 지우기\n"})                          # 점검한 뒤 더 고친 것
     repo.commit()
     assert not repo.push()[0]
+
+
+def test_quick_tests_are_real_files():
+    assert [n for n in CBM.QUICK if not (ROOT / f"dev/tests/test_{n}.py").exists()] == []
+
+
+def test_a_lost_quick_test_stops_before_the_long_ones(repo, tmp_path):
+    ran = tmp_path / "전체 시험이 돌았다"
+    repo.write({"pytest.ini": "[pytest]\n", "dev/tests/test_layering.py": "def test_layers():\n    assert 0\n",
+                "dev/tests/test_long.py": f"def test_long():\n    open({str(ran)!r}, 'w').close()\n"})
+    ok, said = repo.run()
+    assert not ok and "✗ 실패: dev/tests/test_layering.py::test_layers\n" in said and not ran.exists(), said
+    repo.write({"dev/tests/test_layering.py": "def test_layers():\n    pass\n"})
+    ok, said = repo.run()
+    assert ok and ran.exists(), said
 
 
 def test_failed_test_stops_it(repo):

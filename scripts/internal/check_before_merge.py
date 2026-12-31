@@ -4,8 +4,8 @@
     python scripts/internal/check_before_merge.py --because "1-4=단추 이름을 바꿔 달라고 하심" --because "5=…"
     git push                                                                     # 올릴 것이 위에서 통과한 그대로인지 본다(바로 끝난다)
 
-  [1/4] 전체 시험 — 실패한 것만 네 번까지 더 돌려, 한 번도 통과하지 못하면 올리지 않는다.
-        다시 돌려서야 통과한 것은 검토에게 이름을 넘긴다.
+  [1/4] 시험 — 몇 초짜리 규칙 시험(QUICK)이 먼저다.  여기서 지면 바로 멈춘다.  다음이 전체 시험이고, 실패한 것만 네 번까지 더 돌려
+        한 번도 통과하지 못하면 올리지 않는다.  다시 돌려서야 통과한 것은 검토에게 이름을 넘긴다.
   [2/4] 앱 견주기(app_check.py) — 기본 브랜치의 앱과 지금 앱을 똑같이 눌러 보고 달라진 곳을 모두 적는다.
         참고다 — 막지 않는다.  같은 앱끼리도 달라지는 줄이 있어, 흠인지는 [3/4] 의 검토가 실행해 가린다.
   [3/4] 따로 검토 — 이 일을 모르는 Claude 가 부탁 글과 diff 만 보고 흠을 찾아 **실행해 확인한 것**을 적는다(--review 파일).
@@ -38,6 +38,8 @@ USER_FACING = ("aoi_verification/app/ui/", "aoi_verification/app/i18n/ko.py")
 RETRIES = 4                                                # 진 시험을 더 돌리는 횟수 — 붐비면 멀쩡한 시험도 두 번 이어 진다
 APP = ("aoi_verification/", "main.py", "requirements.txt", "runtime/", "dev/양식.xlsx")
 TOOLS = ("PyQt6.QtWidgets", "cv2", "PIL", "pytest")        # 점검이 앱을 띄우는 데 쓰는 것
+QUICK = ("layering", "no_hardcoded_korean", "i18n_terminology", "no_spyder_conda", "whats_new", "mockup_kit", "deferred_call",
+         "startup_light_import")                           # 먼저 돌리는 규칙 시험 — 모두 4초쯤(2026-12-31)
 REVIEW = """# 따로 검토 — 이 글을 읽는 Claude 는 이 일을 한 적이 없어야 한다
 같은 폴더의 request.txt(부탁하신 말씀)와 diff.patch 를 읽고, 사용자가 겪게 될 흠을 찾는다.  저장소 코드는 읽어도 되지만 고치지 않고, 커밋 기록은 보지 않는다.
 다음을 하나씩 훑는다: ① 부탁에 없는데 바뀐 동작 ② 때와 순서(신호 인자 · 타이머 단위 · 창이 뜨기 전 · 두 번 누름 · 도중 취소)
@@ -128,20 +130,38 @@ def whats_new_warning(files: set[str]) -> str | None:
     return f"화면 · 문구가 바뀌었는데 whats_new.py 가 그대로입니다: {', '.join(touched[:3])}{more}"
 
 
+def run_pytest(*args: str) -> int:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"QT_QPA_PLATFORM": "offscreen"}
+    return subprocess.run([sys.executable, "-m", "pytest", "-q", "--tb=short", *args], cwd=ROOT, env=env, stdin=subprocess.DEVNULL).returncode
+
+
+def noted(name: str) -> list[str]:
+    """방금 돌린 시험이 남긴 이름들 — ``cache/lastfailed``(진 것)."""
+    f = ROOT / ".pytest_cache/v" / name
+    return list(json.loads(f.read_text(encoding="utf-8"))) if f.exists() else []
+
+
+def quick_tests() -> bool:
+    """규칙 시험부터 — 여기서 질 것을 2분 뒤에 알지 않게.  지면 더 돌리지 않는다(붐벼서 질 것이 없는 시험들이다)."""
+    files = [f for f in (f"dev/tests/test_{n}.py" for n in QUICK) if (ROOT / f).exists()]
+    if not files or not run_pytest(*files):
+        return True
+    lost = [x for x in noted("cache/lastfailed") if x.split("::")[0] in files]
+    print(f"[1/4] 규칙 시험 ......... ✗ 실패: {', '.join(lost) or '위에 적힌 것'}\n      여기서 멈춥니다(전체 시험은 돌리지 않음) — 고치고 다시 돌립니다.")
+    return False
+
+
 def run_tests() -> tuple[bool, list[str]]:
     """전체 시험.  진 것만 더 돌린다 — 컴퓨터가 바빠서 진 것일 수 있다.  돌려주는 것: (통과, 다시 돌려서야 통과한 시험)."""
-    cmd = [sys.executable, "-m", "pytest", "-q", "--tb=short"]
     spread = ["-n", str(min(4, os.cpu_count() or 1))] if importlib.util.find_spec("xdist") else []       # 있으면 나란히
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"QT_QPA_PLATFORM": "offscreen"}
-    if not (left := subprocess.run([*cmd, *spread], cwd=ROOT, env=env, stdin=subprocess.DEVNULL).returncode):
+    if not (left := run_pytest(*spread)):
         return True, []
-    lost = ROOT / ".pytest_cache/v/cache/lastfailed"
-    first = list(json.loads(lost.read_text(encoding="utf-8"))) if left == 1 and lost.exists() else []
+    first = noted("cache/lastfailed") if left == 1 else []
     for turn in range(1, RETRIES + 1):
         if left != 1:
             break
         print(f"  실패한 것만 더 돌립니다({turn}/{RETRIES})", flush=True)
-        left = subprocess.run([*cmd, "--lf"], cwd=ROOT, env=env, stdin=subprocess.DEVNULL).returncode
+        left = run_pytest("--lf")
     return left == 0, first if left == 0 else []
 
 
@@ -234,6 +254,8 @@ def check(base: str, because: list[str], review: str | None = None) -> bool:
         if gone := lacking():
             raise SystemExit(f"✗ 돌리지 못했습니다 — {', '.join(gone)} 을(를) 불러올 수 없습니다: "
                              "python -m pip install -r requirements.txt -r dev/requirements-dev.txt")
+        if not quick_tests():
+            return False
         print("[1/4] 전체 시험 ......... 실행(2분쯤)", flush=True)
         passed, shaky = run_tests()
         record = {"시험": passed, "흔들린 시험": shaky, "달라진 곳": [], "까닭": {}, "검토": [] if not any(f.startswith(APP) for f in files) else None}
