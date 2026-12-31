@@ -62,12 +62,16 @@ def golden(answer: str, day: str, said: str, *before) -> str:
     return json.dumps({"지키는 것": "맨 아래 띠", "답": answer, "말씀": [day, said], "지난 답": list(before)}, ensure_ascii=False)
 
 
-# 두 앱의 main.py 를 줄마다 견주는 앱 견주기
-COMPARE = '''import subprocess
+# 두 앱의 main.py 를 줄마다 견주는 앱 견주기.  '끊김' 파일이 있으면 도중에 꺼진다
+COMPARE = '''import os, subprocess, tempfile
+from pathlib import Path
 
 class Check:
     def __init__(self, work): pass
     def run(self, old, new):
+        print("견주는 중", sorted(p.name for p in Path(tempfile.gettempdir(), "aoi-review").glob("*/*")), flush=True)
+        if Path(tempfile.gettempdir(), "끊김").exists():
+            os._exit(9)
         a, b = (subprocess.run(["git", "show", f"{c}:main.py"], capture_output=True, text=True).stdout.split() for c in (old, new))
         return [{"번호": n, "글": f"{n}. 단추 {x}"} for n, x in enumerate(sorted(set(a) ^ set(b)), 1)]
 '''
@@ -106,12 +110,25 @@ def repo(tmp_path, monkeypatch):
             r = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=work, capture_output=True, text=True, encoding="utf-8")
             return r.returncode == 0, r.stdout + r.stderr
 
+        def answer(self, found: str, seen: str | None = None) -> str:
+            """검토 답 파일.  ``seen`` 을 안 주면 견주기.txt 의 번호를 적는다."""
+            if seen is None:
+                (note,) = temp.glob("aoi-review/*/견주기.txt")
+                seen = note.read_text(encoding="utf-8").splitlines()[0].removeprefix("견주기 번호: ")
+            (tmp_path / "검토.txt").write_text(f"견주기\t{seen}\n{found}", encoding="utf-8")
+            return str(tmp_path / "검토.txt")
+
         def check(self, *because, review="없음"):
-            told = []
+            """돌리고, 검토가 필요하면 견주기까지 본 답을 넘겨 다시 돌린다."""
+            told, said = [x for b in because for x in ("--because", b)], ""
             if review is not None:
-                (tmp_path / "검토.txt").write_text(review, encoding="utf-8")
-                told = ["--review", str(tmp_path / "검토.txt")]
-            return self.run(*told, *(x for b in because for x in ("--because", b)))
+                shutil.rmtree(temp / "aoi-review", ignore_errors=True)
+                ok, said = self.run()
+                if "따로 검토 ......... ✗ 아직" not in said:
+                    return ok, said
+                told = ["--review", self.answer(review), *told]
+            ok, more = self.run(*told)
+            return ok, said + more
 
         def push(self):
             r = self.git("push", "origin", "HEAD:work", ok=False)
@@ -281,6 +298,59 @@ def test_an_app_change_needs_a_separate_review(repo):
     assert ok, said
 
 
+def test_the_review_starts_while_the_apps_are_compared(repo):
+    """부탁문은 견주기보다 먼저 나오고, 견주기 결과는 끝난 뒤에야 놓인다."""
+    repo.write({"main.py": "열기\n닫기\n"})
+    ok, said = repo.run()
+    assert not ok and "견주는 중 ['diff.patch', '지시.md']" in said, said
+    assert said.index("지금 시작합니다") < said.index("견주는 중") < said.index("--review"), said
+    folder = next(repo.temp.glob("aoi-review/*"))
+    assert "단추 닫기" in (folder / "견주기.txt").read_text(encoding="utf-8") and "닫기" in (folder / "diff.patch").read_text(encoding="utf-8")
+
+
+def test_a_review_that_did_not_see_the_comparison_is_not_enough(repo):
+    repo.write({"main.py": "열기\n닫기\n"})
+    repo.run()
+    for seen in ("못 봄", "abc123", ""):
+        ok, said = repo.run("--review", repo.answer("확인\t두 번 누르면 멈춘다\n", seen))
+        assert not ok and "견주기 결과를 보지 않은 답입니다" in said and "먼저 확인한 흠: 두 번 누르면 멈춘다" in said, said
+    repo.commit()
+    ok, said = repo.push()
+    assert not ok and "견주기 결과를 아직 보지 않았습니다" in said, said
+    ok, said = repo.run("--review", repo.answer("없음"))          # 먼저 확인한 흠이 나중 답에서 말없이 빠져도 남는다
+    assert not ok and "1. 검토에서 확인: 두 번 누르면 멈춘다" in said, said
+    ok, said = repo.run("--because", "1=알고 올린다고 하심")
+    assert ok and repo.push()[0], said
+
+
+def test_a_broken_off_check_goes_on_from_there(repo, tmp_path):
+    """견주다 끊기면 시험은 다시 하지 않고 견주기부터 잇는다.  그 사이에 낸 검토 답은 남지만 그것만으로는 통과하지 않는다."""
+    ran = tmp_path / "시험이 돈 횟수"
+    repo.write({"main.py": "열기\n닫기\n", "dev/tests/test_count.py":
+                f"def test_count():\n    with open({str(ran)!r}, 'a') as f:\n        f.write('.')\n"})
+    (repo.temp / "끊김").touch()
+    assert "견주는 중" in repo.run()[1]
+    ok, said = repo.run("--review", repo.answer("의심\t느린 NAS\n", "못 봄"))
+    assert not ok and "도는 중이면" in said and "견주는 중" not in said, said      # 견주기를 하나 더 띄우지 않는다
+    repo.commit()
+    ok, said = repo.push()
+    assert not ok and "앱 견주기가 끝나지 않았습니다" in said, said
+    (repo.temp / "끊김").unlink()
+    ok, said = repo.run()
+    assert not ok and "통과한 그대로" in said and "견주는 중" in said and ran.read_text() == ".", said
+    ok, said = repo.run("--review", repo.answer("없음"))
+    assert ok and repo.push()[0], said
+
+
+def test_a_review_of_what_was_fixed_since_is_not_taken(repo):
+    repo.write({"main.py": "열기\n닫기\n"})
+    repo.run()
+    old = repo.answer("없음")
+    repo.write({"main.py": "열기\n닫기\n지우기\n"})
+    ok, said = repo.run("--review", old)
+    assert not ok and "아직 점검하지 않았습니다" in said, said
+
+
 @pytest.mark.parametrize("bad", ["", "괜찮음", "확인\t"])
 def test_a_review_answer_must_have_its_shape(repo, bad):
     repo.write({"main.py": "열기\n닫기\n"})
@@ -321,5 +391,5 @@ def test_a_test_that_loses_on_a_busy_machine_does_not_stop_it(repo, tmp_path, lo
     assert count.read_text() == str(min(losses + 1, 5)), said
     assert ("[1/4] 전체 시험 ......... 통과" in said) is passes, said
     if passes:
-        note = Path(said.split(" — ")[-1].split(" 에 request.txt")[0].strip(), "견주기.txt").read_text(encoding="utf-8")
+        note = next(repo.temp.glob("aoi-review/*/견주기.txt")).read_text(encoding="utf-8")
         assert "다시 돌려서야 통과한 시험: dev/tests/test_busy.py::test_busy" in note, note
