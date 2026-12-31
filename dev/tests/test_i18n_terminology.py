@@ -2,8 +2,9 @@
 
 실측: 짝을 못 찾은 사진 하나를 화면이 **낱말 6개**로 불렀다 —
 ``매치 없음`` / ``매치 실패`` / ``매칭 없음`` / ``매칭없음`` / ``매치 아님`` / ``미매칭``.
-화면은 이미 '**매치 없음**(사람이 되돌린 것) vs **매치 실패**(자동이 못 찾은 것)' 로 잘
-갈라 놓았으므로 나머지 넷을 그 둘에 흡수시켰다.
+처음에는 '매치 없음'(사람이 되돌린 것)과 '매치 실패'(자동이 못 찾은 것) 둘로 모았다가, 정하신 낱말이
+'**매치 없음**' 하나라 '매치 실패' 도 없앴다(흠 6, 2026-12-31).  검토 화면의 두 칩은 뜻이 달라야 하므로
+자동이 못 찾은 쪽은 까닭인 '후보 없음' 으로 부른다.
 
 예외 하나는 **의도**이며 여기서 못 박는다:
   · 엑셀 시트 이름의 ``Slot``(SLOT_MISMATCH_SHEET) — 화면은 전부 '슬롯' 이다
@@ -31,20 +32,18 @@ def _screen_strings() -> dict[str, str]:
 
 
 def test_no_match_has_exactly_one_screen_word() -> None:
-    """'매칭 없음' · '매칭없음' · '매치 아님' 은 화면에서 사라졌다."""
-    banned = ("매칭 없음", "매칭없음", "매치 아님")
-    offenders = [f"{k}: {w}" for k, v in _screen_strings().items()
-                 for w in banned if w in v]
-    assert offenders == [], (
-        "한 개념을 여러 낱말로 부른다 — 화면은 '매치 없음'(사람이 되돌린 것) /\n"
-        "'매치 실패'(자동이 못 찾은 것) 둘만 쓴다:\n  " + "\n  ".join(offenders))
+    """화면은 짝을 못 찾은 사진을 '매치 없음' 하나로 부른다."""
+    banned = ("매칭 없음", "매칭없음", "매치 아님", "매치 실패", "매치실패")
+    offenders = [f"{k}: {w}" for k in dir(i18n.KO) if k.isupper()
+                 for v in _all_texts(getattr(i18n.KO, k)) for w in banned if w in v]
+    assert offenders == [], "한 개념을 여러 낱말로 부른다:\n  " + "\n  ".join(offenders)
 
 
-def test_both_surviving_words_are_still_used() -> None:
-    """흡수시키다가 개념 자체를 지우지 않았는지 — 둘 다 살아 있어야 한다."""
-    joined = "\n".join(_screen_strings().values())
-    assert "매치 없음" in joined
-    assert "매치 실패" in joined
+def test_review_chips_do_not_share_a_word() -> None:
+    """같은 줄의 두 칩 — 손으로 되돌린 것과 자동이 못 찾은 것이 같은 말이면 수를 읽을 수 없다."""
+    a, b = (fmt.format(n="").strip() for fmt in (i18n.KO.TALLY_NO_MATCH_FMT, i18n.KO.TALLY_COORD_FAILED_FMT))
+    assert a == "매치 없음" and b == "후보 없음"
+    assert all(f"{w} — " in i18n.KO.TALLY_TOOLTIP for w in (a, b)), "칩의 말과 도움말의 말이 다르다"
 
 
 def test_over_tolerance_has_one_word() -> None:

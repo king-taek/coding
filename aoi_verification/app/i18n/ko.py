@@ -587,7 +587,9 @@ TALLY_KEPT_FMT = "유지 {n}"
 TALLY_OK_FMT = "매치 {n}"
 TALLY_OVER_FMT = "허용 초과 {n}"
 TALLY_NO_MATCH_FMT = "매치 없음 {n}"
-TALLY_COORD_FAILED_FMT = "매치 실패 {n}"
+# 자동이 짝을 하나도 못 찾은 기준 사진 — 목록에 줄이 없다.  정하신 낱말은 '매치 없음' 이지만 바로 옆 칩(손으로
+# 되돌린 것)과 같은 말이 되므로 까닭으로 부른다(흠 6, 2026-12-31).
+TALLY_COORD_FAILED_FMT = "후보 없음 {n}"
 # 네 낱말이 서로 어떻게 다른지 화면에서 설명한다 (U-13) — 이름만 봐서는
 # '매치 없음' 과 '매치 실패' 가 같은 말로 읽힌다.
 TALLY_JUMP_TIP = "누르면 이 종류의 다음 줄로 갑니다"
@@ -595,7 +597,7 @@ TALLY_TOOLTIP = (
     "매치 — 허용 오차 안\n"
     "허용 초과 — 짝은 찾았지만 허용 오차를 넘음\n"
     "매치 없음 — 검토에서 직접 되돌림\n"
-    "매치 실패 — 후보가 허용 오차의 3배 밖"
+    "후보 없음 — 허용 오차의 3배 안에 후보가 없음"
 )
 CHIP_OVER = "허용 초과"
 CHIP_NO_MATCH = "매치 없음"
@@ -1532,7 +1534,7 @@ COORD_CAL_DIST_FMT = "{d:.0f} µm"
 COORD_CAL_PAIRED_FMT = "✓ {i}번 쌍"
 COORD_CAL_PAIRS_NONE = (
     "고른 쌍이 없습니다 — 이대로 [보정 건너뛰기] 하면 허용 오차({tol:.0f} µm)보다 큰 짝은 "
-    "대부분 매치 실패로 나옵니다.")
+    "대부분 매치 없음으로 나옵니다.")
 COORD_CAL_PAIR_ROW_FMT = "{i}.  {a}  ↔  {b}      가로 {dx:+.0f} · 세로 {dy:+.0f} µm"
 COORD_CAL_RESULT_FMT = "보정값  가로 {dx:+.0f} µm · 세로 {dy:+.0f} µm   ({n}쌍 · 쌍별 남은 오차 최대 {r:.0f} µm)"
 COORD_CAL_RESIDUAL_WARN_FMT = (
@@ -1565,7 +1567,7 @@ COORD_CAL_UNDECIDED_TITLE = "좌표 보정을 정하지 못했습니다"
 COORD_CAL_UNDECIDED_FMT = (
     "KLA 와 Camtek 의 기준점 차이(보정값)를 정하지 못한 채 매칭합니다.\n"
     "{why}\n\n"
-    "두 장비의 차이가 허용 오차({tol:.0f} µm)보다 크면 대부분의 짝이 매치 실패로 나올 수 있습니다. "
+    "두 장비의 차이가 허용 오차({tol:.0f} µm)보다 크면 대부분의 짝이 매치 없음으로 나올 수 있습니다. "
     "결과가 이상하면 이 경고를 떠올리세요.")
 COORD_CAL_UNDECIDED_NO_CAND = "가까운 짝 후보가 있는 사진이 없었습니다(차이가 아주 크거나, 같은 웨이퍼가 아닐 수 있습니다)."
 COORD_CAL_REMOVE = "지우기"
