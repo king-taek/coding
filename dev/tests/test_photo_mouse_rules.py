@@ -117,7 +117,7 @@ _PHOTO_SCREENS = [
     "widgets/unmatched_review_dialog.py", "widgets/threshold_preview_dialog.py",
     "widgets/overkill_pick_dialog.py", "widgets/zone_origin_dialog.py", "widgets/bulk_select_dialog.py",
     "widgets/thumb_grid.py", "widgets/scalable_image.py", "widgets/coord_calibration_dialog.py",
-    "widgets/image_info_dialog.py", "widgets/photo_tile.py",
+    "widgets/image_info_dialog.py", "widgets/photo_tile.py", "widgets/wafer_map_dialog.py",
 ]
 
 

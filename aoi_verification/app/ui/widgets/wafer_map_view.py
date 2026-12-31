@@ -22,9 +22,11 @@
 맵을 캡처해 쓰므로 거기 숫자가 박히면 안 된다(사용자 결정).  화면에서는 시트가 맵
 **밖**에 따로 적는다(``wafer_map_dialog._MapPanel.count``).
 
-상호작용: 휠 = 커서 기준 확대, 드래그 = 이동, 호버 = col/row·x/y 툴팁 + 썸네일,
-점 더블클릭 = ``point_activated(Path)``(상세 정보).  빈 곳 더블클릭은 아무것도 하지 않는다
+상호작용: 휠 = 커서 기준 확대, 드래그 = 네모로 Defect 고르기(확대한 뒤에는 이동 — 네모는 Shift),
+호버 = col/row·x/y 툴팁 + 썸네일, 점 더블클릭 = ``point_activated(Path)``(상세 정보).  빈 곳 더블클릭은 아무것도 하지 않는다
 (사용자 결정 — 점을 빗맞히면 확대가 풀려 불편했다).
+고른 Defect 는 진하게, 나머지는 흐리게 그린다 — 사진은 시트가 맵 옆에 띄운다(:data:`WaferMapView.picked`,
+현택님 2026-12-31 'B안. 묶어서 사진 보기').  고르기는 보기일 뿐 판정·개수를 바꾸지 않는다.
 썸네일은 **저화질 전용 캐시**(120px·Q60)라 만들기도 띄우기도 가볍고, 시트가 미리
 만들어 두면 툴팁이 바로 뜬다.  QPainter 순수 구현.
 """
@@ -56,6 +58,10 @@ ZOOM_STEP = 1.25
 ZOOM_MAX = 60.0
 _TOOLTIP_THUMB = 120   # = config.Sizing.MAP_THUMB_PX — 저화질 캐시를 그대로(업스케일 없이)
 _NOTCH_FRAC = 0.03     # 노치 표시 반지름 = 지름의 3% (실물 1 mm 는 보이지 않는다)
+BOX_START_PX = 4       # 이만큼 끌어야 네모로 본다(그 아래는 누른 것)
+_DIM = 0.22            # 고르는 동안 고르지 않은 점 · 칸의 진하기
+_PICK_GROW = 1.3       # 고른 점 · 가리킨 점의 크기(점 반지름의 배)
+_HOT_GROW = 1.7
 _COUNT_MIN_PX = 8      # 결함 수 글자 크기(px) 범위 — 맵 크기에 비례
 _COUNT_MAX_PX = 22
 ROTATIONS = 4          # 90° 단위 — rotation 은 0~3(시계 방향 회전 수), 0 = 노치 아래
@@ -93,6 +99,11 @@ def _colors(palette: Optional[dict] = None) -> dict[str, QColor]:
         "other": QColor(c.get("mute", c["ink2"])).lighter(150),   # 결과 단계의 '그 밖'(선별에서 뺀 사진 등)
         "text": QColor(c["ink"]),
     }
+
+
+def _pale(color: QColor, ground: QColor) -> QColor:
+    """고르지 않은 점 · 칸의 흐린 색.  비치는 색이 아니라 섞은 색이다 — 겹친 점이 고른 것처럼 진해지지 않게."""
+    return QColor(theme._mix(ground.name(), color.name(), _DIM))
 
 
 class _Mapper:
@@ -135,8 +146,11 @@ def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
               zoom: float = 1.0, pan: QPointF = QPointF(0, 0), rot: int = 0,
               fill_dies: bool = False, unmatched_first: bool = True,
               colors: Optional[dict] = None, dot_r: float = DOT_R, show_count: bool = False,
-              all_mode: bool = False) -> Optional[_Mapper]:
-    """``rect`` 안에 맵을 그린다.  ``data``/프레임이 없으면 바탕만.  매퍼를 돌려준다."""
+              all_mode: bool = False, picked: Optional[frozenset] = None,
+              hot: Optional[MapPoint] = None) -> Optional[_Mapper]:
+    """``rect`` 안에 맵을 그린다.  ``data``/프레임이 없으면 바탕만.  매퍼를 돌려준다.
+
+    ``picked`` = 네모로 고른 점의 경로들(화면 전용) — 그것만 진하게, 나머지는 흐리게.  ``hot`` 은 그중 가리킨 점."""
     col = colors or _colors()
     painter.fillRect(rect, col["bg"])
     if data is None or data.frame is None:
@@ -168,13 +182,15 @@ def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
     if cells:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         painter.setPen(Qt.PenStyle.NoPen)
-        by_state: dict[str, list[QRectF]] = {}
+        lit = None if picked is None else {cell_of(frame, p.x, p.y) for p in data.points if p.path in picked}
+        by_state: dict[tuple[str, bool], list[QRectF]] = {}
         for cell, state in cells.items():
             x0, y0, x1, y1 = cell_bounds(frame, cell)
-            by_state.setdefault(none_key if state is None else _STATE_KEY[state], []).append(
+            by_state.setdefault((none_key if state is None else _STATE_KEY[state],
+                                 lit is None or cell in lit), []).append(
                 QRectF(m.to_px(x0, y0), m.to_px(x1, y1)).normalized())
-        for key, rects in by_state.items():
-            painter.setBrush(col[key])          # 그 칸 결함 점과 같은 색(사용자 결정)
+        for (key, full), rects in by_state.items():
+            painter.setBrush(col[key] if full else _pale(col[key], col["wafer"]))   # 그 칸 결함 점과 같은 색(사용자 결정)
             painter.drawRects(rects)
 
     # die 격자.  선 폭 1px 고정, 안티앨리어싱 없이(600개가 또렷하게).
@@ -197,11 +213,17 @@ def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
     # '결함 위치 대신 die 를 칠한다').
     if not cells:
         painter.setPen(Qt.PenStyle.NoPen)
-        for key, want in ((none_key, None), ("unmatched", False), ("matched", True)):
-            painter.setBrush(col["all" if all_mode and want is None else key])
-            for p in data.points:
-                if p.matched is want:
-                    painter.drawEllipse(m.to_px(p.x, p.y), dot_r, dot_r)
+        brush = {None: col["all" if all_mode else none_key], False: col["unmatched"], True: col["matched"]}
+        for lit in (None,) if picked is None else (False, True):      # 고른 점이 흐린 점 위에
+            r_ = dot_r * _PICK_GROW if lit else dot_r
+            for want in (None, False, True):
+                painter.setBrush(_pale(brush[want], col["wafer"]) if lit is False else brush[want])
+                for p in data.points:
+                    if p.matched is want and (lit is None or (p.path in picked) is lit):
+                        painter.drawEllipse(m.to_px(p.x, p.y), r_, r_)
+        if picked is not None and hot is not None:
+            painter.setBrush(brush[hot.matched])
+            painter.drawEllipse(m.to_px(hot.x, hot.y), dot_r * _HOT_GROW, dot_r * _HOT_GROW)
     painter.restore()
     if show_count:
         _paint_count(painter, rect, count_text(data), col)
@@ -285,6 +307,9 @@ class WaferMapView(QWidget):
     """휠 확대 · 드래그 이동 · 호버 툴팁 · 클릭 신호를 가진 맵 위젯."""
 
     point_activated = pyqtSignal(object)    # Path — 점 더블클릭
+    picked = pyqtSignal(object, bool)       # (고른 MapPoint 들, 손을 뗐나) — 풀리면 ((), True)
+    hovered = pyqtSignal(object)            # MapPoint | None — 마우스가 올라간 점
+    resized = pyqtSignal()
     _tip_ready = pyqtSignal(object, object)  # (사진, 툴팁 썸네일 | None) — 일꾼 스레드 → 화면 스레드
 
     def __init__(self, parent=None) -> None:
@@ -298,6 +323,11 @@ class WaferMapView(QWidget):
         self._all_mode = False          # 'All defect' — 점 전부를 한 색으로
         self._pan = QPointF(0, 0)
         self._drag_from: Optional[QPoint] = None
+        self._press_at = QPoint()                # 누른 자리 — 끌었는지 눌렀는지 가른다
+        self._box_from: Optional[QPointF] = None  # 네모를 끄는 중 — 시작점(평면 좌표)
+        self._moved = False
+        self._box: Optional[tuple] = None        # 네모 (x0, y0, x1, y1) — 평면 좌표라 확대 · 이동을 따라간다
+        self._picked: Optional[frozenset] = None  # 고른 점의 경로들
         self._hover: Optional[MapPoint] = None
         # 툴팁 사진 — 점마다 화면 스레드에서 원본(NAS)을 읽고 썸네일을 만들던 것을 일꾼 하나로(최적화 검토 7).
         self._tips: dict = {}                    # 사진 → 만든 툴팁 썸네일 경로
@@ -306,6 +336,7 @@ class WaferMapView(QWidget):
         self._tip_job = None
         self._tip_ready.connect(self._on_tip_ready)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)      # 고른 뒤 Esc 를 이 화면이 받게
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.setMinimumSize(240, 240)
         # P6A — 노치를 바꾸면 옛 그림이 실제 각도만큼 돈 뒤 새 그림으로 바뀐다.
@@ -335,6 +366,7 @@ class WaferMapView(QWidget):
     def set_data(self, data: Optional[MapData]) -> None:
         self._data = data
         self._end_rotate()
+        self._unpick()
         self.reset_view()
 
     def data(self) -> Optional[MapData]:
@@ -355,6 +387,47 @@ class WaferMapView(QWidget):
         return self._zoom
 
     # ------------------------------------------------------------------
+    # 네모로 고르기
+    # ------------------------------------------------------------------
+    def has_pick(self) -> bool:
+        return self._picked is not None
+
+    def clear_pick(self) -> None:
+        """고른 것을 푼다(Esc · 빈 곳 누름) — 사진 줄까지 함께 옅어진다."""
+        if self._picked is not None:
+            motion.swap_over(self, self._unpick)
+
+    def _unpick(self) -> None:
+        if self._picked is None:
+            return
+        self._box = self._picked = None
+        self.picked.emit((), True)
+        self.update()
+
+    def _pick_to(self, m: _Mapper, pos: QPointF) -> tuple:
+        """누른 자리에서 ``pos`` 까지의 네모 안 점들.  90° 회전뿐이라 화면의 네모는 평면에서도 네모다."""
+        a, b = self._box_from, m.to_plane(pos)
+        x0, x1 = sorted((a.x(), b.x()))
+        y0, y1 = sorted((a.y(), b.y()))
+        self._box = (x0, y0, x1, y1)
+        points = tuple(p for p in self._data.points if x0 <= p.x <= x1 and y0 <= p.y <= y1)
+        self._picked = frozenset(p.path for p in points)
+        return points
+
+    def picked_points(self) -> tuple:
+        return () if self._picked is None else tuple(p for p in self._data.points if p.path in self._picked)
+
+    def point_px(self, p: MapPoint) -> Optional[QPointF]:
+        m = self._mapper()
+        return None if m is None else m.to_px(p.x, p.y)
+
+    def set_hot(self, p: Optional[MapPoint]) -> None:
+        """사진 줄에서 가리킨 점 — 마우스를 올린 것과 같이 그린다(툴팁은 띄우지 않는다)."""
+        QToolTip.hideText()
+        self._hover = p
+        self.update()
+
+    # ------------------------------------------------------------------
     def set_rotation(self, rot: int) -> None:
         """노치 방향 — 시계 방향 90° 회전 수(0~3).  확대·이동은 유지한다."""
         rot %= ROTATIONS
@@ -362,6 +435,7 @@ class WaferMapView(QWidget):
             return
         self._finish_zoom()
         self._end_rotate()
+        self._unpick()                      # 도는 그림에 사진 줄이 같이 찍히지 않게
         # 가까운 쪽으로 돈다: +1 = 시계 90°, −1 = 반시계 90°, 2 = 180°.
         steps = (rot - self._rot + 1) % ROTATIONS - 1
         pix = (self.grab() if motion.enabled() and self.isVisible()
@@ -446,13 +520,22 @@ class WaferMapView(QWidget):
                           zoom=self._zoom, pan=self._pan, rot=self._rot,
                           fill_dies=self._fill_dies,
                           unmatched_first=self._unmatched_first,
-                          dot_r=self._dot_r, all_mode=self._all_mode)
+                          dot_r=self._dot_r, all_mode=self._all_mode,
+                          picked=self._picked, hot=self._hover)
             if m is not None and self._hover is not None:
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
                 painter.setPen(QPen(QColor(theme.INK), 1.5))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawEllipse(m.to_px(self._hover.x, self._hover.y),
-                                    self._dot_r + 3, self._dot_r + 3)
+                r = self._dot_r * (_HOT_GROW if self._picked is not None else 1.0) + 3
+                painter.drawEllipse(m.to_px(self._hover.x, self._hover.y), r, r)
+            if m is not None and self._box is not None:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                x0, y0, x1, y1 = self._box
+                fill = QColor(theme.ACCENT)
+                fill.setAlpha(18)
+                painter.setPen(QPen(QColor(theme.ACCENT), 1.5))
+                painter.setBrush(fill)
+                painter.drawRect(QRectF(m.to_px(x0, y0), m.to_px(x1, y1)).normalized())
         finally:
             painter.end()
 
@@ -550,11 +633,24 @@ class WaferMapView(QWidget):
             if self._rot_pix is not None:
                 self._end_rotate()
                 self.update()
-            self._drag_from = event.position().toPoint()
+            self._drag_from = self._press_at = event.position().toPoint()
+            self._moved = False
+            m = self._mapper()
+            box = m is not None and (self._zoom == 1.0
+                                     or event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            self._box_from = m.to_plane(event.position()) if box else None
 
     def mouseMoveEvent(self, event):        # noqa: N802
         m = self._mapper()
         if self._drag_from is not None and m is not None:
+            self._moved = self._moved or (event.position().toPoint()
+                                          - self._press_at).manhattanLength() > BOX_START_PX
+            if self._box_from is not None:
+                if self._moved:
+                    self._set_hover(None)
+                    self.picked.emit(self._pick_to(m, event.position()), False)
+                    self.update()
+                return
             delta = event.position().toPoint() - self._drag_from
             self._pan = QPointF(self._pan.x() - delta.x() / m.scale,
                                 self._pan.y() + delta.y() / m.scale)
@@ -563,24 +659,42 @@ class WaferMapView(QWidget):
             return
         hit = self.point_at(event.position())
         if hit is not self._hover:
-            self._hover = hit
-            self.update()
-            if hit is None:
-                QToolTip.hideText()
-            else:
-                self._tip_pos = event.globalPosition().toPoint()
-                self._show_tip(hit)
+            self._tip_pos = event.globalPosition().toPoint()
+            self._set_hover(hit)
+
+    def _set_hover(self, hit: Optional[MapPoint]) -> None:
+        if hit is self._hover:
+            return
+        self._hover = hit
+        self.hovered.emit(hit)
+        self.update()
+        if hit is None:
+            QToolTip.hideText()
+        else:
+            self._show_tip(hit)
 
     def mouseReleaseEvent(self, event):     # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._drag_from = None
+        if event.button() != Qt.MouseButton.LeftButton or self._drag_from is None:
+            return
+        self._drag_from = None
+        boxed = self._box_from is not None and self._moved
+        self._box_from = None
+        if boxed and self._picked:
+            self.picked.emit(self.picked_points(), True)
+        elif boxed or (not self._moved and self.point_at(event.position()) is None):
+            self.clear_pick()               # 아무것도 안 든 네모 · 빈 곳 누름
+
+    def resizeEvent(self, event):           # noqa: N802
+        super().resizeEvent(event)
+        self.resized.emit()
 
     def leaveEvent(self, event):            # noqa: N802
         self._hover = None
+        self.hovered.emit(None)
         self.update()
 
     def mouseDoubleClickEvent(self, event):  # noqa: N802
-        self._drag_from = None
+        self._drag_from = self._box_from = None
         hit = self.point_at(event.position())
         if hit is not None:
             self.point_activated.emit(hit.path)

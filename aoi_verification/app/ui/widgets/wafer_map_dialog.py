@@ -23,6 +23,9 @@
 점은 **먼저** 보이고, 썸네일 선로딩은 그 뒤 백그라운드에서 사진이 :data:`PREWARM_MAX` 장 이하일 때만 한다
 (그 이상이면 마우스를 올릴 때 만든다).
 
+맵에서 네모를 끌면(확대한 뒤에는 Shift 를 누른 채) 그 안의 Defect 사진이 원 옆 빈 곳에 뜬다(:class:`_PhotoStrip`,
+현택님 2026-12-31 'B안. 묶어서 사진 보기').  맵 크기와 자리는 그대로다.  Esc 나 빈 곳을 누르면 풀린다.
+
 점을 **더블클릭**하면 :class:`ImageInfoDialog` 로 그 사진의 상세 수치를 본다(같은
 생산자 — 엑셀과 수치가 어긋나지 않는다).
 
@@ -54,9 +57,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import QObject, Qt, QThread, pyqtSignal
-from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame,
-                             QApplication, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+from PyQt6.QtCore import QObject, QRect, Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QImage, QKeySequence, QPixmap, QShortcut
+from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame, QApplication, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+                             QSizePolicy, QVBoxLayout, QWidget)
 
 from ..folder_picker import SCAN_FOLDER, FolderPicker, start_for_scan_folder
 from ... import i18n
@@ -68,15 +72,17 @@ from ...models.result import FinalResult
 from ...models.slot import _enum_slot_dirs, _list_images, _looks_like_lot, list_slot_dirs
 from ...utils import image_io
 from ..input_mode import QuietFocusButton
-from .. import theme
+from .. import motion, theme
 from ..drop_overlay import DropTarget
 from ..deferred import call_later
 from ..detached import BgCall, start_detached
 from ..drop_paths import guess_kinds, install_paste, split_paths
+from ..thread_pools import thread_pool
 from . import sheet_host as sheets
 from . import photo_menu
 from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
+from .photo_tile import PhotoClicks, fit
 from .tool_open_save import EmptyOpen, bind_open_key, remember_folder
 from .no_wheel_slider import NoWheelSlider
 from .wafer_map_view import DOT_R, DOT_R_MAX, DOT_R_MIN, WaferMapView, _colors, count_text
@@ -159,6 +165,270 @@ class _MapBuild(QThread):
                 pass
 
 
+PICK_PX = 132          # 고른 Defect 사진 한 변
+PICK_GAP = 4
+PICK_PAGE = 60         # 한 번에 만드는 사진 수 — 서버에서 읽으므로 나머지는 [더 보기]
+_PICK_TOP = 16         # 사진 줄 위 여백
+_PICK_TOP_FULL = 64    # 전체화면 — 오른쪽 위 [전체화면 나가기] 아래부터
+
+
+class _PickTile(PhotoClicks, QFrame):
+    """고른 Defect 사진 한 칸 — 왼쪽 아래 (col, row), 가리키면 테두리."""
+
+    entered = pyqtSignal(object)            # MapPoint
+
+    def __init__(self, point, parent=None) -> None:
+        super().__init__(parent)
+        self.point = point
+        self.setFixedSize(PICK_PX, PICK_PX)
+        self.pic = QLabel(self)
+        self.pic.setProperty("role", "tilePic")
+        self.pic.setGeometry(0, 0, PICK_PX, PICK_PX)
+        self.pic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.cap = QLabel("" if point.col is None else i18n.KO.WAFER_MAP_PICKED_POS_FMT.format(
+            col=point.col, row=point.row), self)
+        self.cap.setProperty("role", "tmCap")
+        self.cap.setVisible(point.col is not None)
+        self.cap.ensurePolished()
+        self.cap.adjustSize()
+        self.ring = QFrame(self)
+        self.ring.setProperty("role", "tileRing")
+        self.ring.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.ring.hide()
+        self._frame(PICK_PX, PICK_PX)
+        self.init_clicks()
+
+    def _frame(self, w: int, h: int) -> None:
+        """글과 테두리를 사진(칸 가운데의 ``w``×``h``)에 맞춘다."""
+        x, y = (PICK_PX - w) // 2, (PICK_PX - h) // 2
+        self.ring.setGeometry(x, y, w, h)
+        self.cap.move(x, y + h - self.cap.height())
+
+    def set_image(self, img: QImage) -> None:
+        pm = fit(QPixmap.fromImage(img), PICK_PX, PICK_PX, self.devicePixelRatioF())
+        self.pic.setPixmap(pm)
+        size = pm.deviceIndependentSize().toSize()
+        self._frame(size.width(), size.height())
+
+    def photo_path(self):
+        return self.point.path
+
+    def enterEvent(self, event):            # noqa: N802
+        self.entered.emit(self.point)
+        super().enterEvent(event)
+
+
+class _PhotoStrip(QScrollArea):
+    """네모로 고른 Defect 의 사진 두 줄 — 맵 위에 떠 있고 맵의 크기 · 자리는 건드리지 않는다.
+
+    원 오른쪽 빈 곳에 두 칸이 들어가면 두 줄, 모자라면(두 맵을 나란히 볼 때 등) 한 줄이다.  그래도 맵에 걸리면
+    고른 점을 덜 가리는 쪽(왼쪽 · 오른쪽)에 선다.  사진은 맵 툴팁과 같은 저화질 캐시를 일꾼이 읽는다."""
+
+    counted = pyqtSignal(int)               # 고른 것 중 사진이 없는 Defect 수
+    _found = pyqtSignal(int, object, int)   # 세대, 사진이 있는 점들, 없는 수 — 일꾼 → 화면
+    _loaded = pyqtSignal(int, object, QImage)
+
+    def __init__(self, view: WaferMapView) -> None:
+        super().__init__(view)
+        self._view = view
+        self._gen = 0
+        self._points: list = []             # 사진이 있는 고른 점
+        self._missing = 0
+        self._tiles: dict = {}              # 사진 경로 → 칸
+        self._names: dict = {}              # 폴더 → 파일 이름들(이 맵 동안)
+        self._cols = 2
+        self.top = _PICK_TOP
+        self._pool = None
+        self.setObjectName("mapPick")
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setStyleSheet(f"QScrollArea#mapPick, QScrollArea#mapPick > QWidget > QWidget"
+                           f"{{background: {theme.PANEL}; border: none;}}"          # 맵 바탕과 같은 색
+                           f"QScrollArea#mapPick[over=\"true\"]{{border: 1px solid {theme.LINE_STRONG};}}")
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self._host = QWidget()
+        self.setWidget(self._host)
+        self.more_btn = NeonButton("", role="ghost", parent=self._host)
+        self.more_btn.setAutoDefault(False)
+        self.more_btn.clicked.connect(self._add_page)
+        self._found.connect(self._on_found)
+        self._loaded.connect(self._on_loaded)
+        view.hovered.connect(self._on_hovered)
+        view.resized.connect(self.place)
+        self.hide()
+
+    # ------------------------------------------------------------------
+    def forget(self) -> None:
+        """맵이 바뀌었다 — 폴더에 있던 파일 이름을 다시 읽는다."""
+        self._names = {}
+
+    def clear(self) -> None:
+        self._gen += 1                      # 줄 선 읽기는 버린다
+        self.hide()
+        for t in self._tiles.values():
+            t.deleteLater()
+        self._tiles = {}
+        self._points = []
+
+    def show_points(self, points: tuple) -> None:
+        """고른 점들 — 사진이 없는 것은 칸을 만들지 않고 수만 센다."""
+        self.clear()
+        self.verticalScrollBar().setValue(0)
+        have = [p for p in points if p.has_photo]
+        self._missing = len(points) - len(have)
+        self.counted.emit(self._missing)
+        if have:
+            if self._pool is None:
+                self._pool = thread_pool(4, "map-pick")
+            self._pool.submit(self._find, self._gen, have)
+
+    def _find(self, gen: int, points: list) -> None:
+        """일꾼 — 사진 파일이 정말 있는 점만 폴더마다 알린다.
+
+        정보파일의 Defect 는 사진 파일이 없어도 점이 있다(Scan 만 든 폴더).  폴더를 한 번만 훑고, 못 읽은 폴더는
+        '없음' 이라고 하지 않는다."""
+        by_folder: dict = {}
+        for p in points:
+            by_folder.setdefault(p.path.parent, []).append(p)
+        for folder, pts in by_folder.items():
+            if gen != self._gen:
+                return
+            names = self._names.get(folder)
+            if names is None:
+                try:
+                    names = self._names[folder] = {n.lower() for n in os.listdir(folder)}
+                except OSError:
+                    _LOG.warning("Defect Map 사진 폴더를 읽지 못함: %s", folder)
+            have = pts if names is None else [p for p in pts if p.path.name.lower() in names]
+            try:
+                self._found.emit(gen, have, len(pts) - len(have))
+            except RuntimeError:            # 창이 먼저 닫혔다
+                return
+
+    def _on_found(self, gen: int, points: list, missing: int) -> None:
+        if gen != self._gen:
+            return
+        self._points += points
+        if missing:
+            self._missing += missing
+            self.counted.emit(self._missing)
+        room = PICK_PAGE - len(self._tiles)
+        if room <= 0:
+            self._lay()                     # [더 보기] 수만 늘었다
+        elif self._tiles:
+            self._add(room)
+        else:                               # 처음 뜨는 순간 — 맵 위에 툭 얹히지 않게
+            motion.swap_over(self._view, lambda: self._add(room))
+
+    def _add_page(self) -> None:
+        self._add(PICK_PAGE)
+
+    def _add(self, n: int) -> None:
+        at = len(self._tiles)
+        for p in self._points[at:at + n]:
+            t = _PickTile(p, self._host)
+            t.entered.connect(self._on_entered)
+            t.show()
+            self._tiles[p.path] = t
+            self._pool.submit(self._load, self._gen, p.path)
+        self._lay()
+
+    def _load(self, gen: int, path: Path) -> None:
+        """일꾼 — 툴팁과 같은 저화질 캐시(:func:`image_io.get_map_thumb_path`)."""
+        if gen != self._gen:
+            return
+        try:
+            img = QImage(str(image_io.get_map_thumb_path(path)))
+        except Exception:                   # noqa: BLE001 — 못 읽은 사진은 빈 칸으로 남는다
+            _LOG.debug("Defect Map 사진 읽기 실패: %s", path, exc_info=True)
+            return
+        try:
+            self._loaded.emit(gen, path, img)
+        except RuntimeError:
+            pass
+
+    def _on_loaded(self, gen: int, path: Path, img: QImage) -> None:
+        t = self._tiles.get(path)
+        if gen == self._gen and t is not None and not img.isNull():
+            t.set_image(img)
+
+    # ------------------------------------------------------------------
+    def place(self) -> None:
+        if self._tiles:
+            self._lay()
+
+    def _lay(self) -> None:
+        """칸을 깔고, 맵 안에서 설 자리를 정한다."""
+        if not self._tiles:
+            return
+        v, step = self._view, PICK_PX + PICK_GAP
+        bar = self.verticalScrollBar().sizeHint().width() + PICK_GAP
+        free = v.width() / 2 - min(v.width(), v.height()) * 0.46        # 원(원래 크기) 옆 빈 폭
+        self._cols = 2 if free >= 2 * step + bar else 1
+        for i, t in enumerate(self._tiles.values()):
+            t.move(i % self._cols * step, i // self._cols * step)
+        rows = -(-len(self._tiles) // self._cols)
+        inner_w, inner_h = self._cols * step - PICK_GAP, rows * step - PICK_GAP
+        left = len(self._points) - len(self._tiles)
+        self.more_btn.setVisible(left > 0)
+        if left > 0:
+            self.more_btn.setText(i18n.KO.WAFER_MAP_PICKED_MORE_FMT.format(n=min(PICK_PAGE, left)))
+            self.more_btn.setGeometry(0, rows * step, inner_w, self.more_btn.sizeHint().height())
+            inner_h = self.more_btn.geometry().bottom() + 1
+        self._host.setFixedSize(inner_w, inner_h)
+        over = free < inner_w + bar                                     # 맵 위에 얹힌다 — 둘레에 선을 둔다
+        pad = 5 if over else 0
+        if over != bool(self.property("over")):
+            self.setProperty("over", over)
+            self.style().unpolish(self)
+            self.style().polish(self)
+            self.setViewportMargins(pad, pad, pad, pad)
+        fits = max(1, (v.height() - self.top - 8 - 2 * pad + PICK_GAP) // step)      # 온전한 줄만 보인다
+        w, h = inner_w + bar + 2 * pad, min(inner_h, fits * step - PICK_GAP) + 2 * pad
+        spots = [v.point_px(p) for p in v.picked_points()]
+        right = QRect(v.width() - w - PICK_GAP, self.top, w, h)
+        other = QRect(PICK_GAP, self.top, w, h)
+        hidden = [sum(r.contains(q.toPoint()) for q in spots) for r in (right, other)]
+        self.setGeometry(right if hidden[0] <= hidden[1] else other)
+        self.show()
+        self.raise_()
+
+    def light(self, p, scroll: bool = False) -> None:
+        """그 점의 사진에 테두리 — ``scroll`` 이면 보이는 자리까지 굴린다."""
+        for path, t in self._tiles.items():
+            on = p is not None and path == p.path
+            t.ring.setVisible(on)
+            if on and scroll:
+                bar = self.verticalScrollBar()
+                top = min(t.y(), max(bar.value(), t.y() + PICK_PX - self.viewport().height()))
+                motion.animate_scroll(bar, top)
+
+    def _on_hovered(self, p) -> None:
+        self.light(p, scroll=True)
+
+    def _on_entered(self, p) -> None:
+        self.light(p)
+        self._view.set_hot(p)
+
+    def leaveEvent(self, event):            # noqa: N802
+        self.light(None)
+        self._view.set_hot(None)
+        super().leaveEvent(event)
+
+    def wheelEvent(self, event):            # noqa: N802
+        """한 칸에 한 줄 — 늘 온전한 줄이 보이게 맞춘다.  끝에서도 맵 확대로 넘기지 않는다."""
+        steps, step = event.angleDelta().y() / 120.0, PICK_PX + PICK_GAP
+        bar = self.verticalScrollBar()
+        bar.setValue(round(bar.value() / step - steps) * step if abs(steps) >= 1
+                     else round(bar.value() - steps * step))           # 터치패드는 손가락을 따라간다
+        event.accept()
+
+    def mousePressEvent(self, event):       # noqa: N802
+        event.accept()                      # 사진 줄을 누른 것이 맵의 네모 · 풀기로 가지 않게
+
+    mouseReleaseEvent = mouseDoubleClickEvent = mouseMoveEvent = mousePressEvent
+
+
 class _MapPanel(QWidget):
     """제목 + 맵 + 범례/카운트 한 벌."""
 
@@ -174,6 +444,11 @@ class _MapPanel(QWidget):
         self.view.setSizePolicy(QSizePolicy.Policy.Expanding,
                                 QSizePolicy.Policy.Expanding)
         lay.addWidget(self.view, stretch=1)
+        self.strip = _PhotoStrip(self.view)
+        self.view.picked.connect(self._on_picked)
+        self.strip.counted.connect(self._show_picked)
+        self._n_picked = 0
+        self._shown: tuple = (None, False)  # 지금 범례를 만든 (맵, 칩이 따로 있나)
         # 범례(왼쪽) + 결함 수(오른쪽) — 맵 **밖**에 둔다.  맵 그림 안에 쓰면 캡처에
         # 숫자가 박힌다(사용자 결정).  엑셀 그림만 그림 안에 찍는다(render_map_image).
         row = QHBoxLayout()
@@ -194,6 +469,7 @@ class _MapPanel(QWidget):
         row.addWidget(self._chips)
         self.legend = QLabel("", self)
         self.legend.setWordWrap(True)
+        self.legend.setTextFormat(Qt.TextFormat.RichText)      # 색 점(●)이 없는 줄도 사이 띄움이 글자로 새지 않게
         row.addWidget(self.legend, stretch=1)
         self.count = QLabel("", self)
         self.count.setAlignment(Qt.AlignmentFlag.AlignRight
@@ -222,9 +498,12 @@ class _MapPanel(QWidget):
         self.count.setVisible(visible)
         self._chrome = visible
         self._chips.setVisible(visible and self._full is not None)
+        self.strip.top = _PICK_TOP if visible else _PICK_TOP_FULL
+        self.strip.place()
 
     def show_map(self, title: str, data: Optional[MapData]) -> None:
         self.title.setText(title)
+        self.strip.forget()
         # 사진 없이 위치만 있는 Defect(Surface.flt)가 있을 때만 Grab / All 로 가른다 — 없으면 예전 그대로.
         extra = data is not None and any(not p.has_photo for p in data.points)
         self._full = data if extra else None
@@ -235,6 +514,7 @@ class _MapPanel(QWidget):
         else:
             self.view.set_all_mode(False)
             self.view.set_data(data)
+            self._shown = (data, False)
             self.legend.setText(self.legend_text(data))
             self.count.setText(count_text(data) if data is not None else "")
 
@@ -255,17 +535,48 @@ class _MapPanel(QWidget):
         shown = grab if mode == "grab" else full
         self.view.set_all_mode(mode == "all")
         self.view.set_data(shown)
+        self._shown = (shown, True)
         self.legend.setText(self.legend_text(shown, chips=True))
         self.count.setText(count_text(shown))
+
+    def _on_picked(self, points: tuple, final: bool) -> None:
+        """네모로 골랐다(끄는 동안은 ``final`` 거짓 — 수만 따라간다).  빈 ``points`` 로 끝나면 풀린 것이다."""
+        self._n_picked = len(points)
+        if final and points:
+            self.strip.show_points(points)
+        else:
+            self.strip.clear()
+            self._show_picked(sum(not p.has_photo for p in points))
+
+    def _show_picked(self, no_photo: int) -> None:
+        """범례 줄에 '고른 Defect n개 · 사진 없음 m개' — 줄이 늘어 맵이 줄지 않게, 넘치면 뒤쪽 말부터 뺀다."""
+        counts, notes = self._legend_parts(*self._shown)
+        if not self._n_picked:
+            self.legend.setText(_SEP.join(counts + notes))
+            return
+        mine = [i18n.KO.WAFER_MAP_PICKED_FMT.format(n=self._n_picked)]
+        if no_photo:
+            mine.append(i18n.KO.WAFER_MAP_PICKED_NO_PHOTO_FMT.format(n=no_photo))
+        room = max(self.legend.height(), self.legend.fontMetrics().height())
+        for parts in (counts + mine + notes, counts + mine, mine):
+            self.legend.setText(_SEP.join(parts))
+            if self.legend.heightForWidth(self.legend.width()) <= room:
+                break
 
     @staticmethod
     def legend_text(data: Optional[MapData], chips: bool = False) -> str:
         """``chips`` = Grab / All 칩이 따로 있다 — 점 종류·개수 칩은 거기 있으니 빼고 경고 문구만 남긴다."""
+        counts, notes = _MapPanel._legend_parts(data, chips)
+        return _SEP.join(counts + notes)
+
+    @staticmethod
+    def _legend_parts(data: Optional[MapData], chips: bool = False) -> tuple[list, list]:
+        """범례를 (점 종류 · 수, 그 밖의 말)로 나눈 것."""
         if data is None:
-            return ""
+            return [], []
         if data.frame is None:
-            return i18n.KO.WAFER_MAP_NO_FRAME if data.unplaced else ""
-        parts = []
+            return [], [i18n.KO.WAFER_MAP_NO_FRAME] if data.unplaced else []
+        parts, notes = [], []
         pts = data.points
         n_none = sum(p.matched is None for p in pts)
         if data.judged:
@@ -279,14 +590,17 @@ class _MapPanel(QWidget):
         elif not chips and n_none:
             parts.append(_chip(theme.ACCENT, i18n.KO.WAFER_MAP_LEGEND_DEFECT, n_none))
         if data.unplaced:
-            parts.append(i18n.KO.WAFER_MAP_UNPLACED_FMT.format(n=len(data.unplaced)))
+            notes.append(i18n.KO.WAFER_MAP_UNPLACED_FMT.format(n=len(data.unplaced)))
         if data.frame.center_source == SOURCE_ASSUMED:
-            parts.append(i18n.KO.WAFER_MAP_CENTER_ASSUMED)
+            notes.append(i18n.KO.WAFER_MAP_CENTER_ASSUMED)
         if data.frame.pitch_assumed:
-            parts.append(i18n.KO.WAFER_MAP_PITCH_ASSUMED)
+            notes.append(i18n.KO.WAFER_MAP_PITCH_ASSUMED)
         if data.frame.pitch_x and data.frame.pitch_y and not data.frame.die_cells:
-            parts.append(i18n.KO.WAFER_MAP_GRID_COMPUTED)
-        return " &nbsp;·&nbsp; ".join(parts)
+            notes.append(i18n.KO.WAFER_MAP_GRID_COMPUTED)
+        return parts, notes
+
+
+_SEP = " &nbsp;·&nbsp; "
 
 
 def _chip(color: str, label: str, n: int) -> str:
@@ -615,8 +929,13 @@ class WaferMapDialog(DropTarget, QDialog):
         foot.addWidget(self.disclaimer, stretch=1)
         foot.addWidget(self.map_hint, 0, Qt.AlignmentFlag.AlignTop)
         root.addLayout(foot)
+        # 네모로 고른 것을 Esc 로 푼다 — 고른 것이 있을 때만 켠다(없으면 Esc 는 지금처럼 전체화면 나가기 · 닫기).
+        self._unpick_key = QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self._clear_picks,
+                                     context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._unpick_key.setEnabled(False)
         for panel in (self.left, self.right):
             panel.view.point_activated.connect(self._on_point)
+            panel.view.picked.connect(self._sync_unpick_key)
 
         # 전체화면에서 유일하게 남는 나가기 버튼 — 레이아웃 밖에 **떠 있다**(맵 넓이를
         # 한 픽셀도 먹지 않게).  시트 제목줄의 ✕ 가 그때 감춰지므로 ESC 와 함께 이
@@ -675,6 +994,13 @@ class WaferMapDialog(DropTarget, QDialog):
 
     def _views(self):
         return (self.left.view, self.right.view)
+
+    def _sync_unpick_key(self, _points=(), _final: bool = True) -> None:
+        self._unpick_key.setEnabled(any(v.has_pick() for v in self._views()))
+
+    def _clear_picks(self) -> None:
+        for v in self._views():
+            v.clear_pick()
 
     def _set_view_enabled(self, on: bool) -> None:
         """지도가 있을 때만 보기 옵션(die 색칠 · 점 크기 · 노치 · 전체화면)을 켠다."""
