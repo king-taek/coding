@@ -51,12 +51,6 @@ def _paint_search(p: QPainter) -> None:
     p.drawLine(QPointF(12.3, 12.3), QPointF(17, 17))
 
 
-def _paint_refresh(p: QPainter) -> None:
-    p.drawArc(QRectF(3.5, 3.5, 13, 13), 40 * 16, 270 * 16)
-    p.drawLine(QPointF(15.8, 3.2), QPointF(16.6, 7.2))
-    p.drawLine(QPointF(16.6, 7.2), QPointF(12.6, 7.4))
-
-
 def _paint_hourglass(p: QPainter) -> None:
     """모래시계 — Defect 타임머신(사용자 지정 2026-12-17)."""
     p.drawLine(QPointF(4.5, 2.8), QPointF(15.5, 2.8))
@@ -90,12 +84,12 @@ def _paint_unfold(p: QPainter) -> None:
 
 
 _PAINTERS = {"camera": _paint_camera, "globe": _paint_globe, "doc": _paint_doc,
-             "bars": _paint_bars, "sliders": _paint_sliders, "search": _paint_search, "refresh": _paint_refresh, "hourglass": _paint_hourglass,
+             "bars": _paint_bars, "sliders": _paint_sliders, "search": _paint_search, "hourglass": _paint_hourglass,
              "fold": _paint_fold, "unfold": _paint_unfold}
 
 
 def rail_icon(name: str) -> QIcon:
-    """``name`` 아이콘(camera·globe·doc·bars·sliders·search·refresh·hourglass·fold·unfold) — 알 수 없는 이름은 빈 아이콘."""
+    """``name`` 아이콘(camera·globe·doc·bars·sliders·search·hourglass·fold·unfold) — 알 수 없는 이름은 빈 아이콘."""
     paint = _PAINTERS.get(name)
     if paint is None:
         return QIcon()

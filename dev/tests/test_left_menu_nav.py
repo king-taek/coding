@@ -56,7 +56,7 @@ def test_fold_button_leaves_only_icons(qapp):
         page.rail_fold_btn.click()
         assert page.is_rail_folded()
         assert page._tool_rail.width() < wide
-        for b in (*page._tool_buttons, page.update_btn):
+        for b in page._tool_buttons:
             assert b.text() == ""
             assert not b.icon().isNull()
             assert b.property("_railText") in b.toolTip()      # 이름은 툴팁으로
@@ -384,49 +384,14 @@ def test_map_fullscreen_folds_the_journey_rail_and_settles(qapp, no_sheets, monk
         win.close()
 
 
-def test_update_button_shows_checking_on_setup_screen(qapp, no_sheets, monkeypatch):
-    """설정 화면은 상태바를 숨긴다 — [업데이트 확인] 을 누르면 결과가 올 때까지 버튼이 꺼져
-    '확인 중' 을 보이고(연타 방지), 결과가 오면 다시 켜진다(리뷰 지적)."""
-    import threading
-    from PyQt6.QtTest import QTest
-    from aoi_verification.app.ui import main_window as mw
-    from aoi_verification.app.utils import updater
-    gate = threading.Event()
-
-    def _check():
-        gate.wait(5)
-        return "latest", {}
-    monkeypatch.setattr(updater, "manual_check", _check)
-    shown = []
-    monkeypatch.setattr(mw.sheets, "info", lambda *a, **kw: shown.append(a))
-    monkeypatch.setattr(mw.MainWindow, "_start_backend_import_async", lambda self: None)
-    win = mw.MainWindow()
-    win.show()
-    try:
-        btn = win._setup_page.update_btn
-        btn.click()
-        assert not btn.isEnabled()
-        gate.set()
-        for _ in range(100):
-            if btn.isEnabled():
-                break
-            QTest.qWait(20)
-        assert btn.isEnabled() and len(shown) == 1
-    finally:
-        gate.set()
-        win._loading.hide_overlay()
-        win.close()
-
-
 def test_fold_keeps_every_row_at_the_same_height(styled_qapp):
     qapp = styled_qapp            # 머리줄 34→32 는 QSS 최소 높이에서 나온다 — 테마가 있어야 재현
     """접어도 펼쳐도 메뉴 줄의 세로 위치·높이가 같다(사용자 요청 2026-11-16).
 
-    실측 버그: 접으면 로고가 숨어 머리줄이 34→32 로 줄며 메뉴 버튼이 2px 올라가고,
-    크레딧이 자리째 사라져 [업데이트 확인] 이 28px 내려갔다."""
+    실측 버그: 접으면 로고가 숨어 머리줄이 34→32 로 줄며 메뉴 버튼이 2px 올라갔다."""
     page = _page(qapp)
     try:
-        rows = [page._rail_head, page.rail_fold_btn, *page._tool_buttons, page.update_btn]
+        rows = [page._rail_head, page.rail_fold_btn, *page._tool_buttons]
 
         def ys():
             for _ in range(8):
@@ -442,7 +407,7 @@ def test_fold_keeps_every_row_at_the_same_height(styled_qapp):
         # 줄의 위치는 그대로.  메뉴 칸만 접으면 54 로 길어진다 — 아이콘 + 짧은 이름 묶음이 선택
         # 바탕 가운데에 오게(현택님 2026-11-25).  아이콘 y 는 test_rail_style_fields 가 본다.
         assert [y for y, _h in folded] == [y for y, _h in unfolded]
-        n_menu = len(page._tool_buttons) + 1
+        n_menu = len(page._tool_buttons)
         assert folded[:-n_menu] == unfolded[:-n_menu]
         assert all(h == page._RAIL_FOLDED_H for _y, h in folded[-n_menu:])
     finally:
@@ -496,7 +461,7 @@ def test_rail_names_fit_the_rail(styled_qapp):
     page = _page(styled_qapp)
     try:
         assert not page.is_rail_folded()
-        for b in (*page._tool_buttons, page.update_btn):
+        for b in page._tool_buttons:
             if not b.isVisible():
                 continue
             assert b.sizeHint().width() <= b.width(), \
@@ -515,7 +480,7 @@ def test_icons_never_move_vertically_while_folding(styled_qapp, monkeypatch):
     monkeypatch.setattr(motion, "enabled", lambda: True)
     page = _page(styled_qapp)
     try:
-        btns = [*page._tool_buttons, page.update_btn]
+        btns = page._tool_buttons
 
         def icon_ys():
             # 아이콘 가운데 = 칸 위 + 22 (펼친 칸 44 의 가운데 = 접힌 칸 48 의 위 22)

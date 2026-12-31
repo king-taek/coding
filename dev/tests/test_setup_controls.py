@@ -27,7 +27,7 @@ def qapp():
 CONTRACT_ATTRS = (
     "ref_path_edit", "val_path_edit", "ref_machine_edit", "val_machine_edit",
     "coord_tol_spin", "slider", "threshold_label",
-    "update_btn", "start_btn", "_action_bar",
+    "start_btn", "_action_bar",
     "_tol_row", "_threshold_row",
     "auto_group", "scope_group",
 )
@@ -96,7 +96,7 @@ def test_action_bar_index_contract(qapp):
 
     자리 계약 — 새 위젯을 stretch **앞**에 붙이면 주 액션이 가운데로 밀린다.
     매칭 · 도구(사진 정보 · Wafer Map · Defect 추출 · GL 히스토그램)는 시작 바가 아니라
-    왼쪽 메뉴에 있고, 업데이트 확인은 그 메뉴 맨 아래(도구 목록과 떨어져)에 있다."""
+    왼쪽 메뉴에 있다.  [업데이트 확인] 은 없앴다(현택님 2026-12-31) — 켤 때 스스로 확인한다."""
     page = sp.SetupPage()
     try:
         bar = page._action_bar
@@ -106,8 +106,7 @@ def test_action_bar_index_contract(qapp):
         assert tools == [page.match_btn, page.image_info_btn, page.wafer_map_btn,
                          page.extract_btn, page.gl_btn, page.threshold_btn, page.zone_origin_btn]
         assert all(page._tool_rail.isAncestorOf(b) for b in tools)
-        assert page._tool_rail.isAncestorOf(page.update_btn)
-        assert page.update_btn not in tools
+        assert not hasattr(page, "update_btn")
         assert not any(bar.indexOf(b) >= 0 for b in tools)
         last = bar.itemAt(bar.count() - 1).widget()
         assert last is page.start_btn

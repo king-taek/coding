@@ -86,17 +86,6 @@ def test_empty_queue_releases_wakelock(styled_qapp, monkeypatch):
     assert rel == [1]
 
 
-# ── L5 ───────────────────────────────────────────────────────────────────
-def test_update_button_shows_checking_text(styled_qapp):
-    btn = QPushButton("업데이트 확인")
-    win = MW.MainWindow.__new__(MW.MainWindow)
-    win._setup_page = SimpleNamespace(update_btn=btn)
-    MW.MainWindow._set_update_btn_busy(win, True)
-    assert btn.text() == i18n.KO.UPDATE_BTN_CHECKING and not btn.isEnabled()
-    MW.MainWindow._set_update_btn_busy(win, False)
-    assert btn.text() == "업데이트 확인" and btn.isEnabled()
-
-
 # ── L7 · L15 ─────────────────────────────────────────────────────────────
 def test_extract_export_cancel_stops_worker_and_ignores_late_result(styled_qapp):
     exp = _Exp()
@@ -274,5 +263,4 @@ def test_wording():
     assert k.LOAD_KLA_OCR == "KLA 웨이퍼 번호 읽는 중"
     assert "pip" not in k.UPDATE_DEPS_CHANGED and "git" not in k.UPDATE_DEPS_CHANGED
     assert "관리자에게 새 배포본을 요청하세요" in k.UPDATE_DEPS_CHANGED
-    assert k.UPDATE_CONNECT_FAILED == "업데이트 서버에 연결하지 못했습니다. 인터넷·프록시를 확인하세요."
     assert k.WHATS_NEW_OK == "확인" and k.WHATS_NEW_KICKER_FMT.startswith("업데이트 · ")

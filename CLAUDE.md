@@ -221,10 +221,8 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
 - **테스트는 절대 진짜 `pip` 을 돌리지 않는다.** `dev/tests/test_updater.py` 의
   `_no_real_subprocess` 오토유즈 픽스처가 `subprocess.call` 을 막는다. pip 을 검증하는
   테스트만 `_fake_pip` 로 덮어쓴다.
-- 자동 적용은 **배포본에서만**(개발/git 작업트리는 `is_git_checkout` 으로 가른다). git 작업트리는 덮어쓰지 않고, 사용자가
-  [지금 업데이트] 를 고를 때만 `updater.git_pull`(`git pull --ff-only`)을 한다(2026-12-05, 개발자 모드 대상이면 하지 않음).
-  확인은 `git fetch` 뒤 지금 브랜치의 upstream 에 받을 커밋이 있는지로 한다(`updater.git_check`).
-  HEAD 가 그대로면(받을 커밋 없음) '완료' 로 앱을 끄지 않고 이어 간다.
+- 자동 적용은 **배포본에서만**(개발/git 작업트리는 `is_git_checkout` 으로 가른다). git 작업트리는 덮어쓰지 않는다 —
+  왼쪽 메뉴의 [업데이트 확인] 을 없애서(사용자 결정 2026-12-31) 작업트리에서는 앱이 받지 않는다. `updater.git_check` · `git_pull` · `manual_check` 는 남겨 두었다.
   앱은 스테이징만 하고, **다음 실행 때 `run_aoi.bat` 이 교체**한다(실행 중인 앱은 자기가
   돌아가는 폴더를 안전하게 바꿀 수 없다). 런처의 모든 실패 경로는 '구버전 그대로 실행' 이다.
   - **켤 때 받고 스스로 다시 켠다 — 조건이 전부 맞을 때만**(`updater.auto_restart_ok`: 런처 배포본 · pythonw · git 아님 ·
@@ -232,7 +230,7 @@ UI 사용성. **공통 원칙: 정확도(검증 신뢰성)는 절대 깨지 않�
     `REM AOI-LAUNCHER 2` 가 있음**). bat 은 앱 폴더 밖이라 퍼졌는지 알 수 없으므로 PC 마다 그 표시로 판단한다. 하나라도 어긋나면
     예전 흐름(묻는 팝업 → 다음 실행 때 교체) 그대로다. 맞으면 로딩창 단계(`main._StartupChecks._download`)가 묻지 않고 받고
     (`main._wait_update_download`, [건너뛰기] 있음), 성공하면 `restart_via_launcher` 로 bat 을 띄우고 `os._exit` 한다 —
-    **재시작은 메인 창이 뜨기 전에만**, 수동 [업데이트 확인] 은 그대로 묻고 종료한다. bat 계약을 바꾸면 표시 번호를 올린다.
+    **재시작은 메인 창이 뜨기 전에만** 한다. 손으로 확인하는 버튼은 없다. bat 계약을 바꾸면 표시 번호를 올린다.
   - **bat 은 교체 뒤 `app\.boot_pending` 을 만들고, 앱은 창이 뜬 뒤 `updater.confirm_boot` 로 지운다**(`app.old`·`app.bad` 도 이때 치움).
     다음 실행에 그 표식과 `app.old` 가 둘 다 있으면 새 버전이 창까지 못 간 것이라 bat 이 `app.old` 로 되돌리고 `update_bad.txt`
     에 그 버전을 적는다(`updater.bad_sha` — 같은 커밋은 다시 제안하지 않는다). **실행 전에 `app.old` 를 지우는 줄을 되살리지 마라**

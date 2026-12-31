@@ -266,7 +266,6 @@ class MainWindow(MultiValFlow, QMainWindow):
     _excel_ref_progress = pyqtSignal(int, int)     # 이전 엑셀 → 기준 폴더 풀기 진행
     _excel_ref_done = pyqtSignal(str, object, str)  # 엑셀 경로, ExcelRef|None, 오류 문구
     _excel_ref_sheets = pyqtSignal(str, list)       # 엑셀 경로, [(시트, 사진 수)] — 고르게 한다
-    _update_none = pyqtSignal(str)          # 수동 확인: 최신/확인불가 안내
     _startup_proceed = pyqtSignal()         # 업데이트 흐름 종료 → 나머지 시작 팝업
     # 무거운 모듈(cv2·OpenVINO·numpy·PIL)을 백그라운드에서 다 불러왔다는 신호.
     # 스레드에서 위젯을 만들 수 없으므로 시그널로 메인 스레드에 넘긴다(CLAUDE.md).
@@ -457,7 +456,6 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._excel_ref_progress.connect(self._on_excel_ref_progress)
         self._excel_ref_done.connect(self._on_excel_ref_done)
         self._excel_ref_sheets.connect(self._on_excel_ref_sheets)
-        self._update_none.connect(self._on_update_none)
         self._startup_proceed.connect(self._run_startup_popups)
         QTimer.singleShot(400, self._begin_update_check)
 
@@ -544,55 +542,6 @@ class MainWindow(MultiValFlow, QMainWindow):
 
         threading.Thread(target=_work, name="update-check", daemon=True).start()
 
-    def _manual_update_check(self) -> None:
-        """도움말 > '업데이트 확인' — 소스/포터블 모두에서 결과를 명시적으로 안내."""
-        import threading
-        self._status_bar.showMessage(i18n.KO.UPDATE_CHECKING, 3000)
-        # 설정 화면은 상태바를 숨기므로(`_sync_statusbar`) 누른 버튼이 '확인 중' 을 대신 보인다 —
-        # 결과 창이 뜰 때까지 아무 반응이 없어 연타하던 자리다.  결과가 오면 다시 켠다.
-        self._set_update_btn_busy(True)
-
-        def _work() -> None:
-            status, info = "unknown", {}
-            try:
-                from ..utils import updater
-                status, info = updater.manual_check()
-            except Exception:
-                _LOG.exception("수동 업데이트 확인 실패")
-                status, info = "unknown", {}
-            if status == "update":
-                self._update_found.emit(info)
-            elif status == "latest":
-                self._update_none.emit(i18n.KO.UPDATE_LATEST)
-            else:
-                reason = (info or {}).get("error", "")
-                from ..utils import updater
-                msg = (i18n.KO.UPDATE_GIT_CHECK_FAILED if updater.is_git_checkout()
-                       else i18n.KO.UPDATE_CONNECT_FAILED)
-                if reason:
-                    _LOG.warning("업데이트 확인 실패: %s", reason)   # 기술 사유는 로그로
-                self._update_none.emit(msg)
-
-        threading.Thread(target=_work, name="update-check-manual",
-                         daemon=True).start()
-
-    def _set_update_btn_busy(self, busy: bool) -> None:
-        btn = getattr(getattr(self, "_setup_page", None), "update_btn", None)
-        if btn is not None:
-            btn.setEnabled(not busy)
-            if busy:
-                self._update_btn_text = btn.text()
-                btn.setText(i18n.KO.UPDATE_BTN_CHECKING)
-            elif getattr(self, "_update_btn_text", None):
-                btn.setText(self._update_btn_text)
-                self._update_btn_text = None
-
-    def _on_update_none(self, msg: str) -> None:
-        # 최신이거나 확인 불가인 결과다 — 중립 제목을 쓴다('업데이트 있음' 은 실제로
-        # 새 버전이 있는 _on_update_found 전용).
-        self._set_update_btn_busy(False)
-        sheets.info(self, i18n.KO.UPDATE_CHECK_TITLE, msg)
-
     # ==================================================================
     # 개발자 모드 (Ctrl+Shift+D) — 업데이트 저장소·브랜치 고르기
     # ==================================================================
@@ -635,7 +584,6 @@ class MainWindow(MultiValFlow, QMainWindow):
 
     def _on_update_found(self, info: dict) -> None:
         """'업데이트 있음' 안내 → 동의하면 백그라운드로 다운로드/교체."""
-        self._set_update_btn_busy(False)
         # 사용자에겐 개발자용 커밋 메시지/SSL 멘트 대신 간단한 안내만.
         body = (i18n.KO.UPDATE_UNKNOWN_CURRENT if (info or {}).get("current_unknown")
                 else i18n.KO.UPDATE_AVAILABLE_BODY)
@@ -3430,7 +3378,6 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._sync_statusbar(self._setup_page)        # 첫 화면도 같은 규칙(크레딧은 한 번만)
         self._setup_page.start_requested.connect(self._on_start)
         self._setup_page.excel_ref_requested.connect(self._on_excel_ref_requested)
-        self._setup_page.update_check_requested.connect(self._manual_update_check)
         self._setup_page.extract_mode_changed.connect(self._on_extract_mode_changed)
         self._setup_page.cross_mode_changed.connect(self._on_extract_mode_changed)
         self._setup_page.auto_all_changed.connect(self._on_extract_mode_changed)

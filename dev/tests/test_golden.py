@@ -116,8 +116,7 @@ def test_menu_icons_stay_put_when_folded(window, monkeypatch):
     from aoi_verification.app.ui import motion
     monkeypatch.setattr(motion, "enabled", lambda: True)     # 실제처럼 움직이며 접는다
     page = window._setup_page
-    buttons = {k: b for k, b in {**page._nav_buttons, "update": page.update_btn}.items()
-               if not b.icon().isNull()}                     # 아이콘이 없어진 것은 화면 견주기가 본다
+    buttons = {k: b for k, b in page._nav_buttons.items() if not b.icon().isNull()}   # 아이콘이 없어진 것은 화면 견주기가 본다
 
     def where():
         app_check._spin(900)                                 # 다 움직일 때까지
