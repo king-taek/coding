@@ -50,7 +50,7 @@ from .loading_overlay import LoadingOverlay
 from .popup_layout import clear_layout
 from .neon_button import NeonButton
 from .notice_bar import NoticeBar
-from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
+from .tool_open_save import EmptyOpen, SavedLine, bind_open_key, remember_folder
 from ..deferred import call_later
 from ..detached import BgCall, start_detached, stop_export
 from ..teardown import tolerate_teardown
@@ -390,7 +390,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         for b in self.findChildren(QPushButton):
             b.setAutoDefault(False)
         self._empty_open = EmptyOpen(self, _KO.ZO_ADD_FOLDER, self._on_pick, _KO.EMPTY_DROP_HINT,
-                                     preview="zone")
+                                     preview="zone", open_recent=lambda f: self.add_folders([f]))
         self._loading = LoadingOverlay(self)
         self._loading.cancel_requested.connect(self._cancel_load)
         self._render()
@@ -623,6 +623,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         if dup:
             self._show_notice(_KO.OVERKILL_NOTICE_DUP.format(name=dup[0].name))
         if new:
+            remember_folder(new[-1])
             self._roots += new
             self._start_load()
 

@@ -77,7 +77,7 @@ from . import sheet_host as sheets
 from . import photo_menu
 from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
-from .tool_open_save import EmptyOpen, bind_open_key
+from .tool_open_save import EmptyOpen, bind_open_key, remember_folder
 from .no_wheel_slider import NoWheelSlider
 from .wafer_map_view import DOT_R, DOT_R_MAX, DOT_R_MIN, WaferMapView, _colors, count_text
 from .window_controls import set_window_fullscreen
@@ -488,7 +488,8 @@ class WaferMapDialog(DropTarget, QDialog):
         self._build()
         if result is None:      # 폴더를 고르기 전엔 가운데 큰 [폴더 선택] 하나(현택님 2026-11-24)
             self._empty_open = EmptyOpen(self, i18n.KO.WAFER_MAP_PICK_FOLDER, self._on_pick,
-                                         i18n.KO.EMPTY_DROP_HINT, preview="map")
+                                         i18n.KO.EMPTY_DROP_HINT, preview="map",
+                                         open_recent=self.show_folder)
             self._empty_open.set_empty(not folder)
         self._loading = LoadingOverlay(self)
         self._loading.cancel_requested.connect(self._cancel_build)
@@ -925,6 +926,7 @@ class WaferMapDialog(DropTarget, QDialog):
 
     def show_folder(self, folder: Path) -> None:
         """폴더 판정(슬롯/LOT)부터 워커 — 고른 순간 '폴더 탐색 중' 이 뜬다."""
+        remember_folder(folder)
         self._folder = folder
         self._images = []
         self.folder_label.setText(str(folder))

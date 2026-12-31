@@ -37,6 +37,7 @@ from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayou
                              QScrollArea, QStackedWidget, QStyledItemDelegate, QVBoxLayout, QWidget)
 
 from ... import i18n
+from ...config import CONFIG
 from ...coords import clear_caches
 from ...coords.models import NUMBER_WARN_NO_GRID
 from ...coords.single_info import number_warn_line
@@ -58,7 +59,7 @@ from .neon_button import NeonButton
 from .no_wheel_slider import SizeRow
 from .notice_bar import NoticeBar
 from .option_group import steady_width
-from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
+from .tool_open_save import EmptyOpen, SavedLine, bind_open_key, remember_folder
 from .photo_tile import fit
 
 _LOG = logging.getLogger("aoi.time_machine")
@@ -764,7 +765,8 @@ class TimeMachineDialog(DropTarget, QDialog):
         self._build()
         for b in self.findChildren(QPushButton):
             b.setAutoDefault(False)
-        self._empty_open = EmptyOpen(self, _KO.TM_PICK, self._on_pick, _KO.EMPTY_DROP_HINT, preview="time")
+        self._empty_open = EmptyOpen(self, _KO.TM_PICK, self._on_pick, _KO.EMPTY_DROP_HINT, preview="time",
+                                     open_recent=lambda f: self.route([f]))
         self._empty_open.set_empty(True)
         self._loading = LoadingOverlay(self)
         self._loading.cancel_requested.connect(self._cancel)
@@ -1149,6 +1151,8 @@ class TimeMachineDialog(DropTarget, QDialog):
         self._loading.show_overlay(_KO.TM_OPENING, cancelable=True, cancel_label=_KO.BTN_CANCEL)
         self._loading.set_progress(0, 0, _KO.TM_OPENING)
         p = Path(path)
+        if not CONFIG.is_image(p.name):
+            remember_folder(p)
 
         bg = BgCall(lambda: TM.open_path(p), gen=self._gen)
         bg.done.connect(self._on_opened)

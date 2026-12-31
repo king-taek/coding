@@ -562,6 +562,24 @@ QPushButton[grade="panel"] {
     padding-top: 0px;
     padding-bottom: 0px;
 }
+/* 누르는 글자(24px) — 글 옆에 놓이는 작은 버튼: 빈 화면의 '쓰던 폴더' · Zone 묶음 제목 · 매치 없음 후보의 순서
+   (현택님이 고르신 시안 2026-12-31).  옅은 면만 있고 테두리는 포커스 때만 보인다. */
+QPushButton[grade="soft"],
+QPushButton[grade="soft"]:focus {
+    min-height: 22px;
+    max-height: 22px;
+    padding: 0px 9px;
+}
+QPushButton[grade="soft"]:focus {
+    border: 1px solid $focus;
+}
+QPushButton[grade="soft"]:checked {
+    background-color: $accent_tint;
+    color: $accent;
+}
+QPushButton[grade="soft"][tone="accent"] {
+    color: $accent;
+}
 /* 도구 화면의 빈 화면 가운데 큰 [사진 선택]/[폴더 선택](`tool_open_save.EmptyOpen`, 현택님 2026-11-24) —
    화면에 하나뿐인 할 일이라 크게: 내용 42 + 패딩 12 + 보더 2 = 56. */
 QPushButton[grade="hero"] {

@@ -92,7 +92,7 @@ from .loading_overlay import LoadingOverlay
 from .popup_layout import clear_layout
 from .neon_button import NeonButton, chip_button
 from .notice_bar import NoticeBar, notice_tint  # noqa: F401  (notice_tint: 예전 자리 — 테스트가 여기서 가져간다)
-from .tool_open_save import EmptyOpen, SavedLine, bind_open_key
+from .tool_open_save import EmptyOpen, SavedLine, bind_open_key, remember_folder
 from .option_group import steady_width
 from .overkill_pick_dialog import OverkillPickDialog
 from .no_wheel_slider import NoWheelSlider
@@ -2230,7 +2230,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         main.addWidget(self.empty_label)
         main.addStretch(1)
         self._empty_open = EmptyOpen(self, _KO.OVERKILL_ADD_FOLDER, self._on_pick, _KO.EMPTY_DROP_HINT,
-                                     preview="overkill")
+                                     preview="overkill", open_recent=lambda f: self.add_folders([f]))
         self._sync_empty()
         body.addLayout(main, 1)
         root.addLayout(body, 1)
@@ -2272,6 +2272,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
             self._flash_chips([o for _f, o in dups], "dup")
             self._show_notice(_KO.OVERKILL_NOTICE_DUP.format(name=dups[0][0].name), "info")
         if new:
+            remember_folder(new[-1])
             self._roots += new
             self._added += new
             self._refresh_roots()

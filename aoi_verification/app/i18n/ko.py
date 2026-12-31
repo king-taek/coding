@@ -978,6 +978,7 @@ IMAGE_INFO_TITLE = IMAGE_INFO_BUTTON
 IMAGE_INFO_PICK = "사진 선택"
 # 도구 화면 빈 화면 — 가운데 큰 [사진 선택]/[폴더 선택] 아래 짧은 한 줄(현택님 2026-11-24 B1 안 B).
 EMPTY_DROP_HINT = "끌어다 놓기 가능"
+EMPTY_RECENT_FMT = "{folder} 열기"          # 빈 화면 — 방금 다른 도구에서 연 폴더
 IMAGE_INFO_LISTING = "사진 목록 읽는 중"
 IMAGE_INFO_NO_PHOTOS = "사진 없음"
 IMAGE_INFO_PHOTO_POS_FMT = "{i} / {n}   ← →"  # 여러 장 넘겨 보기 — 지금 사진 / 전체 + 방향키 힌트

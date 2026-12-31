@@ -74,7 +74,7 @@ from . import photo_menu
 from . import sheet_host as sheets
 from .loading_overlay import LoadingOverlay
 from .neon_button import NeonButton
-from .tool_open_save import EmptyOpen
+from .tool_open_save import EmptyOpen, remember_folder
 
 _BOX_PAD_H = 10          # 정보 상자 안 좌우 여백
 # 여러 장 넘겨 보기(현택님 2026-11-24 안 A) — 아래 사진 띠.  사진이 수천 장이어도 위젯은 지금 사진
@@ -679,7 +679,8 @@ class ImageInfoDialog(DropTarget, QDialog):
         # 대신 시트 전체가 복사돼 버린다.  전체 복사는 버튼이 맡는다.
         QShortcut(QKeySequence.StandardKey.Open, self, self._on_pick)
         self._empty_open = EmptyOpen(self, i18n.KO.IMAGE_INFO_PICK, self._on_pick,
-                                     i18n.KO.EMPTY_DROP_HINT, preview="info")
+                                     i18n.KO.EMPTY_DROP_HINT, preview="info",
+                                     open_recent=lambda f: self.open_many([f]))
         # 여러 장일 때 ← → 로 넘긴다(띠가 숨어 있으면 아무 일도 없다).
         QShortcut(QKeySequence(Qt.Key.Key_Left), self, lambda: self.step_photo(-1))
         QShortcut(QKeySequence(Qt.Key.Key_Right), self, lambda: self.step_photo(1))
@@ -913,6 +914,9 @@ class ImageInfoDialog(DropTarget, QDialog):
         paths = [str(p) for p in paths]
         if not paths:
             return
+        folders = [p for p in paths if not CONFIG.is_image(Path(p).name)]
+        if folders:
+            remember_folder(folders[-1])
         self._list_gen += 1
         if not _async_info():
             self._on_listed(self._list_gen, list_groups_with_slots(paths))

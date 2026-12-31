@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
@@ -38,6 +39,24 @@ HALO_RX = (1.1, 60)
 HALO_RY = (0.8, 40)      # 덩어리에 그림이 들어가 키가 커졌다 — 배경이 너무 지워지지 않게
 
 
+#: 방금 도구에서 연 폴더 하나 — 다른 도구의 빈 화면이 한 번에 열게 보여 준다.  앱을 끄면 잊는다(저장하지 않는다).
+_recent: Optional[Path] = None
+
+
+def remember_folder(path) -> None:
+    """도구가 폴더를 연 순간 부른다(현택님이 고르신 '쓰던 폴더 그대로', 2026-12-31)."""
+    global _recent
+    _recent = Path(path)
+
+
+def folder_label(folder: Path) -> str:
+    """``AOI-16 / T254.INT406@6324 / TSC-FS`` — 장비 · 윗 폴더 · 이름.  이름만으로는 어느 LOT 인지 모른다."""
+    from ...threshold.rules import _EQUIP_DIR
+    parts = [x for x in re.split(r"[\\/]+", str(folder)) if x and not x.endswith(":")]
+    equip = [x for x in parts[:-2] if _EQUIP_DIR.match(x)][:1]
+    return " / ".join(equip + parts[-2:])
+
+
 def bind_open_key(owner: QWidget, fn: Callable[[], None],
                   btn: Optional[QWidget] = None) -> QShortcut:
     """Ctrl+O 로 다시 열기(S7) — Defect 정보만 되던 키를 다섯 도구가 같이 쓴다.
@@ -63,7 +82,9 @@ class EmptyOpen(QWidget):
     덮개·후광은 테마 색으로 그때그때 그린다.  파일이 없거나 못 읽으면 경고만 남기고 예전처럼 민 배경이다."""
 
     def __init__(self, host: QWidget, text: str, on_click: Callable[[], None],
-                 hint: str = "", preview: str = "") -> None:
+                 hint: str = "", preview: str = "",
+                 open_recent: Optional[Callable[[Path], None]] = None) -> None:
+        """``open_recent`` 를 주면 방금 다른 도구에서 연 폴더를 버튼 아래에 보이고, 누르면 그 폴더로 부른다."""
         super().__init__(host)
         self._host = host
         self._preview = self._load_preview(preview)
@@ -92,6 +113,15 @@ class EmptyOpen(QWidget):
         self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint.setVisible(bool(hint))
         lay.addWidget(self.hint, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.recent = NeonButton("", role="ghost")
+        self.recent.setProperty("grade", "soft")
+        self.recent.setProperty("tone", "accent")
+        self.recent.setAutoDefault(False)
+        self.recent.hide()
+        if open_recent is not None:
+            self.recent.clicked.connect(lambda: open_recent(_recent))
+        self._offers_recent = open_recent is not None
+        lay.addWidget(self.recent, 0, Qt.AlignmentFlag.AlignHCenter)
         # 빈 화면이 호스트를 덮는 동안은 호스트의 토스트가 가려진다 — 알릴 말은 여기에 띄운다(:meth:`flash`).
         self.note = QLabel("", self)
         self.note.setProperty("role", "muted")
@@ -102,6 +132,15 @@ class EmptyOpen(QWidget):
         host.installEventFilter(self)
         self.setGeometry(host.rect())
         self.hide()
+
+    def showEvent(self, event):  # noqa: N802
+        """메뉴로 이 도구에 올 때마다 — 그 사이 다른 도구에서 연 폴더로 바꿔 보인다."""
+        on = self._offers_recent and _recent is not None
+        if on:
+            self.recent.setText(i18n.KO.EMPTY_RECENT_FMT.format(folder=folder_label(_recent)))
+            self.recent.setToolTip(str(_recent))
+        self.recent.setVisible(on)
+        super().showEvent(event)
 
     @staticmethod
     def _load_preview(name: str) -> Optional[QPixmap]:
@@ -144,8 +183,9 @@ class EmptyOpen(QWidget):
         veil.setAlphaF(VEIL_ALPHA)
         p.fillRect(self.rect(), veil)
         block = self.btn.geometry().united(self.icon.geometry())
-        if self.hint.isVisible():
-            block = block.united(self.hint.geometry())
+        for w in (self.hint, self.recent):
+            if w.isVisible():
+                block = block.united(w.geometry())
         rx = block.width() * HALO_RX[0] + HALO_RX[1]
         ry = block.height() * HALO_RY[0] + HALO_RY[1]
         # 반지름 rx 의 원 그라데이션을 세로로 ry/rx 만큼 눌러 타원으로 — alpha = clamp(1.25 − d, 0, 1)^1.5 × 0.9
