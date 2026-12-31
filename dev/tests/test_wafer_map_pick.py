@@ -365,3 +365,21 @@ def test_right_double_click_starts_another_box_instead_of_opening(panel, tmp_pat
     at = p.view.point_px(p.view.data().points[0]).toPoint()
     QTest.mouseDClick(p.view, Qt.MouseButton.RightButton, pos=at)
     assert not got
+
+
+def test_a_lost_release_does_not_freeze_the_left_button(panel, tmp_path):
+    """오른쪽 끌기의 놓기 신호를 못 받아도(다른 창이 뜸) 왼쪽을 누르면 새로 시작한다."""
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtGui import QMouseEvent
+    p = panel([_point(tmp_path, 0, 5000, 5000)])
+    v, L, R = p.view, Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton
+
+    def send(kind, x, button, held):
+        at = QPointF(v.rect().center()) + QPointF(x, 0)
+        fn = {QEvent.Type.MouseButtonPress: v.mousePressEvent, QEvent.Type.MouseMove: v.mouseMoveEvent}[kind]
+        fn(QMouseEvent(kind, at, at, button, held, Qt.KeyboardModifier.NoModifier))
+    send(QEvent.Type.MouseButtonPress, 0, R, R)
+    send(QEvent.Type.MouseMove, 40, Qt.MouseButton.NoButton, R)
+    send(QEvent.Type.MouseButtonPress, 0, L, L)                   # 오른쪽은 이미 놓여 있다
+    send(QEvent.Type.MouseMove, 60, Qt.MouseButton.NoButton, L)
+    assert v._box_from is None and v._pan != QPointF(0, 0)

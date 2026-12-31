@@ -617,16 +617,22 @@ class ResultPage(QWidget):
         self._refresh_save_target()
 
     def _picks(self) -> set:
-        """엑셀에 적히는 판정 전부 — 매치와 짝 없는 사진(장비가 여럿이면 모두)."""
+        """엑셀에 적히는 판정 전부 — 매치 · 짝 없는 사진 · 못 읽음과 뺀 웨이퍼 알림(장비가 여럿이면 모두)."""
         results = self._results_provider() if self._results_provider else [self._result]
         return {(i, *x) for i, r in enumerate(getattr(r, "result", r) for r in results) if r is not None
                 for x in ([(m.slot, m.ref_path, m.val_path) for m in r.matches]
-                          + [(u.slot, u.path, u.side, u.cannot) for u in r.unmatched_refs])}
+                          + [(u.slot, u.path, u.side, u.cannot) for u in r.unmatched_refs]
+                          + [("pool_unknown", *k, n) for k, n in r.pool_unknown.items()]
+                          + [("unread", *u) for u in r.unread_slots]
+                          + [("ref_only", s) for s in r.slot_only_ref] + [("val_only", s) for s in r.slot_only_val]
+                          + [("dropped", s) for s in r.dropped])}
 
     def return_from_review(self, target: Path) -> None:
         """검토를 다녀와 결과가 다시 그려졌다 — 고른 이름을 잇고, 저장한 것과 같으면 '저장했음' 도 잇는다.
-        달라졌으면 저장한 파일은 옛 결과라 '다시 저장 필요' 를 남긴다."""
-        now, before = self._saved_picks or (False, None)
+        달라졌으면 저장한 파일은 옛 결과라 '다시 저장 필요' 를 남긴다.
+        ★ 묻지 않고 덮는 것은 **이번에 저장한 그 파일**일 때만이다 — 다른 이름을 고르고 저장을 멈췄으면 다시 묻는다."""
+        path, before = self._saved_picks or (None, None)
+        now = path is not None and path == target
         same = before is not None and self._picks() == before
         if before is not None:
             self._resave = not same
@@ -648,7 +654,7 @@ class ResultPage(QWidget):
         for chk, on in zip((self.unmatched_original_chk, self.original_quality_chk), state["options"]):
             chk.setChecked(on)
         self.restore_export_state((False, None, state["target"], state["exported"]))
-        self._saved_picks = (False, self._picks()) if state["exported"] else None
+        self._saved_picks = (None, self._picks()) if state["exported"] else None
 
     def set_ahead(self, ahead) -> None:
         self._ahead = ahead
@@ -788,7 +794,7 @@ class ResultPage(QWidget):
     def _on_export_done(self, path: str) -> None:
         self._loading.hide_overlay()
         self._exported = True
-        self._saved_picks = (True, self._picks())       # (이번에 저장했나, 저장한 짝들)
+        self._saved_picks = (Path(path), self._picks())     # (이번에 저장한 파일, 저장한 판정들)
         self._resave = False
         self._resave_label.setVisible(False)
         # 시트를 닫아도 '저장했다' 는 사실이 화면에 남는다(자리 예약 라벨).

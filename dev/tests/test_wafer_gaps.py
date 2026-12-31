@@ -393,4 +393,27 @@ def test_a_wafer_short_on_both_sides_names_both(styled_qapp, win, tmp_path, monk
     monkeypatch.setattr(ssd, "SlotSelectDialog", make)
     monkeypatch.setattr("aoi_verification.app.ui.gap_flow.sheets.run", lambda *a, **k: 0)
     win._pick_wafers(["W2", "W3"], "제목")
-    assert "기준" in got["W2"] and "검증" in got["W2"] and "3장" in got["W2"] and "2장" in got["W2"]
+    assert [x[:2] for x in got["W2"].split("\n")] == ["검증", "기준"]
+    assert "3장" in got["W2"] and "2장" in got["W2"] and "W2" not in got["W2"]
+
+
+def test_both_reasons_fit_on_the_tile(styled_qapp):
+    """까닭 두 줄이 가장 좁은 타일에서도 다 보이고 이름과 겹치지 않는다 — 전체는 툴팁(따로 검토 2026-12-31)."""
+    from aoi_verification.app.ui.widgets import slot_select_dialog as ssd
+    names = ["34155087EWC0", "34155085EWA7", "34155082EWH2", "34155086EWH4"]
+    note = "기준 137장 중 14장만 있음\n검증 235장 중 18장만 있음"
+    dlg = ssd.SlotSelectDialog(names, preselected=(), title="빼기", notes={**dict.fromkeys(names, "검증 폴더 없음"), names[1]: note})
+    try:
+        dlg.show()
+        spin(styled_qapp, lambda: dlg._tiles[names[1]].width() > 150)      # 첫 배치가 끝날 때까지
+        tall = {t.height() for t in dlg._tiles.values()}
+        assert len(tall) == 1, "같은 줄의 타일 높이가 다르다"
+        t = dlg._tiles[names[1]]
+        lab = t._count
+        assert lab.text() == note and note in t.toolTip()
+        assert max(lab.fontMetrics().horizontalAdvance(x) for x in note.split("\n")) <= lab.width()
+        assert lab.geometry().bottom() < t.height()
+        name_h = t.fontMetrics().height()
+        assert lab.geometry().top() >= 6 + name_h - 2
+    finally:
+        dlg.deleteLater()

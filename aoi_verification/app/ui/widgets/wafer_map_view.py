@@ -765,7 +765,8 @@ class WaferMapView(QWidget):
 
     def mousePressEvent(self, event):       # noqa: N802
         left = event.button() == Qt.MouseButton.LeftButton
-        if self._drag_from is not None or not (left or event.button() == Qt.MouseButton.RightButton):
+        busy = self._drag_from is not None and event.buttons() & self._drag_button   # 놓은 신호를 못 받았으면 새로 시작한다
+        if busy and event.button() != self._drag_button or not (left or event.button() == Qt.MouseButton.RightButton):
             return                              # 끄는 중에 다른 단추를 눌러도 하던 것을 마저 한다
         self._finish_zoom()
         if self._rot_pix is not None:

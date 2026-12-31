@@ -717,3 +717,13 @@ def test_extract_without_machine_leaves_it_out_of_the_name(tmp_path):
     fields = MainWindow._title_fields(inp)
     assert fields["machine"] == ""
     assert i18n.KO.DEFAULT_REF_MACHINE not in compose_title(fields)
+
+
+def test_a_name_from_before_the_aoi_fix_still_follows_the_fields(styled_qapp, tmp_path):
+    """끝낸 검증을 다시 열면 옛 이름(``AOI AOI-3 …``)이 온다 — 손으로 정한 이름으로 보면 Layer 를 적어도 안 바뀐다."""
+    from aoi_verification.app.ui.widgets.save_name_dialog import SaveNameDialog, compose_title
+    f = {"val": "AOI-3", "ref": "AOI-5", "material": "", "layer": "", "sm": ""}
+    for name, by_hand in ((f"AOI {compose_title(f)}", False), (compose_title(f), False), ("내가 정한 이름.xlsx", True)):
+        dlg = SaveNameDialog(name, tmp_path, fields=f)
+        assert dlg._by_hand is by_hand, name
+        dlg.deleteLater()

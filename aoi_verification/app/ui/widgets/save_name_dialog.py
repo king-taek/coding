@@ -137,7 +137,9 @@ class SaveNameDialog(QDialog):
         # 칸이 아닌 제목 종류 표시(``cross``) — 칸 입력과 함께 이름 재생성에 넘긴다.
         self._kind = {k: v for k, v in (fields or {}).items() if k == "cross"}
         # 이름을 손으로 정했나 — 그러면 칸이 이름을 건드리지 않는다(지난번에 손으로 정한 이름으로 다시 열려도).
-        self._by_hand = bool(fields) and _STAMP.sub("", suggested) != compose_title(fields)
+        #   ``AOI `` 를 늘 붙이던 때의 이름(끝낸 검증을 다시 열 때)도 손으로 정한 것이 아니다.
+        auto = compose_title(fields) if fields else ""
+        self._by_hand = bool(fields) and _STAMP.sub("", suggested) not in (auto, f"AOI {auto}")
         self._build(suggested, self._folder, fields)
 
     @property
