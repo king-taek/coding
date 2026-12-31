@@ -146,3 +146,30 @@ def test_adr_photos_are_not_counted(tmp_path):
     assert not w.cannot and not w.pool_unknown
     w, _ = run({"W1": (r, adr)})                    # Defect 사진이 한 장도 없는 웨이퍼 — 견줄 것이 없을 뿐 못 읽은 게 아니다
     assert not w.cannot
+
+
+# -- 엑셀 -----------------------------------------------------------------
+def test_excel_says_cannot_apart_from_missed(isolated_cache, tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    from aoi_verification.app.i18n import ko
+    from aoi_verification.app.models.result import FinalResult, MissEntry
+    from aoi_verification.app.utils.excel_ref import _cell_lines
+    from aoi_verification.app.workers.exporter import ExcelExporter
+    res = FinalResult("cross", "AOI-22", "AOI-5", unmatched_refs=[
+        MissEntry("W1", "ref", tmp_path / "a.jpg"),
+        MissEntry("W2", "ref", tmp_path / "b.jpg", cannot=CANNOT_NO_COORD),
+        MissEntry("W3", "ref", tmp_path / "c.jpg", cannot=CANNOT_FRAME),
+        MissEntry("W4", "ref", tmp_path / "d.jpg"),
+        MissEntry("W5", "val", tmp_path / "e.jpg", cannot=CANNOT_NO_COORD)], pool_unknown={("ref", "W4"): 31})
+    ExcelExporter(res, dst_path=tmp_path / "o.xlsx", template_path=tmp_path / "none.xlsx").run()
+    ws = openpyxl.load_workbook(tmp_path / "o.xlsx", rich_text=True)[ko.SHEET_UNMATCHED]
+    got = {}
+    for r in range(3, 8):
+        cell = ws[f"C{r}"] if "e.jpg" in str(ws[f"D{r}"].value) else ws[f"D{r}"]
+        got[str(ws[f"B{r}"].value)] = (str(cell.value).split("\n")[0], cell.comment.text)
+        assert _cell_lines(cell.value)[0].endswith(".jpg")       # 이전 엑셀로 다시 넣어도 첫 줄은 사진 이름이다
+    assert got == {"W1": ("매치 없음", ko.NOTE_UNMATCHED),
+                   "W2": ("비교 못 함 · 검증 좌표 없음",) * 2,
+                   "W3": ("비교 못 함 · 좌표 기준이 다름",) * 2,
+                   "W4": ("매치 없음 · 검증 31장 자리 모름", ko.NOTE_UNMATCHED),
+                   "W5": ("비교 못 함 · 기준 좌표 없음",) * 2}

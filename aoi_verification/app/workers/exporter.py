@@ -26,7 +26,8 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
 from .. import i18n
 from ..models import multi_val
-from ..models.result import EXTRACT_MODE, FinalResult, MatchResult, MissEntry
+from ..models.result import (EXTRACT_MODE, FinalResult, MatchResult, MissEntry, cannot_reason,
+                             unknown_reason)
 from ..models.slot import lot_of, slot_label
 from ..utils import image_io
 
@@ -1058,7 +1059,8 @@ class ExcelExporter(QThread):
                 t1 = time.perf_counter()
                 self._write_info_cell(ws, info_col, row, u.path,
                                       unmatched_note=not self._extract,
-                                      note=(i18n.KO.NOTE_ONLY_VAL if on_val
+                                      note=(self._miss_word(u) if u.cannot
+                                            else i18n.KO.NOTE_ONLY_VAL if on_val
                                             else i18n.KO.NOTE_UNMATCHED),
                                       head=(() if self._extract else
                                             (self._miss_word(u),
@@ -1291,9 +1293,15 @@ class ExcelExporter(QThread):
                   time.perf_counter() - t_sheet, placed, t_info, t_img)
         self._prog_done = base + placed
 
-    @staticmethod
-    def _miss_word(u: MissEntry) -> str:
-        """짝 없는 줄의 정보 칸 맨 위 낱말 — 고르는 곳은 여기 하나다."""
+    def _miss_word(self, u: MissEntry) -> str:
+        """짝 없는 줄의 정보 칸 맨 위 낱말 — 고르는 곳은 여기 하나다.
+
+        견줄 수 없던 사진은 ``비교 못 함 · 까닭``, 상대 사진 일부의 자리를 모르는 웨이퍼면 장수를 덧붙인다."""
+        if u.cannot:
+            return i18n.KO.CANNOT_LINE_FMT.format(names=i18n.KO.STAT_CANNOT, why=cannot_reason(u.side, u.cannot))
+        n = self._result.pool_unknown.get((u.side, u.slot), 0)
+        if n:
+            return i18n.KO.CANNOT_LINE_FMT.format(names=i18n.KO.EXCEL_NO_MATCH, why=unknown_reason(u.side, n))
         return i18n.KO.EXCEL_NO_MATCH
 
     def _write_info_cell(self, ws, col: str, row: int, path, *,
