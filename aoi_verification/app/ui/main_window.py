@@ -52,6 +52,7 @@ from .widgets.sheet_host import SheetHost
 from .widgets.window_controls import add_fullscreen_shortcut
 from .finished_flow import FinishedFlow
 from .multi_val_flow import MultiValFlow
+from .reread_flow import RereadFlow
 from .detached import BgCall, start_detached, stop_export
 
 # ★ 무거운 것은 **여기서 import 하지 않는다**(시작 속도).  나머지 네 페이지와
@@ -254,7 +255,7 @@ class _CoordQueryWorker(QThread):
             self.done.emit(None, str(exc) or exc.__class__.__name__)
 
 
-class MainWindow(FinishedFlow, MultiValFlow, QMainWindow):
+class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, QMainWindow):
 
     # 좁은 창에서도 동작하도록 충분히 작게 (#2 — 사용자 요청: 좌우 스크롤
     # 발생하지 않게 상하 스크롤만으로 충분한 상태).  Stage 1/2 페이지는
@@ -1344,6 +1345,7 @@ class MainWindow(FinishedFlow, MultiValFlow, QMainWindow):
         self._refresh_rail_criteria()
         # #14 세션 동안 OS 절전/화면보호기 억제.
         wakelock.acquire()
+        self._reread_todo = []
         self._stage1_a_snapshot = None      # 지난 실행의 선별로 돌아가지 않게(선별을 건너뛰는 실행도 있다)
         self._matches_a.clear()
         self._skipped_a.clear()
@@ -1844,6 +1846,9 @@ class MainWindow(FinishedFlow, MultiValFlow, QMainWindow):
         if self._reopen_call is not None:
             self._cancel_reopen()
             return
+        if self._reread is not None:
+            self._cancel_reread()
+            return
         if self._stage == "scan":
             self._cancel_scan()
             return
@@ -1963,6 +1968,9 @@ class MainWindow(FinishedFlow, MultiValFlow, QMainWindow):
         """MatchReviewPage 의 [검토 완료] 시그널 → 결과 페이지 진입.
 
         교차검증이면 첫 방향(A)의 검토가 끝난 뒤 결과 대신 두 번째 방향(B)으로 간다."""
+        if self._reread_todo:               # 결과 화면의 [다시 읽기] 로 새로 나온 짝만 본 것이다
+            self._reread_reviewed(kept)
+            return
         if self._cross_stage == "B":
             self._store_b_review(kept, unmatched_refs)
             self._finish_session()
@@ -2035,7 +2043,8 @@ class MainWindow(FinishedFlow, MultiValFlow, QMainWindow):
         #   결과 화면의 실패 검토가 A 쪽 미매칭에도 그 값을 쓰므로 사본을 떠 둔다.
         ctx = self._review_ctx()
         self._ctx_a = (dict(ctx.fast_results), frozenset(ctx.coord_classical_refs),
-                       getattr(ctx, "match_coords", {}))
+                       getattr(ctx, "match_coords", {}),
+                       (getattr(ctx, "cannot", {}), getattr(ctx, "pool_unknown", {})))
         sr = self._scan
         val_by_slot = {n: list(sr.slots[n].val_images) for n in sr.common_slot_names}
         by_slot = cross_check.reverse_queue(val_by_slot, self._a_final_matches())
@@ -2679,6 +2688,7 @@ class MainWindow(FinishedFlow, MultiValFlow, QMainWindow):
         '매치 없음' 표시까지 복원해서 들어간다."""
         if self._match_review_page is None or self._match_page is None:
             return
+        self._reread_todo = []
         # 고른 저장 이름을 떠 둔다 — 검토를 다녀와 결과가 다시 그려져도 이름 창이
         # **마지막으로 고른 이름**으로 열리게(B3).  '저장했음' 은 결과가 바뀌었을 수
         # 있어 잇지 않는다(`_show_final_result` 끝에서 되살린다).
@@ -3085,6 +3095,7 @@ class MainWindow(FinishedFlow, MultiValFlow, QMainWindow):
             b_matches, b_misses = self._cross_b_parts()
             merged, unmatched_refs = cross_check.merge(
                 merged, unmatched_refs, b_matches, b_misses)
+        unmatched_refs, pool_unknown = self._mark_cannot(unmatched_refs)
 
         result = FinalResult(
             mode=self._input.mode,
@@ -3096,6 +3107,7 @@ class MainWindow(FinishedFlow, MultiValFlow, QMainWindow):
             slot_only_ref=list(self._scan.ref_only),
             slot_only_val=list(self._scan.val_only),
             unmatched_refs=unmatched_refs,
+            pool_unknown=pool_unknown,
             kla_folders=dict(getattr(self, "_kla_folders", {})),
             slot_numbers=self._slot_numbers(),
             # Wafer map — 슬롯마다 양쪽 사진 전부(매치 여부는 matches 로 가른다).
@@ -3127,7 +3139,7 @@ class MainWindow(FinishedFlow, MultiValFlow, QMainWindow):
             #   점수 캐시는 MatchPage 가 같은 객체를 계속 쓰고 키가 방향을 가진다
             #   ((기준, 검증) ↔ (검증, 기준)) — 따로 합칠 것이 없다.
             #   좌표 사본은 **합치지 않는다** — 번호 출발점을 맞추는 쪽이 방향마다 반대라 같은 사진의 값이 다르다.
-            a_fast, a_classical, coords_a = self._ctx_a
+            a_fast, a_classical, coords_a = self._ctx_a[:3]
             fast_results = {**a_fast, **fast_results}
             classical = frozenset(a_classical) | frozenset(classical)
         self._result_page.show_result(
@@ -3310,6 +3322,7 @@ class MainWindow(FinishedFlow, MultiValFlow, QMainWindow):
         """매칭 쪽 상태를 버린다 — 새 세션 · 선별로 돌아가기가 같이 쓴다(한쪽만 빠뜨리지 않게).
 
         준비 중인 좌표 보정도 버린다(뒤늦은 ready 는 `_on_calib_ready` 가 무시한다)."""
+        self._reread_todo = []
         self._calib_worker = None
         self._notch_worker = None
         self._calib_next = None
@@ -3504,6 +3517,7 @@ class MainWindow(FinishedFlow, MultiValFlow, QMainWindow):
         self._result_page.result_edited.connect(self._on_result_edited)
         self._result_page.equip_requested.connect(self._on_equip_requested)
         self._result_page.saved.connect(self._on_result_saved)
+        self._result_page.reread_requested.connect(self._on_reread_requested)
 
     def _start_backend_import_async(self) -> None:
         """무거운 모듈을 **백그라운드 스레드에서 import 만** 한다.

@@ -103,3 +103,41 @@ def extract_result(machine: str, picked: dict, *, kla_folders=None,
                        slot_images=images,
                        lot_machines=dict(lot_machines or {}))
 
+
+
+NAMES_SHOWN = 3        # 한 줄에 이름은 셋까지 — 나머지는 장수로
+
+
+def short_names(names) -> str:
+    """웨이퍼 이름들을 한 줄로 — ``A, B, C 외 2장``."""
+    from ..i18n import KO
+    names = list(names)
+    head = ", ".join(names[:NAMES_SHOWN])
+    more = len(names) - NAMES_SHOWN
+    return KO.NAMES_MORE_FMT.format(names=head, n=more) if more > 0 else head
+
+
+def cannot_reason(side: str, code: str) -> str:
+    """'비교 못 함' 의 까닭 한마디 — 못 읽은 것은 큐의 **상대** 쪽이다."""
+    from ..i18n import KO
+    if code == CANNOT_FRAME:
+        return KO.CANNOT_FRAME
+    return KO.CANNOT_NO_COORD_FMT.format(side=KO.KLA_FOUND_SIDE["val" if side == "ref" else "ref"])
+
+
+def unknown_reason(side: str, n: int) -> str:
+    """상대 사진 일부의 자리를 모르는 웨이퍼의 '매치 없음' 에 붙이는 말 — ``검증 31장 자리 모름``."""
+    from ..i18n import KO
+    return KO.POOL_UNKNOWN_FMT.format(side=KO.KLA_FOUND_SIDE["val" if side == "ref" else "ref"], n=n)
+
+
+def cannot_lines(result: FinalResult) -> list[str]:
+    """결과 화면의 '비교 못 함' 줄들 — ``웨이퍼 · 까닭``.  까닭이 같은 웨이퍼는 한 줄로 모은다."""
+    from ..i18n import KO
+    by_why: dict[str, dict] = {}
+    for u in result.unmatched_refs:
+        if u.cannot:
+            by_why.setdefault(cannot_reason(u.side, u.cannot), {})[u.slot] = None
+    for (side, slot), n in sorted(result.pool_unknown.items()):
+        by_why.setdefault(unknown_reason(side, n), {})[slot] = None
+    return [KO.CANNOT_LINE_FMT.format(names=short_names(sorted(slots)), why=why) for why, slots in by_why.items()]

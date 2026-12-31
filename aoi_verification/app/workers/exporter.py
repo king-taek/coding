@@ -341,9 +341,11 @@ class ExcelExporter(QThread):
         fit_print_width(ws, "1:1")
         fills = {multi_val.STATUS_FOUND: PatternFill("solid", fgColor="FFE2F2E6"),
                  multi_val.STATUS_MISSED: PatternFill("solid", fgColor="FFFBE3E1"),
+                 multi_val.STATUS_CANNOT: PatternFill("solid", fgColor="FFF0F0F0"),
                  multi_val.STATUS_NO_SLOT: PatternFill("solid", fgColor="FFF0F0F0")}
         words = {multi_val.STATUS_FOUND: i18n.KO.MULTI_VAL_STATUS_FOUND,
                  multi_val.STATUS_MISSED: i18n.KO.MULTI_VAL_STATUS_MISSED,
+                 multi_val.STATUS_CANNOT: i18n.KO.MULTI_VAL_STATUS_CANNOT,
                  multi_val.STATUS_NO_SLOT: i18n.KO.MULTI_VAL_STATUS_NO_SLOT}
         wrap = Alignment(wrap_text=True, vertical="center")
         base = self._prog_done
