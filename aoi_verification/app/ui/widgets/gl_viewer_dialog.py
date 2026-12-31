@@ -503,7 +503,8 @@ class GlViewerDialog(DropTarget, QDialog):
                                   (analysis.SCOPE_OFF, _KO.GL_SCOPE_OFF)],
                                  current=analysis.SCOPE_ALL, fixed_cols=3, role="segment",
                                  min_tile_w=64)
-        self.scope.selection_changed.connect(lambda _k: self._schedule_refresh())
+        self._roi_scope = False                 # ROI 가 없어 잠시 '사진 전체' 로 칠하는 중(고르신 것은 'ROI 안쪽만')
+        self.scope.selection_changed.connect(self._on_scope)
         for k in self.scope.keys():
             self.scope.button(k).setProperty("grade", "gl")      # 인스펙터 안 32 px · 같은 글자 크기
         col.addWidget(self.scope)
@@ -572,12 +573,22 @@ class GlViewerDialog(DropTarget, QDialog):
         btn.setToolTip("" if ok else (_KO.GL_HIST_BY_ROI_CMP if comparing else _KO.GL_HIST_BY_ROI_NEED))
 
     def _sync_scope(self) -> None:
-        """ROI 가 없으면 'ROI 안쪽만' 은 칠할 곳이 없다 — 못 누르게 하고, 고른 채 다 지웠으면 '사진 전체' 로."""
+        """ROI 가 없으면 'ROI 안쪽만' 은 칠할 곳이 없다 — 못 누르게 하고, 고른 채 다 지웠으면 '사진 전체' 로.
+
+        다음 사진을 열어 ROI 를 다시 그리면 고르셨던 'ROI 안쪽만' 으로 돌아온다."""
         has = bool(self.canvas.rois.rois)
         self.scope.button(analysis.SCOPE_ROI).setEnabled(has)
         self.scope.set_option_tooltip(analysis.SCOPE_ROI, "" if has else _KO.GL_HIST_BY_ROI_NEED)
         if not has and self.scope.current_key() == analysis.SCOPE_ROI:
+            self._roi_scope = True
             self.scope.set_current_key(analysis.SCOPE_ALL)
+        elif has and self._roi_scope:
+            self._roi_scope = False
+            self.scope.set_current_key(analysis.SCOPE_ROI)
+
+    def _on_scope(self, _key: str) -> None:
+        self._roi_scope = False                 # 손으로 고른 것이 먼저다
+        self._schedule_refresh()
 
     def _edit_threshold(self, which: str, at) -> None:
         """히스토그램 값 칩 자리에 입력칸을 띄운다(Enter 나 다른 곳을 누르면 닫힌다)."""

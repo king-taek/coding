@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, Iterable, List, Tuple
 
-from .. import coords
+from .. import config, coords
 from ..coords import kla_info, scan_start
 from ..coords.ini_text import read_failures
 
@@ -27,16 +27,13 @@ __all__ = ["CoordPrefetch"]
 _LOG = logging.getLogger("aoi.coords")
 
 
-_PHOTOS = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff")
-
-
 def _listing(folder: Path) -> frozenset:
     """폴더와 그 윗폴더(LOT — 맵 ``.txt``)에 있는 **사진 아닌 파일**의 이름 · 크기 · 고친 때.  못 열면 ``OSError``."""
     out = []
     for d in (folder, folder.parent):
         with os.scandir(d) as it:
             for e in it:
-                if not e.name.lower().endswith(_PHOTOS) and e.is_file():
+                if not config.CONFIG.is_image(e.name) and e.is_file():
                     st = e.stat()
                     out.append((str(d), e.name, st.st_size, st.st_mtime_ns))
     return frozenset(out)

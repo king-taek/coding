@@ -753,6 +753,30 @@ def test_roi_only_scope_needs_a_roi(dlg):
     assert (dlg.canvas._rgb[..., 0] != dlg.canvas._rgb[..., 2]).any()      # 색이 남아 있다
 
 
+def test_roi_only_choice_comes_back_with_the_next_roi(dlg):
+    """'ROI 안쪽만' 을 고른 채 사진을 넘기면 말없이 '사진 전체' 가 됐다(따로 검토에서 찾음, 2026-12-31)."""
+    def draw():
+        dlg._set_tool(R.RECT)
+        _drag(dlg.canvas, _pt(dlg.canvas, 30, 20), _pt(dlg.canvas, 80, 50))
+        _pump()
+
+    def no_roi():
+        dlg.clear_btn.click()                           # 다음 사진을 열 때처럼 ROI 가 없어진다
+        _pump()
+    draw()
+    dlg.scope.button(analysis.SCOPE_ROI).click()
+    _pump()
+    no_roi()
+    assert dlg.scope.current_key() == analysis.SCOPE_ALL
+    draw()
+    assert dlg.scope.current_key() == analysis.SCOPE_ROI
+    no_roi()
+    dlg.scope.button(analysis.SCOPE_OFF).click()        # 그 사이 손으로 고르면 그것이 먼저다
+    _pump()
+    draw()
+    assert dlg.scope.current_key() == analysis.SCOPE_OFF
+
+
 def test_status_bar_shows_hover_readout_and_only_zoom_on_the_right(dlg):
     """D3 — 왼쪽: 마우스 아래 x y GL · 구역(색은 역할), 오른쪽: 배율만.  고정 힌트 · 크기 중복은 없다."""
     from aoi_verification.app import i18n
