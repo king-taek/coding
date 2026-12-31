@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import socket
 import sys
 import threading
@@ -178,6 +179,48 @@ def _qobject():
     return QObject
 
 
+class Samples(dict):
+    """부르는 이름 → 작업 자리 안의 경로.  부르는 순간 그것이 든 맨 위 폴더를 ``store`` 에서 베껴 놓는다.
+
+    자료를 통째로 베끼면 한 장면에서만 쓰는 '모양' 1만 2천 장까지 걸음마다 훑는다.  장면마다 쓰는 자료를 손으로 적으면 빠져도 모르므로
+    적지 않는다: 이름으로 부르면 그때 놓이고, 앱이 자료 폴더 맨 위를 훑거나 아직 없는 자료를 열면(``peek``) 읽기 직전에 마저 놓고
+    한 일에 적는다 — 앱에게는 늘 전부 있는 것과 같다."""
+
+    def __init__(self, paths: dict[str, str], store: Path, saw: dict) -> None:
+        super().__init__(paths)
+        self.store, self.saw, self.root = store, saw, Path(paths["자료"])
+        self.tops, self.lock = {p.name for p in store.iterdir()}, threading.Lock()      # 아직 안 놓은 것
+        self.ours = 0                                  # 우리가 훑는 동안의 스레드 번호 — 앱이 읽는 것과 가른다
+
+    def __getitem__(self, name: str) -> str:
+        path = super().__getitem__(name)
+        if Path(path) != self.root:
+            self.lay(path)
+        return path
+
+    def lay(self, path) -> int:
+        """``path`` 가 든 맨 위 폴더를(자료 폴더 자체면 전부) 놓는다.  → 새로 놓은 수."""
+        if not self.tops or not str(path).startswith(str(self.root)):
+            return 0
+        named = re.split(r"[\\/]", str(path)[len(str(self.root)) + 1:])[0]
+        with self.lock:
+            now = self.tops & {named} if named else set(self.tops)
+            for top in now:
+                src, half = self.store / top, self.root.parent / "놓는 중"
+                (shutil.copytree if src.is_dir() else shutil.copy2)(src, half)
+                there = str(self.root / top)
+                files = [(there + p[len(str(half)):], s) for p, s in stamps(str(half))] if src.is_dir() else [(there, stamp(half.stat()))]
+                self.saw["files"].update(files)        # 우리가 놓은 것은 앱이 만든 파일이 아니다
+                half.rename(there)
+            self.tops -= now
+        return len(now)
+
+    def peek(self, path) -> None:
+        """앱이 자료 안의 ``path`` 를 읽으려 한다(감사 훅이 읽기 직전에 부른다)."""
+        if self.tops and threading.get_ident() != self.ours and (n := self.lay(path)):
+            self.saw["did"].append(f"이 장면에 넣지 않은 자료 {n}개까지 읽음")
+
+
 # ── 걷기 ────────────────────────────────────────────────────────────
 class Walk:
     def __init__(self, app, win, clock, out: Path, samples: dict[str, str], saw: dict) -> None:
@@ -340,11 +383,13 @@ class Walk:
     def files(self) -> list[str]:
         """새로 생기거나 바뀐 파일과 그 속."""
         out, opens = [], self.saw["opens"]
+        self.samples.ours = threading.get_ident()
         for root in (Path(self.samples[k]) for k in ("저장", "자료", "결과")):
             new = [(p, now) for p, now in stamps(str(root)) if self.saw["files"].get(p) != now]
             self.saw["files"].update(new)
             if not self.at_start:
                 out.extend(f"파일 {p.name}: {inside(p)}" for p in sorted(Path(p) for p, _ in new))
+        self.samples.ours = 0
         kept = Path.home() / ".aoi_verification_cache" / "ui_prefs.json"       # 다음에 켤 때 기억하는 것
         if kept.is_file():
             try:
@@ -677,8 +722,11 @@ def stamps(folder: str):
         if e.is_dir(follow_symlinks=False):
             yield from stamps(e.path)
         elif e.is_file():
-            st = e.stat()
-            yield e.path, (st.st_mtime_ns, st.st_size)
+            yield e.path, stamp(e.stat())
+
+
+def stamp(st) -> tuple:
+    return st.st_mtime_ns, st.st_size
 
 
 # ── 그림 · 이름 · 자리 ─────────────────────────────────────────────────────
@@ -834,6 +882,7 @@ def tool(walk: Walk, name: str) -> None:
     page = walk.win._setup_page
     for sample in inputs:                              # 첫 자료는 [폴더 선택] 을 눌러서, 나머지는 끌어다 놓아서
         walk.at, walk.pick = [name, sample], sample
+        walk.samples[sample]                           # 누르기 전에 놓는다 — 누르는 동안 베끼면 화면이 굳은 시간에 섞인다
         if sample != inputs[0]:
             walk.drop(sample, walk.samples[sample])
         walk.press_all(page.tool_dialog(key), again=lambda: walk.drop(f"{sample} 다시", walk.samples[sample]))
@@ -930,12 +979,13 @@ SCENES["추출"] = lambda walk, _: walk.at.append("추출") or flow(walk, "기�
 
 
 # ── 띄우기 ──────────────────────────────────────────────────────────
-def start(tree: Path, scene: str, out: Path, samples: dict[str, str], film: list[int]) -> None:
+def start(tree: Path, scene: str, out: Path, samples: dict[str, str], store: Path, film: list[int]) -> None:
     import random
     random.seed(0)
     os.chdir(tree)
     sys.path.insert(0, str(tree))
     saw = {"errors": [], "did": [], "opens": 0, "files": {}}
+    samples = Samples(samples, store, saw)
     clock = Clock()
     stop_the_clock()
     from PyQt6.QtCore import QTimer, QUrl, qInstallMessageHandler
@@ -944,8 +994,10 @@ def start(tree: Path, scene: str, out: Path, samples: dict[str, str], film: list
     home, main_thread = str(samples["자료"]), threading.get_ident()
 
     def opened(event, args):
-        if event in ("open", "os.scandir", "os.listdir") and str(args[0]).startswith(home) and threading.get_ident() == main_thread:
-            saw["opens"] += 1
+        if event in ("open", "os.scandir", "os.listdir") and str(args[0]).startswith(home):
+            samples.peek(args[0])
+            if threading.get_ident() == main_thread:
+                saw["opens"] += 1
     sys.addaudithook(opened)
     QDesktopServices.openUrl = lambda u: saw["did"].append(f"밖으로 엶: {Path(QUrl(u).toLocalFile() or QUrl(u).toString()).name}") or True
 
@@ -977,6 +1029,7 @@ def start(tree: Path, scene: str, out: Path, samples: dict[str, str], film: list
         win.resize(1280, 860)
         walk = Walk(app, win, clock, out, samples, saw)
         walk.film_at = set(film)
+        samples[walk.pick]                             # 폴더 고르기 창이 열리기 전에 놓는다(``tool`` 과 같은 까닭)
 
         def answer(dlg):
             """폴더 · 파일 고르기 창 — 뜨지 않고 이 장면의 것을 고른 것으로 친다."""
@@ -1014,4 +1067,4 @@ if __name__ == "__main__":
     import faulthandler
     faulthandler.enable()
     a = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    start(Path(a["tree"]), a["scene"], Path(a["out"]), a["samples"], a["film"])
+    start(Path(a["tree"]), a["scene"], Path(a["out"]), a["samples"], Path(a["store"]), a["film"])

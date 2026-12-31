@@ -199,6 +199,54 @@ def test_stamps_see_every_file(tmp_path):
     assert not list(app_walk.stamps(str(tmp_path / "없음")))
 
 
+@pytest.fixture
+def laid(tmp_path):
+    """보관해 둔 자료(폴더 셋 · 파일 하나)와 빈 작업 자리.  → (자료, 자리, 걸음마다 새로 생긴 파일을 말하는 함수, saw)."""
+    import app_walk
+    for name in ("가/a.txt", "가/속/b.txt", "나/c.txt", "다/d.txt", "메모.txt"):
+        p = tmp_path / "보관" / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(name, encoding="utf-8")
+    root, saw = tmp_path / "자리" / "자료", {"did": [], "opens": 0, "files": {}}
+    root.mkdir(parents=True)
+    paths = {"가": root / "가" / "속", "나": root / "나", "자료": root, "저장": root.parent / "저장", "결과": root.parent / "결과"}
+    samples = app_walk.Samples({k: str(v) for k, v in paths.items()}, tmp_path / "보관", saw)
+    walk = type("Walk", (), {"samples": samples, "saw": saw, "at_start": False, "files": app_walk.Walk.files})()
+    return samples, root, walk.files, saw
+
+
+def test_only_what_a_scene_names_is_laid(laid):
+    samples, root, files, _ = laid
+    assert files() == [] and not any(root.iterdir())
+    assert Path(samples["가"], "b.txt").read_text(encoding="utf-8") == "가/속/b.txt"
+    assert sorted(p.name for p in root.iterdir()) == ["가"] and (root / "가" / "a.txt").exists()      # 옆의 것도 함께
+    assert files() == []                                    # 우리가 놓은 것은 앱이 만든 파일이 아니다
+
+
+def test_a_file_the_app_leaves_or_changes_anywhere_is_seen(laid):
+    samples, root, files, _ = laid
+    samples["가"]
+    files()
+    for p in (root / "맨 위.txt", root / "가" / "속" / "몰래.txt", root / "새 폴더" / "x.txt", root.parent / "저장" / "y.csv", root.parent / "결과" / "z.csv"):
+        p.parent.mkdir(exist_ok=True)
+        p.write_text("몰래", encoding="utf-8")
+    (root / "가" / "a.txt").write_text("앱이 고침", encoding="utf-8")
+    assert sorted(x.split(":")[0] for x in files()) == ["파일 a.txt", "파일 x.txt", "파일 y.csv", "파일 z.csv", "파일 맨 위.txt", "파일 몰래.txt"]
+    samples["나"]                                          # 나중에 놓은 자료도 그때부터 본다
+    (root / "나" / "c.txt").write_text("앱이 고침", encoding="utf-8")
+    assert [x.split(":")[0] for x in files()] == ["파일 c.txt"]
+
+
+@pytest.mark.parametrize("path, laid_now", [("", ["가", "나", "다", "메모.txt"]), ("다/d.txt", ["가", "다"]), ("없는 것", ["가"])])
+def test_what_no_scene_named_is_laid_when_the_app_looks_for_it(laid, path, laid_now):
+    """앱이 자료 폴더 맨 위를 훑거나 안 놓인 것을 열면, 읽기 직전에 놓이고 한 일에 적힌다 — 조용히 빠지지 않는다."""
+    samples, root, files, saw = laid
+    samples["가"]
+    samples.peek(root / path if path else root)
+    assert sorted(p.name for p in root.iterdir()) == laid_now and files() == []
+    assert saw["did"] == ([f"이 장면에 넣지 않은 자료 {len(laid_now) - 1}개까지 읽음"] if len(laid_now) > 1 else [])
+
+
 def test_a_stopped_check_goes_on_from_there(tmp_path, monkeypatch):
     """도중에 멈춘 장면만 다시 걷는다 — 걸음을 쓰다 만 폴더를 다 걸은 것으로 여기지 않는다."""
     walks = []

@@ -69,15 +69,14 @@ def walk(tree: Path, scene: str, samples: Path, work: Path, out: Path, film=()) 
     """앱 하나를 띄워 한 장면을 걷는다.  두 앱의 화면에 같은 경로가 보이게 ``work`` 는 늘 같은 자리여야 한다."""
     for d in (work, out):
         shutil.rmtree(d, ignore_errors=True)
-    for name in ("저장", "home"):
+    for name in ("저장", "home", "자료"):                 # 자료는 걷는 쪽이 부르는 것만 놓는다(``app_walk.Samples``)
         (work / name).mkdir(parents=True)
     out.mkdir(parents=True)
     shutil.copytree(tree, work / "app", copy_function=os.link)
-    shutil.copytree(samples, work / "자료")
     there = {k: str(work / "자료" / v) for k, v in json.loads((samples / "목록.json").read_text(encoding="utf-8")).items()}
     there |= {"저장": str(work / "저장"), "자료": str(work / "자료"), "결과": str(work / "app" / "결과")}
     (work / "a.json").write_text(json.dumps({"tree": str(work / "app"), "scene": scene, "out": str(out), "samples": there,
-                                             "film": list(film)}), encoding="utf-8")
+                                             "store": str(samples), "film": list(film)}), encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("AOI_", "GIT_", "PYTEST_"))}
     env |= {"QT_QPA_PLATFORM": "offscreen", "HOME": str(work / "home"), "USERPROFILE": str(work / "home"), "PYTHONHASHSEED": "0",
             "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1", "QT_LOGGING_RULES": ""}
