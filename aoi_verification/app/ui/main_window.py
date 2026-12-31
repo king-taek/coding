@@ -2642,6 +2642,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             coord_classical_refs=getattr(ctx, "coord_classical_refs", ()),
             slot_numbers=self._slot_numbers(),
         )
+        self._notify_ready_for_review()
         self._show_page(self._match_review_page)
 
     def _on_result_edited(self, matches: list, unmatched: list) -> None:
@@ -2759,7 +2760,6 @@ class MainWindow(MultiValFlow, QMainWindow):
             coord_classical_refs=getattr(ctx, "coord_classical_refs", ()),
             slot_numbers=self._slot_numbers(),
         )
-        self._notify_ready_for_review()
         self._show_page(self._match_review_page)
 
     def _notify_ready_for_review(self) -> None:
