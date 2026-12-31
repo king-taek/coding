@@ -236,7 +236,7 @@ def test_selection_done_checks_what_was_read_before_anything_uses_it(_mw, monkey
     class _Call:
         done = SimpleNamespace(connect=lambda _f: None)
 
-        def __init__(self, fn, failed=None):
+        def __init__(self, fn, failed=None, **_k):
             self.fn = fn
     from aoi_verification.app.coords import notch
     monkeypatch.setattr(notch, "detect", lambda d: order.append("read") or "아래")

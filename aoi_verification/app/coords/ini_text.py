@@ -24,6 +24,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
+
 __all__ = ["read_ini_text", "decode_ini_bytes", "note_read_failure", "read_failures", "is_file", "cache_reads"]
 
 # ── 읽기 실패는 기억하지 않는다 ─────────────────────────────────────────────
@@ -53,7 +55,7 @@ def read_failures() -> int:
 def is_file(path) -> bool:
     """``Path.is_file`` 과 같되, NAS 가 끊겨 '없음' 으로 보인 것은 읽기 실패로 센다(:func:`note_read_failure`)."""
     try:
-        return stat.S_ISREG(os.stat(path).st_mode)
+        return stat.S_ISREG(nas_wait.stat(path).st_mode)
     except OSError as e:
         note_read_failure(e)
         return False
@@ -69,9 +71,12 @@ def cache_reads(maxsize: int):
     """``lru_cache`` 와 같되, 계산 중에 읽기 실패가 있었으면 결과를 기억하지 않는다.
 
     늘 못 읽는 파일(권한 없음 · 잠김)이 있는 폴더는 사진마다 처음부터 다시 계산하게 된다(5,000장에 1분) — 이어서
-    두 번 실패한 것만 잠깐 기억한다.  그동안에도 실패로 세어 바깥 캐시가 저장하지 않게 한다."""
+    두 번 실패한 것만 잠깐 기억한다.  그동안에도 실패로 세어 바깥 캐시가 저장하지 않게 한다.
+
+    서버가 끊기면 기다리는 일(:mod:`~..utils.nas_wait`)은 이 잠깐의 기억을 쓰지 않는다 — 기다리지 않는 화면이 끊긴 순간에
+    남긴 '못 읽음' 을 그대로 받으면 그 웨이퍼가 기다림 없이 빠진다."""
     def deco(fn):
-        failed: dict = {}              # 인자 → (이 시각까지 기억 | None = 한 번 실패, 그때 값)
+        failed: dict = {}              # 인자 → (이 시각까지 기억 | None = 한 번 실패, 그때 값, 기다리던 일이 남겼나)
 
         @lru_cache(maxsize=maxsize)
         def cached(*args):
@@ -85,7 +90,7 @@ def cache_reads(maxsize: int):
         def wrapper(*args):
             hit = failed.get(args)
             t0 = time.monotonic()
-            if hit is not None and hit[0] is not None and t0 < hit[0]:
+            if hit is not None and hit[0] is not None and t0 < hit[0] and (hit[2] or not nas_wait.waiting()):
                 _failures.n = getattr(_failures, "n", 0) + 1
                 return hit[1]
             try:
@@ -94,7 +99,8 @@ def cache_reads(maxsize: int):
                 now = time.monotonic()
                 if len(failed) >= maxsize:
                     failed.clear()
-                failed[args] = (None if hit is None else now + max(_RETRY_S, 10 * (now - t0)), u.value)
+                failed[args] = (None if hit is None else now + max(_RETRY_S, 10 * (now - t0)), u.value,
+                                nas_wait.waiting())
                 return u.value
             failed.pop(args, None)
             return value
@@ -124,7 +130,7 @@ def decode_ini_bytes(data: bytes) -> str:
 def read_ini_text(path: Path) -> Optional[str]:
     """INI 파일 → 텍스트.  못 읽으면 ``None``."""
     try:
-        return decode_ini_bytes(path.read_bytes())
+        return decode_ini_bytes(nas_wait.read_bytes(path))
     except OSError as e:
         note_read_failure(e)
         return None

@@ -7,12 +7,13 @@
 * **믿을 수 없으면 기억을 모두 버린다** — 매칭이 지금처럼 처음부터 읽는다.  버리는 때는 둘이다: 하나라도 못 읽었을 때, 그리고
   **읽기 앞뒤로 폴더의 파일 목록이 다를 때**.  '파일 없음' 은 읽기 실패로 세지 않아서(``ini_text``), 폴더가 잠깐 안 보이거나
   장비가 정보파일을 아직 쓰는 중이면 빈 답이 기억된다.  그래서 [선택 종료] 때 읽은 폴더를 한 번 더 본다(:meth:`finish`).
+* **뒤에서는 기다리지 않는다** — 서버가 끊기면 그 자리에서 버리고 끝난다(:mod:`~..utils.nas_wait` 의 기다리기를 켜지 않는다).
+  이어질 때까지 기다리는 것은 로딩이 떠 있는 :meth:`finish` 뿐이고, 그때는 [중지] 가 바로 먹는다.
 """
 
 from __future__ import annotations
 
 import logging
-import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -21,6 +22,7 @@ from typing import Dict, Iterable, List, Tuple
 from .. import config, coords
 from ..coords import kla_info, scan_start
 from ..coords.ini_text import read_failures
+from ..utils import nas_wait
 
 __all__ = ["CoordPrefetch"]
 
@@ -29,14 +31,14 @@ _LOG = logging.getLogger("aoi.coords")
 
 def _listing(folder: Path) -> frozenset:
     """폴더와 그 윗폴더(LOT — 맵 ``.txt``)에 있는 **사진 아닌 파일**의 이름 · 크기 · 고친 때.  못 열면 ``OSError``."""
-    out = []
-    for d in (folder, folder.parent):
-        with os.scandir(d) as it:
-            for e in it:
-                if not config.CONFIG.is_image(e.name) and e.is_file():
-                    st = e.stat()
-                    out.append((str(d), e.name, st.st_size, st.st_mtime_ns))
-    return frozenset(out)
+    def look(e) -> tuple | None:
+        if config.CONFIG.is_image(e.name) or not e.is_file():
+            return None
+        st = e.stat()
+        return e.name, st.st_size, st.st_mtime_ns
+
+    return frozenset((str(d), *x) for d in (folder, folder.parent)
+                     for x in nas_wait.listing(d, look) if x is not None)
 
 
 class CoordPrefetch:
@@ -63,16 +65,22 @@ class CoordPrefetch:
 
         폴더마다 목록을 다시 보므로 화면 스레드에서 부르지 않는다."""
         self.stop()
-        self._thread.join()                         # 읽던 답이 매칭 도중에 기억으로 들어오지 않게
+        nas_wait.retry(self._join, self._thread.name)      # 끊긴 서버의 답을 기다리는 동안에도 '기다리는 중' 이 보인다
         if not self._seen:
             return
         try:
             with ThreadPoolExecutor(max_workers=8) as pool:
-                same = list(pool.map(_listing, self._seen)) == list(self._seen.values())
+                same = list(pool.map(nas_wait.inherit(_listing), self._seen)) == list(self._seen.values())
         except OSError:
             same = False
         if not same:
             self._drop("고르시는 동안 폴더가 달라졌습니다")
+
+    def _join(self) -> None:
+        """읽던 답이 매칭 도중에 기억으로 들어오지 않게 끝나기를 기다린다 — [중지] 면 바로 그만둔다."""
+        while self._thread.is_alive():
+            self._thread.join(0.2)
+            nas_wait.check_stop()
 
     def _drop(self, why: str) -> None:
         self._seen.clear()

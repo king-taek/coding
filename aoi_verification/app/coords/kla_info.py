@@ -23,6 +23,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from . import excel_ref
 from .models import NUMBER_WARN_KLA_GUESS, DefectCoord
 from .wafer_geometry import KLA_CENTER_SOURCE, kla_geometry
@@ -78,8 +79,7 @@ _HEAD_BYTES = 65536
 
 def _entries(folder: Path) -> list[os.DirEntry]:
     """폴더 목록 한 번 — 파일인지 폴더인지도 목록에 함께 온다(파일마다 다시 묻지 않는다)."""
-    with os.scandir(folder) as it:
-        return list(it)
+    return nas_wait.listing(folder, lambda e: e)
 
 
 def _other_files(folder: Path, entries: list[os.DirEntry]) -> list[Path]:
@@ -151,8 +151,7 @@ def read_header_ids(folder: Path) -> tuple[Optional[str], Optional[str]]:
         return ids
     for p in _info_candidates(folder):
         try:
-            with p.open("rb") as fh:
-                head = fh.read(_HEAD_BYTES)
+            head = nas_wait.read_head(p, _HEAD_BYTES)
         except OSError as e:
             note_read_failure(e)
             continue
@@ -180,8 +179,7 @@ def read_device_step(folder: Path) -> tuple[Optional[str], Optional[str]]:
     있는 첫 파일의 두 값을 함께 쓴다."""
     for p in _info_candidates(Path(folder)):
         try:
-            with p.open("rb") as fh:
-                text = decode_ini_bytes(fh.read(_HEAD_BYTES))
+            text = decode_ini_bytes(nas_wait.read_head(p, _HEAD_BYTES))
         except OSError as e:
             note_read_failure(e)
             continue
@@ -237,8 +235,7 @@ def read_lot_id(folder: Path) -> Optional[str]:
     :func:`read_header_ids` 처럼 후보를 순서대로 보고 ``LotID`` 가 있는 첫 파일의 값을 쓴다."""
     for p in _info_candidates(Path(folder)):
         try:
-            with p.open("rb") as fh:
-                text = decode_ini_bytes(fh.read(_HEAD_BYTES))
+            text = decode_ini_bytes(nas_wait.read_head(p, _HEAD_BYTES))
         except OSError as e:
             note_read_failure(e)
             continue
@@ -265,8 +262,7 @@ def peek_die_pitch(folder: Path) -> Optional[tuple[float, float]]:
     KLA 정보파일이 없으면 ``None``."""
     for p in _info_candidates(folder):
         try:
-            with p.open("rb") as fh:
-                head = fh.read(_HEAD_BYTES)
+            head = nas_wait.read_head(p, _HEAD_BYTES)
         except OSError as e:
             note_read_failure(e)
             continue

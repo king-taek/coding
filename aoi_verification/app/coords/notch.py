@@ -35,6 +35,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
 
+from ..utils import nas_wait
 from . import kla_info, wafer_geometry as wg
 from .ini_text import cache_reads, note_read_failure
 from .models import DEFAULT_WAFER_DIAMETER, DefectCoord
@@ -98,8 +99,7 @@ def detect(folder: Path) -> str:
         info = kla_info._find_info_file(Path(folder))
         if info is None:
             return DEFAULT
-        with info.open("rb") as fh:
-            head = fh.read(kla_info._HEAD_BYTES).decode("utf-8", errors="replace")
+        head = nas_wait.read_head(info, kla_info._HEAD_BYTES).decode("utf-8", errors="replace")
         m = _KLA_MARK.search(head)
         return normalize(m.group(1)) if m else DEFAULT
     except Exception as e:
@@ -111,8 +111,7 @@ def _kla_frame(folder: Path) -> Optional[Frame]:
     info = kla_info._find_info_file(folder)
     if info is None:
         return None
-    with info.open("rb") as fh:
-        head = fh.read(kla_info._HEAD_BYTES).decode("utf-8", errors="replace")
+    head = nas_wait.read_head(info, kla_info._HEAD_BYTES).decode("utf-8", errors="replace")
     cm = wg._SAMPLE_CENTER_PAT.search(head)
     if cm is None:
         return None

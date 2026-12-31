@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
 from .. import config
+from ..utils import nas_wait
+
+_LOG = logging.getLogger("aoi.scan")
 
 
 @dataclass(frozen=True)
@@ -32,12 +36,15 @@ class Slot:
 
     ``ref_dir``/``val_dir`` 는 원본 폴더 경로다 — **사진이 한 장도 없는 폴더**는 이미지
     경로에서 폴더를 역산할 수 없으므로, KLA 정보파일에서 WaferID 를 읽으려면 이 경로가 필요하다.
+    ``ref_unread``/``val_unread`` 는 폴더는 있는데 목록을 못 읽었다는 표시다 — 사진 0장과 다르다('한쪽에만 있다' 고 하지 않는다).
     """
     name: str
     ref_images: list[ImageItem] = field(default_factory=list)
     val_images: list[ImageItem] = field(default_factory=list)
     ref_dir: Path | None = None
     val_dir: Path | None = None
+    ref_unread: bool = False
+    val_unread: bool = False
 
     @property
     def has_both(self) -> bool:
@@ -81,6 +88,12 @@ class ScanResult:
             self.slots[name] = slot
         if only:
             getattr(self, only).append(name)
+
+    @property
+    def unread(self) -> list[tuple[str, str]]:
+        """폴더를 못 읽은 웨이퍼 — ``[(slot, "ref"/"val")]``."""
+        return [(name, side) for name, s in sorted(self.slots.items())
+                for side, bad in (("ref", s.ref_unread), ("val", s.val_unread)) if bad]
 
 
 # ---------------------------------------------------------------------------
@@ -136,7 +149,12 @@ def has_t_token(name: str) -> bool:
 
 
 def _list_images(folder: Path) -> list[Path]:
-    """폴더 내 이미지 파일 목록.
+    """폴더 내 이미지 파일 목록 — 못 읽으면 빈 목록(가려야 하면 :func:`_read_images`)."""
+    return _read_images(folder) or []
+
+
+def _read_images(folder: Path) -> Optional[list[Path]]:
+    """폴더 내 이미지 파일 목록.  **못 읽었으면 None** — 사진 0장과 가른다.
 
     ``os.scandir`` 의 캐시된 ``DirEntry.is_file()`` 를 써서 파일당 별도
     ``stat()`` 시스템콜을 피한다 — 폴더에 수만 장이 있어도 빠르게 열거 (#3).
@@ -144,19 +162,21 @@ def _list_images(folder: Path) -> list[Path]:
     웨이퍼 전경 사진과 ``.t.`` 사진은 ``is_ignored_name`` 으로 처음부터 건너뛴다 —
     열거가 유일한 소스라 썸네일도 만들어지지 않는다.
     """
-    out: list[Path] = []
+    def take(entry: os.DirEntry) -> Optional[Path]:
+        try:
+            if (entry.is_file()
+                    and config.CONFIG.is_image(entry.name)
+                    and not is_ignored_name(entry.name)):
+                return Path(entry.path)
+        except OSError:
+            pass
+        return None
+
     try:
-        with os.scandir(folder) as it:          # 폴더가 없으면 OSError — 있는지 따로 묻지 않는다(NAS 왕복)
-            for entry in it:
-                try:
-                    if (entry.is_file()
-                            and config.CONFIG.is_image(entry.name)
-                            and not is_ignored_name(entry.name)):
-                        out.append(Path(entry.path))
-                except OSError:
-                    continue
-    except OSError:
-        return []
+        out = [p for p in nas_wait.listing(folder, take) if p is not None]   # 있는지 따로 묻지 않는다(NAS 왕복)
+    except OSError as e:
+        _LOG.warning("폴더를 읽지 못했습니다: %s (%s)", folder, e)
+        return None
     out.sort(key=lambda p: p.name.lower())
     return out
 
@@ -284,20 +304,26 @@ def list_slot_dirs(root: Path) -> dict[str, Path]:
 
 def _enum_slot_dirs(root: Path) -> dict[str, Path]:
     """root/*/ 들 중 폴더만 골라 슬롯명 → 경로 매핑."""
-    if not root.exists():
-        return {}
-    out: dict[str, Path] = {}
     try:
-        with os.scandir(root) as it:
-            for entry in it:
-                try:
-                    if entry.is_dir():
-                        out[entry.name] = Path(entry.path)
-                except OSError:
-                    continue
+        return _slot_dirs(root)
     except OSError:
         return {}
-    return out
+
+
+def _slot_dirs(root: Path) -> dict[str, Path]:
+    """:func:`_enum_slot_dirs` 와 같되 못 읽으면 ``OSError`` — 폴더가 정말 없으면 빈 dict."""
+    def take(entry: os.DirEntry) -> Optional[tuple[str, Path]]:
+        try:
+            return (entry.name, Path(entry.path)) if entry.is_dir() else None
+        except OSError:
+            return None
+
+    try:
+        return dict(x for x in nas_wait.listing(root, take) if x is not None)
+    except (FileNotFoundError, NotADirectoryError) as e:
+        if nas_wait.is_lost(e, root):
+            raise
+        return {}
 
 
 def scan(ref_root: Path, val_root: Path, progress=None,
@@ -312,8 +338,9 @@ def scan(ref_root: Path, val_root: Path, progress=None,
     왕복이라 — 예전에는 전부 훑고 나서 결과를 줄였고, 25슬롯 중 3개만 고른 사용자도
     25개를 기다렸다.  결과의 ``slots``·``ref_only``·``val_only`` 는 전부 이 목록에서
     나오므로, 여기서 줄이면 다운스트림이 따로 거를 것이 없다.  ``None`` 이면 전체."""
-    ref_dirs = _enum_slot_dirs(Path(ref_root))
-    val_dirs = _enum_slot_dirs(Path(val_root))
+    # 한쪽 목록을 통째로 못 읽었으면 실패로 끝낸다 — 빈 목록으로 두면 다른 쪽 웨이퍼가 전부 '한쪽에만 있다' 가 된다.
+    ref_dirs = _slot_dirs(Path(ref_root))
+    val_dirs = _slot_dirs(Path(val_root))
 
     all_names = sorted(set(ref_dirs.keys()) | set(val_dirs.keys()))
     if only is not None:
@@ -327,18 +354,17 @@ def scan(ref_root: Path, val_root: Path, progress=None,
     for idx, name in enumerate(all_names, start=1):
         ref_d = ref_dirs.get(name)
         val_d = val_dirs.get(name)
-        ref_imgs: list[ImageItem] = []
-        val_imgs: list[ImageItem] = []
-        if ref_d:
-            ref_imgs = [ImageItem(name, p, "ref") for p in _list_images(ref_d)]
-        if val_d:
-            val_imgs = [ImageItem(name, p, "val") for p in _list_images(val_d)]
+        ref_got = _read_images(ref_d) if ref_d else []
+        val_got = _read_images(val_d) if val_d else []
+        ref_imgs = [ImageItem(name, p, "ref") for p in ref_got or []]
+        val_imgs = [ImageItem(name, p, "val") for p in val_got or []]
         if ref_d and not val_d:
             ref_only.append(name)
         elif val_d and not ref_d:
             val_only.append(name)
         slots[name] = Slot(name=name, ref_images=ref_imgs, val_images=val_imgs,
-                           ref_dir=ref_d, val_dir=val_d)
+                           ref_dir=ref_d, val_dir=val_d,
+                           ref_unread=ref_got is None, val_unread=val_got is None)
         if progress is not None:
             try:
                 progress(idx, total)
@@ -402,12 +428,12 @@ def scan_one_side(root: Path, progress=None, only=None) -> ScanResult:
     ⚠ 판정 기준을 '하위 폴더가 있는가' 로 바꾸지 마라.  Camtek wafer 폴더에는
     `_recipe_files_…`·`_wafer2table_…` 같은 하위 폴더가 함께 있다(docs 좌표 예시).
     ``ref_only``/``val_only`` 는 비워 둔다 — 짝지을 상대가 없다."""
-    return _scan_dirs(_one_side_dirs(Path(root), only), progress)
+    return _scan_dirs(_one_side_dirs(Path(root), only, strict=True), progress)
 
 
 def _has_slot_content(folder: Path) -> bool:
     """하위 폴더가 슬롯다운가 — 결함 사진 또는 KLA 정보파일(``.001``)이 바로 안에 있다."""
-    try:
+    def look() -> bool:
         with os.scandir(folder) as it:
             for e in it:
                 if e.name.lower().endswith(".001"):
@@ -415,9 +441,12 @@ def _has_slot_content(folder: Path) -> bool:
                 if (config.CONFIG.is_image(e.name) and not is_ignored_name(e.name)
                         and e.is_file()):
                     return True
+        return False
+
+    try:
+        return nas_wait.retry(look, folder, folder=True)
     except OSError:
         return False
-    return False
 
 
 def _looks_like_lot(dirs: dict[str, Path]) -> bool:
@@ -435,10 +464,13 @@ def _looks_like_lot(dirs: dict[str, Path]) -> bool:
     return False
 
 
-def _one_side_dirs(root: Path, only=None) -> dict[str, Path]:
-    """{슬롯명 → 폴더} — wafer 폴더면 자기 자신 하나, LOT 폴더면 하위 폴더들."""
-    dirs = _enum_slot_dirs(root)
-    if _list_images(root) and not _looks_like_lot(dirs):
+def _one_side_dirs(root: Path, only=None, strict: bool = False) -> dict[str, Path]:
+    """{슬롯명 → 폴더} — wafer 폴더면 자기 자신 하나, LOT 폴더면 하위 폴더들.  ``strict`` 면 못 읽었을 때 ``OSError``."""
+    dirs = _slot_dirs(root) if strict else _enum_slot_dirs(root)
+    photos = _read_images(root)
+    if photos is None and strict and dirs:
+        raise OSError(str(root))
+    if photos and not _looks_like_lot(dirs):
         return {root.name: root}
     if only is not None:
         wanted = set(only)
@@ -459,10 +491,10 @@ def _scan_dirs(dirs: dict[str, Path], progress=None) -> ScanResult:
     slots: dict[str, Slot] = {}
     for idx, name in enumerate(names, start=1):
         d = dirs[name]
+        got = _read_images(d)
         slots[name] = Slot(name=name,
-                           ref_images=[ImageItem(name, p, "ref")
-                                       for p in _list_images(d)],
-                           ref_dir=d)
+                           ref_images=[ImageItem(name, p, "ref") for p in got or []],
+                           ref_dir=d, ref_unread=got is None)
         if progress is not None:
             try:
                 progress(idx, len(names))
@@ -515,7 +547,7 @@ def scan_lots(roots, progress=None, only=None) -> ScanResult:
         return scan_one_side(roots[0], progress=progress, only=only[0])
     dirs: dict[str, Path] = {}
     for k, (root, lot) in enumerate(zip(roots, lot_names(roots))):
-        for name, d in _one_side_dirs(root, only[k]).items():
+        for name, d in _one_side_dirs(root, only[k], strict=True).items():
             dirs[f"{lot}{LOT_SEP}{name}"] = d
     return _scan_dirs(dirs, progress)
 
@@ -677,8 +709,8 @@ def merge_unmatched_by_wafer_id(sr: ScanResult, wid_by_ref: dict,
         merged.val_images = [ImageItem(slot=slot_name, path=it.path, side="val")
                              for it in vs.val_images]
         # 원본 폴더 경로를 옮겨 둔다 — 사진 0장 폴더의 정보파일을 나중에도 찾을 수 있게.
-        merged.ref_dir = ref_slot.ref_dir
-        merged.val_dir = vs.val_dir
+        merged.ref_dir, merged.ref_unread = ref_slot.ref_dir, ref_slot.ref_unread
+        merged.val_dir, merged.val_unread = vs.val_dir, vs.val_unread
         if ref_name != slot_name:
             sr.slots.pop(ref_name, None)
         if match_val != slot_name:

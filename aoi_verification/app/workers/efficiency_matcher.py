@@ -28,6 +28,7 @@ from ..learning import embedder_openvino as _ov
 from ..models.slot import ImageItem
 from ..similarity import embedding_index as _ann
 from ..similarity import pipeline as _pipeline
+from ..utils import nas_wait
 from .matcher import score_ref_classical
 
 _LOG = logging.getLogger("aoi.match")
@@ -192,7 +193,10 @@ class EfficiencyScheduler(QThread):
 
     def run(self) -> None:        # type: ignore[override]
         try:
-            self._run()
+            with nas_wait.wait_here(nas_wait.Job(self._stop)):
+                self._run()
+        except nas_wait.Stopped:
+            return                              # 서버를 기다리다 [중지] — 조용히 끝낸다
         except Exception as exc:                # pragma: no cover - 방어
             self.signals.failed.emit(str(exc))
 
@@ -316,7 +320,8 @@ class EfficiencyScheduler(QThread):
                              v.path, exc_info=True)
                 return v.path, None
         out: dict = {}
-        futs = [self._pool.submit(_ex, v) for v in vals]
+        one = nas_wait.inherit(_ex)
+        futs = [self._pool.submit(one, v) for v in vals]
         for fut in as_completed(futs):
             path, feat = fut.result()
             if feat is not None:
@@ -356,7 +361,8 @@ class EfficiencyScheduler(QThread):
         vfmap = self._slot_val_features(vals)        # ② 1회 병렬 추출(공유)
         by_path = {Path(v.path): v for v in vals}
         # ① ref별 재채점을 코어 수만큼 동시 실행 — 채점은 ref끼리 독립이라 결과 동일.
-        futs = {self._pool.submit(self._rerank_one, r, vals, built, ref_emb, by_path,
+        one = nas_wait.inherit(self._rerank_one)
+        futs = {self._pool.submit(one, r, vals, built, ref_emb, by_path,
                                   vfmap): r for r in refs}
         for fut in as_completed(futs):
             r = futs[fut]
@@ -480,7 +486,13 @@ class EfficiencyScheduler(QThread):
                         except Exception:
                             pass
 
-                pt = threading.Thread(target=producer, daemon=True)
+                def quiet() -> None:
+                    try:
+                        producer()
+                    except nas_wait.Stopped:
+                        pass                   # 종료 신호는 producer 의 finally 가 이미 넣었다
+
+                pt = threading.Thread(target=nas_wait.inherit(quiet), daemon=True)
                 pt.start()
                 while not self._stop.is_set():
                     # ★ 타임아웃을 둔다 — 무한 대기면 중지 버튼도 소비자를 못 깨운다.

@@ -26,6 +26,8 @@ from typing import Dict, Iterable, List, Optional
 
 import numpy as np
 
+from ..utils import nas_wait
+
 
 # ---------------------------------------------------------------------------
 # Optional dependency — openvino.  (torch 는 런타임에 필요하지 않다: 위 참고)
@@ -248,6 +250,7 @@ def _preprocess_parallel(items, cfg=None, side=None, *,
     workers = int(workers) if workers and int(workers) > 0 else _preprocess_workers()
     window = max(workers * 2, 4)
     it = iter(items)
+    make = nas_wait.inherit(_make_input_array)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         inflight: dict = {}
         for _ in range(window):
@@ -255,7 +258,7 @@ def _preprocess_parallel(items, cfg=None, side=None, *,
                 p = next(it)
             except StopIteration:
                 break
-            inflight[pool.submit(_make_input_array, p, cfg, side)] = p
+            inflight[pool.submit(make, p, cfg, side)] = p
         while inflight:
             done, _pending = wait(list(inflight), return_when=FIRST_COMPLETED)
             for fut in done:
@@ -266,7 +269,7 @@ def _preprocess_parallel(items, cfg=None, side=None, *,
                     arr = None
                 try:                                   # 완료분만큼 다음 항목 보충
                     nxt = next(it)
-                    inflight[pool.submit(_make_input_array, nxt, cfg, side)] = nxt
+                    inflight[pool.submit(make, nxt, cfg, side)] = nxt
                 except StopIteration:
                     pass
                 if arr is not None:

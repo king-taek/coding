@@ -57,6 +57,8 @@ class FinalResult:
     matches: list[MatchResult] = field(default_factory=list)
     slot_only_ref: list[str] = field(default_factory=list)
     slot_only_val: list[str] = field(default_factory=list)
+    # 폴더는 있는데 못 읽은 웨이퍼 — [(slot명, "ref"/"val")].  위 두 목록에는 넣지 않는다.
+    unread_slots: list[tuple[str, str]] = field(default_factory=list)
     # Stage 2 에서 매칭을 찾지 못한 (Skip + No-match) 기준 사진들 — 엑셀에
     # ‘기준 이미지 + 빨간 파일명’ 행으로 함께 표기 (#7).
     unmatched_refs: list[MissEntry] = field(default_factory=list)

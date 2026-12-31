@@ -365,6 +365,10 @@ class ResultPage(QWidget):
                 names=", ".join(result.slot_only_val)), role="muted")
         if result.dropped:
             line(i18n.KO.RESULT_DROPPED_FMT.format(names=", ".join(result.dropped)), role="muted")
+        for side, fmt in (("ref", i18n.KO.RESULT_UNREAD_REF_FMT), ("val", i18n.KO.RESULT_UNREAD_VAL_FMT)):
+            names = [n for n, s in result.unread_slots if s == side]
+            if names:
+                line(fmt.format(names=", ".join(names)), role="muted")
 
         # 새 결과 — 저장 완료 표시를 비운다.  ★ 저장 성공 시트를 닫고 나면 화면에
         # '내가 저장을 했던가?' 에 답할 것이 아무것도 없었다(_exported 는 내부
@@ -795,7 +799,8 @@ class ResultPage(QWidget):
         path = getattr(self, "_pending_saved_path", None)
         if path is None:
             return
-        sheets.ask_open_saved(self, path)
+        notes = self._exporter.missed_notes() if self._exporter is not None else ()
+        sheets.ask_open_saved(self, path, notes=notes)
 
     def _on_export_failed(self, msg: str) -> None:
         self._loading.hide_overlay()

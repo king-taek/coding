@@ -22,6 +22,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from .models import (CAMTEK_COL_OFFSET, NUMBER_WARN_NO_GRID, NUMBER_WARN_NO_TABLE,
                      NUMBER_WARN_PITCH_UNCHECKED, NUMBER_WARN_TABLE_EDGE, DefectCoord)
 from .wafer_geometry import (EXPORT_EDGE_SOURCE_TAG, CamtekGeometry, FALLBACK_CAMTEK,
@@ -357,7 +358,7 @@ def _sections(folder: Path) -> tuple:
     if ini is None:
         return ()
     try:
-        st = ini.stat()
+        st = nas_wait.stat(ini)
     except OSError as e:
         note_read_failure(e)
         raise _ReadFailed(ini) from e
@@ -391,7 +392,7 @@ def load_name_folder(folder: Path) -> dict[str, str]:
     if ini is None:
         return {}
     try:
-        st = ini.stat()
+        st = nas_wait.stat(ini)
         return dict(_section_names(ini, st.st_mtime_ns, st.st_size))
     except Exception as e:
         note_read_failure(e)

@@ -18,7 +18,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .. import config
-from . import cache, paths
+from . import cache, nas_wait, paths
 
 _LOG = logging.getLogger("aoi.image_io")
 
@@ -51,6 +51,10 @@ def _open(src: Path, *, draft_long_edge: Optional[int] = None) -> Image.Image:
     디코드를 사용한다 (전체 해상도로 디코드 후 리사이즈하는 것보다
     3~5× 빠름). 다른 포맷에는 영향이 없다.
     """
+    return nas_wait.retry(lambda: _open_now(src, draft_long_edge), src)
+
+
+def _open_now(src: Path, draft_long_edge: Optional[int]) -> Image.Image:
     path = str(src)
     if getattr(_held, "src", None) == path:
         if _held.data is None:

@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Optional
 
 from ..coords import kla_info
-from ..coords.ini_text import cache_reads, read_ini_text
+from ..coords.ini_text import cache_reads, is_file, read_ini_text
 
 __all__ = ["TitleParts", "parse_title_parts", "read_title_parts", "read_active_slot",
            "slot_numbers_of", "WaferIds", "read_wafer_ids"]
@@ -200,7 +200,7 @@ def read_active_slot(folder: Path) -> Optional[str]:
     """
     try:
         ini = Path(folder) / _INI_NAME
-        if not ini.is_file():
+        if not is_file(ini):
             return None
         m = _ACTIVE_SLOT.search(read_ini_text(ini) or "")
         return m.group(1) if m else None

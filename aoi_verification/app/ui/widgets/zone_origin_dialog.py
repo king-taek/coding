@@ -1847,7 +1847,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
 
     def _offer_open(self) -> None:
         path = self._saved
-        sheets.ask_open_saved(self, path)
+        sheets.ask_open_saved(self, path, notes=self._exporter.missed_notes())
 
     def _on_excel_failed(self, msg: str) -> None:
         if not self._overlay_on:

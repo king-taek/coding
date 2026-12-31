@@ -85,8 +85,8 @@ def test_scan_only_opens_the_selected_slots(tmp_path, monkeypatch):
             _touch(root / s / "img.jpg")
 
     opened: list[str] = []
-    real = slot_mod._list_images
-    monkeypatch.setattr(slot_mod, "_list_images",
+    real = slot_mod._read_images
+    monkeypatch.setattr(slot_mod, "_read_images",
                         lambda folder: (opened.append(Path(folder).name),
                                         real(folder))[1])
     sel = {"S01", "S03"}

@@ -100,7 +100,7 @@ def test_extract_kla_check_runs_off_the_ui_thread(styled_qapp):
         def _resolve_kla_extract(self, sr, on_done):
             self.resolved.append(sr)
 
-    sr = SimpleNamespace(slots={"S1": SimpleNamespace(ref_images=[1])})
+    sr = SimpleNamespace(slots={"S1": SimpleNamespace(ref_images=[1])}, unread=[])
     host = Host()
     host.resolved, host._bg_check = [], None
     host._input, host._scan = object(), sr
@@ -149,7 +149,7 @@ def test_late_extract_check_after_a_new_session_is_ignored(styled_qapp):
         def _continue_start_after_scan(self, names):
             self.resolved.append(names)
 
-    sr = SimpleNamespace(slots={"S1": SimpleNamespace(ref_images=[1])})
+    sr = SimpleNamespace(slots={"S1": SimpleNamespace(ref_images=[1])}, unread=[])
     host = Host()
     host.resolved, host._bg_check = [], None
     host._input, host._scan = object(), sr

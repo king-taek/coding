@@ -52,6 +52,7 @@ from collections import namedtuple
 from pathlib import Path
 from typing import Optional
 
+from ..utils import nas_wait
 from .ini_text import cache_reads, is_file, note_read_failure
 
 __all__ = ["load_folder", "has_flt", "RawRecord", "sidecar_table"]
@@ -227,9 +228,9 @@ def _sidecar_layout(flt: Path) -> Optional[tuple[int, dict]]:
 
     없거나 필요한 칸(recipe 말고 전부)이 빠졌거나 형을 모르면 ``None``."""
     md = flt.with_name(flt.name + ".md")
-    if not md.exists():
+    if not nas_wait.exists(md):
         return None
-    side = sidecar_table(md.read_bytes())
+    side = sidecar_table(nas_wait.read_bytes(md))
     if side is None:
         return None
     size, table = side
@@ -276,12 +277,12 @@ def _plausible(recs: tuple[RawRecord, ...]) -> bool:
 def _parse_flt(path: Path) -> tuple[RawRecord, ...]:
     """사이드카 배치로 레코드를 푼다.  사이드카가 없으면 152 배치가 길이 · 값 검사를
     통과할 때만 그것으로 풀고, 아니면 빈 튜플."""
-    data = path.read_bytes()
+    data = nas_wait.read_bytes(path)
     body = data[_HEADER_BYTES:]
     side = _sidecar_layout(path)
     if side is not None:
         return _decode(body, *side)
-    if path.with_name(path.name + ".md").exists():
+    if nas_wait.exists(path.with_name(path.name + ".md")):
         _LOG.warning("Surface.flt.md 를 읽지 못해 152 배치로만 확인함: %s", path)
     if body and len(body) % _RECORD_SIZE == 0:
         recs = _decode(body, _RECORD_SIZE, _FIELDS)

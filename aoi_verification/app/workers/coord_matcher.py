@@ -59,6 +59,7 @@ from ..coords.place import distance_score
 from .. import i18n
 from ..models.result import CANNOT_FRAME, CANNOT_NO_COORD
 from ..models.slot import ImageItem
+from ..utils import nas_wait
 from .matcher import score_ref_classical
 from .. import config as _config
 
@@ -188,7 +189,10 @@ class CoordScheduler(QThread):
 
     def run(self) -> None:        # type: ignore[override]
         try:
-            self._run()
+            with nas_wait.wait_here(nas_wait.Job(self._stop)):
+                self._run()
+        except nas_wait.Stopped:
+            return                       # 서버를 기다리다 [중지] — 조용히 끝낸다
         except Exception as exc:
             self.signals.failed.emit(str(exc))
 
@@ -230,7 +234,7 @@ class CoordScheduler(QThread):
                     progress_cb=_on_pair, stop_cb=self._stop.is_set,
                 )
             except Exception:
-                # 기준 사진 1장이 못 읽히면(깨진 파일·NAS 끊김) ``sim.extract`` 가 던져
+                # 기준 사진 1장이 못 읽히면(깨진 파일) ``sim.extract`` 가 던져
                 # 예전엔 **실행 전체가 중단**됐다.  좌표 경로와 똑같이 이 ref 만
                 # 빈 결과 + 실패 목록으로 처리하고 나머지는 계속한다.
                 _LOG.warning("좌표 폴백 채점 실패 — 이 기준은 매치 실패로 처리합니다: %s",
@@ -239,8 +243,8 @@ class CoordScheduler(QThread):
             return [(c.item.path, float(c.score)) for c in cands], False
 
         with ThreadPoolExecutor(max_workers=_worker_count()) as pool:
-            feats = {p: f for p, f in pool.map(_feature, vals) if f is not None}
-            outcomes = list(pool.map(_one, refs))
+            feats = {p: f for p, f in pool.map(nas_wait.inherit(_feature), vals) if f is not None}
+            outcomes = list(pool.map(nas_wait.inherit(_one), refs))
         for ref, got in zip(refs, outcomes):          # 기준 순서대로 기록(예전과 같은 순서)
             if got is None:                            # 멈춤 — 시작하지 않은 기준은 남기지 않는다
                 break

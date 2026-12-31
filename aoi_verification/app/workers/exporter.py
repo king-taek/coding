@@ -29,7 +29,7 @@ from ..models import multi_val
 from ..models.result import (EXTRACT_MODE, FinalResult, MatchResult, MissEntry, cannot_reason,
                              unknown_reason)
 from ..models.slot import lot_of, slot_label
-from ..utils import image_io
+from ..utils import image_io, nas_wait
 
 # 저장 단계별 소요 시간(app.log) — 느린 단계를 실측으로 가리기 위해.  화면에는 안 나간다.
 _LOG = logging.getLogger("aoi.export")
@@ -211,6 +211,11 @@ class ExcelExporter(QThread):
         self._path_side: dict[str, set[str]] = {}
         # 경로 → (상태, Crop JPEG, Scan 파일명).  파일명은 셀 값으로 적는다(사진 뒤에 숨는다).
         self._scan_cache: dict[str, tuple[str, Optional[bytes], str]] = {}
+        self._missed: set[str] = set()       # 칸에 넣지 못한 사진(파일이 깨졌거나 그것만 읽히지 않음)
+
+    def missed_notes(self) -> list[str]:
+        """저장 완료 창에 덧붙일 말 — 다 넣었으면 빈 목록."""
+        return [i18n.KO.SAVE_MISSED_FMT.format(n=len(self._missed))] if self._missed else []
 
     def stop(self) -> None:
         """진행 중인 저장을 취소한다 — 파일을 쓰기 **전에** 멈춘다."""
@@ -219,8 +224,9 @@ class ExcelExporter(QThread):
     # ------------------------------------------------------------------
     def run(self) -> None:        # type: ignore[override]
         try:
-            self._do_export()
-        except _Cancelled:
+            with nas_wait.wait_here(nas_wait.Job(self._stop)):
+                self._do_export()
+        except (_Cancelled, nas_wait.Stopped):
             return                       # 사용자가 앱을 닫았다 — 조용히 끝낸다
         except Exception as exc:
             self.signals.failed.emit(str(exc))
@@ -434,7 +440,8 @@ class ExcelExporter(QThread):
             self._build_summary_sheet(wb, rows_input, index=0)
 
         # Slot 불일치 ---------------------------------------------------
-        if self._result.slot_only_ref or self._result.slot_only_val or self._result.dropped:
+        r = self._result
+        if r.slot_only_ref or r.slot_only_val or r.dropped or r.unread_slots:
             self._write_slot_mismatch_sheet(wb)
 
         # Wafer map — 슬롯별 + LOT 합산 PNG.  그림 한 장의 실패가 저장 전체를
@@ -739,7 +746,7 @@ class ExcelExporter(QThread):
         for p in seen.values():
             folder = p.parent
             if folder not in has_list:
-                has_list[folder] = (folder / scan_image.SCAN_LIST_NAME).is_file()
+                has_list[folder] = nas_wait.is_file(folder / scan_image.SCAN_LIST_NAME)
             if has_list[folder]:
                 out.append(p)
         return out
@@ -773,7 +780,8 @@ class ExcelExporter(QThread):
         t0 = time.perf_counter()
         workers = max(2, min(4, (os.cpu_count() or 2) - 1))
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(self._scan_one, p): p for p in paths}
+            one = nas_wait.inherit(self._scan_one)
+            futures = {pool.submit(one, p): p for p in paths}
             for done, f in enumerate(as_completed(futures), start=1):
                 if self._stop.is_set():
                     for g in futures:
@@ -897,7 +905,9 @@ class ExcelExporter(QThread):
             path = self._embed_image_path(Path(src), force_original=original)
             if self._original_quality or original:
                 # 원본은 장당 수 MB 라 바이트로 쥐고 있으면 메모리가 폭증한다 — 경로로 둔다.
-                xli = XLImage(str(path))
+                xli = nas_wait.retry(lambda: XLImage(str(path)), path)
+                read = xli._data                    # openpyxl 은 결과 파일을 쓸 때 이 경로를 다시 연다
+                xli._data = lambda: nas_wait.retry(read, path)
             else:
                 # ★ 중간 화질 캐시(이미 축소된 작은 JPEG)는 **지금** 읽어 둔다.  경로로 넘기면
                 #   openpyxl 이 저장 시점에야 다시 열어서, 그 사이 사라진 사진 한 장이
@@ -908,6 +918,7 @@ class ExcelExporter(QThread):
             return True
         except Exception:
             _LOG.warning("사진 삽입 실패(파일명 글자로 대체): %s", src, exc_info=True)
+            self._missed.add(str(src))
             return False
 
     @staticmethod
@@ -1107,6 +1118,7 @@ class ExcelExporter(QThread):
 
         workers = max(2, (os.cpu_count() or 2) - 1)
         with ThreadPoolExecutor(max_workers=workers) as pool:
+            one = nas_wait.inherit(one)
             futures = [pool.submit(one, p) for p in paths]
             for done, _f in enumerate(as_completed(futures), start=1):
                 if self._stop.is_set():
@@ -1554,6 +1566,10 @@ class ExcelExporter(QThread):
             r += 1
         for s in self._result.dropped:          # 후보 선별에서 뺀 웨이퍼 — 말없이 사라지지 않게
             ws.cell(row=r, column=1, value=i18n.KO.DROPPED_WORD)
+            ws.cell(row=r, column=2, value=s)
+            r += 1
+        for s, side in self._result.unread_slots:
+            ws.cell(row=r, column=1, value=i18n.KO.SLOT_MISMATCH_UNREAD[side])
             ws.cell(row=r, column=2, value=s)
             r += 1
         # 다른 시트와 같은 모양(현택님 2026-11-25 Q4): 남색 머리 · 흰 굵은 글자 · 가는 격자 ·

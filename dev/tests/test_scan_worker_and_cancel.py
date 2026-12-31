@@ -63,8 +63,8 @@ def test_worker_scans_only_the_chosen_slots(styled_qapp, tmp_path, monkeypatch):
     ref, val = _tree(tmp_path)
     opened: list[str] = []
     from aoi_verification.app.models import slot as slot_mod
-    real = slot_mod._list_images
-    monkeypatch.setattr(slot_mod, "_list_images",
+    real = slot_mod._read_images
+    monkeypatch.setattr(slot_mod, "_read_images",
                         lambda folder: (opened.append(Path(folder).name),
                                         real(folder))[1])
     got: list = []
