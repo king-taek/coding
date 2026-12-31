@@ -6,6 +6,7 @@
 
   [1/4] 시험 — 몇 초짜리 규칙 시험(QUICK)이 먼저다.  여기서 지면 바로 멈춘다.  다음이 전체 시험이고, 실패한 것만 네 번까지 더 돌려
         한 번도 통과하지 못하면 올리지 않는다.  다시 돌려서야 통과한 것은 검토에게 이름을 넘긴다.
+        멈춘 시험은 끊고 실패로 센다(dev/tests/conftest.py 의 STUCK_S).  다시 돌려도 멈추면 더 돌리지 않는다.
   [2/4] 앱 견주기(app_check.py) — 기본 브랜치의 앱과 지금 앱을 똑같이 눌러 보고 달라진 곳을 모두 적는다.
         참고다 — 막지 않는다.  같은 앱끼리도 달라지는 줄이 있어, 흠인지는 [3/4] 의 검토가 실행해 가린다.
   [3/4] 따로 검토 — 이 일을 모르는 Claude 가 부탁 글과 diff 만 보고 흠을 찾아 **실행해 확인한 것**을 적는다(--review 파일).
@@ -21,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import importlib.util
 import json
 import os
 import re
@@ -37,7 +37,7 @@ WHATS_NEW = "aoi_verification/app/i18n/whats_new.py"
 USER_FACING = ("aoi_verification/app/ui/", "aoi_verification/app/i18n/ko.py")
 RETRIES = 4                                                # 진 시험을 더 돌리는 횟수 — 붐비면 멀쩡한 시험도 두 번 이어 진다
 APP = ("aoi_verification/", "main.py", "requirements.txt", "runtime/", "dev/양식.xlsx")
-TOOLS = ("PyQt6.QtWidgets", "cv2", "PIL", "pytest")        # 점검이 앱을 띄우는 데 쓰는 것
+TOOLS = ("PyQt6.QtWidgets", "cv2", "PIL", "pytest", "xdist")        # 점검이 앱을 띄우고 시험을 돌리는 데 쓰는 것
 QUICK = ("layering", "no_hardcoded_korean", "i18n_terminology", "no_spyder_conda", "whats_new", "mockup_kit", "deferred_call",
          "startup_light_import")                           # 먼저 돌리는 규칙 시험 — 모두 4초쯤(2026-12-31)
 REVIEW = """# 따로 검토 — 이 글을 읽는 Claude 는 이 일을 한 적이 없어야 한다
@@ -136,7 +136,7 @@ def run_pytest(*args: str) -> int:
 
 
 def noted(name: str) -> list[str]:
-    """방금 돌린 시험이 남긴 이름들 — ``cache/lastfailed``(진 것)."""
+    """방금 돌린 시험이 남긴 이름들 — ``cache/lastfailed``(진 것) · ``aoi/stuck``(멈춰서 끊은 것, conftest 가 적는다)."""
     f = ROOT / ".pytest_cache/v" / name
     return list(json.loads(f.read_text(encoding="utf-8"))) if f.exists() else []
 
@@ -152,16 +152,19 @@ def quick_tests() -> bool:
 
 
 def run_tests() -> tuple[bool, list[str]]:
-    """전체 시험.  진 것만 더 돌린다 — 컴퓨터가 바빠서 진 것일 수 있다.  돌려주는 것: (통과, 다시 돌려서야 통과한 시험)."""
-    spread = ["-n", str(min(4, os.cpu_count() or 1))] if importlib.util.find_spec("xdist") else []       # 있으면 나란히
-    if not (left := run_pytest(*spread)):
+    """전체 시험.  진 것만 더 돌린다 — 컴퓨터가 바빠서 진 것일 수 있다.  돌려주는 것: (통과, 다시 돌려서야 통과한 시험).
+    늘 xdist 로 돌린다 — 멈춘 시험을 끊으면 그것을 돌리던 일꾼이 꺼지는데, 혼자 돌리면 거기서 전부 끝나 버린다."""
+    if not (left := run_pytest("-n", str(min(4, os.cpu_count() or 1)))):
         return True, []
-    first = noted("cache/lastfailed") if left == 1 else []
+    first, stuck = noted("cache/lastfailed") if left == 1 else [], set(noted("aoi/stuck"))
     for turn in range(1, RETRIES + 1):
         if left != 1:
             break
         print(f"  실패한 것만 더 돌립니다({turn}/{RETRIES})", flush=True)
-        left = run_pytest("--lf")
+        left = run_pytest("--lf", "-n", "1")
+        if left and (again := stuck & set(noted("aoi/stuck"))):
+            print(f"  다시 돌려도 멈춥니다: {', '.join(sorted(again))}")
+            break
     return left == 0, first if left == 0 else []
 
 
@@ -259,7 +262,7 @@ def check(base: str, because: list[str], review: str | None = None) -> bool:
         print("[1/4] 전체 시험 ......... 실행(2분쯤)", flush=True)
         passed, shaky = run_tests()
         record = {"시험": passed, "흔들린 시험": shaky, "달라진 곳": [], "까닭": {}, "검토": [] if not any(f.startswith(APP) for f in files) else None}
-        print(f"[1/4] 전체 시험 ......... {'통과' if record['시험'] else '✗ 실패'}")
+        print(f"[1/4] 전체 시험 ......... {'통과' if record['시험'] else '✗ 실패: ' + (', '.join(noted('cache/lastfailed')) or '위에 적힌 것')}")
         if not record["시험"]:
             return False
         if any(f.startswith(APP) for f in files):

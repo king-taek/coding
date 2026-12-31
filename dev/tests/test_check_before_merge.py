@@ -78,10 +78,14 @@ def repo(tmp_path, monkeypatch):
     """작은 저장소 + 올릴 곳.  앱은 main.py 하나이고, 그 안에 'bug' 가 있으면 시험이 실패한다."""
     for k in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_PREFIX"):
         monkeypatch.delenv(k, raising=False)
-    work = tmp_path / "work"
+    work, temp = tmp_path / "work", tmp_path / "temp"
+    temp.mkdir()
+    for k in ("TMPDIR", "TEMP", "TMP"):                          # 부탁문 폴더(이름이 폴더 내용의 번호)를 다른 시험과 나눠 쓰지 않게
+        monkeypatch.setenv(k, str(temp))
 
     class Repo:
         path = work
+        temp = tmp_path / "temp"
 
         def git(self, *args, ok=True):
             r = subprocess.run(["git", *args], cwd=work, capture_output=True, text=True, encoding="utf-8")
@@ -161,6 +165,37 @@ def test_a_lost_quick_test_stops_before_the_long_ones(repo, tmp_path):
     repo.write({"dev/tests/test_layering.py": "def test_layers():\n    pass\n"})
     ok, said = repo.run()
     assert ok and ran.exists(), said
+
+
+@pytest.mark.parametrize("always", [True, False])
+def test_a_stuck_test_is_cut_named_and_counted(repo, tmp_path, always):
+    """아무도 안 누르는 창을 기다리는 시험은 끊고 실패로 센다 — 나머지 시험은 끝까지 돌고, 다시 돌려도 멈추면 더 돌리지 않는다."""
+    pytest.importorskip("PyQt6.QtWidgets")
+    conftest = (ROOT / "dev/tests/conftest.py").read_text(encoding="utf-8")
+    assert conftest.count("\nSTUCK_S = 300\n") == 1
+    once, ran = tmp_path / "한 번 멈춤", tmp_path / "나머지"
+    repo.write({"pytest.ini": "[pytest]\ntestpaths = dev/tests\nmarkers =\n    ui: Qt\n", "main.py": "열기 닫기\n",
+                "dev/tests/conftest.py": conftest.replace("STUCK_S = 300", "STUCK_S = 3"), "dev/tests/test_window.py": f"""
+from pathlib import Path
+
+def test_window():
+    from PyQt6.QtWidgets import QApplication, QDialog
+    once = Path({str(once)!r})
+    if {always} or not once.exists():
+        once.touch()
+        app = QApplication([])
+        QDialog().exec()
+
+def test_rest():
+    Path({str(ran)!r}).touch()
+"""})
+    ok, said = repo.run()
+    name = "dev/tests/test_window.py::test_window"
+    assert not ok and f"멈춰서 끊은 시험(3초, 실패로 셈): {name}" in said and ran.exists(), said
+    assert ("[1/4] 전체 시험 ......... ✗ 실패: " + name in said) is always, said
+    assert (f"다시 돌려도 멈춥니다: {name}" in said) is always and ("더 돌립니다(2/" in said) is False, said
+    if not always:
+        assert f"다시 돌려서야 통과한 시험: {name}" in next(repo.temp.glob("aoi-review/*/견주기.txt")).read_text(encoding="utf-8")
 
 
 def test_failed_test_stops_it(repo):
