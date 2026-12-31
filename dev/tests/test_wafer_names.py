@@ -327,3 +327,21 @@ def test_a_name_read_while_the_server_is_down_is_not_kept(styled_qapp, win, tmp_
         assert win._wafer_names()["W3"] == "W3(#3)" and dlg._shown_name(d) == "W3(#3)"
     finally:
         dlg.deleteLater()
+
+
+def test_the_check_mark_does_not_cover_the_name(styled_qapp):
+    """고른 타일의 ✓ 가 이름 끝 ``)`` 를 가렸다 — 가장 좁은 타일에서도 이름이 온전하고 ✓ 왼쪽에 있다(따로 검토 2026-12-31)."""
+    from PyQt6.QtTest import QTest
+    from aoi_verification.app.ui.widgets import slot_select_dialog as ssd
+    titles = {"34155087EWC0": "34155087EWC0(#20)", "W6459076XYG1": "W6459076XYG1(#24)", "a": "GX57527979(#6)", "b": "W1"}
+    dlg = ssd.SlotSelectDialog(list(titles), preselected=list(titles), titles=titles)
+    try:
+        dlg.show()
+        QTest.qWait(50)
+        for tile in dlg._tiles.values():
+            tile.resize(ssd._TILE_MIN_W, tile.height())
+            assert tile.text() == tile.display
+            assert 10 + tile.fontMetrics().horizontalAdvance(tile.text()) <= tile._badge.x()
+    finally:
+        dlg.close()
+        dlg.deleteLater()

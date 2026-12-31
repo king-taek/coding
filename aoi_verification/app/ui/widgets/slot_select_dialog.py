@@ -52,8 +52,9 @@ from .option_group import reflow_into_grid, _grid_cols
 
 # 타일 최소 폭 — 실제 폭은 열 수 계산이 늘려 준다.  슬롯명은 'PI_Opening_A1' 처럼
 # 길 수 있어 가운데 생략(…)으로 줄이고 전체 이름은 툴팁에 둔다.
-_TILE_MIN_W = 168
+_TILE_MIN_W = 200          # ``34155087EWC0(#20)`` 옆에 고름 표시(✓)까지 들어가는 폭
 _GRID_SPACING = 8
+_BADGE_ROOM = 30           # ✓ 표시 20 + 오른쪽 6 + 틈 4
 
 # 개수를 세는 워커가 도는 동안 파이썬 참조를 붙잡아 두는 곳 — 지역 변수로만 두면
 # 함수가 끝나는 순간 GC 가 QThread 를 파괴한다(`pages/setup_page._LIVE_DIE_SCANS`
@@ -246,7 +247,7 @@ class _SlotTile(NeonButton):
 
         앞/뒤 생략을 쓰면 'PI_Opening_A1' 과 'PI_Opening_A2' 를 구분할 수 없다."""
         fm = QFontMetrics(self.font())
-        avail = max(40, self.width() - 28)
+        avail = max(40, self.width() - 10 - _BADGE_ROOM)      # 고르면 오른쪽 위에 ✓ 가 앉는다 — 이름 끝을 가리지 않게
         self.setText(fm.elidedText(getattr(self, "display", self.name),
                                    Qt.TextElideMode.ElideMiddle, avail))
 
