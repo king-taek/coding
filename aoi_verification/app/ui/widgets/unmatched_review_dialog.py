@@ -394,7 +394,8 @@ class UnmatchedReviewDialog(QDialog):
                  tolerance: float = _DFLT_TOL,
                  review_scores=None,
                  coord_classical_refs=(),
-                 match_coords: dict | None = None) -> None:
+                 match_coords: dict | None = None,
+                 title_of=str) -> None:
         """``val_pool`` 키는 두 형태를 모두 지원:
 
         - ``(slot, side)`` → list[ImageItem]  : 후보 풀
@@ -411,6 +412,7 @@ class UnmatchedReviewDialog(QDialog):
         """
         super().__init__(parent)
         self._unmatched = list(unmatched)
+        self._title_of = title_of               # slot명 → 화면에 적을 웨이퍼 이름(WaferID · 슬롯 번호)
         # [눈으로 비교] 로 연 때 — 모두 견줄 수 없던 사진이면 창도 그렇게 부른다.
         self._cannot_only = bool(self._unmatched) and all(getattr(u, "cannot", "") for u in self._unmatched)
         # (slot, side) 또는 slot 키 모두 받아들이도록 통일.
@@ -730,7 +732,7 @@ class UnmatchedReviewDialog(QDialog):
           호버해 툴팁을 봐야 했다.  파일명은 앞 6자만 보이고(전체
           이름은 툴팁이 계속 보여 준다) 슬롯은 전체를 적는다."""
         entry = self._unmatched[idx]
-        return f"{_short_name(Path(entry.path).name)}\n{entry.slot}"
+        return f"{_short_name(Path(entry.path).name)}\n{self._title_of(entry.slot)}"
 
     def _populate_list(self) -> None:
         """전체 실패 목록을 채운다 — 일반 → 구분선 → 매칭 취소 (#12/#14)."""
@@ -835,7 +837,7 @@ class UnmatchedReviewDialog(QDialog):
         k = rows.index(row) + 1 if row in rows else 1
         self.progress_label.setText(
             i18n.KO.UNMATCHED_REVIEW_PROGRESS_FMT.format(
-                left=len(rows), k=k, slot=cur.slot,
+                left=len(rows), k=k, slot=self._title_of(cur.slot),
             )
         )
         self.btn_prev.setEnabled(k > 1)

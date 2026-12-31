@@ -48,7 +48,7 @@ from ..coords import kla_info
 from ..coords.ini_text import cache_reads, is_file, read_ini_text
 
 __all__ = ["TitleParts", "parse_title_parts", "read_title_parts", "read_active_slot",
-           "slot_numbers_of", "WaferIds", "read_wafer_ids"]
+           "slot_numbers_of", "wafer_name", "WaferIds", "read_wafer_ids"]
 
 _INI_NAME = "WaferInfo.ini"
 # `ActiveSlot=6` — 웨이퍼가 꽂혀 있던 **카세트 슬롯 번호**.  결과 엑셀 slot# 칸에
@@ -255,6 +255,27 @@ def read_wafer_ids(folder: Path) -> WaferIds:
         except Exception:
             pass
     return WaferIds(lot, wafer_id, slot)
+
+
+@cache_reads(4096)
+def wafer_name(folder: Path) -> tuple[str, str]:
+    """화면에 폴더 이름 대신 적을 ``(WaferID, 카세트 슬롯 번호)`` (현택님 2026-12-31).
+
+    Camtek ``WaferInfo.ini``, 그 파일이 없으면 KLA 정보파일 헤더.  WaferID 를 못 읽으면 폴더 이름, 번호를 못
+    읽으면 빈 글자다.  **표시 전용** — 짝짓기나 'Defect 정보' 의 WaferID 칸에는 쓰지 않는다(거기는 못 읽으면 '—').
+    NAS 를 읽으므로 일꾼에서 먼저 부른다."""
+    folder = Path(folder)
+    wid, no = "", read_active_slot(folder) or ""
+    try:
+        text = read_ini_text(folder / _INI_NAME) if is_file(folder / _INI_NAME) else ""
+        if text:
+            wid = _ini_value(text, _WAFER_KEY)
+        else:
+            k_wid, k_no = kla_info.read_header_ids(folder)
+            wid, no = k_wid or "", k_no or ""
+    except Exception:
+        pass
+    return wid or folder.name, no
 
 
 def slot_numbers_of(scan, kla_folders=None) -> dict[str, str]:

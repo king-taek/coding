@@ -39,7 +39,7 @@ from ..models.slot import (LOT_SEP, ImageItem, ScanResult, drop_empty_unmatched,
                            kla_folder_slot_no, merge_unmatched_by_wafer_id,
                            push_one_sided_to_unmatched,
                            rename_slots_by_wafer_id, scan, scan_lots, typo_pairs,
-                           wafer_ids_from_broken_info)
+                           wafer_ids_from_broken_info, wafer_title)
 from ..utils import nas_wait, paths, wafer_id, wakelock
 from ..utils import prefs as _prefs
 from ..utils.prefs import AutomationLevel, EngineMode
@@ -1627,7 +1627,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
             # 깨진 .001 에는 결함 좌표도 없다 — 짝을 지었어도 좌표 매칭이 안 되므로 알린다.
             notes.append(i18n.KO.KLA_INFO_BROKEN_FMT.format(
                 n=len(broken), k=sum(1 for _n, _w, ok in broken if ok),
-                names=", ".join(f"{n}({w})" for n, w, _ok in broken)))
+                names=", ".join(wafer_title(w, kla_folder_slot_no(n)) if w else n for n, w, _ok in broken)))
         # 사진이 한 장도 없는데 짝도 못 찾은 폴더는 손댈 게 없으므로 제외(그냥 넘어감).
         drop_empty_unmatched(sr)
         try:
@@ -3089,6 +3089,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
                 lot_names(getattr(self._input, "extract_roots", None) or []),
                 getattr(self._input, "extract_machines", None) or [])))
         result.dropped = sorted(getattr(self._scan, "dropped", None) or ())
+        result.names = self._wafer_names()
         from ..workers import exporter as ex
 
         from_select = self._stack.currentWidget() is self._select_page
@@ -3100,7 +3101,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
         summary = i18n.KO.EXTRACT_SUMMARY_FMT.format(
             wafers=len(result.slot_images), n=len(result.unmatched_refs))
         if result.dropped:
-            summary += "\n" + i18n.KO.RESULT_DROPPED_FMT.format(names=short_names(result.dropped))
+            summary += "\n" + i18n.KO.RESULT_DROPPED_FMT.format(names=short_names(map(result.title, result.dropped)))
         dst = choice = None
         while self._working_xlsx is not None:
             from .widgets.save_name_dialog import SaveNameDialog
@@ -3242,6 +3243,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
             dropped=sorted(getattr(self._scan, "dropped", None) or ()),
             kla_folders=dict(getattr(self, "_kla_folders", {})),
             slot_numbers=self._slot_numbers(),
+            names=self._wafer_names(),
             # Wafer map — 슬롯마다 양쪽 사진 전부(매치 여부는 matches 로 가른다).
             slot_images={
                 name: ([it.path for it in s.ref_images],
@@ -3397,6 +3399,24 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
         결과↔검토를 오가며 이 함수가 다시 돌아도 왕복이 늘지 않는다.
         """
         return slot_numbers_of(self._scan, getattr(self, "_kla_folders", None))
+
+    def _wafer_names(self) -> dict:
+        """화면에 slot명 대신 적을 ``{slot명 → (WaferID, 카세트 슬롯 번호)}`` — 이름도 번호도 바뀔 것이 없으면 넣지 않는다.
+
+        짝을 찾은 KLA 웨이퍼는 slot명이 이미 WaferID 지만, 짝 없는 것은 slot명이 폴더 이름(검사 시각)이다."""
+        sr = self._scan
+        if sr is None:
+            return {}
+        from types import SimpleNamespace
+        gone = {n: s for n, (s, _only) in getattr(sr, "dropped", {}).items() if s is not None}
+        kla = getattr(self, "_kla_folders", None)
+        nums = {**slot_numbers_of(SimpleNamespace(slots=gone), kla), **self._slot_numbers()}
+        out = {n: (n, no) for n, no in nums.items()}
+        for metas in (getattr(self, "_slot_meta_ref", None), getattr(self, "_slot_meta_val", None)):
+            for n, m in (metas or {}).items():
+                if m.get("slot") and (n in sr.slots or n in gone):
+                    out[n] = (str(m["slot"]).strip().upper(), m.get("slot_no") or nums.get(n, ""))
+        return out
 
     @staticmethod
     def _title_fields(inp: SetupInput) -> dict[str, str]:

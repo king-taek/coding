@@ -329,7 +329,7 @@ def test_dialog_cap_and_conder_alert(styled_qapp, tmp_path):
         d.set_wafers([tmp_path / "LOT"], {tmp_path / "LOT": [w]})
         text = d.alert_label.text()
         assert "600" in text and "C1" in text
-        assert d.wafer_label(0) == "W1 · 슬롯 #3"
+        assert d.wafer_label(0) == "W1(#3)"
     finally:
         d.close()
         d.deleteLater()
@@ -1012,7 +1012,7 @@ def test_dialog_wafer_already_inside_lot_is_not_added_again(dlg, tmp_path, monke
     before = dlg.loaded_label.text()
     dlg.add_folders([wafer])
     assert dlg._roots == [lot] and not loads
-    assert dlg.notice_label.text() == i18n.KO.OVERKILL_NOTICE_DUP.format(name="W1")
+    assert dlg.notice_label.text() == i18n.KO.OVERKILL_NOTICE_DUP.format(name="GX57527979(#1)")
     # 거꾸로(웨이퍼를 먼저 담고 LOT) 겹쳐도 웨이퍼 · 사진 수는 한 번만 센다.
     dlg._roots, dlg._expand = [wafer, lot], {wafer: [wafer], lot: [wafer]}
     dlg._render_head()

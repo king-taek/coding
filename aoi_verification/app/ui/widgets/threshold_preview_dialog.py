@@ -70,7 +70,7 @@ from ...coords.pixel_size import scan_pixel_size_xy
 from ...coords.single_info import fmt_value
 from ...coords.zone_name import recipe_of
 from ..thread_pools import thread_pool
-from ...models.lot_info import read_active_slot, read_wafer_ids
+from ...models.lot_info import read_active_slot, read_wafer_ids, wafer_name
 from ...models.slot import _list_images, list_slot_dirs, wafer_title
 from ...threshold import batch as B
 from ...threshold import classify as CL
@@ -212,6 +212,7 @@ class WaferData:
     reasons: dict = field(default_factory=dict)     # 못 합친 웨이퍼 폴더 → 까닭(칩에 적는 글자) — :func:`_misfit`
     diffs: dict = field(default_factory=dict)       # 못 합친 웨이퍼 폴더 → 기준과 다른 값 — :func:`misfit_rows`
     has_scan: bool = False            # 폴더에 Scan 목록이 있다 — 칩의 [스캔] 을 켤 수 있다
+    wafer_id: str = ""                # WaferID(WaferInfo.ini) — 모르면 빈 글자(폴더 이름을 쓴다)
     slot: str = ""                    # 카세트 슬롯 번호(WaferInfo.ini ActiveSlot) — 모르면 빈 글자
     cut: tuple = ()                   # 장비 저장 상한에 닿은 웨이퍼 ((폴더, 상한), …) — Defect 가 일부만 있다
     recipe_id: tuple = ("", ())       # 어느 레시피로 스캔했나(SetupPath · 레시피 이름들) — :func:`rules.recipe_identity`
@@ -267,7 +268,7 @@ def load_wafer(folder: Path, report=lambda msg, done=0, total=0: None, stop=lamb
     defects, goods, note = P.load_all(folder)
     t1 = time.perf_counter()
     w = WaferData(folder, defects, goods, note=note, has_scan=(folder / SI.SCAN_LIST_NAME).is_file(),
-                  slot=read_active_slot(folder) or "", recipe_id=R.recipe_identity(folder),
+                  wafer_id=wafer_name(folder)[0], slot=read_active_slot(folder) or "", recipe_id=R.recipe_identity(folder),
                   optics=R.read_scan_optics(folder), source=R.scan_source(folder))
     if note:
         return w
@@ -332,6 +333,7 @@ def no_flt_dirs(p) -> list:
             continue
         photos = {f.name for f in _list_images(d)}
         if photos:
+            wafer_name(d)                   # 빨간 줄에 적을 이름 — 화면 스레드가 처음 읽지 않게
             out.append((d, all(n in photos or n.lower() == "thumbs.db" for n in names)))
     return out
 
@@ -360,8 +362,8 @@ def _folder_of(w: WaferData, d: P.Defect) -> Path:
 
 
 def _wafer_label(folder: Path, data: WaferData) -> str:
-    """LOT 안 웨이퍼 줄 이름 — ``폴더 · 슬롯 #N``(ActiveSlot), 모르면 폴더 이름만."""
-    return wafer_title(folder.name, data.slot)
+    """LOT 안 웨이퍼 줄 이름 — ``WaferID(#N)``, 모르면 폴더 이름만."""
+    return wafer_title(data.wafer_id or folder.name, data.slot)
 
 
 def _by_dir(zones: dict) -> dict:
@@ -2288,7 +2290,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
                 new.append(f)
         if dups:
             self._flash_chips([o for _f, o in dups], "dup")
-            self._show_notice(_KO.OVERKILL_NOTICE_DUP.format(name=dups[0][0].name), "info")
+            self._show_notice(_KO.OVERKILL_NOTICE_DUP.format(name=self._name_of(dups[0][0])), "info")
         if new:
             remember_folder(new[-1])
             self._roots += new
@@ -2310,7 +2312,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self._base_reset = False
         self._refresh_roots()
         snap["reset"] = self._base_reset
-        text = _KO.OVERKILL_NOTICE_REMOVED.format(name=folder.name)
+        text = _KO.OVERKILL_NOTICE_REMOVED.format(name=self._name_of(folder))
         if lost:
             text += _KO.OVERKILL_NOTICE_PICKS_LOST.format(n=lost)
         if self._base_reset:
@@ -2423,12 +2425,12 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         for r in self._roots:
             dirs = self._no_flt.get(r, ())
             for photos_only, fmt in ((True, _KO.OVERKILL_ALERT_PHOTOS_ONLY), (False, _KO.OVERKILL_ALERT_NO_FLT)):
-                names = [d.name for d, only in dirs if only == photos_only]
+                names = [wafer_title(*wafer_name(d)) for d, only in dirs if only == photos_only]
                 if names:
                     lines.append(fmt.format(n=len(names), names=" · ".join(names)))
         w = self._w
         for folder, cap in (w.cut if w is not None and not w.note else ()):
-            lines.append(_KO.OVERKILL_ALERT_CUT.format(name=folder.name, cap=cap))
+            lines.append(_KO.OVERKILL_ALERT_CUT.format(name=self._name_of(folder), cap=cap))
         self.alert.setStyleSheet(f"QFrame#alert {{ background: {theme.DANGER_TINT}; border-radius: 6px; }}")
         self.alert_label.setText("\n".join(lines))
         self.alert.setVisible(bool(lines))
@@ -2480,7 +2482,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
             added = [r for r in added if r not in dups]
             self._rebuild_owner()
             self._flash_chips(list(owners), "dup")
-            self._show_notice(_KO.OVERKILL_NOTICE_DUP.format(name=dups[0].name), "info")
+            self._show_notice(_KO.OVERKILL_NOTICE_DUP.format(name=self._name_of(dups[0])), "info")
         for r in self._roots:
             if r not in self._view and self._ready(r):
                 self._view[r] = self._default_view(r)
@@ -2562,8 +2564,19 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self._render_summary()
 
     # ------------------------------------------------------------------ 칩
+    def _name_of(self, folder: Path) -> str:
+        """화면에 적을 폴더 이름 — 웨이퍼면 ``WaferID(#N)``, LOT 이거나 아직 안 읽었으면 폴더 이름.
+        같은 웨이퍼의 폴더를 둘 넣었으면(전후 비교) 갈라 볼 수 있게 폴더 이름 그대로."""
+        data = self._cache.get(folder)
+        if data is None:
+            return folder.name
+        name = _wafer_label(folder, data)
+        if any(f != folder and _wafer_label(f, d) == name for f, d in self._cache.items() if f in self._owner):
+            return folder.name
+        return name
+
     def _chip_info(self, root: Path, included: set) -> _ChipInfo:
-        info = _ChipInfo(root, root.name, selected=root == self._sel, flash=self._flash.get(root, ""),
+        info = _ChipInfo(root, self._name_of(root), selected=root == self._sel, flash=self._flash.get(root, ""),
                          tip=str(root))
         ents = self._expand.get(root)
         if root in self._failed:
@@ -2597,7 +2610,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
                     else reasons.get(d, _KO.OVERKILL_CHIP_EX_RECIPE))
         if info.lot:
             info.tip += "\n" + "\n".join(
-                f"{d.name}   " + (f"{len(data[d].defects):,}" if d in included or (d in self._off and not data[d].note)
+                f"{self._name_of(d)}   " + (f"{len(data[d].defects):,}" if d in included or (d in self._off and not data[d].note)
                                   else why(d))
                 for d in owned)
             lst = [d for d in owned if not data[d].note]
@@ -2611,7 +2624,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         out = [d for d in active if d not in ok and not data[d].note]
         if out and not pending and self._w is not None and not self._w.note:
             base = self._owner.get(self._w.folder, self._w.folder)
-            info.tip += "\n" + _KO.OVERKILL_CHIP_BASE.format(name=base.name)      # 무엇과 비교해 빠졌나
+            info.tip += "\n" + _KO.OVERKILL_CHIP_BASE.format(name=self._name_of(base))      # 무엇과 비교해 빠졌나
         if not ok and active:
             info.state = "excluded"
             info.reason = why(out[0]) if out else _KO.OVERKILL_CHIP_EX_UNREAD
@@ -2700,7 +2713,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         if not groups:
             return
         from .recipe_diff_dialog import RecipeDiffDialog
-        dlg = RecipeDiffDialog(_KO.OVERKILL_DIFF_TITLE.format(name=root.name), self.diff_folder_rows(root), groups,
+        dlg = RecipeDiffDialog(_KO.OVERKILL_DIFF_TITLE.format(name=self._name_of(root)), self.diff_folder_rows(root), groups,
                                parent=self)
         dlg.finished.connect(dlg.deleteLater)
         sheets.run(dlg)
@@ -3714,7 +3727,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self._sync_sort_bar(bool(with_photo))
         missing = len(items) - len(with_photo)
         self.no_photo_label.setText(_KO.THRESH_PREVIEW_NO_PHOTO.format(n=f"{missing:,}") if missing else "")
-        self.filter_label.setText(_KO.OVERKILL_FILTER_ONLY.format(name=self._sel.name, n=len(items))
+        self.filter_label.setText(_KO.OVERKILL_FILTER_ONLY.format(name=self._name_of(self._sel), n=len(items))
                                   if self._sel is not None else "")
         self.empty_label.setText("" if items else (_KO.THRESH_PREVIEW_NONE_DROPPED
                                                    if self._tab == "drop" else _KO.THRESH_PREVIEW_NONE))
@@ -3836,7 +3849,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         top.addWidget(t)
         is_scan = isinstance(photo, QImage)
         sub = QLabel(f"Zone {name}" + (f" · {rec}" if rec else "")
-                     + (f" · {w.folders[d.wafer].name}" if len(w.folders) > 1 else "")
+                     + (f" · {self._name_of(w.folders[d.wafer])}" if len(w.folders) > 1 else "")
                      + (f" · {_KO.OVERKILL_SCAN_TAG}" if is_scan else ""), box)
         sub.setProperty("role", "muted")
         top.addWidget(sub, 1)
@@ -4894,7 +4907,8 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
             zones.append(RP.ZoneResult(name + (f" · {rec}" if rec else ""), self._count(key), len(drops),
                                        samples, len(drops) - len(have), new))
         where = (str(w.folder) if len(w.folders) <= 1 else
-                 f"{w.folder.parent}  ·  " + ", ".join(f.name for f in w.folders))
+                 f"{w.folder.parent}  ·  " + ", ".join(wafer_title(self._cache[f].wafer_id or f.name, self._cache[f].slot)
+                                                     if f in self._cache else f.name for f in w.folders))
         shown = len(self._overkill_photo_samples())
         if shown < len(self._overkill):              # 받는 사람이 '사진이 왜 일부뿐' 인지 알게
             where += "  ·  " + _KO.THRESH_EXPORT_OVERKILL_SHOWN.format(n=shown, m=len(self._overkill))

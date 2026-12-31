@@ -362,14 +362,14 @@ class ResultPage(QWidget):
         # 빈 쪽은 적지 않는다 — '검증 전용: 없음' 같은 줄은 읽을 것이 없다.
         if result.slot_only_ref:
             line(i18n.KO.RESULT_SLOT_ONLY_REF_FMT.format(
-                names=", ".join(result.slot_only_ref)), role="muted")
+                names=", ".join(map(result.title, result.slot_only_ref))), role="muted")
         if result.slot_only_val:
             line(i18n.KO.RESULT_SLOT_ONLY_VAL_FMT.format(
-                names=", ".join(result.slot_only_val)), role="muted")
+                names=", ".join(map(result.title, result.slot_only_val))), role="muted")
         if result.dropped:
-            line(i18n.KO.RESULT_DROPPED_FMT.format(names=", ".join(result.dropped)), role="muted")
+            line(i18n.KO.RESULT_DROPPED_FMT.format(names=", ".join(map(result.title, result.dropped))), role="muted")
         for side, fmt in (("ref", i18n.KO.RESULT_UNREAD_REF_FMT), ("val", i18n.KO.RESULT_UNREAD_VAL_FMT)):
-            names = [n for n, s in result.unread_slots if s == side]
+            names = [result.title(n) for n, s in result.unread_slots if s == side]
             if names:
                 line(fmt.format(names=", ".join(names)), role="muted")
 
@@ -471,6 +471,7 @@ class ResultPage(QWidget):
             review_scores=self._review_scores,
             coord_classical_refs=self._coord_classical_refs,
             match_coords=self._match_coords,
+            title_of=self._result.title,
         )
         sheets.run(dlg, full_bleed=True)
         if not dlg.new_matches:

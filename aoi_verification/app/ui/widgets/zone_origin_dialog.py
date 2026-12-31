@@ -37,6 +37,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFrame, Q
 from ... import i18n
 from ...coords import scan_image as SI
 from ...coords.single_info import fmt_value
+from ...models.lot_info import wafer_name
 from ...models.slot import wafer_title
 from ...threshold import browse as B
 from ...utils import image_io, paths
@@ -623,14 +624,14 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         new = [f for f in dict.fromkeys(map(Path, folders)) if f not in have]
         dup = [f for f in map(Path, folders) if f in have]
         if dup:
-            self._show_notice(_KO.OVERKILL_NOTICE_DUP.format(name=dup[0].name))
+            self._show_notice(_KO.OVERKILL_NOTICE_DUP.format(name=self._name_of(dup[0])))
         if new:
             remember_folder(new[-1])
             self._roots += new
             self._start_load()
 
     def remove_folder(self, folder: Path) -> None:
-        self._remove_roots([folder], folder.name)
+        self._remove_roots([folder], self._name_of(folder))
 
     def _remove_roots(self, folders: list, name: str) -> None:
         """고른 폴더 여럿을 한 번에 뺀다 — [되돌리기] 한 번으로 다 돌아온다."""
@@ -804,8 +805,10 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
 
     def wafer_label(self, n: int) -> str:
         folder = self._folder_of.get(n)
-        if folder is None:
-            return _KO.ZO_NO_SLOT
+        return _KO.ZO_NO_SLOT if folder is None else self._name_of(folder)
+
+    def _name_of(self, folder: Path) -> str:
+        """화면에 적을 폴더 이름 — 읽은 웨이퍼면 ``WaferID(#N)``, 아니면(LOT) 폴더 이름."""
         w = self._data.get(folder)
         if w is None:
             return folder.name
@@ -908,14 +911,14 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
 
     def _render_alert(self) -> None:
         lines = []
-        conder = [d.name for r in self._roots for d, _only in self._no_flt.get(r, ())]
+        conder = [wafer_title(*wafer_name(d)) for r in self._roots for d, _only in self._no_flt.get(r, ())]
         if conder:
             lines.append(_KO.ZO_NO_INFO_FMT.format(n=len(conder), names=" · ".join(conder[:6])
                                                    + (" …" if len(conder) > 6 else "")))
         cut = [self._data[d] for d in self._wafer_folders() if d in self._data and self._data[d].cap]
         if cut:
             lines.append(_KO.ZO_CAP_FMT.format(cap=cut[0].cap, n=len(cut)))
-        notes = [f"{d.name}: {self._data[d].note}" for d in self._wafer_folders()
+        notes = [f"{self._name_of(d)}: {self._data[d].note}" for d in self._wafer_folders()
                  if d in self._data and self._data[d].note]
         lines += notes[:3]
         self.alert_label.setText("\n".join(lines))

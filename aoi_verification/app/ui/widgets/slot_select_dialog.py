@@ -100,7 +100,7 @@ class _SlotCountScan(QThread):
             if wid:
                 self.signals.labeled.emit(self._token, name, wid, slot_no or "")
             else:
-                # KLA 가 아니면 WaferInfo.ini 의 ActiveSlot — 같은 `이름 · 슬롯 #N` 으로 보인다.
+                # KLA 가 아니면 WaferInfo.ini 의 ActiveSlot — 같은 `이름(#N)` 으로 보인다.
                 no = read_active_slot(Path(folder))
                 if no:
                     self.signals.labeled.emit(self._token, name, name, no)
@@ -137,7 +137,7 @@ class _SlotTile(NeonButton):
     def __init__(self, name: str, *, selected: bool = False, parent=None) -> None:
         super().__init__("", role="slotTile", parent=parent)
         self.name = name
-        # 타일에 보이는 이름 — 보통은 폴더명, KLA 면 'WaferID · 슬롯 #N'(`set_display`).
+        # 타일에 보이는 이름 — 보통은 폴더명, KLA 면 'WaferID(#N)'(`set_display`).
         self.display = name
         self.setCheckable(True)
         self.setChecked(bool(selected))
@@ -209,7 +209,7 @@ class _SlotTile(NeonButton):
         self._badge.raise_()
 
     def set_display(self, text: str) -> None:
-        """타일 이름을 바꾼다(`이름 · 슬롯 #N`).  폴더명은 툴팁에 남긴다."""
+        """타일 이름을 바꾼다(`이름(#N)`).  폴더명은 툴팁에 남긴다."""
         self.display = text
         self.setAccessibleName(text)
         self.setToolTip(f"{text}\n{self.name}" if text != self.name else self.name)
@@ -268,6 +268,7 @@ class SlotSelectDialog(QDialog):
                  title: Optional[str] = None,
                  hint: Optional[str] = None,
                  notes: Optional[dict] = None,
+                 titles: Optional[dict] = None,
                  search_placeholder: Optional[str] = None,
                  parent=None) -> None:
         """``ref_dirs``·``val_root`` 를 주면 슬롯마다 사진 수를 **워커가** 채운다.
@@ -302,6 +303,9 @@ class SlotSelectDialog(QDialog):
         self._count_token = 0
         self._count_scan: Optional[_SlotCountScan] = None
         self._build()
+        for name, text in (titles or {}).items():
+            if name in self._tiles:
+                self._tiles[name].set_display(text)
         lines = min(2, max((t.count("\n") + 1 for t in (notes or {}).values()), default=1))
         for name, text in (notes or {}).items():
             if name in self._tiles:
@@ -328,7 +332,7 @@ class SlotSelectDialog(QDialog):
         self._apply_count(slot)
 
     def _on_labeled(self, token: int, slot: str, wafer_id: str, slot_no: str) -> None:
-        """타일 이름을 `이름 · 슬롯 #N` 으로(KLA: 정보파일, 그 밖: WaferInfo.ini — 최신 세대만)."""
+        """타일 이름을 `이름(#N)` 으로(KLA: 정보파일, 그 밖: WaferInfo.ini — 최신 세대만)."""
         if token != self._count_token:
             return
         tile = self._tiles.get(slot)

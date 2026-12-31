@@ -1555,19 +1555,19 @@ class ExcelExporter(QThread):
         r = 2
         for s in self._result.slot_only_ref:
             ws.cell(row=r, column=1, value="기준 전용")
-            ws.cell(row=r, column=2, value=s)
+            ws.cell(row=r, column=2, value=self._result.title(s))
             r += 1
         for s in self._result.slot_only_val:
             ws.cell(row=r, column=1, value="검증 전용")
-            ws.cell(row=r, column=2, value=s)
+            ws.cell(row=r, column=2, value=self._result.title(s))
             r += 1
         for s in self._result.dropped:          # 후보 선별에서 뺀 웨이퍼 — 말없이 사라지지 않게
             ws.cell(row=r, column=1, value=i18n.KO.DROPPED_WORD)
-            ws.cell(row=r, column=2, value=s)
+            ws.cell(row=r, column=2, value=self._result.title(s))
             r += 1
         for s, side in self._result.unread_slots:
             ws.cell(row=r, column=1, value=i18n.KO.SLOT_MISMATCH_UNREAD[side])
-            ws.cell(row=r, column=2, value=s)
+            ws.cell(row=r, column=2, value=self._result.title(s))
             r += 1
         # 다른 시트와 같은 모양(현택님 2026-11-25 Q4): 남색 머리 · 흰 굵은 글자 · 가는 격자 ·
         # 가운데 정렬 · 열 너비 15 · 머리 줄 고정.  값은 그대로다.

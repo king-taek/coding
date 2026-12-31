@@ -76,7 +76,8 @@ from ...coords import map_facets as mf, resolve_batch
 from ...coords.wafer_map import (ALL_SLOTS_KEY, FLT_KEY_PREFIX, MapData, SOURCE_ASSUMED,
                                  build_map, is_high_risk, slot_maps, warning_reasons)
 from ...models.result import FinalResult
-from ...models.slot import _enum_slot_dirs, _list_images, _looks_like_lot, list_slot_dirs
+from ...models.lot_info import wafer_name
+from ...models.slot import _enum_slot_dirs, _list_images, _looks_like_lot, list_slot_dirs, wafer_title
 from ...utils import image_io, nas_wait
 from ..input_mode import QuietFocusButton, ring_visible
 from .. import motion, theme
@@ -1221,7 +1222,7 @@ class WaferMapDialog(DropTarget, QDialog):
             self.slot_combo = QComboBox(self)
             self.slot_combo.addItem(i18n.KO.WAFER_MAP_ALL_SLOTS, ALL_SLOTS_KEY)
             for name in sorted(self._result.slot_images):
-                self.slot_combo.addItem(name, name)
+                self.slot_combo.addItem(self._result.title(name), name)
             self.slot_combo.setMinimumWidth(220)
             self.slot_combo.currentIndexChanged.connect(self._on_slot_changed)
             top.addWidget(self.slot_combo)
@@ -1637,6 +1638,7 @@ class WaferMapDialog(DropTarget, QDialog):
         """폴더 판정(슬롯/LOT)부터 워커 — 고른 순간 '폴더 탐색 중' 이 뜬다."""
         remember_folder(folder)
         self._folder = folder
+        self._folder_name = folder.name
         self._images = []
         self.folder_label.setText(str(folder))
         self._empty_open.set_empty(False)
@@ -1652,6 +1654,8 @@ class WaferMapDialog(DropTarget, QDialog):
             if kind == "empty":
                 return MapData(None, (), ()), None, (kind, slots, {})
             data, owner = folder_map([folder] if kind == "slot" else [slots[n] for n in sorted(slots)], report)
+            if kind == "slot":
+                wafer_name(folder)                  # 화면 스레드가 처음 읽지 않게
             if not data.points and not data.unplaced:
                 kind = "empty"                      # 기록 파일이 비어 있다 — 그릴 것이 없다
             return data, None, (kind, slots, owner)
@@ -1659,6 +1663,8 @@ class WaferMapDialog(DropTarget, QDialog):
         def done(data, _right, extra):
             kind, slots, owner = extra or ("empty", {}, {})
             self._lot_slots = slots
+            if kind == "slot":
+                self._folder_name = wafer_title(*wafer_name(folder))
             self._scan_owner = owner
             self.slots_btn.setVisible(kind == "lot")
             if kind == "missing":
@@ -1764,7 +1770,7 @@ class WaferMapDialog(DropTarget, QDialog):
             return i18n.KO.WAFER_MAP_IMAGES_FMT.format(n=len(self._images))
         assert self._folder is not None
         if not self._lot_slots:
-            return self._folder.name
+            return self._folder_name
         total = len(self._lot_slots)
         if self._selected is None:
             return i18n.KO.WAFER_MAP_LOT_ALL_FMT.format(lot=self._folder.name,

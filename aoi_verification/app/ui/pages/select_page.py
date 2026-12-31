@@ -438,6 +438,7 @@ class _SidePanel(QFrame):
             data=self._cached,
             actions=self._actions,
             parent=self,
+            slot_numbers=self._slot_numbers,
         )
         dlg.selection_action.connect(
             lambda action_id, items: self.selection_action.emit(
@@ -1512,7 +1513,7 @@ class SelectPage(ProgressRowMixin, QWidget):
         if not items and not already:
             return
         if panel == self.PANEL_RIGHT:
-            win = ZoomWindow(slot, items, source,
+            win = ZoomWindow(wafer_title(slot, self._slot_numbers.get(slot)), items, source,
                              already_matched_items=already,
                              view_only=view_only,
                              actions=self.right_panel._actions,
@@ -1521,7 +1522,7 @@ class SelectPage(ProgressRowMixin, QWidget):
                 lambda act, sel: self._on_batch_action(panel, act, sel)
             )
         else:
-            win = ZoomWindow(slot, items, source,
+            win = ZoomWindow(wafer_title(slot, self._slot_numbers.get(slot)), items, source,
                              already_matched_items=already,
                              view_only=view_only, parent=self)
             win.action_requested.connect(
@@ -1600,6 +1601,7 @@ class SelectPage(ProgressRowMixin, QWidget):
                 ("recenter", i18n.KO.BTN_BACK_TO_CENTER, "ghost"),
             ],
             parent=self,
+            slot_numbers=self._slot_numbers,
         )
         dlg.selection_action.connect(
             lambda action_id, items: self._on_batch_action(

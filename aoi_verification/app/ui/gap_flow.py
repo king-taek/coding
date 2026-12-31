@@ -16,7 +16,7 @@ from pathlib import Path
 from PyQt6.QtWidgets import QMessageBox
 
 from .. import i18n
-from ..models.slot import ImageItem, Slot
+from ..models.slot import ImageItem, Slot, wafer_title
 from ..workers import wafer_gaps as wg
 from . import deferred
 from .detached import BgCall, start_detached
@@ -200,9 +200,14 @@ class GapFlow:
     def _show_gaps(self) -> None:
         if self._cross_stage == "B":        # 2차 선별 화면에는 이 줄이 없다
             return
-        dropped = sorted(self._scan.dropped) if self._scan is not None else []
+        names = self._wafer_names()
+
+        def shown(n):
+            return wafer_title(*names.get(n, (n, "")))
+        dropped = [shown(n) for n in sorted(self._scan.dropped)] if self._scan is not None else []
         busy = self._gap_pool is not None or self._gap_adding
-        self._select_page.gap_bar.show_state(self._seen_gaps(), dropped, side_names=self._gap_sides(),
+        gaps = [replace(g, look=replace(g.look, label=shown(self._gap_wafer(g)))) for g in self._seen_gaps()]
+        self._select_page.gap_bar.show_state(gaps, dropped, side_names=self._gap_sides(),
                                              restart=self._gap_restart, busy=busy)
 
     # -- 버튼 --------------------------------------------------------------
@@ -217,7 +222,8 @@ class GapFlow:
             words.setdefault(self._gap_wafer(g), []).append(replace(g, look=replace(g.look, label="")))
         words = {n: "\n".join(" ".join(w.split()) for w in gap_words(gs, self._gap_sides())) for n, gs in words.items()}
         dlg = SlotSelectDialog(names, preselected=names if all_on else (), title=title, parent=self,
-                               notes={n: words.get(n, "") for n in names})
+                               notes={n: words.get(n, "") for n in names},
+                               titles={n: wafer_title(*v) for n, v in self._wafer_names().items()})
         sheets.run(dlg)
         return sorted(dlg.selected) if dlg.accepted_ok else []
 

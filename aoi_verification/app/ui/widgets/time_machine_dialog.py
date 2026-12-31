@@ -651,7 +651,7 @@ class _FilmDelegate(QStyledItemDelegate):
             painter.translate(div.left() + 5, div.bottom())
             painter.rotate(-90)
             txt = QRectF(0, 0, div.height(), div.width() - 5)
-            name = QFontMetrics(f).elidedText(TM.wafer_label(w) if w else "", Qt.TextElideMode.ElideLeft,
+            name = QFontMetrics(f).elidedText(TM.wafer_shown(w) if w else "", Qt.TextElideMode.ElideLeft,
                                               int(txt.width()))
             painter.drawText(txt, Qt.AlignmentFlag.AlignCenter, name)
             painter.restore()
@@ -1770,7 +1770,7 @@ class TimeMachineDialog(DropTarget, QDialog):
         if res.tool:
             out.append(res.tool)
         if res.wafer_dirs:
-            out.append(", ".join(TM.wafer_label(d) for d in res.wafer_dirs))
+            out.append(", ".join(TM.wafer_shown(d) for d in res.wafer_dirs))
         if res.offset_applied:
             out.append(_KO.TM_OFFSET_FMT.format(dx=res.offset[0], dy=res.offset[1]))
         return out
@@ -1823,7 +1823,7 @@ class TimeMachineDialog(DropTarget, QDialog):
         self.base_combo.setCurrentIndex(k)
         self.base_combo.blockSignals(False)
         order = self._wafer_order()
-        name = TM.wafer_label(self._wafer)
+        name = TM.wafer_shown(self._wafer)
         self.wafer_label.setText(_KO.TM_WAFER_POS_FMT.format(name=name, k=order.index(self._wafer) + 1, n=len(order))
                                  if len(order) > 1 else name)
 
@@ -2095,7 +2095,7 @@ class TimeMachineDialog(DropTarget, QDialog):
 
         def work():
             for w in order:
-                TM.wafer_label(w)                        # 화면 스레드가 처음 읽지 않게
+                TM.wafer_shown(w)                        # 화면 스레드가 처음 읽지 않게
             return [(w, TM.list_photos(w)) for w in order]
         bg = BgCall(work, gen=self._strip_gen, failed=[])
         bg.done.connect(self._on_strip)
@@ -2149,7 +2149,7 @@ class TimeMachineDialog(DropTarget, QDialog):
         self.film.clear()
         for w, ph in self._strip[:FILM_MAX]:
             it = QListWidgetItem()
-            it.setToolTip(f"{TM.wafer_label(w)}\n{ph.name}")
+            it.setToolTip(f"{TM.wafer_shown(w)}\n{ph.name}")
             icon = self._film_icons.get(ph)
             if icon is not None and not icon.isNull():
                 it.setIcon(icon)                          # 다시 그려도 읽은 그림은 그대로(다시 읽지 않는다)
