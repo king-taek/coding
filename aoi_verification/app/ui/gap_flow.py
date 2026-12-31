@@ -106,7 +106,10 @@ class GapFlow:
         if gather:                          # 다시 확인은 말한 것만 다시 본다
             said = {(g.look.slot, g.look.side) for g in self._gaps}
             looks = [k for k in looks if (k.slot, k.side) in said]
-        empty, names, ids = dict(self._gap_empty), {}, {}
+        empty = dict(self._gap_empty)
+        # 다시 읽는 동안에도 아는 이름을 쓴다.
+        names = {n: v for n, v in self._gap_empty_names.items() if n in empty}
+        ids = {n: v for n, v in self._gap_empty_ids.items() if n in empty}
         self._gap_empty_names, self._gap_empty_ids = names, ids
 
         def work():

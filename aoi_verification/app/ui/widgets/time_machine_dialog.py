@@ -39,6 +39,7 @@ from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayou
 from ... import i18n
 from ...config import CONFIG
 from ...coords import clear_caches
+from ...coords.ini_text import read_failures
 from ...coords.models import NUMBER_WARN_NO_GRID
 from ...coords.single_info import number_warn_line
 from ...models import time_machine as TM
@@ -1145,7 +1146,8 @@ class TimeMachineDialog(DropTarget, QDialog):
 
         def work():
             units = TM.units_of_lot(lot)
-            names.update({w: TM.wafer_shown(w) for w in shown})      # 화면 스레드가 다시 읽지 않게
+            for w in shown:                          # 화면 스레드가 다시 읽지 않게
+                self._shown_name(w, names)
             return units
         bg = BgCall(work, gen=self._add_gen)
         bg.done.connect(self._on_reread)
@@ -1247,7 +1249,7 @@ class TimeMachineDialog(DropTarget, QDialog):
         def work():
             op = TM.open_path(p)
             if op is not None and op.wafer is not None:
-                names[op.wafer] = TM.wafer_shown(op.wafer)
+                self._shown_name(op.wafer, names)
             return op
         bg = BgCall(work, gen=self._gen)
         bg.done.connect(self._on_opened)
@@ -1786,11 +1788,16 @@ class TimeMachineDialog(DropTarget, QDialog):
                 bits.append(", ".join(other))
         return " · ".join(bits)
 
-    def _shown_name(self, wafer: Path) -> str:
+    def _shown_name(self, wafer: Path, names: Optional[dict] = None) -> str:
         """화면에 적을 ``WaferID(#N)`` — 한 번 읽으면 들고 있는다(다른 화면이 기억을 비워도 다시 그릴 때 서버를 읽지 않게)."""
-        if wafer not in self._shown_names:
-            self._shown_names[wafer] = TM.wafer_shown(wafer)
-        return self._shown_names[wafer]
+        names = self._shown_names if names is None else names
+        name = names.get(wafer)
+        if name is None:
+            before = read_failures()
+            name = TM.wafer_shown(wafer)
+            if read_failures() == before:           # 끊긴 순간에 읽은 이름은 들고 있지 않는다 — 다시 그릴 때 되살아나게
+                names[wafer] = name
+        return name
 
     def tile_details(self, res: TM.StepResult) -> List[str]:
         """칸 툴팁에만 넣는 자세한 정보 — 장비 · 웨이퍼 · 보정."""

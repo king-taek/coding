@@ -33,6 +33,7 @@ from . import deferred, theme
 from ..coords import kla_info
 from ..models import cross_check
 from ..models import session as session_mod
+from ..coords.ini_text import read_failures
 from ..models.lot_info import slot_numbers_of
 from ..models.result import FinalResult, MatchResult, MissEntry, extract_result, short_names
 from ..models.slot import (LOT_SEP, ImageItem, ScanResult, drop_empty_unmatched,
@@ -1399,6 +1400,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
         wakelock.acquire()
         self._reread_todo = []
         self._gap_empty = {}
+        self._gap_empty_names, self._gap_empty_ids = {}, {}
         self._shown_nos = {}
         if self._select_page is not None:
             self._reset_gaps()              # 지난 실행의 줄이 새 선별에 남지 않게
@@ -3091,7 +3093,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
                 lot_names(getattr(self._input, "extract_roots", None) or []),
                 getattr(self._input, "extract_machines", None) or [])))
         result.dropped = sorted(getattr(self._scan, "dropped", None) or ())
-        result.names = self._wafer_names()
+        result.names = self._gap_titles()          # 사진이 없어 빠진 폴더를 뺐을 수도 있다
         from ..workers import exporter as ex
 
         from_select = self._stack.currentWidget() is self._select_page
@@ -3418,9 +3420,12 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
         nums: dict = {}
         for n, s in {**gone, **sr.slots}.items():
             key = (n, s.ref_dir, s.val_dir, n in kla)
-            if key not in self._shown_nos:
-                self._shown_nos[key] = slot_numbers_of(SimpleNamespace(slots={n: s}), kla).get(n, "")
-            nums[n] = self._shown_nos[key]
+            nums[n] = self._shown_nos.get(key)
+            if nums[n] is None:
+                before = read_failures()
+                nums[n] = slot_numbers_of(SimpleNamespace(slots={n: s}), kla).get(n, "")
+                if read_failures() == before:       # 끊긴 순간의 '번호 없음' 은 들고 있지 않는다
+                    self._shown_nos[key] = nums[n]
         out = {**(more or {}), **{n: (n, n, nums.get(n, "")) for n in (*sr.slots, *gone)}}
         for metas in (getattr(self, "_slot_meta_ref", None), getattr(self, "_slot_meta_val", None)):
             for n, m in (metas or {}).items():

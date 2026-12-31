@@ -270,3 +270,60 @@ def test_late_folder_of_a_dropped_wafer_keeps_its_own_name(styled_qapp, win, tmp
     win._scan.undrop("34155087EWC0")
     page.undrop_slots(["34155087EWC0"])
     assert {n: len(x.ref_images) for n, x in win._scan.slots.items()} == {"34155087EWC0": 4, b: 8, "34155086EWF1": 8}
+
+
+def test_a_dropped_empty_folder_is_called_the_same_everywhere(styled_qapp, win, tmp_path, monkeypatch):    # noqa: F811
+    """사진이 없는 KLA 폴더를 뺀 뒤 저장 — 저장 창 요약 · 엑셀도 선별 줄과 같은 이름으로.  다시 확인하는 동안에도 이름이 바뀌지 않는다."""
+    from .test_wafer_gaps import go, settle
+    listed_kla(tmp_path, KLA, "34155087EWC0", 20, 0)
+    listed_kla(tmp_path, "2026-09-24-19-12_21", "34155086EWF1", 21, 8)
+    (tmp_path / "val").mkdir()
+    page, bar = go(styled_qapp, win, tmp_path, extract=True)
+    bar.btn_recheck.click()
+    assert "34155087EWC0(#20)" in bar.label.full_text(), "확인하는 동안"
+    settle(styled_qapp, win)
+    win._on_gap_drop()
+    assert "34155087EWC0(#20)" in bar.dropped.full_text()
+    seen = []
+    from aoi_verification.app.ui.widgets import save_name_dialog as sn
+
+    class Stop(Exception):
+        pass
+
+    def dialog(*a, **k):
+        seen.append(k["summary"])
+        raise Stop
+    monkeypatch.setattr(sn, "SaveNameDialog", dialog)
+    with pytest.raises(Stop):
+        win._finish_extract({"34155086EWF1": list(win._scan.slots["34155086EWF1"].ref_images)})
+    assert "34155087EWC0(#20)" in seen[0] and KLA not in seen[0]
+
+
+def test_a_name_read_while_the_server_is_down_is_not_kept(styled_qapp, win, tmp_path, monkeypatch):    # noqa: F811
+    from aoi_verification.app.coords.ini_text import note_read_failure
+    from aoi_verification.app.models import time_machine as TM
+    from aoi_verification.app.models.slot import ScanResult, Slot
+    from aoi_verification.app.ui import main_window as MW
+    from aoi_verification.app.ui.widgets.time_machine_dialog import TimeMachineDialog
+    d = camtek(tmp_path, "W3", "W3", 3)
+    down = [True]
+
+    def flaky(real, empty):
+        def read(*a, **k):
+            if down[0]:
+                note_read_failure(OSError(5, "끊김"))
+                return empty
+            return real(*a, **k)
+        return read
+    monkeypatch.setattr(MW, "slot_numbers_of", flaky(MW.slot_numbers_of, {}))
+    monkeypatch.setattr(TM, "wafer_shown", flaky(TM.wafer_shown, "W3"))
+    win._shown_nos = {}
+    win._scan = ScanResult(slots={"W3": Slot("W3", ref_dir=d)}, ref_only=[], val_only=[])
+    win._slot_meta_ref = win._slot_meta_val = {}
+    dlg = TimeMachineDialog()
+    try:
+        assert win._wafer_names()["W3"] == "W3" and dlg._shown_name(d) == "W3"
+        down[0] = False
+        assert win._wafer_names()["W3"] == "W3(#3)" and dlg._shown_name(d) == "W3(#3)"
+    finally:
+        dlg.deleteLater()
