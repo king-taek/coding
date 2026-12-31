@@ -367,3 +367,12 @@ def test_time_machine_screen_reads_names_from_one_place():
     src = Path(D.__file__).read_text(encoding="utf-8")
     assert src.count("TM.wafer_shown(") == 1 and "TM.wafer_label(" not in src
     assert D._no_slot("34155087EWC0(#20)") == "34155087EWC0" == D._no_slot("34155087EWC0")
+
+
+def test_wafer_map_sheet_names_a_kla_folder_by_wafer():
+    from types import SimpleNamespace
+    from aoi_verification.app.workers.exporter import ExcelExporter
+    r = FinalResult("single", "A", "B", names={KLA: "34155087EWC0(#20)", "W1": "W1(#3)"}, slot_numbers={"W1": "3", "W2": "4"})
+    show = lambda *a, **k: ExcelExporter._slot_with_number(SimpleNamespace(_result=r), *a, **k)      # noqa: E731
+    assert [show(KLA), show("W1"), show("W2"), show("W9")] == ["34155087EWC0\n(#20)", "W1\n(#3)", "W2\n(#4)", "W9"]
+    assert show("LOT/W1", shown="W1") == "W1"

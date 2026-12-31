@@ -652,6 +652,9 @@ class ExcelExporter(QThread):
         여기 한 곳에서 만든다.  여러 줄이 되므로 호출부는 wrap_text 를 줘야 한다.
         ``shown`` 은 화면에 쓸 이름(기본은 ``slot`` 그대로) — 번호는 ``slot`` 으로 찾는다.
         """
+        named = self._result.names.get(slot) if shown is None else None
+        if named:                               # 짝 없는 KLA 웨이퍼는 slot명이 폴더 이름이다 — WaferID 로
+            return named.replace("(#", "\n(#", 1)
         text = shown or slot
         num = (self._result.slot_numbers or {}).get(slot)
         return f"{text}\n{SLOT_NUMBER_FMT.format(num=num)}" if num else text

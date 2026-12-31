@@ -40,7 +40,7 @@ from ..models.slot import (LOT_SEP, ImageItem, ScanResult, drop_empty_unmatched,
                            kla_folder_slot_no, merge_unmatched_by_wafer_id,
                            push_one_sided_to_unmatched,
                            rename_slots_by_wafer_id, scan, scan_lots, typo_pairs,
-                           wafer_ids_from_broken_info, wafer_title, wafer_titles)
+                           wafer_ids_from_broken_info, wafer_titles)
 from ..utils import nas_wait, paths, wafer_id, wakelock
 from ..utils import prefs as _prefs
 from ..utils.prefs import AutomationLevel, EngineMode
@@ -1630,7 +1630,8 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
             # 깨진 .001 에는 결함 좌표도 없다 — 짝을 지었어도 좌표 매칭이 안 되므로 알린다.
             notes.append(i18n.KO.KLA_INFO_BROKEN_FMT.format(
                 n=len(broken), k=sum(1 for _n, _w, ok in broken if ok),
-                names=", ".join(wafer_title(w, kla_folder_slot_no(n)) if w else n for n, w, _ok in broken)))
+                # 폴더 이름을 그대로 — 고칠 폴더를 찾아야 하고, 여기 WaferID 는 파일 이름에서 본 것이라 확실하지 않다.
+                names=", ".join(f"{n}({w})" for n, w, _ok in broken)))
         # 사진이 한 장도 없는데 짝도 못 찾은 폴더는 손댈 게 없으므로 제외(그냥 넘어감).
         drop_empty_unmatched(sr)
         try:
