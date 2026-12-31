@@ -125,6 +125,7 @@ class SetupPage(QWidget):
     update_check_requested = pyqtSignal()            # '업데이트 확인' 버튼
     extract_mode_changed = pyqtSignal(bool)          # Defect 추출 ↔ 매칭 (레일 단계 이름)
     cross_mode_changed = pyqtSignal(bool)            # 교차검증 스위치 (레일 단계 이름)
+    auto_all_changed = pyqtSignal(bool)              # 모든 사진 자동 (레일에서 후보 선별을 뺀다)
     page_changed = pyqtSignal(str)                   # 왼쪽 메뉴로 바꾼 화면(창이 단계 줄을 감춘다)
     tool_fullscreen_changed = pyqtSignal(bool)       # Wafer Map '맵만 보기' (창이 여정 레일을 감춘다)
 
@@ -1189,6 +1190,8 @@ class SetupPage(QWidget):
                                            i18n.KO.AUTOMATION_AUTO_ALL)
         self.auto_group.selection_changed.connect(
             lambda key: _prefs.patch(automation_level=key))
+        self.auto_group.selection_changed.connect(
+            lambda _key: self.auto_all_changed.emit(self.is_auto_all()))
         auto_row = self._labeled_segment_row(card, i18n.KO.AUTOMATION_TITLE,
                                              self.auto_group)
         col.addWidget(auto_row)
@@ -2400,6 +2403,10 @@ class SetupPage(QWidget):
     def is_cross_mode(self) -> bool:
         """교차검증 스위치 — 추출 모드에서는 숨겨지므로 꺼진 것으로 본다."""
         return not self._extract_mode and self._cross_switch.isChecked()
+
+    def is_auto_all(self) -> bool:
+        """'모든 사진 자동' — 후보 선별을 거치지 않는다."""
+        return self.auto_group.current_key() == AutomationLevel.AUTO_ALL
 
     def set_extract_mode(self, on: bool) -> None:
         """Defect 추출 ↔ 매칭 검증.  **같은 화면**에서 한쪽만 받도록 바꾼다(사용자 결정).

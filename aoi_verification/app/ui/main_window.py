@@ -3420,6 +3420,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._setup_page.update_check_requested.connect(self._manual_update_check)
         self._setup_page.extract_mode_changed.connect(self._on_extract_mode_changed)
         self._setup_page.cross_mode_changed.connect(self._on_extract_mode_changed)
+        self._setup_page.auto_all_changed.connect(self._on_extract_mode_changed)
+        self._sync_rail(self._setup_page)             # 지난번 자동화 수준을 기억하므로 켤 때부터 맞춘다
         # Wafer Map '맵만 보기' — 시트일 때처럼 상태바까지 비켜 준다.
         self._setup_page.tool_fullscreen_changed.connect(self._on_tool_fullscreen)
         # 사진 정보 · Wafer Map · GL 화면에서는 위 단계 줄에 단계 대신 화면 제목을 띄운다(사용자 요청).
@@ -3678,6 +3680,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         먼저 채워지고, 창은 그 뒤에 화면을 밀어 넣는다(21안-A)."""
         idx = self._rail_index(w)
         self._rail.set_labels(self._rail_labels(w))
+        self._rail.set_skipped(self._rail_skipped(w))
         self._rail.set_current(idx, animate=animate)
         self._rail.set_navigable(self._rail_routes(idx))
 
@@ -3696,6 +3699,15 @@ class MainWindow(MultiValFlow, QMainWindow):
             return i18n.KO.EXTRACT_JOURNEY_RAIL_STEPS
         return (i18n.KO.CROSS_JOURNEY_RAIL_STEPS if cross
                 else i18n.KO.JOURNEY_RAIL_STEPS)
+
+    def _rail_skipped(self, w: QWidget) -> tuple[int, ...]:
+        """거치지 않아 레일에서 빼는 단계 — '모든 사진 자동' 의 후보 선별(교차검증은 1차 · 2차 둘 다)."""
+        if w is self._setup_page and self._setup_page is not None:
+            auto, cross = self._setup_page.is_auto_all(), self._setup_page.is_cross_mode()
+        else:
+            auto = getattr(self._input, "automation_level", "") == AutomationLevel.AUTO_ALL
+            cross = bool(self._cross_stage)
+        return () if not auto else (1, 4) if cross else (1,)
 
     def _on_extract_mode_changed(self, _on: bool) -> None:
         self._sync_rail(self._stack.currentWidget())

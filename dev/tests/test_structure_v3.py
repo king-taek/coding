@@ -234,6 +234,65 @@ def test_review_to_setup_asks_before_discarding_everything(window, monkeypatch):
     assert reset == [1], "'예' 인데 되돌아가지 않았다"
 
 
+def _painted_rail(rail) -> list:
+    """레일이 실제로 그린 단계 이름 — 자리(클릭 영역)가 있는 것만."""
+    rail.grab()
+    return [t for t, r in zip(rail._labels, rail._hit) if not r.isNull()]
+
+
+def test_rail_drops_the_steps_it_never_passes(window):
+    """흠 7(2026-12-31) — '모든 사진 자동' 은 후보 선별을 거치지 않는다.  남아서 ✓ 가 찍히면 안 된다."""
+    from aoi_verification.app.utils.prefs import AutomationLevel
+    page, rail = window._setup_page, window._rail
+    window.resize(1400, 900)
+    assert _painted_rail(rail) == ["설정", "후보 선별", "매칭", "매치 검토", "결과"]
+    page.auto_group.set_current_key(AutomationLevel.AUTO_ALL, emit=True)
+    assert _painted_rail(rail) == ["설정", "매칭", "매치 검토", "결과"], "고르는 순간 바뀐다"
+    page._cross_switch.setChecked(True)
+    assert _painted_rail(rail) == ["설정", "1차 매칭", "1차 검토", "2차 매칭", "2차 검토", "결과"]
+    page._cross_switch.setChecked(False)
+    page.set_extract_mode(True)
+    assert _painted_rail(rail) == ["설정", "저장"]
+    page.set_extract_mode(False)
+    page.auto_group.set_current_key(AutomationLevel.USER_SELECT, emit=True)
+    assert _painted_rail(rail) == ["설정", "후보 선별", "매칭", "매치 검토", "결과"]
+
+
+def test_rail_is_right_from_the_first_screen(styled_qapp, monkeypatch, isolated_cache):
+    """지난번에 '모든 사진 자동' 으로 끝냈으면 켜자마자 그 단계 줄이다(값을 기억하는 칸이다)."""
+    from aoi_verification.app.utils import prefs
+    from aoi_verification.app.utils.prefs import AutomationLevel
+    monkeypatch.setattr(mw.MainWindow, "_check_for_update_async", lambda self: None)
+    monkeypatch.setattr(mw.MainWindow, "_start_backend_import_async", lambda self: None)
+    before = prefs.load().automation_level
+    prefs.patch(automation_level=AutomationLevel.AUTO_ALL)
+    win = mw.MainWindow()
+    try:
+        win.resize(1400, 900)
+        assert _painted_rail(win._rail) == ["설정", "매칭", "매치 검토", "결과"]
+    finally:
+        prefs.patch(automation_level=before)
+        win.close()
+        win.deleteLater()
+
+
+def test_a_running_session_keeps_its_own_steps(window, tmp_path):
+    """뒤 화면은 **시작한 실행** 의 자동화 수준을 따른다 — 눌러서 돌아가는 곳도 그대로다."""
+    from aoi_verification.app.ui.pages.setup_page import SetupInput
+    from aoi_verification.app.utils.prefs import AutomationLevel
+    window._input = SetupInput(mode="single", ref_root=tmp_path, val_root=tmp_path, ref_machine="A",
+                               val_machine="B", threshold=.5, automation_level=AutomationLevel.AUTO_ALL)
+    went: list = []
+    window._reenter_review = lambda: went.append("review")
+    window._show_page(window._result_page, animate=False)
+    assert _painted_rail(window._rail) == ["설정", "매칭", "매치 검토", "결과"]
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    QTest.mouseClick(window._rail, Qt.MouseButton.LeftButton, pos=window._rail._hit[3].center())
+    assert went == ["review"], "번호를 당기면서 다른 단계로 갔다"
+    window._input = None
+
+
 def test_rail_click_area_covers_the_label_not_just_the_dot(styled_qapp):
     """작은 점만 노리게 하지 않는다 — 표식+이름 전체가 클릭 영역이다."""
     rail = JourneyRail()
