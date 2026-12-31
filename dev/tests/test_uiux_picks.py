@@ -167,3 +167,42 @@ def test_close_asks_during_cross_second_select(monkeypatch, decided, lost):
     stub._cross_stage = "B"
     assert mw.MainWindow._confirm_close(stub) is False
     assert asked == [mw.i18n.KO.CLOSE_CONFIRM_FMT.format(lost=lost)]
+
+
+@pytest.mark.parametrize("where, phase, auto, extract, back", [
+    ("select", "A_SELECT", False, False, "(다음에 켜면 폴더·호기와 고른 사진 2장만 돌아옵니다)"),
+    ("match", "A_MATCH", False, False, "(다음에 켜면 폴더·호기와 고른 사진 3장만 돌아옵니다)"),
+    ("match", "A_MATCH", True, False, "(다음에 켜면 폴더·호기만 돌아옵니다)"),        # 고르지 않았으니 돌아올 것도 없다
+    ("result", "", False, False, "(다음에 켜면 고른 사진 3장만 돌아옵니다)"),          # 결과까지 간 실행은 이어하기 기록이 지워진다
+    ("select", "A_SELECT", False, True, ""),                                          # 추출은 아무것도 남기지 않는다
+])
+def test_close_says_what_really_comes_back(monkeypatch, where, phase, auto, extract, back):
+    """흠 10(2026-12-31) — '폴더·설정만 돌아옵니다' 라고 했지만 고른 사진도 [그대로 쓰기] 로 돌아온다."""
+    mw = pytest.importorskip("aoi_verification.app.ui.main_window")
+    from aoi_verification.app.utils.prefs import AutomationLevel
+    asked = []
+    monkeypatch.setattr(mw.sheets, "choose", lambda *a, **k: asked.append(a[2]) or "keep")
+    page = SimpleNamespace(_already_decided_count=lambda: 5, has_unsaved_result=lambda: True,
+                           get_state=lambda: SimpleNamespace(targets={"S1": [1, 2], "S2": []}))
+    stub = SimpleNamespace(
+        _close_without_asking=False, _stack=SimpleNamespace(currentWidget=lambda: page),
+        _select_page=None, _match_page=None, _match_review_page=None, _result_page=None,
+        _phase=getattr(mw, "PHASE_" + (phase or "NONE")), _is_extract=lambda: extract,
+        _input=SimpleNamespace(automation_level=(AutomationLevel.AUTO_ALL if auto
+                                                 else AutomationLevel.USER_SELECT)),
+        _stage1_a_snapshot=(None if where == "select" else {"targets": {} if auto else {"S1": [1, 2, 3]}}))
+    setattr(stub, f"_{where}_page", page)
+    assert mw.MainWindow._confirm_close(stub) is False
+    head, _nl, tail = asked[0].partition("\n")
+    assert head.startswith("지금 닫으면 사라지는 것: ") and tail == back
+
+
+def test_the_last_pick_is_saved_before_the_app_closes():
+    """고르고 1.2초 안에 닫아도 마지막 장까지 돌아온다 — 돌아온다고 말했으므로."""
+    mw = pytest.importorskip("aoi_verification.app.ui.main_window")
+    done = []
+    win = SimpleNamespace(_ref_history_timer=SimpleNamespace(isActive=lambda: True,
+                                                             stop=lambda: done.append("stop")),
+                          _flush_ref_history=lambda: done.append("save"))
+    mw.MainWindow._save_pending_picks(win)
+    assert done == ["stop", "save"]

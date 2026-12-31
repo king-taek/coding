@@ -4021,6 +4021,32 @@ class MainWindow(MultiValFlow, QMainWindow):
     # ==================================================================
     # Cleanup
     # ==================================================================
+    def _close_back_line(self) -> str:
+        """지금 닫으면 다음에 **실제로** 돌아오는 것 한 줄 — 아무것도 없으면 빈 글(추출은 기록하지 않는다).
+
+        · 폴더·호기: 이어하기 띠.  결과까지 간 실행은 그 기록이 지워진다(`_write_run_log`).
+        · 고른 기준 사진: 같은 기준 폴더로 시작할 때 [그대로 쓰기](`_maybe_restore_ref_selection`)."""
+        inp = getattr(self, "_input", None)
+        if inp is None or self._is_extract():
+            return ""
+        back = []
+        if self._phase != PHASE_NONE:
+            back.append(i18n.KO.CLOSE_BACK_INPUT)
+        targets = (self._stage1_a_snapshot or {}).get("targets") or {}
+        if self._phase == PHASE_A_SELECT:
+            state = self._select_page.get_state()
+            targets = state.targets if state is not None else {}
+        n = sum(len(v) for v in targets.values())
+        if n:
+            back.append(i18n.KO.CLOSE_BACK_PICKS_FMT.format(n=n))
+        return i18n.KO.CLOSE_BACK_FMT.format(back=i18n.KO.CLOSE_BACK_AND.join(back)) if back else ""
+
+    def _save_pending_picks(self) -> None:
+        """고른 사진 기록은 1.2초 묶어서 쓴다(`_schedule_autosave`) — 남은 것을 닫기 전에 마저 쓴다."""
+        if self._ref_history_timer.isActive():
+            self._ref_history_timer.stop()
+            self._flush_ref_history()
+
     def _confirm_close(self) -> bool:
         """F3 — 진행 중인 검증이 있으면 닫기 전에 한 번 묻는다.  닫아도 되면 True."""
         if getattr(self, "_close_without_asking", False):
@@ -4051,7 +4077,8 @@ class MainWindow(MultiValFlow, QMainWindow):
             if n:                                    # 두 번 묻지 않는다 — 한 물음에 덧붙인다
                 lost += " · " + i18n.KO.TM_CLOSE_LOST_BASKET_FMT.format(n=n)
             key = sheets.choose(self, i18n.KO.CLOSE_CONFIRM_TITLE,
-                                i18n.KO.CLOSE_CONFIRM_FMT.format(lost=lost),
+                                i18n.KO.CLOSE_CONFIRM_FMT.format(lost=lost)
+                                + MainWindow._close_back_line(self),
                                 [("quit", i18n.KO.CLOSE_CONFIRM_CLOSE, "danger"),
                                  ("keep", i18n.KO.CLOSE_CONFIRM_KEEP, "primary")],
                                 default="keep")
@@ -4072,6 +4099,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         if not self._confirm_close():
             event.ignore()
             return
+        self._save_pending_picks()
         # 종료 직전 마지막 크기/최대화 상태 저장 → 다음 실행에서 그대로 복원.
         self._persist_geometry()
         # ★ 열린 시트의 중첩 루프를 끝낸다.  시트는 창이 숨을 때 저절로 닫히지 않는다

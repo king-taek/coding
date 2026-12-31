@@ -438,7 +438,12 @@ UPDATE_GIT_DEPS = "\n\n필요한 패키지 목록이 바뀌었습니다. require
 UPDATE_CHECKING = "업데이트 확인 중"
 UPDATE_LATEST = "최신 버전입니다."
 CLOSE_CONFIRM_TITLE = "진행 중인 검증이 있습니다"
-CLOSE_CONFIRM_FMT = "지금 닫으면 사라지는 것: {lost}\n(다음에 켜면 폴더·설정만 돌아옵니다)"
+CLOSE_CONFIRM_FMT = "지금 닫으면 사라지는 것: {lost}"
+# 다음에 켰을 때 실제로 돌아오는 것 — 폴더·호기는 이어하기 띠, 고른 사진은 [그대로 쓰기] 로(`_close_back_line`).
+CLOSE_BACK_FMT = "\n(다음에 켜면 {back}만 돌아옵니다)"
+CLOSE_BACK_INPUT = "폴더·호기"
+CLOSE_BACK_AND = "와 "
+CLOSE_BACK_PICKS_FMT = "고른 사진 {n}장"
 CLOSE_LOST_SELECT_FMT = "선별 결정 {n}장"
 CLOSE_LOST_MATCH = "매칭 진행"
 CLOSE_LOST_REVIEW = "검토 결과"
