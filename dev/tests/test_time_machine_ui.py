@@ -1444,3 +1444,46 @@ def test_unreadable_step_is_not_called_missing(styled_qapp, tmp_path, monkeypatc
         dlg.route([lot / "2. PIDS3"])                        # 웨이퍼를 하나도 못 읽은 Step 폴더를 끌어 놓아도 죽지 않는다
     finally:
         dlg.close()
+
+
+@pytest.mark.parametrize("when", ["listing", "reading"])
+@pytest.mark.parametrize("bad", ["lot", "step", "wafer"])
+def test_picking_the_same_lot_reads_the_unread_step_again(styled_qapp, tmp_path, monkeypatch, bad, when):
+    """'못 읽음' 이 된 Step 은 같은 LOT 를 다시 고르면 다시 읽는다 — 예전엔 '이미 연 LOT 입니다' 만 말했다.
+    보던 Defect 와 담은 Defect 는 그대로다."""
+    import os
+    from aoi_verification.app.models import time_machine as TM
+    from aoi_verification.app.ui.widgets import time_machine_dialog as M
+    lot = _miss_lot(tmp_path)
+    folder = {"lot": lot, "step": lot / "2. PIDS3", "wafer": lot / "2. PIDS3" / WID}[bad]
+    real, real_prepare = os.scandir, TM.prepare
+    if bad == "lot":                                         # LOT 목록 한 번만 — 그 아래는 읽힌다
+        if when == "reading":
+            pytest.skip("LOT 목록은 살필 때만 읽는다")
+        monkeypatch.setattr(TM, "steps_under", lambda d, _r=TM.steps_under: [
+            s for s in _r(d) if s.name != "2. PIDS3" or TM._note_lost(d, OSError("끊김"))])
+    elif when == "listing":
+        _break_folder(monkeypatch, folder)
+    else:
+        def prepare(*a, **k):
+            _break_folder(monkeypatch, folder)
+            return real_prepare(*a, **k)
+        monkeypatch.setattr(TM, "prepare", prepare)
+    dlg = _open(styled_qapp, lot)
+    try:
+        assert "못 읽음" in [r.chip for r in _step_rows(dlg).values()]
+        dlg.toggle_take()
+        seen, basket = dlg._result.target, list(dlg._basket)
+        monkeypatch.undo()
+        assert os.scandir is real
+        dlg.route([lot])
+        assert _wait(styled_qapp, lambda: _ready(dlg) and "못 읽음" not in [r.chip for r in _step_rows(dlg).values()])
+        assert _step_rows(dlg)["2. PIDS3"].state != M.ST_MISS
+        assert dlg._result.target == seen and dlg._basket == basket
+        assert _step_rows(dlg)["5. FS UBM"].chip == "폴더 없음"
+        said = []
+        monkeypatch.setattr(dlg, "_say", lambda t, **_k: said.append(t))
+        dlg.route([lot])                                     # 다 읽었으면 예전처럼
+        assert said == ["이미 연 LOT 입니다"]
+    finally:
+        dlg.close()

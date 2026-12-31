@@ -1115,9 +1115,62 @@ class TimeMachineDialog(DropTarget, QDialog):
                 return True
         lot = self._opened.lot if self._opened is not None else None
         if lot is not None and _inside(p, lot):
-            self._say(_KO.TM_ALREADY_LOT)
+            if not self._reread(lot):
+                self._say(_KO.TM_ALREADY_LOT)
             return True
         return False
+
+    @staticmethod
+    def _bad_table(tab) -> bool:
+        return tab.base.unread or TM.W_FRAME in tab.base.warnings
+
+    def _reread(self, lot: Path) -> bool:
+        """같은 LOT 를 다시 골랐다 — '못 읽음' 이 된 Step 이 있으면 그것만 다시 읽는다(담은 Defect · 기준은 그대로).
+        다 읽은 LOT 면 ``False``."""
+        sessions = [s for s in (self._session, *self._sess_cache.values()) if s is not None]
+        if not (any(u.unread for u in self._units) or any(s.unread for s in sessions)
+                or any(self._bad_table(t) for s in sessions for t in s.tables.values())):
+            return False
+        self._stop_prep()
+        self._add_gen += 1
+        self._loading.show_overlay(_KO.TM_OPENING, cancelable=True, cancel_label=_KO.BTN_CANCEL)
+        self._loading.set_progress(0, 0, _KO.TM_OPENING)
+        clear_caches()                    # 못 읽은 답이 잠깐 기억돼 있다
+        bg = BgCall(lambda: TM.units_of_lot(lot), gen=self._add_gen)
+        bg.done.connect(self._on_reread)
+        self._bg = bg
+        start_detached(bg, _LIVE)
+        return True
+
+    def _on_reread(self, gen: int, units, err: str) -> None:
+        if gen != self._add_gen or self._base is None:
+            return
+        self._loading.hide_overlay()
+        if err or units is None:
+            self._say(_KO.TM_FAILED_FMT.format(detail=err or "—"), kind="warn")
+            self._resume_prepare()
+            return
+        here = self._here()
+        old = {u.key: u for u in self._units}
+        fresh = {u.key: u for u in units if u.wafer_dirs or u.unread}
+        # 이번에 안 보이는 것은 그대로 둔다(더한 폴더 등) — '못 읽음' 자리만 새 답으로 바뀐다.
+        self._units = list(fresh.values()) + [u for k, u in old.items() if k not in fresh and not u.unread]
+        base = fresh.get(self._base.key)
+        grew = base is not None and base.wafer_dirs and base.wafer_dirs != self._base.wafer_dirs
+        if grew:
+            self._base = base
+        for key, sess in list(self._sess_cache.items()):
+            if sess.unread:
+                del self._sess_cache[key]
+                continue
+            for k in [k for k, t in sess.tables.items()
+                      if self._bad_table(t) or (k in fresh and k in old and fresh[k].wafer_dirs != old[k].wafer_dirs)]:
+                del sess.tables[k]
+        self._session = self._sess_cache.get((self._base.key, str(self._wafer)))
+        self._start_photo = here                     # 보던 Defect 그대로
+        if grew:
+            self._new_strip()
+        self._start_prepare()
 
     def _same_wafer(self, u: TM.Unit) -> Path:
         same = TM.pair_wafer_dirs(TM.wafer_ids(self._wafer), u.wafer_dirs) if self._wafer else []

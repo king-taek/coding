@@ -103,7 +103,8 @@ def is_rereview(name: str) -> bool:
 def _subdirs(d: Path) -> List[Path]:
     try:
         return sorted((Path(e.path) for e in os.scandir(d) if e.is_dir()), key=lambda p: p.name.lower())
-    except OSError:
+    except OSError as e:
+        _note_lost(d, e)
         return []
 
 
@@ -297,8 +298,13 @@ def units_of_step(step: Path, lot: Optional[Path] = None, prefix: str = "") -> L
 
 def units_of_lot(lot: Path, prefix: str = "") -> List[Unit]:
     out: List[Unit] = []
-    for s in steps_under(lot):
+    before = read_failures()
+    steps = steps_under(lot)
+    lost = read_failures() != before
+    for s in steps:
         out += units_of_step(s, lot, prefix)
+    if lost:                         # 목록을 못 읽어 빠진 Step 이 있을 수 있다 — 어느 것인지는 몰라 LOT 이름으로 남긴다
+        out.append(Unit(Path(lot), (), KIND_CONDER, prefix + Path(lot).name, None, (), Path(lot), True))
     return out
 
 
@@ -432,6 +438,8 @@ def open_path(path: Path) -> Opened:
     if lot is not None:
         units = [u for u in units_of_lot(lot) if u.wafer_dirs or u.unread]      # 못 읽은 Step 은 말없이 빼지 않는다
         base, wafer = _pick_base(units, start)
+        if base is None and any(u.step_dir == lot for u in units):      # LOT 목록을 못 읽었다 — '사진이 없다' 고 하지 않는다
+            raise OSError(str(lot))
         if base is None:
             return Opened("none", Path(path), lot=lot)
         return Opened("lot", Path(path), lot=lot, units=units, base=base, wafer=wafer,
@@ -674,6 +682,7 @@ class Session:
     tables: Dict[Tuple[str, Tuple[str, ...]], _UnitTable]
     tool: str = ""
     info_file: Optional[Path] = None                  # 기준 웨이퍼의 빈 정보파일
+    unread: bool = False                              # 기준 웨이퍼를 읽다 실패했다
 
 
 def _read_notch(wafer_dir: Path) -> str:
@@ -725,6 +734,7 @@ def prepare(base_unit: Unit, base_wafer: Path, units: Sequence[Unit], *, tol: Op
     kinds = {_tool_kind(c) for c in base_coords.values() if c is not None}
     sess = Session(base_unit, base_wafer, ordered, tol, photos, skipped_photos(base_wafer), ids,
                    base_coords, {}, next(iter(kinds)) if len(kinds) == 1 else "/".join(sorted(kinds)))
+    sess.unread = read_failures() != before
     if not any(base_coords.values()):
         sess.info_file = empty_info_file(base_wafer)
     if on_start is not None:
