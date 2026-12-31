@@ -77,6 +77,7 @@ _CMP_A, _CMP_B = "#2C5A86", "#C2410C"
 
 
 _INSPECTOR_W = 360      # 오른쪽 인스펙터 고정 폭
+_NEAR_WAIT_MS = 150     # 그래프 위에 이만큼 머물면 사진에서 그 밝기를 보인다 — 지나가기만 할 때 번쩍이지 않게
 
 
 def _tool_icon(kind: str) -> QIcon:
@@ -220,6 +221,12 @@ class GlViewerDialog(DropTarget, QDialog):
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.setInterval(0)
         self._refresh_timer.timeout.connect(self._refresh)
+        # 그래프에서 가리킨 밝기 — 켜질 때는 잠깐 머문 뒤, 켜진 뒤에는 밀린 움직임을 모아 마지막 것만 그린다.
+        self._near_gl: Optional[int] = None
+        self._near_grays: dict = {}          # 사진(A · B) → 화면용 회색.  처음 가리킬 때 만든다
+        self._near_timer = QTimer(self)
+        self._near_timer.setSingleShot(True)
+        self._near_timer.timeout.connect(self._show_near)
         # OS 파일 창은 전부 비동기(`ui/folder_picker.py`) — `exec()` 는 Windows 에서
         # UI 스레드를 세운다.  열기 · 비교는 같은 사진 폴더를, 저장 둘은 같은 저장 폴더를 기억한다.
         self._open_picker = FilePicker(self, purpose="gl_open")
@@ -538,6 +545,7 @@ class GlViewerDialog(DropTarget, QDialog):
         self.hist_info = QLabel("", self)
         self.hist_info.setProperty("role", "mono")
         self.hist.hoverText.connect(self.hist_info.setText)
+        self.hist.nearGl.connect(self._on_near_gl)
         col.addWidget(self.hist_info)
         col.addWidget(self.thr_note)
         return host
@@ -688,6 +696,7 @@ class GlViewerDialog(DropTarget, QDialog):
                 a=f"{_shape_txt(v.image)} · {v.image.bits} bit"), error=True)
         self._view = v
         self._gl = v.image
+        self._drop_near()
         self.canvas.rois.reset()
         self._defect_id = None
         self._bits = v.image.bits
@@ -781,6 +790,7 @@ class GlViewerDialog(DropTarget, QDialog):
                 b=f"{_shape_txt(b)} · {b.bits} bit"), error=True)
             return
         self._view_b, self._gl_b = v, b
+        self._drop_near()
         self._full_hist_b = analysis.histogram(b.data, self._bits)
         self.canvas_b.set_image(b.data, self._make_rgb(b), fit=False)
         self.canvas_b.set_view_state(self.canvas.view_state())
@@ -799,6 +809,7 @@ class GlViewerDialog(DropTarget, QDialog):
 
     def _close_compare(self) -> None:
         self._gl_b = self._view_b = self._full_hist_b = None
+        self._drop_near()
         if not self._slide_compare(False):
             self.pane_b.setVisible(False)
         motion.reveal(self.cap_a, False)
@@ -960,6 +971,36 @@ class GlViewerDialog(DropTarget, QDialog):
         self._refresh_charts()
         self.undo_btn.setEnabled(self.canvas.rois.can_undo())
         self._update_status()
+
+    # -- 그래프 → 사진 : 가리킨 밝기는 어디 ------------------------------
+    def _on_near_gl(self, gl: Optional[int]) -> None:
+        self._near_gl = gl
+        if gl is not None:
+            self._near_timer.start(0 if self.hist.near() is not None else _NEAR_WAIT_MS)
+            return
+        self._near_timer.stop()
+        self.hist.set_near(None)
+        self.canvas.set_near(None)
+        self.canvas_b.set_near(None)
+
+    def _show_near(self) -> None:
+        """그 밝기의 화소만 제 밝기로 남긴 그림을 얹는다 — 보기 전용(저장 그림 · 엑셀은 이 그림을 쓰지 않는다)."""
+        if self._near_gl is None or self._gl is None:
+            return
+        a, b = band = analysis.near_band(self._near_gl, self._levels())
+        self.hist.set_near(band)
+        for key, canvas, gl in (("a", self.canvas, self._gl), ("b", self.canvas_b, self._gl_b)):
+            if gl is None:
+                continue
+            if key not in self._near_grays:
+                self._near_grays[key] = np.ascontiguousarray(analysis.overlay_rgb(
+                    gl.data, analysis.display_range(self._bits), 0, 0, analysis.SCOPE_OFF, [])[:, :, 0])
+            canvas.set_near(analysis.near_gray(gl.data, self._near_grays[key], a, b))
+
+    def _drop_near(self) -> None:
+        """사진이 바뀐다 — 앞 사진의 회색을 버린다."""
+        self._on_near_gl(None)
+        self._near_grays = {}
 
     def _refresh_charts(self) -> None:
         data = self._gl.data

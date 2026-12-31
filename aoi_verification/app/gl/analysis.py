@@ -184,3 +184,27 @@ def overlay_rgb(img: np.ndarray, rng: tuple[int, int], lo: int, hi: int,
     rgb[low] = LOW_RGB
     rgb[high] = HIGH_RGB
     return rgb
+
+
+# ---------------------------------------------------------------------------
+# 그래프에서 가리킨 밝기가 사진의 어디인지 (현택님 2026-12-31 'B안. 이 밝기는 어디')
+# ---------------------------------------------------------------------------
+NEAR_LEVELS = 7                # 가리킨 GL 의 양옆 — 8 bit 기준.  비트가 많으면 그래프에서 같은 폭이 되게 늘린다
+NEAR_KEEP = 0.3                # 그 밖의 화소에 남기는 밝기
+
+
+def near_band(gl: int, n_levels: int) -> tuple[int, int]:
+    """그래프에서 ``gl`` 을 가리켰을 때 '그 밝기' 로 보는 범위(양 끝 포함)."""
+    half = round(NEAR_LEVELS * n_levels / 256)
+    return max(0, int(gl) - half), min(n_levels - 1, int(gl) + half)
+
+
+def near_gray(img: np.ndarray, gray: np.ndarray, a: int, b: int) -> np.ndarray:
+    """GL ``a``~``b`` 인 화소만 제 밝기, 나머지는 어둡게 — 화면용 8 bit 회색(보기 전용).
+
+    ``gray`` 는 그 사진의 화면용 회색(:func:`to_display` 와 같은 값).  범위는 원본 비트로 가른다.
+    마우스가 움직일 때마다 부르므로 빠른 길로만 한다(4000² 한 번에 8 · 16 bit 약 10 ms)."""
+    import cv2
+    out = cv2.convertScaleAbs(gray, alpha=NEAR_KEEP)
+    cv2.copyTo(gray, cv2.inRange(img, int(a), int(b)), out)
+    return out
