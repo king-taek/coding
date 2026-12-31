@@ -254,5 +254,24 @@ def test_dropped_scan_photo_is_not_called_missing(flu, styled_qapp):
 def test_photo_strip_does_not_cover_the_small_maps(panel):
     panel.show_map("맵", _map(X5))
     assert panel.strip.keep_right
+    panel.set_chrome_visible(False)                                 # 전체화면 — 작은 맵이 숨으면 막지 않는다
+    assert not panel.strip.keep_right
+    panel.set_chrome_visible(True)
+    assert panel.strip.keep_right
     panel.show_map("맵", wm.MapData(frame=panel.view.data().frame, points=(), unplaced=()))
     assert not panel.strip.keep_right
+
+
+@pytest.mark.parametrize("matched, key", [(None, "neutral"), (True, "matched"), (False, "unmatched")])
+def test_filled_dots_have_no_outline(styled_qapp, matched, key):
+    """채운 점은 한 색이다 — 원 테두리 펜이 남아 점마다 회갈색 둘레가 생긴 적이 있다(엑셀 그림에도, 독립 검토 2026-12-31)."""
+    from aoi_verification.app.ui.widgets import wafer_map_view as wv
+    frame = wm.WaferFrame(diameter=300000.0, pitch_x=None, pitch_y=None, grid_x0=0.0, grid_y0=0.0,
+                          center_source=wm.SOURCE_OBSERVED, kind="camtek")
+    data = wm.MapData(frame=frame, points=(wm.MapPoint(Path("a.jpeg"), 0.0, 0.0, None, None, matched),), unplaced=())
+    img = wv.render_map_image(data, size=720)                       # 점 반지름 3
+    want = wv._colors()[key]
+    solid = [(x, y) for x in range(355, 366) for y in range(355, 366) if (x + .5 - 360) ** 2 + (y + .5 - 360) ** 2 <= 2.2 ** 2]
+    assert solid and all(img.pixelColor(x, y) == want for x, y in solid)
+    white = [img.pixelColor(x, 360).name() for x in (355, 365)]     # 반지름 4.5 밖은 웨이퍼 바탕
+    assert white == [wv._colors()["wafer"].name()] * 2

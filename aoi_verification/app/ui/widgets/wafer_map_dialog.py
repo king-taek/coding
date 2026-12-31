@@ -743,6 +743,7 @@ class _MapPanel(QWidget):
         self._chrome = visible
         self._chips.setVisible(visible and self._mixed)
         self.minis.setVisible(visible and self.minis.has_choice())
+        self.strip.keep_right = visible and self.minis.has_choice()
         self.copy_btn.setVisible(visible and self._full is not None and self._shot in (mf.NONE, mf.UNSURE))
         self.strip.top = _PICK_TOP if visible else _PICK_TOP_FULL
         self.strip.place()
@@ -756,7 +757,7 @@ class _MapPanel(QWidget):
         self._full = data if self._mixed or tree else None
         self._chips.setVisible(self._mixed and self._chrome)
         self.minis.setVisible(bool(tree) and self._chrome)
-        self.strip.keep_right = bool(tree)         # 사진 줄이 왼쪽 작은 맵을 덮지 않게
+        self.strip.keep_right = bool(tree) and self._chrome         # 사진 줄이 왼쪽 작은 맵을 덮지 않게
         self.view.set_shot_mode(self._mixed)
         # 칩이 있는 줄은 높이를 [번호 복사] 에 맞춰 둔다 — 단추가 나올 때 줄이 커져 맵이 줄지 않게.
         self._chips.setMinimumHeight(self.copy_btn.sizeHint().height())

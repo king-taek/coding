@@ -234,6 +234,7 @@ def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
                     q = m.to_px(p.x, p.y)
                     painter.drawPixmap(QPointF(q.x() - half, q.y() - half), ring)
                 return
+            painter.setPen(Qt.PenStyle.NoPen)       # 원 테두리를 그린 펜이 남아 있다
             painter.setBrush(c)
             for p in points:
                 painter.drawEllipse(m.to_px(p.x, p.y), r_, r_)
