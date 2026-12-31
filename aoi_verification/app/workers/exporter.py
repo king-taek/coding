@@ -1584,6 +1584,8 @@ class ExcelExporter(QThread):
                     cell.fill = PatternFill("solid", fgColor=HEADER_NAVY)
         for col in "AB":
             ws.column_dimensions[col].width = COL_WIDTHS["B"]
+        # ``34155087EWC0(#20)`` 은 15 칸에서 앞뒤가 잘린다 — 긴 이름이 있으면 그만큼 넓힌다.
+        ws.column_dimensions["B"].width = max(COL_WIDTHS["B"], *(len(str(c.value or "")) * 1.2 + 2 for c in ws["B"]))
         ws.freeze_panes = "A2"
 
 

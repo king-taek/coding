@@ -179,3 +179,68 @@ def test_unmatched_list_fits_the_name(styled_qapp, tmp_path):
     finally:
         dlg.close()
         dlg.deleteLater()
+
+
+def test_names_are_read_once_per_run(styled_qapp, win, tmp_path, monkeypatch):    # noqa: F811
+    """Overkill 이 폴더를 읽으며 기억을 비운 뒤 [웨이퍼 빼기] 를 누르면 화면 스레드가 모든 웨이퍼를 다시 읽었다."""
+    from aoi_verification.app.models.slot import ScanResult, Slot
+    win._shown_nos = {}
+    win._scan = ScanResult(slots={f"W{i}": Slot(f"W{i}", ref_dir=camtek(tmp_path, f"W{i}", "", i)) for i in range(1, 6)},
+                           ref_only=[], val_only=[])
+    win._slot_meta_ref = win._slot_meta_val = {}
+    want = win._wafer_names()
+    clear_caches()
+    monkeypatch.setattr(lot_info, "read_active_slot", lambda d: pytest.fail("다시 읽는다"))
+    win._scan.drop("W2")
+    assert win._wafer_names() == want and want["W2"] == "W2(#2)"
+
+
+def test_mismatch_sheet_is_wide_enough():
+    openpyxl = pytest.importorskip("openpyxl")
+    from types import SimpleNamespace
+    from aoi_verification.app.workers.exporter import ExcelExporter
+    for names, wide in (({KLA: "34155087EWC0(#20)"}, True), ({KLA: "W1"}, False)):
+        wb = openpyxl.Workbook()
+        ExcelExporter._write_slot_mismatch_sheet(
+            SimpleNamespace(_result=FinalResult("single", "A", "B", slot_only_ref=[KLA], names=names), _sheet_suffix=""), wb)
+        w = wb[wb.sheetnames[-1]].column_dimensions
+        assert (w["B"].width > 20) is wide and w["A"].width == 15
+
+
+def test_same_wafer_folders_on_the_red_line(tmp_path):
+    pytest.importorskip("PyQt6.QtWidgets")
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    camtek(tmp_path / "LOT", "W6", "W6", 6)
+    camtek(tmp_path / "LOT", "W6 재검", "W6", 6)
+    assert [n for _d, _o, n in T.named_no_flt(tmp_path / "LOT")] == ["W6(#6)", "W6(#6) · W6 재검"]
+
+
+def test_empty_kla_folder_is_named_by_wafer_after_its_photos_arrive(styled_qapp, win, tmp_path):    # noqa: F811
+    """Defect 추출 — 빠졌던 KLA 폴더가 [다시 확인] 으로 오면 선별 화면과 엑셀도 처음 읽은 웨이퍼처럼 WaferID 로 부른다."""
+    from .test_reread_flow import real_photos
+    from .test_wafer_gaps import go, settle
+
+    def lot(name, wid, no, photos):
+        d = tmp_path / "ref" / name
+        d.mkdir(parents=True)
+        names = [f"{wid}_{i}.jpg" for i in range(1, 9)]
+        rows = "".join(f"TiffFileName {n};\nDefectList\n 1 1 1 1 1 0 0;\n" for n in names)
+        (d / "x.001").write_text(f'WaferID "{wid}";\nSlot {no};\nDiePitch 1 1;\n{rows}EndOfFile;\n', encoding="utf-8")
+        if photos:
+            real_photos([d / n for n in names])
+        return [d / n for n in names]
+    lot(KLA, "34155087EWC0", 20, True)
+    late = lot("2026-09-24-19-12_21", "34155086EWF1", 21, False)
+    (tmp_path / "val").mkdir()
+    page, bar = go(styled_qapp, win, tmp_path, extract=True)
+    assert "34155086EWF1(#21)" in bar.label.full_text()
+    real_photos(late)
+    bar.btn_recheck.click()
+    settle(styled_qapp, win)
+    assert set(win._scan.slots) == {"34155087EWC0", "34155086EWF1"} and page._total_count() == 16
+    assert page._slot_numbers["34155086EWF1"] == "21" and win._kla_folders["34155086EWF1"] == "2026-09-24-19-12_21"
+    assert {it.slot for it in page.get_state().queue} == {"34155087EWC0", "34155086EWF1"} and bar.isHidden()
+    win._on_gap_drop()                                            # 하나도 모자라지 않다 — 뺄 것이 없다
+    win._run_gap_survey(False)
+    settle(styled_qapp, win)
+    assert bar.isHidden()

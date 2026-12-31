@@ -340,7 +340,9 @@ def no_flt_dirs(p) -> list:
 def named_no_flt(p) -> list:
     """:func:`no_flt_dirs` 에 화면에 적을 이름까지 ``[(폴더, 사진만인가, 이름)]`` — 이름도 일꾼이 읽어 넘긴다.
     화면이 그때그때 물으면, 다른 폴더를 읽느라 기억을 비운 뒤에 서버를 다시 읽다 창이 멈춘다."""
-    return [(d, only, wafer_title(*wafer_name(d))) for d, only in no_flt_dirs(p)]
+    dirs = no_flt_dirs(p)
+    names = wafer_titles({d: (d.name, *wafer_name(d)) for d, _only in dirs})
+    return [(d, only, names[d]) for d, only in dirs]
 
 
 def key_of(d: P.Defect) -> tuple:
@@ -4914,8 +4916,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
             zones.append(RP.ZoneResult(name + (f" · {rec}" if rec else ""), self._count(key), len(drops),
                                        samples, len(drops) - len(have), new))
         where = (str(w.folder) if len(w.folders) <= 1 else
-                 f"{w.folder.parent}  ·  " + ", ".join(wafer_title(self._cache[f].wafer_id or f.name, self._cache[f].slot)
-                                                     if f in self._cache else f.name for f in w.folders))
+                 f"{w.folder.parent}  ·  " + ", ".join(self._name_of(f) for f in w.folders))
         shown = len(self._overkill_photo_samples())
         if shown < len(self._overkill):              # 받는 사람이 '사진이 왜 일부뿐' 인지 알게
             where += "  ·  " + _KO.THRESH_EXPORT_OVERKILL_SHOWN.format(n=shown, m=len(self._overkill))

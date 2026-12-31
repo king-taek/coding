@@ -1399,6 +1399,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
         wakelock.acquire()
         self._reread_todo = []
         self._gap_empty = {}
+        self._shown_nos = {}
         if self._select_page is not None:
             self._reset_gaps()              # 지난 실행의 줄이 새 선별에 남지 않게
         self._stage1_a_snapshot = None      # 지난 실행의 선별로 돌아가지 않게(선별을 건너뛰는 실행도 있다)
@@ -2113,6 +2114,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
     _ctx_a = None
     # 결과 → 검토 왕복 동안 고른 저장 이름(`ResultPage.export_state`) — B3.
     _kept_export = None
+    _shown_nos: dict = {}           # `_wafer_names` 가 읽어 둔 카세트 번호 — 새 실행이면 비운다
     _result_page = None             # 결과 화면을 만들기 전(`__init__` 이 다시 채운다) — B3 가 먼저 읽어도 안전하게
     _a_reviewed = False
 
@@ -3409,8 +3411,15 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
             return {}
         from types import SimpleNamespace
         gone = {n: s for n, (s, _only) in getattr(sr, "dropped", {}).items() if s is not None}
-        kla = getattr(self, "_kla_folders", None)
-        nums = {**slot_numbers_of(SimpleNamespace(slots=gone), kla), **self._slot_numbers()}
+        kla = getattr(self, "_kla_folders", None) or {}
+        # ★ 번호를 여기 들고 있는다 — Overkill · Zone 이 폴더를 읽으며 기억을 비우면 [웨이퍼 빼기] 한 번에 화면
+        #   스레드가 모든 웨이퍼를 다시 읽었다(100 ms 서버에서 4초).
+        nums: dict = {}
+        for n, s in {**gone, **sr.slots}.items():
+            key = (n, s.ref_dir, s.val_dir, n in kla)
+            if key not in self._shown_nos:
+                self._shown_nos[key] = slot_numbers_of(SimpleNamespace(slots={n: s}), kla).get(n, "")
+            nums[n] = self._shown_nos[key]
         out = {n: (n, n, nums.get(n, "")) for n in (*sr.slots, *gone)}
         for metas in (getattr(self, "_slot_meta_ref", None), getattr(self, "_slot_meta_val", None)):
             for n, m in (metas or {}).items():

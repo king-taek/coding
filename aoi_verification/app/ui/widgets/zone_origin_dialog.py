@@ -37,7 +37,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFrame, Q
 from ... import i18n
 from ...coords import scan_image as SI
 from ...coords.single_info import fmt_value
-from ...models.slot import wafer_title
+from ...models.slot import wafer_title, wafer_titles
 from ...threshold import browse as B
 from ...utils import image_io, paths
 from .. import motion, theme
@@ -331,6 +331,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         install_paste(self, self._add_dropped, self._on_paste_no_path)
         self._roots: list = []            # 고른 폴더(칩 하나씩)
         self._expand: dict = {}           # 고른 폴더 → [웨이퍼 폴더]
+        self._titles: tuple = (None, {})  # (무엇으로 만들었나, 폴더 → 화면에 적을 이름) — `_name_of`
         self._no_flt_names: dict = {}     # 그 폴더 → 화면에 적을 이름(일꾼이 읽어 온다)
         self._no_flt: dict = {}           # 고른 폴더 → [(분류 정보 없는 폴더, 사진만인가)]
         self._data: dict = {}             # 웨이퍼 폴더 → WaferItems (빼고 다시 더해도 다시 읽지 않는다)
@@ -810,11 +811,15 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
 
     def _name_of(self, folder: Path) -> str:
         """화면에 적을 폴더 이름 — 읽은 웨이퍼면 ``WaferID(#N)``, 아니면(LOT) 폴더 이름."""
-        w = self._data.get(folder)
-        if w is None:
+        if folder not in self._data:
             return folder.name
-        name = w.wafer_id or folder.name
-        return wafer_title(name, w.slot)
+        # 타일마다 묻는다 — 읽은 웨이퍼나 담은 폴더가 바뀔 때만 다시 만든다.
+        key = (tuple(self._roots), tuple(map(id, self._data.values())))
+        if self._titles[0] != key:
+            live = {f: self._data[f] for f in self._wafer_folders() if f in self._data}
+            self._titles = (key, wafer_titles({f: (f.name, w.wafer_id, w.slot) for f, w in live.items()}))
+        w = self._data[folder]
+        return self._titles[1].get(folder) or wafer_title(w.wafer_id or folder.name, w.slot)
 
     def wafer_of(self, n: int) -> Optional[B.WaferItems]:
         return self._data.get(self._folder_of.get(n))

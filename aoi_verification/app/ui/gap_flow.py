@@ -16,8 +16,9 @@ from pathlib import Path
 from PyQt6.QtWidgets import QMessageBox
 
 from .. import i18n
+from ..coords import kla_info
 from ..models.lot_info import wafer_name
-from ..models.slot import LOT_SEP, ImageItem, Slot, lot_of, wafer_title
+from ..models.slot import LOT_SEP, ImageItem, Slot, lot_of, slot_label, wafer_title
 from ..workers import wafer_gaps as wg
 from . import deferred
 from .detached import BgCall, start_detached
@@ -36,6 +37,7 @@ class GapFlow:
     _gap_call = None               # 도는 확인(`BgCall`) — 늦게 온 답을 가른다
     _gap_adding = False            # 그것이 [다시 확인] 인가 — 선별에 사진을 더하는 것은 이것뿐이다
     _gap_pool = None               # 새로 온 기준 사진의 썸네일
+    _gap_empty_ids: dict = {}      # 그중 KLA 폴더 → WaferID — 사진이 오면 처음 읽을 때처럼 slot명으로 쓴다
     _gap_empty_names: dict = {}    # 그 폴더 → 화면에 적을 이름(확인하는 일꾼이 읽어 온다)
     _gap_empty: dict = {}          # 추출에서 사진이 없어 빠진 폴더 {이름 → 폴더}
 
@@ -104,13 +106,17 @@ class GapFlow:
         if gather:                          # 다시 확인은 말한 것만 다시 본다
             said = {(g.look.slot, g.look.side) for g in self._gaps}
             looks = [k for k in looks if (k.slot, k.side) in said]
-        empty, names = dict(self._gap_empty), {}
-        self._gap_empty_names = names
+        empty, names, ids = dict(self._gap_empty), {}, {}
+        self._gap_empty_names, self._gap_empty_ids = names, ids
 
         def work():
             for n, d in empty.items():
                 lot = lot_of(n)
-                names[n] = (f"{lot}{LOT_SEP}" if lot else "") + wafer_title(*wafer_name(d))
+                head = f"{lot}{LOT_SEP}" if lot else ""
+                names[n] = head + wafer_title(*wafer_name(d))
+                wid = kla_info.read_wafer_id(d)
+                if wid:
+                    ids[n] = head + wid
             return wg.survey(looks, known, gather=gather)
         w = BgCall(work, gen=int(gather))
         w.done.connect(self._on_gap_survey)
@@ -155,6 +161,8 @@ class GapFlow:
         """새로 온 사진을 짝과 선별에 더한다 — 이미 정하신 것은 그대로."""
         sr, one_side = self._scan, self._is_extract()
         photos, count = [], 0
+        if one_side:
+            self._name_new_kla(res)
         for look, folder, paths in res.added:
             slot = sr.slots.setdefault(look.slot, Slot(look.slot))
             paired = slot.has_both
@@ -180,6 +188,24 @@ class GapFlow:
         self._show_gaps()
         self._status_bar.showMessage(i18n.KO.GAP_ADDED_FMT.format(n=f"{count:,}") if count
                                      else i18n.KO.GAP_NOTHING_NEW, 6000)
+
+    def _name_new_kla(self, res) -> None:
+        """사진이 없어 빠졌던 KLA 폴더에 사진이 왔다 — slot명을 WaferID 로(`rename_slots_by_wafer_id` 와 같은 규칙:
+        그 이름이 이미 있으면 바꾸지 않는다)."""
+        new: dict = {}
+        for look, _f, _p in res.added:
+            name = self._gap_empty_ids.get(look.slot)
+            if name and look.slot not in self._scan.slots and name not in self._scan.slots and name not in new.values():
+                new[look.slot] = name
+
+        def fix(look):
+            name = new.get(look.slot)
+            return replace(look, slot=name, label=name) if name else look
+        res.added = [(fix(look), f, p) for look, f, p in res.added]
+        res.gaps = [replace(g, look=fix(g.look)) for g in res.gaps]
+        for old, name in new.items():
+            self._gap_empty.pop(old, None)
+            self._kla_folders[name] = slot_label(old)
 
     def _on_gap_recheck(self) -> None:
         if self._gap_call is None and self._gap_pool is None and self._scan is not None:
