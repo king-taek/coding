@@ -3,6 +3,7 @@
 Defect Tracking 의 '사진 대조' 시트와 같은 꼴(사용자 결정 2026-12-17 '담은 결함만 · 거리 안 적음'):
 열 = Step(★ 기준은 남색 머리), 결함 하나 = 5줄(``No k`` · 사진 · 상태 · 파일명 링크 · 빈 줄).
 A 열에는 웨이퍼 · die · 좌표를 적는다.  상태는 기준 · 매칭 · 고른 후보 · 짝 없음(회색)이고 거리는 적지 않는다.
+못 본 Step 은 '짝 없음' 이 아니라 폴더 없음 · 좌표 없음 · 못 읽음 · 읽지 않음(회색)이다.
 
 화면과 무관한 데이터(:class:`Sheet`)만 받는다 — 계산은 화면이 이미 끝냈다.  진행은 ``signals.progress`` 로
 (CLAUDE.md 로딩 계약), 저장 전 :meth:`stop` 이면 파일을 쓰지 않는다.
@@ -41,7 +42,7 @@ BLOCK = 5                   # 결함 하나가 차지하는 줄 수
 @dataclass(frozen=True)
 class Cell:
     photo: Optional[Path]
-    status: str                             # TM_EXCEL_ST_* 중 하나
+    status: str                             # TM_EXCEL_ST_* 또는 TM_MISS_*(못 본 까닭) 중 하나
 
 
 @dataclass(frozen=True)

@@ -1314,3 +1314,133 @@ def test_film_slide_finishes_within_220ms(styled_qapp, monkeypatch):
     me = SimpleNamespace(film=SimpleNamespace(horizontalScrollBar=lambda: bar), _film_moved=0.0)
     TimeMachineDialog._slide_film(me, 0)
     assert asked and asked[0] <= 220 - 16          # 첫 프레임 몫(16ms)을 남긴다
+
+
+# ---------------------------------------------------------------- 없음과 못 봄(현택님 2026-12-31 — B안)
+def _miss_lot(root):
+    """기준 웨이퍼의 Step 넷 — 짝 있음 · 찍었는데 이 자리에 없음 · 좌표를 못 읽음 · 웨이퍼 폴더 없음."""
+    lot = _lot(root)
+    near = lot / "3. RDL5" / WID
+    near.mkdir(parents=True)
+    (near / f"R_X_LIVE_RDL5_NMT_{WID}_14_5_100.0_200.0_Bump.jpg").write_bytes(b"")       # 다른 die 뿐
+    blind = lot / "4. RDL5 재리뷰" / WID
+    blind.mkdir(parents=True)
+    for i in range(2):
+        (blind / f"사진{i}.jpg").write_bytes(b"")
+    other = lot / "5. FS UBM" / "GX57526745"
+    other.mkdir(parents=True)
+    (other / "R_X_LIVE_FS_NMT_GX57526745_2_0_6112.7_31800.4_Bump.jpg").write_bytes(b"")
+    return lot
+
+
+def _step_rows(dlg) -> dict:
+    from aoi_verification.app.ui.widgets.time_machine_dialog import _StepRow
+    return {r.name: r for r in dlg._side.findChildren(_StepRow) if not r.isHidden()}
+
+
+def test_steps_that_were_not_looked_at_say_why(styled_qapp, tmp_path):
+    """못 본 Step 은 흰 점 대신 '폴더 없음' · '좌표 없음' · '멈춤' — 흰 점은 '찍었는데 이 자리에 없음' 에만 쓴다.
+    엑셀에도 '짝 없음' 과 나눠 적는다(받은 사람이 '다음 Step 에서 생겼다' 로 읽지 않게)."""
+    from aoi_verification.app.ui.widgets import time_machine_dialog as M
+    K = i18n.KO
+    dlg = _open(styled_qapp, _miss_lot(tmp_path))
+    try:
+        rows = _step_rows(dlg)
+        assert {n: (r.state, r.chip) for n, r in rows.items()} == {
+            "1. RDL4": (M.ST_BASE, K.TM_CHIP_BASE), "2. PIDS3": (M.ST_OK, ""), "3. RDL5": (M.ST_NONE, ""),
+            "4. RDL5 재리뷰": (M.ST_MISS, "좌표 없음"), "5. FS UBM": (M.ST_MISS, "폴더 없음")}
+        assert "좌표를 못 읽은 사진 2장" in rows["4. RDL5 재리뷰"].toolTip()
+        assert "짝 없음" not in rows["5. FS UBM"].toolTip() + rows["4. RDL5 재리뷰"].toolTip()
+        dlg.toggle_take()
+        assert [c.status for c in dlg.build_sheet().rows[0].cells] == [
+            K.TM_EXCEL_ST_BASE, K.TM_EXCEL_ST_MATCH, K.TM_EXCEL_ST_NONE, "좌표 없음", "폴더 없음"]
+        pids3 = next(u for u in dlg._units if u.label == "2. PIDS3")
+        dlg._session.tables.pop(pids3.key)                  # [취소] 로 멈춰 표가 오지 않은 Step
+        dlg._halted.add(pids3.key)
+        dlg._show(dlg._idx)
+        styled_qapp.processEvents()                         # 새 줄은 다음 이벤트에 보인다
+        row = _step_rows(dlg)["2. PIDS3"]
+        assert (row.state, row.chip) == (M.ST_MISS, "멈춤")
+        assert dlg.build_sheet().rows[0].cells[1].status == K.TM_EXCEL_ST_UNREAD
+    finally:
+        dlg.close()
+
+
+def test_partly_unread_coordinates_stay_as_no_pair(styled_qapp, tmp_path):
+    """사진 일부만 좌표를 못 읽은 Step 은 보긴 했다 — 흰 점 · '짝 없음' 그대로, 못 읽은 수는 툴팁에 있다."""
+    from aoi_verification.app.ui.widgets import time_machine_dialog as M
+    lot = _miss_lot(tmp_path)
+    (lot / "3. RDL5" / WID / "사진.jpg").write_bytes(b"")
+    dlg = _open(styled_qapp, lot)
+    try:
+        row = _step_rows(dlg)["3. RDL5"]
+        assert (row.state, row.chip) == (M.ST_NONE, "")
+        assert "좌표를 못 읽은 사진 1장" in row.toolTip()
+    finally:
+        dlg.close()
+
+
+def test_base_photo_without_coordinates_is_not_written_as_no_pair():
+    """기준 사진의 좌표를 못 읽으면 어느 Step 도 볼 수 없다 — 기준 칸까지 '좌표 없음'.  폴더가 없으면 그것이 먼저다."""
+    from pathlib import Path
+    from aoi_verification.app.models import time_machine as TM
+    from aoi_verification.app.ui.widgets import time_machine_dialog as M
+
+    def miss(*warnings, **kw):
+        return M.miss_text(TM.StepResult(Path("x"), "x", 1, warnings=list(warnings), **kw))
+    assert miss(TM.W_TARGET_NO_COORD) == miss(TM.W_KLA_INFO_EMPTY, is_target=True) == "좌표 없음"
+    assert miss(TM.W_NO_WAFER, TM.W_TARGET_NO_COORD) == miss(TM.W_NO_WAFER, TM.W_EMPTY_INFO_HERE) == "폴더 없음"
+    assert miss(TM.W_FRAME) == miss(TM.W_NO_WAFER, unread=True) == miss(TM.W_TARGET_NO_COORD, unread=True) == "못 읽음"
+    assert miss() == miss(TM.W_AMBIGUOUS, TM.W_NO_OFFSET, TM.W_NOTCH, TM.W_PARTIAL_ID) == ""
+    assert miss(n_photos=0, n_no_coord=0) == ""                                  # 웨이퍼는 있고 Defect 사진이 0장 — 없음이다
+
+
+def _break_folder(monkeypatch, bad, exc=None):
+    """서버가 끊긴 흉내 — ``bad`` 폴더(와 그 아래)의 목록 읽기가 늘 실패한다."""
+    import errno
+    import os
+    from pathlib import Path
+    real = os.scandir
+
+    def fake(path="."):
+        q = Path(os.fspath(path))
+        if q == bad or bad in q.parents:
+            raise exc or OSError(errno.EIO, "끊김", str(q))
+        return real(path)
+    monkeypatch.setattr(os, "scandir", fake)
+
+
+@pytest.mark.parametrize("when", ["listing", "reading"])
+@pytest.mark.parametrize("bad", ["step", "wafer"])
+def test_unreadable_step_is_not_called_missing(styled_qapp, tmp_path, monkeypatch, bad, when):
+    """서버가 끊겨 못 읽은 Step 은 '폴더 없음' 도 '짝 없음' 도 아닌 '못 읽음' — 화면과 엑셀 둘 다(현택님 2026-12-31 B안).
+
+    ``listing`` = LOT 를 살필 때부터 끊김, ``reading`` = 살핀 뒤 사진 · 좌표를 읽을 때 끊김."""
+    from aoi_verification.app.models import time_machine as TM
+    from aoi_verification.app.ui.widgets import time_machine_dialog as M
+    lot = _miss_lot(tmp_path)
+    folder = lot / "2. PIDS3"
+    if bad == "wafer":                                       # 다른 웨이퍼는 읽혔다 — 그래서 '이 웨이퍼 폴더 없음' 으로 보였다
+        (folder / "GX57526745").mkdir()
+        (folder / "GX57526745" / "R_X_LIVE_PIDS3_NMT_GX57526745_2_0_6112.7_31800.4_Bump.jpg").write_bytes(b"")
+        folder = folder / WID
+    if when == "listing":
+        _break_folder(monkeypatch, folder)
+    else:
+        real = TM.prepare
+
+        def prepare(*a, **k):
+            _break_folder(monkeypatch, folder)
+            return real(*a, **k)
+        monkeypatch.setattr(TM, "prepare", prepare)
+    dlg = _open(styled_qapp, lot)
+    try:
+        row = _step_rows(dlg)["2. PIDS3"]                    # 통째로 못 읽은 Step 도 목록에서 말없이 사라지지 않는다
+        assert (row.state, row.chip) == (M.ST_MISS, "못 읽음")
+        assert not any(w in row.toolTip() for w in ("짝 없음", "폴더 없음"))
+        assert _step_rows(dlg)["5. FS UBM"].chip == "폴더 없음"                # 다 읽고 없는 것은 그대로
+        dlg.toggle_take()
+        assert [c.status for c in dlg.build_sheet().rows[0].cells][1] == "못 읽음"
+        dlg.route([lot / "2. PIDS3"])                        # 웨이퍼를 하나도 못 읽은 Step 폴더를 끌어 놓아도 죽지 않는다
+    finally:
+        dlg.close()

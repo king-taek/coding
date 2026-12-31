@@ -1985,7 +1985,13 @@ TM_CAL_BTN = "좌표 수동 보정"
 TM_CAL_NO_PAIRS = "고를 만한 Defect 쌍이 없습니다"
 TM_NO_PAIR = "짝 없음"
 TM_NO_PAIR_NEAR = "짝 없음 — 이 자리 근처(±1 die · 3×허용오차)에 Defect 사진이 없습니다"
-TM_NO_WAFER = "짝 없음 — 이 Step 에 같은 웨이퍼 폴더가 없습니다"
+# 못 본 Step — '짝 없음'(찍었는데 이 자리에 없음)과 나눠 Step 줄 · 엑셀 칸에 적는다(현택님이 고르신 안 2026-12-31).
+TM_MISS_FOLDER = "폴더 없음"
+TM_MISS_COORD = "좌표 없음"
+TM_MISS_READ = "못 읽음"                   # 서버가 끊기는 등 읽기에 실패 — 있는지 없는지 모른다
+TM_MISS_HALT = "멈춤"                      # 엑셀에는 'TM_EXCEL_ST_UNREAD' 로 적는다
+TM_NO_WAFER = TM_MISS_FOLDER + " — 이 Step 에 같은 웨이퍼 폴더가 없습니다"
+TM_NO_READ = TM_MISS_READ + " — 이 Step 의 폴더나 파일을 읽지 못했습니다"
 TM_NO_COORD_FMT = "좌표를 못 읽은 사진 {n}장"
 TM_OFFSET_FMT = "KLA↔Camtek 어긋남 ({dx:+.0f}, {dy:+.0f}) µm 보정"
 TM_CAND_DIST_FMT = "{d:.0f} µm"

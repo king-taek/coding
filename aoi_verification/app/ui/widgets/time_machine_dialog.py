@@ -9,7 +9,7 @@
   다시 쓰기(좌표 캐시는 새 LOT 를 열 때만 비운다), 준비된 Step 부터 보이기(화면을 막지 않는다 —
   진행은 머리줄 아래 얇은 막대, 값은 ``set_progress`` 와 같은 규약: total ≤ 0 이면 busy), 앞뒤 Defect 사진
   미리 읽기 · 사진 일꾼 셋 · 아래 줄은 보이는 것만.
-- 화면 — 상자 선 없이 사진만(이름 · 상태는 사진 아래에 얇게 겹침), 짝 없는 Step 은 Step 줄의 흰 점으로만,
+- 화면 — 상자 선 없이 사진만(이름 · 상태는 사진 아래에 얇게 겹침), 짝 없는 Step 은 Step 줄의 흰 점으로만(못 본 Step 은 까닭 글로),
   머리 한 줄(크기 막대도 여기), 정보 알림은 잠깐 뜨는 글(경고 · 되돌리기만 알림 줄), 아래 줄에 짝 수 · ★, 두 번 누르면 크게.
 - 넣는 방식 — 여는 곳은 하나([열기] · 끌어 놓기), 지금 LOT 안이면 묻지 않고 그 자리로, 밖이면 '기준으로 열기 /
   비교에 더하기' 를 묻는다.  담은 Defect 가 사라지기 전에 묻고, 여러 개를 넣으면 나머지는 비교에 더한다.
@@ -89,8 +89,8 @@ _WARN_TEXT = {TM.W_AMBIGUOUS: _KO.TM_WARN_AMBIGUOUS, TM.W_NO_OFFSET: _KO.TM_WARN
               TM.W_FRAME: _KO.TM_WARN_FRAME, TM.W_EMPTY_INFO_HERE: _KO.TM_WARN_EMPTY_INFO_HERE,
               TM.W_PARTIAL_ID: _KO.TM_WARN_PARTIAL_ID}
 
-# Step 줄 점의 상태
-ST_BASE, ST_OK, ST_NONE, ST_PENDING = "base", "ok", "none", "pending"
+# Step 줄 점의 상태 — ST_NONE 은 '찍었는데 이 자리에 없음', ST_MISS 는 '못 봄'(폴더 · 좌표가 없거나 못 읽었거나 멈춤)
+ST_BASE, ST_OK, ST_NONE, ST_PENDING, ST_MISS = "base", "ok", "none", "pending", "miss"
 # 왼쪽 목록 위 [전체 · 1차 · 재리뷰]
 SEG_ALL, SEG_FIRST, SEG_RE = "all", "first", "re"
 
@@ -129,13 +129,25 @@ def pick_of(res: TM.StepResult, chosen: Optional[Path], tol: float) -> Tuple[Opt
     return c[0], "cands"
 
 
+def miss_text(res: TM.StepResult) -> str:
+    """짝이 없는 Step 을 아예 **못 본** 것이면 그 까닭('못 읽음' · '폴더 없음' · '좌표 없음'), 봤는데 없는 것이면 빈 글자.
+
+    '못 읽음' 이 먼저다 — 서버가 끊겨 비어 보인 것을 '없음' 이라고 적지 않는다.  사진 일부만 좌표가 없는 Step 은
+    본 것으로 친다(그 수는 툴팁의 :func:`_warn_notes`)."""
+    if res.unread or TM.W_FRAME in res.warnings:
+        return _KO.TM_MISS_READ
+    if TM.W_NO_WAFER in res.warnings:
+        return _KO.TM_MISS_FOLDER
+    if ({TM.W_TARGET_NO_COORD, TM.W_KLA_INFO_EMPTY} & set(res.warnings)
+            or 0 < res.n_photos <= res.n_no_coord):
+        return _KO.TM_MISS_COORD
+    return ""
+
+
 def none_reason(res: TM.StepResult) -> str:
     """짝 없는 Step 의 이유 — Step 줄 점에 마우스를 올리면 보인다."""
-    if TM.W_NO_WAFER in res.warnings:
-        return _KO.TM_NO_WAFER
-    if TM.W_TARGET_NO_COORD in res.warnings or TM.W_FRAME in res.warnings:
-        return _KO.TM_NO_PAIR
-    return _KO.TM_NO_PAIR_NEAR
+    miss = miss_text(res)
+    return {_KO.TM_MISS_READ: _KO.TM_NO_READ, _KO.TM_MISS_FOLDER: _KO.TM_NO_WAFER}.get(miss, miss) or _KO.TM_NO_PAIR_NEAR
 
 
 def _warn_notes(res: TM.StepResult) -> List[str]:
@@ -514,6 +526,7 @@ class _Tile(QFrame):
 
 class _StepRow(QWidget):
     """왼쪽 Step 목록의 줄 하나 — 체크(보임) · 상태 점(기준 남색 · 짝 있음 초록 · 짝 없음 흰 점 · 읽는 중 점선) · 이름.
+    못 본 Step 은 점 없이 오른쪽에 까닭만 회색 글로 적는다(``chip``).
 
     줄 전체를 누르면 숨기기/다시 보이기(기준은 늘 보인다).  오른쪽 버튼은 아무것도 하지 않는다
     (사용자 지시 2026-12-17 — 메뉴가 쓸모없었다).  사용자 고름 2026-12-17 '2A' — 위 점 줄은 숨긴 줄을 알아보기 어려웠다."""
@@ -559,17 +572,25 @@ class _StepRow(QWidget):
             p.drawPolyline(QPolygonF([QPointF(box.left() + 3.2, cy), QPointF(box.left() + 6, cy + 3),
                                       QPointF(box.right() - 3, cy - 3.5)]))
         p.setOpacity(0.4 if self.hidden else 1.0)
-        fill = {ST_BASE: theme.ACCENT, ST_OK: theme.PASS, ST_NONE: theme.PANEL, ST_PENDING: theme.LINE}[self.state]
-        edge = {ST_BASE: theme.ACCENT, ST_OK: theme.PASS, ST_NONE: theme.MUTE, ST_PENDING: theme.MUTE}[self.state]
-        pen = QPen(QColor(edge), 1.5)
-        if self.state == ST_PENDING:
-            pen.setStyle(Qt.PenStyle.DotLine)
-        p.setPen(pen)
-        p.setBrush(QColor(fill))
-        p.drawEllipse(QRectF(30, cy - 4.5, 9, 9))
+        if self.state != ST_MISS:
+            fill = {ST_BASE: theme.ACCENT, ST_OK: theme.PASS, ST_NONE: theme.PANEL, ST_PENDING: theme.LINE}[self.state]
+            edge = {ST_BASE: theme.ACCENT, ST_OK: theme.PASS, ST_NONE: theme.MUTE, ST_PENDING: theme.MUTE}[self.state]
+            pen = QPen(QColor(edge), 1.5)
+            if self.state == ST_PENDING:
+                pen.setStyle(Qt.PenStyle.DotLine)
+            p.setPen(pen)
+            p.setBrush(QColor(fill))
+            p.drawEllipse(QRectF(30, cy - 4.5, 9, 9))
         f = p.font()
         right = r.right() - 4
-        if self.chip:
+        if self.state == ST_MISS:
+            cf = QFont(f)
+            cf.setPixelSize(theme.PROFILE.font_caption)
+            p.setFont(cf)
+            p.setPen(QColor(theme.MUTE))
+            p.drawText(r.adjusted(0, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, self.chip)
+            right -= QFontMetrics(cf).horizontalAdvance(self.chip) + 6
+        elif self.chip:
             cf = QFont(f)
             cf.setPointSizeF(max(7.0, f.pointSizeF() * 0.8))
             cf.setBold(True)
@@ -1087,7 +1108,7 @@ class TimeMachineDialog(DropTarget, QDialog):
                 self._switch(u, w, photo)
                 return True
         for u in self._units:                                                 # 단위 폴더(Step · 구분)
-            if _inside(p, u.step_dir):
+            if u.wafer_dirs and _inside(p, u.step_dir):                      # 못 읽어 웨이퍼를 모르는 Step 은 기준이 못 된다
                 if u.key != base.key:
                     w = self._same_wafer(u)
                     self._switch(u, w, None)
@@ -1751,22 +1772,23 @@ class TimeMachineDialog(DropTarget, QDialog):
         self.wafer_label.setText(_KO.TM_WAFER_POS_FMT.format(name=name, k=order.index(self._wafer) + 1, n=len(order))
                                  if len(order) > 1 else name)
 
-    def step_state(self, u: TM.Unit) -> Tuple[str, str]:
-        """Step 줄 점 하나의 ``(상태, 툴팁)``."""
+    def step_state(self, u: TM.Unit) -> Tuple[str, str, str]:
+        """Step 줄 하나의 ``(상태, 툴팁, 오른쪽 글)`` — 오른쪽 글은 '기준' · '재', 못 본 Step 은 그 까닭."""
         if self._base is not None and u.key == self._base.key:
-            return ST_BASE, _KO.TM_TL_TIP_BASE
+            return ST_BASE, _KO.TM_TL_TIP_BASE, _KO.TM_CHIP_BASE
+        re_ = _KO.TM_CHIP_RE if TM.is_rereview_unit(u) else ""
         if u.key in self._pending:
-            return ST_PENDING, _KO.TM_TILE_PENDING
+            return ST_PENDING, _KO.TM_TILE_PENDING, re_
         if u.key in self._halted:
-            return ST_NONE, _KO.TM_STOPPED
+            return ST_MISS, _KO.TM_STOPPED, _KO.TM_MISS_HALT
         res = next((s for s in (self._result.steps if self._result else []) if s.unit and s.unit.key == u.key), None)
         if res is None:
-            return ST_NONE, _KO.TM_NO_PAIR
+            return ST_NONE, _KO.TM_NO_PAIR, re_
         if res.candidates:
             cand, state = pick_of(res, self.choice_of(res), self.tol())
-            return ST_OK, self.tile_status(res, cand, state)
-        notes = _warn_notes(res)
-        return ST_NONE, "\n".join([none_reason(res), *notes])
+            return ST_OK, self.tile_status(res, cand, state), re_
+        tip, miss = "\n".join([none_reason(res), *_warn_notes(res)]), miss_text(res)
+        return (ST_MISS, tip, miss) if miss else (ST_NONE, tip, re_)
 
     def _render_steps(self) -> None:
         """왼쪽 Step 목록 — 공정 순서대로 체크 줄, 위 [전체 · 1차 · 재리뷰] 는 지금 숨김에 맞춰 눌림을 보인다."""
@@ -1778,15 +1800,13 @@ class TimeMachineDialog(DropTarget, QDialog):
         units = list(self._units) if self._session is not None or self._base is not None else []
         self._side.setVisible(len(units) > 1)
         for i, u in enumerate(units):
-            state, tip = self.step_state(u)
+            state, tip, chip = self.step_state(u)
             hidden = u.key in self._hidden
             if state != ST_BASE:
                 act = _KO.TM_TL_SHOW if hidden else _KO.TM_TL_HIDE
                 tip = f"{u.label}\n{tip}\n{act}"
-                chip = _KO.TM_CHIP_RE if TM.is_rereview_unit(u) else ""
             else:
                 tip = f"{u.label}\n{tip}"
-                chip = _KO.TM_CHIP_BASE
             r = _StepRow(u.key, u.label, state, hidden, chip, tip)
             r.toggled.connect(self.toggle_unit)
             self._steps.insertWidget(i, r)
@@ -2338,8 +2358,8 @@ class TimeMachineDialog(DropTarget, QDialog):
                 elif st == "cands" and cand is not None:        # 고르지 않은 칸 — 가장 가까운 후보, '매칭' 으로 적지 않는다
                     cells.append(TX.Cell(cand.path, _KO.TM_EXCEL_ST_UNPICKED if cand.dist <= ws.tol
                                          else _KO.TM_EXCEL_ST_CAND))
-                else:
-                    cells.append(TX.Cell(None, _KO.TM_EXCEL_ST_NONE))
+                else:                                           # 못 본 Step 을 '짝 없음' 으로 적으면 '다음에 생겼다' 로 읽힌다
+                    cells.append(TX.Cell(None, miss_text(s) or _KO.TM_EXCEL_ST_NONE))
             tc = res.target_coord
             label = TM.wafer_label(ws.base_wafer)
             if label not in wafers:
