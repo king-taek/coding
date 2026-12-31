@@ -752,6 +752,11 @@ SCOPE_SUBSET_COUNT_FMT = "일부 슬롯 ({n}/{total})"
 # 입력 유효성 — 왜 [검증 시작] 을 누를 수 없는지 눈에 보이게.
 SETUP_INVALID_FOLDER = "폴더 없음"
 SETUP_NO_PHOTOS = "사진 0장"
+# 매칭 설정의 폴더 칸이 답한다(매칭 · 설정 A안 2026-12-31) — 사진 수가 아니라 폴더 수다.
+SETUP_WAFER_COUNT_FMT = "웨이퍼 폴더 {n}개"
+SETUP_WAFER_FOLDER = "웨이퍼 한 장 폴더 · 한 칸 위 LOT 폴더가 필요합니다"
+SETUP_LOTS_FMT = "LOT 폴더 {n}개가 들어 있음 · 그중 하나를 넣으세요"
+SETUP_LIFTED_FMT = "윗 LOT 폴더로 바꿈 · {name}"
 START_BLOCKED_HINT = "기준·검증 폴더를 먼저 지정하세요."
 # 폴더 존재 확인이 아직 안 끝났을 때 — 네트워크 폴더는 응답이 느릴 수 있다 (P-15).
 START_CHECKING_HINT = "폴더를 확인하는 중"

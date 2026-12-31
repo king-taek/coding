@@ -835,6 +835,10 @@ QLabel[role="error"] {
     color: $danger;
     font-size: $font_caption_sz;
 }
+/* 설정 화면 폴더 칸 아래 — 까닭이 짧은 문장이라 본문 크기다 */
+QLabel[role="fieldError"] {
+    color: $danger;
+}
 
 /* ── 스크롤 영역 포커스 ──────────────────────────────────────────────────
    QScrollArea 는 기본 focusPolicy 가 StrongFocus 라 **Tab 체인에 들어온다**.

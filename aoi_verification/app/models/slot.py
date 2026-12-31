@@ -143,23 +143,25 @@ def _list_images(folder: Path) -> list[Path]:
     return out
 
 
+def _first_image_in(folder) -> bool:
+    """폴더 바로 안에 결함 사진이 있는가 — 첫 장을 찾으면 멈춘다."""
+    try:
+        with os.scandir(folder) as it:
+            for e in it:
+                if (config.CONFIG.is_image(e.name) and not is_ignored_name(e.name)
+                        and e.is_file()):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
 def has_any_image(root: Path) -> bool:
     """폴더(또는 그 바로 아래 슬롯 폴더)에 결함 사진이 **하나라도** 있는가.
 
     스캔(:func:`_one_side_dirs`)이 사진을 찾는 깊이와 같다 — 폴더 바로 안, 아니면 하위 폴더 바로 안.
     첫 사진을 찾으면 멈춘다(NAS 대용량 폴더).  워커 스레드에서 부른다 — UI 스레드 금지."""
-    def _first_image_in(folder: str) -> bool:
-        try:
-            with os.scandir(folder) as it:
-                for e in it:
-                    if (config.CONFIG.is_image(e.name) and not is_ignored_name(e.name)
-                            and e.is_file()):
-                        return True
-        except OSError:
-            return False
-        return False
-
-    if _first_image_in(str(root)):
+    if _first_image_in(root):
         return True
     try:
         with os.scandir(root) as it:
@@ -172,6 +174,66 @@ def has_any_image(root: Path) -> bool:
     except OSError:
         return False
     return False
+
+
+@dataclass(frozen=True)
+class FolderLook:
+    """매칭에 넣은 폴더가 무엇인가 — :func:`look_for_match` 의 답."""
+    state: str = ""     # '' LOT 폴더(쓸 수 있다) · 'nophoto' · 'wafer' 웨이퍼 한 장 폴더 · 'lots' LOT 여러 개가 든 폴더
+    n: int = 0          # '' 이면 웨이퍼 폴더 수, 'lots' 면 LOT 폴더 수
+    lot: str = ""       # 'wafer' 이고 한 칸 위가 LOT 폴더로 보이면 그 경로
+
+
+_PEEK = 3               # 옆 · 아래 폴더를 몇 개 열어 보고 정하나(NAS 는 폴더마다 왕복이다)
+
+
+def look_for_match(root: Path) -> FolderLook:
+    """매칭은 **LOT 폴더**(하위 폴더 하나 = 웨이퍼 한 장)를 받는다 — 넣은 폴더의 높이를 가린다.
+
+    폴더 수는 사진이나 짝의 수가 아니다(점으로 시작하는 숨은 폴더는 뺀다).  워커 스레드에서
+    부른다 — UI 스레드 금지."""
+    photos, subs = _peek(Path(root))
+    # 하위 폴더에 사진 · ``.001`` 이 있으면 LOT 바로 안에 안내 사진이 낀 것이다(:func:`_looks_like_lot`).
+    if photos and not any(_has_slot_content(d) for d in subs):
+        return FolderLook("wafer", lot=_lot_above(Path(root)))
+    if photos or any(_first_image_in(d) for d in subs):
+        return FolderLook("", n=len(subs))
+    if subs and all(any(_first_image_in(w) for w in _peek(d)[1][:_PEEK]) for d in subs[:_PEEK]):
+        return FolderLook("lots", n=len(subs))
+    return FolderLook("nophoto")
+
+
+def _peek(folder: Path) -> tuple[bool, list[Path]]:
+    """``(바로 안에 결함 사진이 있나, 하위 폴더들(이름순, 숨은 폴더 뺌))`` — 폴더를 한 번만 연다."""
+    photos, subs = False, []
+    try:
+        with os.scandir(folder) as it:
+            for e in it:
+                try:
+                    if e.is_dir():
+                        if not e.name.startswith("."):
+                            subs.append(Path(e.path))
+                    elif not photos:
+                        photos = config.CONFIG.is_image(e.name) and not is_ignored_name(e.name)
+                except OSError:
+                    continue
+    except OSError:
+        return False, []
+    return photos, sorted(subs, key=lambda p: p.name.lower())
+
+
+def _lot_above(wafer: Path) -> str:
+    """웨이퍼 폴더의 한 칸 위가 **정말 LOT 로 보일 때만** 그 경로 — 아니면 ``""``.
+
+    옆 폴더도 웨이퍼 폴더(사진이나 ``.001`` 이 바로 안에)여야 한다.  이름순 앞의 몇 개와 맨 끝 둘을
+    본다 — 웨이퍼 이름은 앞에, '문서' · '새 폴더' 는 끝에 몰려 앞만 보면 바탕화면을 LOT 로 여긴다."""
+    up = wafer.parent
+    subs = _peek(up)[1]
+    others = [d for d in subs if os.path.normcase(d.name) != os.path.normcase(wafer.name)]
+    if up == wafer or len(others) == len(subs):          # 드라이브 맨 위 · 윗 폴더를 못 읽었다
+        return ""
+    look = others[:_PEEK] + others[_PEEK:][-2:]
+    return str(up) if all(_has_slot_content(d) for d in look) else ""
 
 
 def count_images(folder: Path) -> int:

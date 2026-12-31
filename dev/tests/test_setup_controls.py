@@ -304,8 +304,9 @@ def test_start_disabled_until_folders_valid(qapp, tmp_path):
         page.val_path_edit.setText(str(tmp_path / "v"))
         page._validate()
         assert page.start_btn.isEnabled() is False       # 사진이 없다(E2)
-        (tmp_path / "r" / "a.jpg").write_bytes(b"x")
-        (tmp_path / "v" / "a.jpg").write_bytes(b"x")
+        for side in ("r", "v"):
+            (tmp_path / side / "W1").mkdir()             # LOT 폴더 안의 웨이퍼 폴더
+            (tmp_path / side / "W1" / "a.jpg").write_bytes(b"x")
         page._validate()
         assert page.start_btn.isEnabled() is True
         assert page._start_hint.text() == ""
