@@ -365,6 +365,16 @@ QLabel[role="fileCaption"] {
     font-weight: $font_caption_lg_weight;
 }
 
+/* 매치 없음 검토 — 후보의 자리('같은 die · 640 µm').  번호가 불확실한 웨이퍼는 주의색. */
+QLabel[role="tilePlace"] {
+    color: $ink2;
+    font-size: 14px;
+    font-weight: 600;
+}
+QLabel[role="tilePlace"][unsure="true"] {
+    color: $warn;
+}
+
 /* 고정 시작 바 — 본문(배경)과 다른 면(패널색)으로 바닥을 구분한다. */
 QWidget[role="actionBar"] {
     background-color: $panel;
@@ -744,6 +754,11 @@ QPushButton[role="danger"]:focus,
 QPushButton[role="warn"]:focus {
     border: $focus_w solid $focus;
     padding: $pad_control_focus;
+}
+/* 누르는 글자(24px)는 위 role 규칙이 뒤에 와서 여백이 커져 글자 위아래가 잘렸다 — 두 속성으로 다시 이긴다. */
+QPushButton[role="ghost"][grade="soft"]:focus {
+    border: 1px solid $focus;
+    padding: 0px 9px;
 }
 /* 입력칸 옆 [폴더 선택…] — 입력칸과 같은 높이(같은 줄에서 위아래가 어긋나지 않게). */
 QPushButton[grade="field"] {

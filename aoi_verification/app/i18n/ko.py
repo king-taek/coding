@@ -216,6 +216,15 @@ UNMATCHED_SHEET_TITLE = BTN_REVIEW_UNMATCHED
 # 좌표로 매칭한 세션에서 이 화면만 유사도로 줄을 세운다는 사실을 알린다 (U-18).
 #   좌표 모드로 검증했는데 후보 순서가 좌표와 무관해 보여 혼란을 준 지점이다.
 UNMATCHED_REVIEW_COORD_NOTE = "후보 순서는 좌표 거리가 아니라 사진 유사도입니다"
+UNMATCHED_REVIEW_NEAR_NOTE = "후보 순서는 사진 유사도가 아니라 좌표 거리입니다"      # [가까운 순]
+# 후보의 자리(좌표로 매칭한 실행, 현택님 2026-12-31).  다른 die 에는 µm 를 적지 않는다 — 실제 거리를 모른다.
+UNMATCHED_PLACE_SAME_FMT = "같은 die · {dist:,.0f} µm"
+UNMATCHED_PLACE_NEXT = "옆 die"
+UNMATCHED_PLACE_FAR_FMT = "{n}칸 떨어진 die"
+UNMATCHED_PLACE_NONE = "자리 모름"
+UNMATCHED_PLACE_UNSURE_FMT = "⚠ {place}"            # col / row 번호가 불확실한 웨이퍼
+UNMATCHED_ORDER_SIM = "유사도 순"
+UNMATCHED_ORDER_NEAR = "가까운 순"
 UNMATCHED_REVIEW_NO_CANDIDATES = "이 슬롯에는 검증 장비 후보가 없습니다."
 UNMATCHED_REVIEW_DONE_FMT = "Defect {n}개의 신규 매치를 확정했습니다."
 UNMATCHED_REVIEW_EMPTY = "검토할 매치 없음 사진이 없습니다."
@@ -1107,10 +1116,10 @@ VIEWER_NO_CANDIDATES = "후보 없음"
 # 매치 실패 검토
 UNMATCHED_FAIL_LIST_TITLE = "매치 없음"
 UNMATCHED_CAND_COUNT_FMT = "후보 {n}장 (유사도 순)"
+UNMATCHED_CAND_COUNT_PLAIN_FMT = "후보 {n}장"     # 좌표로 매칭한 실행 — 순서는 옆의 두 버튼이 말한다
 # 후보가 300장 이상인 좌표 세션 — 유사도를 다시 계산하지 않고 좌표 매칭이 만든
-# 순서를 그대로 쓴다.  그때는 위 문구('유사도 순')와 백분율이 모두 거짓이 되므로
-# 순서 기준을 바로 적고, 점수 자리에는 아래 문구를 쓴다 (C-2).
-UNMATCHED_CAND_COUNT_COORD_FMT = "후보 {n}장 (좌표 거리 순)"
+# 순서를 그대로 쓴다.  그때는 백분율이 거짓이 되므로 점수 자리에는 아래 문구를 쓰고,
+# 순서 버튼은 [가까운 순] 에 선다 (C-2).
 # ★ 점수 자리에 그대로 들어가므로 **백분율만큼 짧게** 유지한다 — 타일은 고정
 #   크기라(`_CandidateTile`) 길면 잘린다(실측 굵은 서체: "100.0 %"=54px,
 #   "계산 안 함"=55px, "유사도 계산 안 함"=95px).  무엇을 계산 안 했는지는 바로

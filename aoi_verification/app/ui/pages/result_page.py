@@ -84,6 +84,7 @@ class ResultPage(QWidget):
         self._fast_results: dict | None = None
         self._review_scores = None
         self._coord_classical_refs: frozenset = frozenset()
+        self._match_coords: dict = {}           # {"ref"|"val": 그 방향 매칭이 비교한 좌표 사본}
         self._coord_mode: bool = False
         self._tolerance: float = _DFLT_TOL
         self._loading = LoadingOverlay(self)
@@ -271,7 +272,8 @@ class ResultPage(QWidget):
                     coord_mode: bool = False,
                     tolerance: float = _DFLT_TOL,
                     review_scores=None,
-                    coord_classical_refs=()) -> None:
+                    coord_classical_refs=(),
+                    match_coords: dict | None = None) -> None:
         # ★ 새 결과가 들어오면 '저장했음' 은 무효다.  검토로 되돌아가 결과를 바꾼 뒤
         #   다시 들어오는 경로도 여기를 지나므로 자연히 리셋된다.
         if result is not self._result:
@@ -297,6 +299,7 @@ class ResultPage(QWidget):
         # ★ 둘 다 **창보다 오래 산다** — [실패 검토] 는 누를 때마다 창을 새로 만든다.
         self._review_scores = review_scores
         self._coord_classical_refs = frozenset(coord_classical_refs or ())
+        self._match_coords = match_coords or {}
         self._coord_mode = bool(coord_mode)
         self._tolerance = float(tolerance) if tolerance > 0 else _DFLT_TOL
         # 기존 요약 비우기 — ★ **중첩 레이아웃 안까지** 훑어야 한다.  통계 타일은
@@ -400,6 +403,7 @@ class ResultPage(QWidget):
             tolerance=self._tolerance,
             review_scores=self._review_scores,
             coord_classical_refs=self._coord_classical_refs,
+            match_coords=self._match_coords,
         )
         sheets.run(dlg, full_bleed=True)
         if not dlg.new_matches:
@@ -442,7 +446,8 @@ class ResultPage(QWidget):
                          coord_mode=self._coord_mode,
                          tolerance=self._tolerance,
                          review_scores=self._review_scores,
-                         coord_classical_refs=self._coord_classical_refs)
+                         coord_classical_refs=self._coord_classical_refs,
+                         match_coords=self._match_coords)
 
     # ------------------------------------------------------------------
     def _build_stat_tiles(self, result: FinalResult) -> QHBoxLayout:

@@ -2078,7 +2078,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         # ★ B 를 MatchPage 에 싣는 순간 A 의 선계산 결과(fast_results)가 지워진다.
         #   결과 화면의 실패 검토가 A 쪽 미매칭에도 그 값을 쓰므로 사본을 떠 둔다.
         ctx = self._review_ctx()
-        self._ctx_a = (dict(ctx.fast_results), frozenset(ctx.coord_classical_refs))
+        self._ctx_a = (dict(ctx.fast_results), frozenset(ctx.coord_classical_refs),
+                       getattr(ctx, "match_coords", {}))
         sr = self._scan
         val_by_slot = {n: list(sr.slots[n].val_images) for n in sr.common_slot_names}
         by_slot = cross_check.reverse_queue(val_by_slot, self._a_final_matches())
@@ -3159,12 +3160,14 @@ class MainWindow(MultiValFlow, QMainWindow):
             review_pool[(slot_name, "val")] = list(slot.ref_images)
         ctx = self._review_ctx()
         fast_results, classical = ctx.fast_results, ctx.coord_classical_refs
+        coords_a = coords_b = getattr(ctx, "match_coords", {})
         if self._ctx_a is not None:
             # 교차검증 — A 의 선계산(키 = 기준 사진)과 B 의 것(키 = 검증 사진)을 합친다.
             #   키가 겹치지 않는다: 같은 경로가 양쪽 폴더에 있을 수 없다.
             #   점수 캐시는 MatchPage 가 같은 객체를 계속 쓰고 키가 방향을 가진다
             #   ((기준, 검증) ↔ (검증, 기준)) — 따로 합칠 것이 없다.
-            a_fast, a_classical = self._ctx_a
+            #   좌표 사본은 **합치지 않는다** — 번호 출발점을 맞추는 쪽이 방향마다 반대라 같은 사진의 값이 다르다.
+            a_fast, a_classical, coords_a = self._ctx_a
             fast_results = {**a_fast, **fast_results}
             classical = frozenset(a_classical) | frozenset(classical)
         self._result_page.show_result(
@@ -3178,6 +3181,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             tolerance=ctx.tolerance,
             review_scores=ctx.review_scores,
             coord_classical_refs=classical,
+            match_coords={"ref": coords_a, "val": coords_b},
         )
         # 단일 실행이면 장비 버튼을 감춘다(여러 장비면 `_multi_show_result` 가 다시 건다).
         self._result_page.set_equipments([], 0, None)

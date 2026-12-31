@@ -165,6 +165,9 @@ class CoordScheduler(QThread):
         self.classical_refs: Set[Tuple[str, Path]] = set()
         # col/row 를 확실히 정하지 못한 슬롯 — ``signals.number_risk`` 와 같은 값.
         self.number_risk: tuple = ()
+        # 매칭이 실제로 비교한 좌표 사본(번호 출발점 · notch · 보정까지) — 매치 없음 검토가 후보의 자리를
+        # 말할 때 쓴다(`coords.place`).  화면 · 엑셀 번호로 쓰지 마라.
+        self.match_coords: dict = {}
         # 두 Scanresult 스캔의 번호 출발점이 달라 매칭에서만 맞춘 슬롯 → (dc, dr)(`_scan_start`).
         self.start_shifts: Dict[str, Tuple[int, int]] = {}
 
@@ -290,6 +293,7 @@ class CoordScheduler(QThread):
                 return
         # ★ 사용자 보정값은 **이 사본에만** 더한다 — resolve 캐시·엑셀·화면 좌표는 원래 값.
         coord_cache = _calib.apply_offset(coord_cache, self._offset)
+        self.match_coords = coord_cache
 
         # ── 좌표 없는 경우 조기 종료 ────────────────────────────────────
         total_refs = sum(len(refs) for _, refs, _ in self._tasks)

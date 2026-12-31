@@ -203,7 +203,8 @@ def test_classical_fallback_scores_are_shown_as_similarity(qapp):
         assert i18n.KO.SCORE_NOT_COMPUTED not in texts
         assert "83" in texts[0] and "61" in texts[1]
         assert dlg.candidates_summary.text() == \
-            i18n.KO.UNMATCHED_CAND_COUNT_FMT.format(n=2), \
+            i18n.KO.UNMATCHED_CAND_COUNT_PLAIN_FMT.format(n=2)
+        assert dlg.btn_order_sim.isChecked() and not dlg.btn_order_near.isChecked(), \
             "순서 기준을 '좌표 거리 순' 이라고 사실과 다르게 적었다"
     finally:
         dlg.deleteLater()
@@ -215,8 +216,7 @@ def test_coord_distance_scores_are_still_not_shown_as_a_percent(qapp):
     try:
         texts = [t._score_label.text() for t in dlg._cand_tiles]
         assert all(t == i18n.KO.SCORE_NOT_COMPUTED for t in texts), texts
-        assert dlg.candidates_summary.text() == \
-            i18n.KO.UNMATCHED_CAND_COUNT_COORD_FMT.format(n=2)
+        assert dlg.btn_order_near.isChecked() and not dlg.btn_order_sim.isEnabled()
     finally:
         dlg.deleteLater()
 

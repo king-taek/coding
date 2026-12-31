@@ -191,9 +191,11 @@ def test_reused_coord_distance_is_not_shown_as_a_similarity_percent(styled_qapp)
     assert "%" not in "".join(texts)
     # 크게보기 캡션도 같은 문구여야 한다(한 곳에서 만든다).
     assert dlg._cand_tiles[0].score_text() == i18n.KO.SCORE_NOT_COMPUTED
-    # 순서 기준도 좌표 거리라고 밝힌다 — '유사도 순' 은 이 경우 거짓이다.
+    # 순서 기준도 좌표 거리라고 밝힌다 — '유사도 순' 은 이 경우 거짓이다(고를 수도 없다).
     assert dlg.candidates_summary.text() == \
-        i18n.KO.UNMATCHED_CAND_COUNT_COORD_FMT.format(n=len(dlg._cand_tiles))
+        i18n.KO.UNMATCHED_CAND_COUNT_PLAIN_FMT.format(n=len(dlg._cand_tiles))
+    assert dlg.btn_order_near.isChecked() and not dlg.btn_order_sim.isEnabled()
+    assert dlg.coord_note.text() == i18n.KO.UNMATCHED_REVIEW_NEAR_NOTE
     # 정렬은 그대로(점수 내림차순 = 거리 오름차순).
     assert [t.score for t in dlg._cand_tiles] == [0.8, -2.4]
     dlg.deleteLater()
