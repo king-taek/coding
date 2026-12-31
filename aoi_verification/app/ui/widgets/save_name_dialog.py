@@ -17,13 +17,16 @@
 ★ 확장자는 화면에 보이되 **사용자가 지우면 되살린다** — `.xlsx` 가 빠진 파일은
   엑셀이 열지 못한다.  이름을 고치라고 열어 준 창이 열 수 없는 파일을 만들면 안 된다.
 
-이름 아래에는 제목을 이루는 칸(장비·자재·Layer·S/M)이 추천값으로 채워져 있고, 고친 뒤
-[제목 자동 생성] 을 누르면 위 이름을 그 칸으로 다시 만든다(사용자 요청 2026-10-30) —
+이름 아래에는 제목을 이루는 칸(장비·자재·Layer·S/M)이 추천값으로 채워져 있고, 칸을 고치면 위
+이름이 그 자리에서 따라 바뀐다(결과 B안, 사용자 결정 2026-12-31 — 예전에는 [제목 자동 생성] 을
+안 누르면 적은 Layer 가 이름에서 조용히 빠졌다).  이름을 손으로 고치면 칸이 그 이름을 건드리지
+않고, 그때만 [제목 자동 생성] 이 나타나 칸대로 되돌린다(사용자 요청 2026-10-30).
 자재·Layer·S/M 은 못 읽는 제품이 있어 빈 칸으로 올 수 있다(`models/lot_info.py`).
 """
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -32,6 +35,7 @@ from PyQt6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QLabel,
                              QLineEdit, QVBoxLayout)
 
 from ... import i18n
+from .. import motion
 from .. import theme
 from .neon_button import NeonButton
 from . import popup_layout
@@ -41,6 +45,8 @@ __all__ = ["SaveNameDialog", "sanitize_name", "compose_title"]
 # Windows 파일명 금지 문자 — 여기서 막지 않으면 저장이 OS 오류로 실패한다.
 _BAD = set('\\/:*?"<>|')
 _EXT = ".xlsx"
+# 같은 이름이 있을 때 앱이 뒤에 붙이는 시각 — 손으로 고친 이름과 가른다.
+_STAMP = re.compile(r"_\d{8}_\d{6}(?=\.xlsx$)", re.IGNORECASE)
 
 
 def sanitize_name(text: str) -> tuple[str, str]:
@@ -125,11 +131,17 @@ class SaveNameDialog(QDialog):
         self._fields: dict[str, QLineEdit] = {}
         # 칸이 아닌 제목 종류 표시(``cross``) — 칸 입력과 함께 이름 재생성에 넘긴다.
         self._kind = {k: v for k, v in (fields or {}).items() if k == "cross"}
+        # 이름을 손으로 정했나 — 그러면 칸이 이름을 건드리지 않는다(지난번에 손으로 정한 이름으로 다시 열려도).
+        self._by_hand = bool(fields) and _STAMP.sub("", suggested) != compose_title(fields)
         self._build(suggested, self._folder, fields)
 
     @property
     def chosen(self) -> str | None:
         return self._chosen
+
+    def field_values(self) -> dict[str, str]:
+        """지금 칸에 적힌 값(칸이 아닌 제목 종류 표시까지)."""
+        return {**{k: ed.text() for k, ed in self._fields.items()}, **self._kind}
 
     # ------------------------------------------------------------------
     def _build(self, suggested: str, folder: Path,
@@ -182,23 +194,29 @@ class SaveNameDialog(QDialog):
                 if key not in fields:
                     continue
                 ed = QLineEdit(fields[key] or "", self)
+                ed.textChanged.connect(self._on_field)
                 self._fields[key] = ed
                 r = form.rowCount()
                 form.addWidget(QLabel(label, self), r, 0,
                                alignment=Qt.AlignmentFlag.AlignVCenter)
                 form.addWidget(ed, r, 1)
             root.addLayout(form)
-            auto_row = QHBoxLayout()
-            auto_row.addStretch(1)
-            self.btn_auto = NeonButton(i18n.KO.SAVE_NAME_AUTO, role="ghost")
-            self.btn_auto.clicked.connect(self._on_auto)
-            auto_row.addWidget(self.btn_auto)
-            root.addLayout(auto_row)
+            self.edit.textEdited.connect(lambda _t: self._set_by_hand(True))
 
         where = QLabel(i18n.KO.SAVE_NAME_FOLDER_FMT.format(path=str(folder)), self)
         where.setProperty("role", "muted")
         where.setWordWrap(True)
-        root.addWidget(where)
+        where_row = QHBoxLayout()
+        where_row.addWidget(where, 1)
+        if fields:
+            self.btn_auto = NeonButton(i18n.KO.SAVE_NAME_AUTO, role="ghost")
+            self.btn_auto.clicked.connect(self._on_auto)
+            keep = self.btn_auto.sizePolicy()
+            keep.setRetainSizeWhenHidden(True)       # 나타날 때 창이 들썩이지 않게 자리를 늘 둔다
+            self.btn_auto.setSizePolicy(keep)
+            self.btn_auto.setVisible(self._by_hand)
+            where_row.addWidget(self.btn_auto)
+        root.addLayout(where_row)
 
         self.btn_cancel = NeonButton(i18n.KO.SAVE_NAME_CANCEL, role="ghost")
         self.btn_cancel.clicked.connect(self.reject)
@@ -211,11 +229,30 @@ class SaveNameDialog(QDialog):
         self.edit.setFocus(Qt.FocusReason.OtherFocusReason)
         self._revalidate()
 
+    def _set_by_hand(self, on: bool) -> None:
+        if on == self._by_hand:
+            return
+        self._by_hand = on
+        if on:
+            self.btn_auto.setVisible(True)
+            motion.fade_in(self.btn_auto, duration=motion.DUR_TILE_IN)
+        else:
+            self.edit.setFocus(Qt.FocusReason.OtherFocusReason)   # 숨는 단추의 포커스가 [취소] 로 넘어가지 않게
+            self.btn_auto.setVisible(False)
+
+    def _on_field(self, _text: str) -> None:
+        """칸을 고쳤다 — 손으로 정한 이름이 아니면 이름이 따라간다."""
+        if self._by_hand:
+            return
+        name = compose_title(self.field_values())
+        if name != self.edit.text():
+            self.edit.setText(name)
+            motion.flash_outline(self.edit, theme.ACCENT)
+
     def _on_auto(self) -> None:
         """칸으로 이름을 다시 만든다.  같은 이름의 파일이 폴더에 있으면 시각을 붙인다
         (검증 시작 때의 추천 이름과 같은 규칙 — 지난 결과를 덮지 않게)."""
-        name = compose_title({**{k: ed.text() for k, ed in self._fields.items()},
-                              **self._kind})
+        name = compose_title(self.field_values())
         try:
             exists = (self._folder / name).exists()
         except (OSError, ValueError):
@@ -224,6 +261,7 @@ class SaveNameDialog(QDialog):
             ts = datetime.now().strftime("%Y%m%d_%H%M%S")
             name = name[:-len(_EXT)] + f"_{ts}" + _EXT
         self.edit.setText(name)
+        self._set_by_hand(False)
 
     def _pick_layout(self, key: str) -> None:
         self.layout_choice = key

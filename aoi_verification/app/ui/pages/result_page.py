@@ -646,6 +646,8 @@ class ResultPage(QWidget):
                              fields=self._title_fields)
         if not sheets.run(dlg) or dlg.chosen is None:
             return None
+        if self._title_fields:
+            self._title_fields = dlg.field_values()     # 검토를 다녀와 다시 열려도 적은 Layer 가 그대로 있게
         return target.with_name(dlg.chosen)
 
     def _on_export_cancel(self) -> None:
