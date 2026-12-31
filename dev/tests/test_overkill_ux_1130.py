@@ -213,3 +213,53 @@ def test_excluded_chip_names_the_reason_and_the_base(styled_qapp, tmp_path):
         assert T._KO.OVERKILL_CHIP_BASE.format(name="LOT0") not in d._chip_info(lots[0], d._included()).tip
     finally:
         d.deleteLater()
+
+
+def _in_window(dlg, app, width: int):
+    """앱처럼 스크롤 영역에 끼운다 — 좁으면 가로 막대가 생기던 자리."""
+    from PyQt6.QtWidgets import QScrollArea
+    area = QScrollArea()
+    area.setFrameShape(QScrollArea.Shape.NoFrame)
+    area.setWidgetResizable(True)
+    area.setWidget(dlg)
+    area.resize(width, 700)
+    area.show()
+    for _ in range(5):
+        app.processEvents()
+    return area
+
+
+def _mark(dlg):
+    a = _in(dlg, ZA)
+    dlg.mode_btns["auto"].click()
+    dlg._zone = ZA
+    dlg._picked = dlg._stage_picked = {T.key_of(a[0]): a[0]}
+    dlg._overkill = {T.key_of(d): d for d in a[1:4]}
+    dlg._stage_over = {T.key_of(d): d for d in a[1:6]}          # 고르는 중 — [적용 · 2개 바뀜] [취소]
+    dlg._render_summary()
+
+
+def test_save_button_stays_inside_a_1280_window(dlg, styled_qapp):
+    """흠 3(2026-12-31) — 고른 뒤 요약 줄이 넓어져 [HTML로 저장] 이 창 밖으로 나갔다."""
+    area = _in_window(dlg, styled_qapp, 1204)                   # 1280 창에서 접힌 메뉴를 뺀 폭
+    _mark(dlg)
+    for _ in range(5):
+        styled_qapp.processEvents()
+    assert area.horizontalScrollBar().maximum() == 0
+    for b in (dlg.export_btn, dlg.reset_btn):
+        right = b.mapTo(area.viewport(), b.rect().topRight()).x()
+        assert right < area.viewport().width()
+    area.takeWidget()
+
+
+def test_wide_window_keeps_numbers_and_buttons_on_one_line(dlg, styled_qapp):
+    area = _in_window(dlg, styled_qapp, 1844)                   # 1920 창
+    _mark(dlg)
+    for _ in range(5):
+        styled_qapp.processEvents()
+
+    def mid(w):
+        return w.mapTo(dlg, w.rect().center()).y()
+    assert abs(mid(dlg.keep_label) - mid(dlg.reset_btn)) <= 2
+    assert area.horizontalScrollBar().maximum() == 0
+    area.takeWidget()

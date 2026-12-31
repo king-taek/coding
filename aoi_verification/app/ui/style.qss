@@ -365,6 +365,16 @@ QLabel[role="fileCaption"] {
     font-weight: $font_caption_lg_weight;
 }
 
+/* 매치 없음 검토 — 후보의 자리('같은 die · 640 µm').  번호가 불확실한 웨이퍼는 주의색. */
+QLabel[role="tilePlace"] {
+    color: $ink2;
+    font-size: 14px;
+    font-weight: 600;
+}
+QLabel[role="tilePlace"][unsure="true"] {
+    color: $warn;
+}
+
 /* 고정 시작 바 — 본문(배경)과 다른 면(패널색)으로 바닥을 구분한다. */
 QWidget[role="actionBar"] {
     background-color: $panel;
@@ -453,6 +463,10 @@ QFrame[role="infoBox"] {
     background-color: $elev;
     border: none;
     border-radius: $radius_sm;
+}
+QLabel[role="warnWhy"] {        /* 번호 경고의 둘째 줄(까닭) */
+    color: $ink2;
+    font-size: $font_caption_sz;
 }
 QLabel[role="infoGroupTitle"] {
     color: $ink;
@@ -561,6 +575,24 @@ QPushButton[grade="panel"] {
     max-height: 30px;
     padding-top: 0px;
     padding-bottom: 0px;
+}
+/* 누르는 글자(24px) — 글 옆에 놓이는 작은 버튼: 빈 화면의 '쓰던 폴더' · Zone 묶음 제목 · 매치 없음 후보의 순서
+   (현택님이 고르신 시안 2026-12-31).  옅은 면만 있고 테두리는 포커스 때만 보인다. */
+QPushButton[grade="soft"],
+QPushButton[grade="soft"]:focus {
+    min-height: 22px;
+    max-height: 22px;
+    padding: 0px 9px;
+}
+QPushButton[grade="soft"]:focus {
+    border: 1px solid $focus;
+}
+QPushButton[grade="soft"]:checked {
+    background-color: $accent_tint;
+    color: $accent;
+}
+QPushButton[grade="soft"][tone="accent"] {
+    color: $accent;
 }
 /* 도구 화면의 빈 화면 가운데 큰 [사진 선택]/[폴더 선택](`tool_open_save.EmptyOpen`, 현택님 2026-11-24) —
    화면에 하나뿐인 할 일이라 크게: 내용 42 + 패딩 12 + 보더 2 = 56. */
@@ -723,6 +755,11 @@ QPushButton[role="warn"]:focus {
     border: $focus_w solid $focus;
     padding: $pad_control_focus;
 }
+/* 누르는 글자(24px)는 위 role 규칙이 뒤에 와서 여백이 커져 글자 위아래가 잘렸다 — 두 속성으로 다시 이긴다. */
+QPushButton[role="ghost"][grade="soft"]:focus {
+    border: 1px solid $focus;
+    padding: 0px 9px;
+}
 /* 입력칸 옆 [폴더 선택…] — 입력칸과 같은 높이(같은 줄에서 위아래가 어긋나지 않게). */
 QPushButton[grade="field"] {
     padding: $pad_input;
@@ -817,6 +854,10 @@ QLabel[role="error"] {
     color: $danger;
     font-size: $font_caption_sz;
 }
+/* 설정 화면 폴더 칸 아래 — 까닭이 짧은 문장이라 본문 크기다 */
+QLabel[role="fieldError"] {
+    color: $danger;
+}
 
 /* ── 스크롤 영역 포커스 ──────────────────────────────────────────────────
    QScrollArea 는 기본 focusPolicy 가 StrongFocus 라 **Tab 체인에 들어온다**.
@@ -842,6 +883,16 @@ QWidget[role="loadingPanel"] {
 QWidget[role="loadingBarHost"],
 QWidget[role="rowHost"] {
     background: transparent;
+}
+/* 여러 장 고르기의 웨이퍼 이름 줄 — 줄 전체가 눌린다(현택님 2026-12-31).  hint 는 창을 열었을 때 한 번. */
+QFrame[role="groupHead"] {
+    background: transparent;
+    border: none;
+    border-radius: $radius_sm;
+}
+QFrame[role="groupHead"]:hover,
+QFrame[role="groupHead"][hint="true"] {
+    background: $ghost_fill;
 }
 /* ── 로딩 패널(개선안 2a — 원형 웨이퍼 맵) ──────────────────────────────
    진행 표시는 QSS 가 아니라 `_WaferMap` 이 직접 그린다(다이 격자 · 중앙에서 바깥으로
@@ -1314,6 +1365,12 @@ QCheckBox::indicator:checked {
     background: $elev;
     border-color: $accent;
     image: url("$assets/check.svg");
+}
+/* 일부만 고름 — 가로줄(여러 장 고르기의 웨이퍼 이름 칸). */
+QCheckBox::indicator:indeterminate {
+    background: $elev;
+    border-color: $accent;
+    image: url("$assets/check_some.svg");
 }
 /* 텍스트 색만 바꾸는 포커스 표시는 약하다 — 표시기에 링을 그린다.
    ★ `QCheckBox:focus::indicator` 로 쓰면 **포커스와 무관하게 항상** 그려져, 모든

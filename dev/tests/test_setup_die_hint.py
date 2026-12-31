@@ -184,7 +184,8 @@ def test_ui_thread_does_not_wait_for_the_scan(qapp, tmp_path, monkeypatch):
         return ((37247.7, 44905.4), "느린 스캔", False)
 
     monkeypatch.setattr(SetupPage, "_detect_die_geometry", staticmethod(slow))
-    (tmp_path / "a.jpg").write_bytes(b"x")     # 사진 없는 폴더는 통과 못 한다(E2)
+    (tmp_path / "W1").mkdir()                  # 매칭은 웨이퍼 폴더가 든 LOT 폴더를 받는다
+    (tmp_path / "W1" / "a.jpg").write_bytes(b"x")     # 사진 없는 폴더는 통과 못 한다(E2)
     page = SetupPage()
     page.coord_tol_spin.setValue(500.0)
     page.ref_path_edit.setText(str(tmp_path))
@@ -231,7 +232,8 @@ def test_no_duplicate_scan_while_one_is_running(qapp, tmp_path, monkeypatch):
         return ((37247.7, 44905.4), "느린 스캔", False)
 
     monkeypatch.setattr(SetupPage, "_detect_die_geometry", staticmethod(slow))
-    (tmp_path / "a.jpg").write_bytes(b"x")     # 사진 없는 폴더는 통과 못 한다(E2)
+    (tmp_path / "W1").mkdir()                  # 매칭은 웨이퍼 폴더가 든 LOT 폴더를 받는다
+    (tmp_path / "W1" / "a.jpg").write_bytes(b"x")     # 사진 없는 폴더는 통과 못 한다(E2)
     page = SetupPage()
     page.ref_path_edit.setText(str(tmp_path))
     page._validate()

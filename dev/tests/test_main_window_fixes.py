@@ -48,7 +48,6 @@ def test_reenter_review_b_keeps_empty_reviewed_result(styled_qapp):
             tolerance=0.0, coord_failed_count=0),
         get_state=lambda: None,
         build_candidates_by_ref=lambda base: None)
-    win._notify_ready_for_review = lambda: None
     win._slot_numbers = lambda: {}
     win._show_page = lambda w, **kw: None
     MW.MainWindow._reenter_review(win)
@@ -57,6 +56,35 @@ def test_reenter_review_b_keeps_empty_reviewed_result(styled_qapp):
     win._b_reviewed = False                  # 검토 전이라면 자동 매치가 기반이다
     MW.MainWindow._reenter_review(win)
     assert loaded["base"] == [auto]
+
+
+# ---------------------------------------------------------------------------
+# 흠 4(2026-12-31) — 매칭이 끝나면 작업 표시줄이 깜빡인다(검증 장비가 한 대일 때도)
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("stage", ["", "B"])
+@pytest.mark.parametrize("active, blinks", [(False, 1), (True, 0)])
+def test_taskbar_blinks_when_matching_ends(styled_qapp, monkeypatch, stage, active, blinks):
+    win = _bare()
+    win._cross_stage = stage
+    win._input = win._scan = object()
+    win._matches_b = []
+    win._multi = lambda: False
+    win._merge_matches = lambda: []
+    win._slot_numbers = lambda: {}
+    win._match_review_page = SimpleNamespace(set_reverse=lambda *a, **k: None,
+                                             load_state=lambda *a, **k: None)
+    win._match_page = SimpleNamespace(
+        review_context=lambda: SimpleNamespace(
+            score_cache=None, review_scores=None, coord_mode=True,
+            tolerance=200.0, coord_failed_count=0),
+        get_state=lambda: None,
+        build_candidates_by_ref=lambda base: None)
+    win._show_page = lambda w, **kw: None
+    win.isActiveWindow = lambda: active
+    alerts: list = []
+    monkeypatch.setattr(MW.QApplication, "alert", lambda w: alerts.append(w))
+    MW.MainWindow._proceed_to_review_or_finish(win)
+    assert len(alerts) == blinks, "보고 있는 창은 깜빡이지 않고, 다른 창을 보고 있으면 깜빡인다"
 
 
 # ---------------------------------------------------------------------------

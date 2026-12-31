@@ -372,3 +372,25 @@ def test_overlay_lut_is_byte_identical(bits):
                 old = _old_overlay(img, rng, lo, hi, scope, rois)
                 assert new.dtype == old.dtype and new.shape == old.shape
                 assert np.array_equal(new, old), (rng, lo, hi, scope)
+
+
+def test_near_band_is_fifteen_levels_of_8_bit_and_scales_with_bits():
+    assert analysis.near_band(134, 256) == (127, 141)
+    assert analysis.near_band(3, 256) == (0, 10) and analysis.near_band(255, 256) == (248, 255)
+    assert analysis.near_band(2000, 4096) == (1888, 2112)             # 12 bit — 그래프에서 같은 폭
+    assert analysis.near_band(65535, 65536) == (63743, 65535)
+
+
+@pytest.mark.parametrize("bits", [8, 12, 16])
+def test_near_gray_keeps_only_that_brightness(bits):
+    """그 밝기의 화소는 화면에 보이던 회색 그대로, 나머지는 30% 로 — 판정은 원본 비트로 한다."""
+    pytest.importorskip("cv2")
+    top = (1 << bits) - 1
+    img = np.random.default_rng(1).integers(0, top + 1, (60, 70)).astype(np.uint8 if bits == 8 else np.uint16)
+    gray = analysis.overlay_rgb(img, analysis.display_range(bits), 0, top, analysis.SCOPE_OFF, [])[:, :, 0].copy()
+    a, b = analysis.near_band(top // 3, top + 1)
+    out = analysis.near_gray(img, gray, a, b)
+    on = (img >= a) & (img <= b)
+    assert on.any() and not on.all()
+    assert out.dtype == np.uint8 and np.array_equal(out[on], gray[on])
+    assert np.abs(out[~on].astype(int) - gray[~on] * analysis.NEAR_KEEP).max() <= 1

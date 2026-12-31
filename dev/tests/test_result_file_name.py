@@ -10,7 +10,7 @@
 사용자 결정(2026-10-30): 자재는 LOT 이름 앞글자(GFW)가 아니라 **제품 이름(TB500)** 이다.
 Camtek Job 이름·제품코드, KLA DeviceID·StepID 에서 추천하고, 못 읽은 제품은 빈 칸으로
 두어 저장 창에서 채운다(제품코드 → 이름 표는 만들지 않는다).  저장 창 이름 아래에 칸을
-늘어놓고 [제목 자동 생성] 버튼으로 이름을 다시 만든다.
+늘어놓고, 칸을 고치면 이름이 따라 바뀐다(손으로 고친 이름은 [제목 자동 생성] 을 눌러야 돌아간다).
 
 사용자 요청(2026-10-30): 자재·Layer 뒤에 **S/M(스트립 마크, GFW)** 을 넣는다.  장비 LOT ID
 (`TB500.INT895`)를 넣었더니 제품 이름이 두 번 들어갔다.
@@ -583,36 +583,102 @@ def test_saving_again_does_not_ask_twice(styled_qapp, monkeypatch, tmp_path,
     page.deleteLater()
 
 
-def test_the_auto_button_rebuilds_the_name_from_the_fields(styled_qapp, tmp_path,
-                                                           isolated_cache):
-    """이름 아래 칸은 추천값으로 차 있고, 고친 뒤 [제목 자동 생성] 이 이름을 다시 만든다."""
-    from aoi_verification.app.ui.widgets.save_name_dialog import SaveNameDialog
+_FIELDS = {"val": "4F-AOI-03", "layer": "", "material": "TB500", "sm": "", "ref": "AOI-24"}
+_NAME = "4F-AOI-03 TB500 검증(AOI-24 기준).xlsx"
 
-    fields = {"val": "4F-AOI-03", "layer": "", "material": "TB500", "sm": "",
-              "ref": "AOI-24"}
-    dlg = SaveNameDialog("4F-AOI-03 TB500 검증(AOI-24 기준).xlsx", tmp_path,
-                         fields=fields)
+
+def _name_dialog(app, tmp_path, suggested=_NAME, **fields):
+    from aoi_verification.app.ui.widgets.save_name_dialog import SaveNameDialog
+    dlg = SaveNameDialog(suggested, tmp_path, fields={**_FIELDS, **fields})
     dlg.show()
-    styled_qapp.processEvents()
-    assert dlg._fields["material"].text() == "TB500"
-    assert dlg._fields["layer"].text() == "" and dlg._fields["sm"].text() == ""
-    dlg._fields["sm"].setText("GFW")
-    dlg.btn_auto.click()
-    assert dlg.edit.text() == "4F-AOI-03 TB500_GFW 검증(AOI-24 기준).xlsx"
-    dlg._fields["sm"].setText("")
-    dlg._fields["layer"].setText("RDL4")
-    dlg.btn_auto.click()
-    assert dlg.edit.text() == "4F-AOI-03 TB500_RDL4 검증(AOI-24 기준).xlsx"
-    # 같은 이름의 파일이 이미 있으면 덮지 않게 시각을 붙인다.
-    (tmp_path / dlg.edit.text()).write_bytes(b"")
-    dlg.btn_auto.click()
-    assert dlg.edit.text() != "4F-AOI-03 TB500_RDL4 검증(AOI-24 기준).xlsx"
-    assert dlg.edit.text().startswith("4F-AOI-03 TB500_RDL4 검증(AOI-24 기준)_")
-    # 칸에 금지 문자를 넣으면 확인이 잠긴다(이름 검사를 그대로 탄다).
-    dlg._fields["material"].setText("TB/500")
-    dlg.btn_auto.click()
-    assert not dlg.btn_ok.isEnabled()
-    dlg.deleteLater()
+    app.processEvents()
+    return dlg
+
+
+def test_editing_a_field_renames_the_file(styled_qapp, tmp_path, isolated_cache):
+    """결과 B안(현택님 선택 2026-12-31) — Layer 를 치면 위 이름이 그 자리에서 따라 바뀐다.
+
+    예전에는 [제목 자동 생성] 을 안 누르고 저장하면 Layer 가 이름에서 조용히 빠졌다(흠 2)."""
+    from PyQt6.QtTest import QTest
+    dlg = _name_dialog(styled_qapp, tmp_path)
+    try:
+        assert dlg._fields["material"].text() == "TB500"
+        assert not dlg.btn_auto.isVisible(), "이름을 손대지 않았는데 단추가 보인다"
+        QTest.keyClicks(dlg._fields["layer"], "RDL4")
+        assert dlg.edit.text() == "4F-AOI-03 TB500_RDL4 검증(AOI-24 기준).xlsx"
+        dlg.btn_ok.click()
+        assert dlg.chosen == "4F-AOI-03 TB500_RDL4 검증(AOI-24 기준).xlsx"
+    finally:
+        dlg.deleteLater()
+
+
+def test_fields_never_touch_a_name_typed_by_hand(styled_qapp, tmp_path, isolated_cache):
+    """이름을 손으로 고치면 그 이름을 지킨다 — 그때만 [제목 자동 생성] 이 나타난다."""
+    from PyQt6.QtTest import QTest
+    dlg = _name_dialog(styled_qapp, tmp_path)
+    try:
+        dlg.edit.setCursorPosition(0)
+        QTest.keyClicks(dlg.edit, "R2 ")
+        assert dlg.btn_auto.isVisible()
+        dlg._fields["sm"].setText("GFW")
+        assert dlg.edit.text() == "R2 " + _NAME
+        dlg.btn_auto.click()
+        assert dlg.edit.text() == "4F-AOI-03 TB500_GFW 검증(AOI-24 기준).xlsx"
+        assert not dlg.btn_auto.isVisible()
+        assert dlg.focusWidget() is dlg.edit, "사라진 단추의 포커스가 [취소] 로 넘어가면 안 된다"
+        dlg._fields["sm"].setText("")                 # 다시 칸을 따라간다
+        assert dlg.edit.text() == _NAME
+        # 칸에 금지 문자를 넣으면 확인이 잠긴다(이름 검사를 그대로 탄다).
+        dlg._fields["material"].setText("TB/500")
+        assert not dlg.btn_ok.isEnabled()
+    finally:
+        dlg.deleteLater()
+
+
+def test_the_auto_button_adds_the_time_when_the_name_is_taken(styled_qapp, tmp_path, isolated_cache):
+    """같은 이름의 파일이 이미 있으면 덮지 않게 시각을 붙인다 — 단추를 눌렀을 때만."""
+    (tmp_path / _NAME).write_bytes(b"")
+    dlg = _name_dialog(styled_qapp, tmp_path)
+    try:
+        dlg.btn_auto.click()
+        assert dlg.edit.text().startswith(_NAME[:-5] + "_") and dlg.edit.text() != _NAME
+        dlg._fields["layer"].setText("RDL4")
+        assert dlg.edit.text() == "4F-AOI-03 TB500_RDL4 검증(AOI-24 기준).xlsx"
+    finally:
+        dlg.deleteLater()
+
+
+@pytest.mark.parametrize("suggested, follows", [
+    (_NAME, True),
+    (_NAME[:-5] + "_20261231_091500.xlsx", True),      # 같은 이름이 있어 앱이 시각을 붙인 추천
+    ("월요일 회의용.xlsx", False),                      # 지난번에 손으로 정한 이름으로 다시 열림
+])
+def test_a_name_chosen_before_is_kept(styled_qapp, tmp_path, isolated_cache, suggested, follows):
+    dlg = _name_dialog(styled_qapp, tmp_path, suggested)
+    try:
+        assert dlg.btn_auto.isVisible() is not follows
+        dlg._fields["layer"].setText("RDL4")
+        assert (dlg.edit.text() == suggested) is not follows
+    finally:
+        dlg.deleteLater()
+
+
+def test_result_page_remembers_the_fields(styled_qapp, monkeypatch, tmp_path, isolated_cache):
+    """검토를 다녀와 다시 저장할 때 — 이름은 RDL4 인데 Layer 칸만 비어 있으면 안 된다."""
+    from aoi_verification.app.ui.pages import result_page as rp
+    page = rp.ResultPage()
+    try:
+        page.set_title_fields(_FIELDS)
+
+        def run(dlg):
+            dlg._fields["layer"].setText("RDL4")
+            dlg._on_ok()
+            return True
+        monkeypatch.setattr(rp.sheets, "run", run)
+        assert page._ask_save_name(tmp_path / _NAME).name == "4F-AOI-03 TB500_RDL4 검증(AOI-24 기준).xlsx"
+        assert page._title_fields["layer"] == "RDL4"
+    finally:
+        page.deleteLater()
 
 
 def test_no_fields_no_auto_button(styled_qapp, tmp_path, isolated_cache):

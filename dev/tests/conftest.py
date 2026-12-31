@@ -4,8 +4,11 @@
 - 테스트는 PyQt6/torch/cv2 같은 무거운 의존성을 거의 쓰지 않도록 설계.
 """
 
+import faulthandler
 import gc
+import os
 import sys
+import time
 from pathlib import Path
 
 # 패키지 import 가능하도록 저장소 루트를 path 에 추가.
@@ -13,6 +16,42 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import pytest
+
+
+# ── 멈춘 시험 끊기 ─────────────────────────────────────────────────────
+# 아무도 안 누르는 창을 기다리며 시험이 영원히 멈춘 적이 있다(2026-12-30).  이만큼 지나면 멈춘 자리를 적고 그 일꾼을 끈다 —
+# 나란히(-n) 돌리면 xdist 가 그 시험을 실패로 세고 새 일꾼으로 나머지를 잇는다(혼자 돌리면 거기서 끝난다).
+# 300초인 까닭: 오래 걸릴 만한 파일 50개를 재니 가장 느린 정상 시험이 15초(앱 둘을 띄우는 test_two_real_apps), 그다음이 10초였다
+# (2026-12-31, 안 붐빌 때) — 스무 배 느린 컴퓨터에서도 끊기지 않는다.
+# 창(Qt)이나 잠금에 붙들려 파이썬이 한 줄도 못 도는 때에도 끊어야 해서 faulthandler 를 쓴다(신호나 파이썬 스레드로는 안 끊긴다).
+STUCK_S = 300
+_BEGAN: dict = {}                     # 시험 → 시작한 때(돌리는 쪽이 적는다)
+_STUCK: list = []
+
+
+def pytest_configure(config):
+    global _TELL
+    _TELL = os.dup(2)                 # 시험이 도는 동안 2번은 pytest 가 가져간다 — 끄기 직전의 말이 화면에 나오게
+
+
+def _cut_if_stuck(item):
+    faulthandler.dump_traceback_later(STUCK_S, exit=True, file=_TELL)
+    try:
+        return (yield)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+
+
+pytest_runtest_setup = pytest_runtest_call = pytest_runtest_teardown = pytest.hookimpl(wrapper=True, tryfirst=True)(_cut_if_stuck)
+
+
+def pytest_runtest_logstart(nodeid):
+    _BEGAN[nodeid] = time.monotonic()
+
+
+def pytest_runtest_logreport(report):
+    if report.when == "???" and time.monotonic() - _BEGAN.get(report.nodeid, time.monotonic()) > STUCK_S * 0.9:      # "???" = 돌리던 일꾼이 꺼짐
+        _STUCK.append(report.nodeid)
 
 
 def set_home(monkeypatch, path) -> None:
@@ -341,7 +380,11 @@ def pytest_report_header(config):
     return None
 
 
-def pytest_terminal_summary(terminalreporter):
+def pytest_terminal_summary(terminalreporter, config):
+    for name in _STUCK:
+        terminalreporter.write_line(f"멈춰서 끊은 시험({STUCK_S}초, 실패로 셈): {name}")
+    if getattr(config, "cache", None):
+        config.cache.set("aoi/stuck", _STUCK)                    # check_before_merge 가 읽는다 — 다시 돌려도 멈추면 더 돌리지 않는다
     if _SKIPPED_FILES:
         terminalreporter.write_line(
             f"PyQt6 없음 — 모으지 않은 Qt 테스트 파일 {len(_SKIPPED_FILES)}개 (pip install -r requirements.txt 뒤 다시 돌리면 함께 돈다)")

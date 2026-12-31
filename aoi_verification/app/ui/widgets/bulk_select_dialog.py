@@ -10,10 +10,15 @@
   넘겨도 유지된다.
 - 상단에 사진 크기 슬라이더를 두어 타일 크기를 즉시 조절.
 - 타일 우클릭 시 풀스크린 뷰어로 크게 본다.
+
+웨이퍼 통째로(현택님 2026-12-31): 이름 줄을 누르면 그 웨이퍼 전부, 다 골라진 채 다시 누르면 그 웨이퍼가
+전부 풀린다(먼저 한 장씩 골라 둔 것까지).  Shift 로 같은 웨이퍼 안의 두 장 사이.  쪽을 나눠도 다른 쪽의 같은
+웨이퍼 사진까지 세고 고른다.  Z 는 마지막에 고른(뺀) 것을 한 번에 되돌린다.
 """
 
 from __future__ import annotations
 
+from collections import Counter, deque
 from typing import Optional
 
 from PyQt6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, pyqtSignal
@@ -28,6 +33,7 @@ from .. import theme
 from ...models.slot import ImageItem
 from .neon_button import NeonButton
 from . import popup_layout
+from .check_box import CheckBox
 from .no_wheel_slider import SizeRow
 from .option_group import columns_for_width
 from . import photo_menu
@@ -49,6 +55,51 @@ _TILE_MAX = 320
 # 대량 표시 페이지네이션.
 _PAGINATE_THRESHOLD = 1000
 _PAGE_SIZE = 200
+_HEAD_H = 26            # 웨이퍼 이름 줄 높이
+_PICK_UNDO = 50         # 이 창에서 Z 로 되돌릴 수 있는 고르기 횟수
+
+
+class _SlotHead(QFrame):
+    """웨이퍼 이름 줄 — 줄 전체가 눌린다.  앞 칸이 그 웨이퍼를 얼마나 골랐는지 말한다(일부면 가로줄)."""
+
+    picked = pyqtSignal(str, bool)          # (웨이퍼, 전부 고름 / 전부 풀기)
+
+    def __init__(self, slot: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setProperty("role", "groupHead")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(_HEAD_H)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 10, 0)
+        lay.setSpacing(0)
+        self.check = CheckBox(self)
+        self.check.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.check.clicked.connect(lambda on: self.picked.emit(slot, on))
+        name = QLabel(slot, self)
+        name.setProperty("role", "paneTitle")
+        self.count = QLabel(self)
+        self.count.setProperty("role", "muted")
+        for w in (self.check, name, self.count):
+            lay.addWidget(w)
+        lay.addStretch(1)
+
+    def set_count(self, n: int, total: int) -> None:
+        state = (Qt.CheckState.Checked if n == total else
+                 Qt.CheckState.PartiallyChecked if n else Qt.CheckState.Unchecked)
+        self.check.setCheckState(state)
+        # 세 상태를 차례로 돌지 않게 — 일부에서 누르면 전부, 전부에서 누르면 풀림.
+        self.check.setTristate(state == Qt.CheckState.PartiallyChecked)
+        self.count.setText(i18n.KO.BULK_GROUP_COUNT_FMT.format(n=n, total=total))
+
+    def set_hint(self, on: bool) -> None:
+        self.setProperty("hint", "true" if on else "false")
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def mousePressEvent(self, event):  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.check.click()
+        event.accept()                      # 빈 곳에서 끌어 고르기로 넘어가지 않는다
 
 
 class _SelectTile(PhotoClicks, QFrame):
@@ -57,7 +108,7 @@ class _SelectTile(PhotoClicks, QFrame):
     좌클릭 = 선택 토글, 우클릭 = 풀스크린 확대 뷰.
     """
 
-    toggled = pyqtSignal(object, bool)        # (ImageItem, selected)
+    toggled = pyqtSignal(object, bool, bool)  # (ImageItem, selected, Shift 를 누른 채인가)
     zoom_requested = pyqtSignal(object)       # ImageItem
 
     def __init__(self, item: ImageItem, *, tile_px: int = _TILE_PX,
@@ -66,6 +117,7 @@ class _SelectTile(PhotoClicks, QFrame):
         self.item = item
         self._tile_px = int(tile_px)
         self._selected = False
+        self._shift = False
         # objectName 스코프 셀렉터로 테두리가 내부 라벨까지 번지지 않게 한다.
         self.setObjectName("selTile")
         self.setProperty("role", "card-soft")
@@ -116,6 +168,7 @@ class _SelectTile(PhotoClicks, QFrame):
                 self.on_view()
             event.accept()
             return
+        self._shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         super().mousePressEvent(event)
 
     def on_click(self) -> None:
@@ -124,7 +177,7 @@ class _SelectTile(PhotoClicks, QFrame):
         self._refresh_visual(animate=True)
         if before is not None:
             motion.crossfade_from(self, before)
-        self.toggled.emit(self.item, self._selected)
+        self.toggled.emit(self.item, self._selected, self._shift)
 
     def on_view(self) -> None:
         self.zoom_requested.emit(self.item)
@@ -185,6 +238,8 @@ class BulkSelectDialog(QDialog):
         # 전체 선택 상태 (페이지 전환에도 유지) — key 기반.
         self._selected_keys: set[str] = set()
         self._selected_items_by_key: dict[str, ImageItem] = {}
+        self._past: deque[set[str]] = deque(maxlen=_PICK_UNDO)     # 고르기를 바꾸기 전 모습(Z)
+        self._last: Optional[ImageItem] = None                     # Shift 로 이을 앞 장
         # 현재 페이지에 그려진 타일만 보관 (페이지 전환 시 교체).
         self._tiles_by_key: dict[str, _SelectTile] = {}
         self._rubber: Optional[QRubberBand] = None
@@ -192,9 +247,13 @@ class BulkSelectDialog(QDialog):
 
         # 슬롯 순서를 보존한 평면 (slot, item) 리스트 → 페이지 분할의 기준.
         self._flat: list[tuple[str, ImageItem]] = []
+        self._by_slot: dict[str, list[ImageItem]] = {}
+        self._slot_of: dict[str, str] = {}
         for slot in sorted(data.keys()):
+            self._by_slot[slot] = list(data[slot])
             for item in data[slot]:
                 self._flat.append((slot, item))
+                self._slot_of[item.key] = slot
         self._total_items = len(self._flat)
         self._paginated = self._total_items >= _PAGINATE_THRESHOLD
         self._page = 0
@@ -204,6 +263,7 @@ class BulkSelectDialog(QDialog):
         )
         self._tile_px = _TILE_PX
         self._slot_grids: list[tuple[list[ImageItem], QGridLayout]] = []
+        self._heads: dict[str, _SlotHead] = {}
         # 크기 슬라이더 디바운스 — ★ `self` 를 부모로 둔다.  정적 `QTimer.singleShot` 은
         #   위젯이 지연 시간 안에 파괴되면 죽은 위젯으로 발화한다(하우스 규칙).
         self._resize_timer = QTimer(self)
@@ -212,6 +272,11 @@ class BulkSelectDialog(QDialog):
 
         self._build(title, actions)
         self._render_page()          # 끝에서 `_refresh_summary` — 초기 0 장 → 액션 버튼 비활성
+        # 이름 줄이 눌린다는 것을 처음 한 번 바탕색으로 — 마우스가 움직이면 풀린다.
+        self._hinted = next(iter(self._heads.values()), None)
+        if self._hinted is not None:
+            self._hinted.set_hint(True)
+            self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
     # ------------------------------------------------------------------
     def _page_slice(self) -> list[tuple[str, ImageItem]]:
@@ -325,6 +390,8 @@ class BulkSelectDialog(QDialog):
             old.deleteLater()
         self._tiles_by_key.clear()
         self._slot_grids = []
+        self._heads = {}
+        self._hinted = None
 
         host = QWidget()
         host.setSizePolicy(QSizePolicy.Policy.Expanding,
@@ -339,14 +406,13 @@ class BulkSelectDialog(QDialog):
             by_slot.setdefault(slot, []).append(item)
 
         for slot, items in by_slot.items():
-            slot_label = QLabel(
-                i18n.KO.GROUP_HEADER_FMT.format(slot=slot, count=len(items)),
-                host,
-            )
-            # 슬롯 이름은 판정이 아니라 그룹 제목이다 — paneTitle 등급을 쓴다.
-            slot_label.setProperty("role", "paneTitle")
-            slot_label.setStyleSheet("padding-top: 4px;")
-            host_layout.addWidget(slot_label)
+            head = _SlotHead(slot, host)
+            head.picked.connect(self._on_slot_picked)
+            self._heads[slot] = head
+            group = QVBoxLayout()
+            group.setSpacing(_GRID_SPACING)
+            group.addWidget(head)
+            host_layout.addLayout(group)
 
             grid_host = QWidget(host)
             grid = QGridLayout(grid_host)
@@ -359,7 +425,7 @@ class BulkSelectDialog(QDialog):
                 if item.key in self._selected_keys:
                     tile.set_selected(True)
                 self._tiles_by_key[item.key] = tile
-            host_layout.addWidget(grid_host)
+            group.addWidget(grid_host)
             self._slot_grids.append((items, grid))
 
         host_layout.addStretch(1)
@@ -427,6 +493,9 @@ class BulkSelectDialog(QDialog):
         #   그대로라 가로 스크롤이 난다.  공식 자체는 columns_for_width 한 곳에 있다.
         cols = min(_COLS, columns_for_width(vp_w, self._tile_px + _TILE_CHROME_W,
                                             _GRID_SPACING))
+        # 이름 줄 바탕은 사진 줄과 같은 폭.
+        for head in self._heads.values():
+            head.setMaximumWidth(cols * (self._tile_px + _TILE_CHROME_W + _GRID_SPACING) - _GRID_SPACING)
         for items, grid in self._slot_grids:
             # 현재 grid 의 위젯들을 한 번 비우고 cols 로 재배치 (위젯 자체는
             # 보존 — 선택 상태 유지).
@@ -483,24 +552,51 @@ class BulkSelectDialog(QDialog):
 
     def _select_in_rect(self, rect: QRect) -> None:
         vp = self._scroll.viewport()
-        changed = False
-        for item_key, tile in self._tiles_by_key.items():
-            tl = tile.mapTo(vp, QPoint(0, 0))
-            if rect.intersects(QRect(tl, tile.size())):
-                tile.set_selected(True)
-                self._selected_keys.add(item_key)
-                self._selected_items_by_key[item_key] = tile.item
-                changed = True
-        if changed:
-            self._refresh_summary()
+        hit = [t.item for t in self._tiles_by_key.values()
+               if rect.intersects(QRect(t.mapTo(vp, QPoint(0, 0)), t.size()))]
+        if hit:
+            self._pick(hit, True)
 
-    def _on_tile_toggle(self, item: ImageItem, selected: bool) -> None:
-        if selected:
-            self._selected_keys.add(item.key)
-            self._selected_items_by_key[item.key] = item
+    def _on_tile_toggle(self, item: ImageItem, selected: bool, shift: bool = False) -> None:
+        last, self._last = self._last, item
+        slot = self._slot_of[item.key]
+        if shift and last is not None and self._slot_of[last.key] == slot:
+            items = self._by_slot[slot]
+            i, j = sorted((items.index(last), items.index(item)))
+            self._pick(items[i:j + 1], True)
         else:
-            self._selected_keys.discard(item.key)
-            self._selected_items_by_key.pop(item.key, None)
+            self._pick([item], selected)
+
+    def _on_slot_picked(self, slot: str, on: bool) -> None:
+        self._last = None
+        self._pick(self._by_slot[slot], on)
+
+    def _pick(self, items: list[ImageItem], on: bool) -> None:
+        """``items`` 를 고르거나 푼다 — 고르는 길은 모두 여기로 온다(Z 가 되돌릴 모습을 남긴다)."""
+        self._past.append(set(self._selected_keys))
+        for item in items:
+            key = item.key
+            if on:
+                self._selected_keys.add(key)
+                self._selected_items_by_key[key] = item
+            else:
+                self._selected_keys.discard(key)
+                self._selected_items_by_key.pop(key, None)
+            tile = self._tiles_by_key.get(key)      # 다른 쪽의 사진이면 없다
+            if tile is not None:
+                tile.set_selected(on)
+        self._refresh_summary()
+
+    def _undo_pick(self) -> None:
+        """Z — 마지막으로 고르거나 뺀 것을 한 번에 되돌린다."""
+        if not self._past:
+            return
+        self._last = None
+        keys = self._past.pop()
+        self._selected_keys = keys
+        self._selected_items_by_key = {it.key: it for _s, it in self._flat if it.key in keys}
+        for key, tile in self._tiles_by_key.items():
+            tile.set_selected(key in keys)
         self._refresh_summary()
 
     def _refresh_summary(self) -> None:
@@ -521,27 +617,37 @@ class BulkSelectDialog(QDialog):
         #   ZoomWindow 처럼 **선택 전에는 비활성**으로 두어 왜 안 되는지 보이게 한다.
         for btn in getattr(self, "_action_buttons", ()):
             btn.setEnabled(n > 0)
+        counts = Counter(self._slot_of[k] for k in self._selected_keys)
+        for slot, head in self._heads.items():
+            head.set_count(counts[slot], len(self._by_slot[slot]))
 
     def _select_all(self) -> None:
-        # 전체(모든 페이지) 항목 선택.
-        for _slot, item in self._flat:
-            self._selected_keys.add(item.key)
-            self._selected_items_by_key[item.key] = item
-        # 현재 페이지에 그려진 타일은 시각 상태도 갱신.
-        for tile in self._tiles_by_key.values():
-            tile.set_selected(True)
-        self._refresh_summary()
+        self._pick([item for _slot, item in self._flat], True)      # 모든 페이지
 
     def _clear_selection(self) -> None:
-        self._selected_keys.clear()
-        self._selected_items_by_key.clear()
-        for tile in self._tiles_by_key.values():
-            tile.set_selected(False)
-        self._refresh_summary()
+        self._pick([item for _slot, item in self._flat], False)
+
+    # ------------------------------------------------------------------
+    def event(self, e) -> bool:
+        # 뒤 선별 화면도 Z 단축키를 가져 둘이 겹치면 아무 데도 안 울린다 — 이 창이 키를 먼저 받는다.
+        if e.type() == QEvent.Type.ShortcutOverride and e.key() == Qt.Key.Key_Z:
+            e.accept()
+            return True
+        if e.type() == QEvent.Type.HoverMove and self._hinted is not None:
+            self._hinted.set_hint(False)
+            self._hinted = None
+        return super().event(e)
+
+    def keyPressEvent(self, event):  # noqa: N802
+        if event.key() == Qt.Key.Key_Z:
+            if not event.isAutoRepeat():
+                self._undo_pick()
+            return
+        super().keyPressEvent(event)
 
     def _fire(self, action_id: str) -> None:
-        items = [self._selected_items_by_key[k] for k in self._selected_keys
-                 if k in self._selected_items_by_key]
+        # 화면에 보이는 순서대로 — 해시 순서로 넘기면 오른쪽 칸 · 엑셀 순서가 실행마다 뒤섞인다.
+        items = [it for _slot, it in self._flat if it.key in self._selected_keys]
         if not items:
             return
         self.selection_action.emit(action_id, items)

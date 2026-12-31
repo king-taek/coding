@@ -380,6 +380,9 @@ def test_main_window_runs_notch_auto_before_matching(styled_qapp, monkeypatch, t
 
     class Host(QtCore.QObject):
         _start_notch_auto = mw.MainWindow._start_notch_auto
+        _coord_prefetch = None                                 # 미리 읽은 좌표가 없는 실행
+        _stop_coord_prefetch = mw.MainWindow._stop_coord_prefetch
+        _finish_coord_prefetch = mw.MainWindow._finish_coord_prefetch
         _on_notch_guess = mw.MainWindow._on_notch_guess        # 폴더 Notch 표기는 일꾼에서 읽고 여기로
         _on_notch_progress = mw.MainWindow._on_notch_progress
         _on_notch_auto_done = mw.MainWindow._on_notch_auto_done

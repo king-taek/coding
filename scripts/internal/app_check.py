@@ -7,6 +7,8 @@
 
     python scripts/internal/app_check.py <옛 커밋> <새 커밋> <결과 폴더>
 
+업데이트 안내에 새 글을 적으면 그 창은 늘 달라지므로, 글 때문에 달라진 것은 맨 아래 한 줄로 접는다(글이 안 보임 · 단추가 없어짐 · 창이 안 뜸은 따로 적는다).
+
 못 보는 것: 진짜 마우스 끌기 · 이 자료에 없는 폴더 · Windows 에서만 다른 것 · 두 앱에 똑같이 있는 고장.
 """
 from __future__ import annotations
@@ -16,6 +18,7 @@ import inspect
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -31,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCENES = ("KLA 매칭", "Overkill", "매칭", "Defect 정보", "어느 Zone", "추출", "메뉴", "설정", "GL", "타임머신", "Defect Map",
           "폴더 모양")                # 오래 걸리는 것부터(잰 차례 2026-12-30) — 긴 것이 끝에 혼자 남으면 나머지 일꾼이 논다
 AT_ONCE = min(4, os.cpu_count() or 1)
-LIMIT_S = 240
+LIMIT_S = 400                       # 한 장면이 이보다 오래 걸리면 멈춘 것 — 따로 검토와 함께 돌아 붐빈다(붐비던 때 240초를 넘긴 장면이 있었다)
 STUCK_S = 0.7                       # 예전보다 이만큼 넘게, 두 배 넘게 굳으면 느려진 것
 MANY = 8                            # 한 장면에서 이보다 많은 칸이 옮겨지거나 달리 칠해졌으면 화면을 통째로 손본 것 — 한 줄로 모은다
 WALKED = "다 걸음"
@@ -69,15 +72,14 @@ def walk(tree: Path, scene: str, samples: Path, work: Path, out: Path, film=()) 
     """앱 하나를 띄워 한 장면을 걷는다.  두 앱의 화면에 같은 경로가 보이게 ``work`` 는 늘 같은 자리여야 한다."""
     for d in (work, out):
         shutil.rmtree(d, ignore_errors=True)
-    for name in ("저장", "home"):
+    for name in ("저장", "home", "자료"):                 # 자료는 걷는 쪽이 부르는 것만 놓는다(``app_walk.Samples``)
         (work / name).mkdir(parents=True)
     out.mkdir(parents=True)
     shutil.copytree(tree, work / "app", copy_function=os.link)
-    shutil.copytree(samples, work / "자료")
     there = {k: str(work / "자료" / v) for k, v in json.loads((samples / "목록.json").read_text(encoding="utf-8")).items()}
     there |= {"저장": str(work / "저장"), "자료": str(work / "자료"), "결과": str(work / "app" / "결과")}
     (work / "a.json").write_text(json.dumps({"tree": str(work / "app"), "scene": scene, "out": str(out), "samples": there,
-                                             "film": list(film)}), encoding="utf-8")
+                                             "store": str(samples), "film": list(film)}), encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("AOI_", "GIT_", "PYTEST_"))}
     env |= {"QT_QPA_PLATFORM": "offscreen", "HOME": str(work / "home"), "USERPROFILE": str(work / "home"), "PYTHONHASHSEED": "0",
             "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1", "QT_LOGGING_RULES": ""}
@@ -147,11 +149,59 @@ def rect(p) -> tuple:
     return p[3], p[4], p[3] + p[5], p[4] + p[6]
 
 
-def windows(a: Path, x: str, b: Path, y: str) -> list[tuple[str, tuple, str]]:
+# ── 업데이트 안내 ─────────────────────────────────────────────────────
+NOTICE, NOTICE_FILE = "WhatsNewDialog", "aoi_verification/app/i18n/whats_new.py"
+NOTICE_LINE = "(업데이트 안내) 새 안내 글로 바뀜: 그 창의 글자 · 자리 · 크기를 한 줄로 모음, 창이 깨지지 않았는지는 그림으로 봄"
+
+
+def newest_note(tree: Path) -> dict:
+    """그 앱이 처음 켤 때 보여 주는 안내(맨 위 항목)."""
+    f = tree / NOTICE_FILE
+    return next(iter(runpy.run_path(str(f))["ENTRIES"]), {}) if f.exists() else {}
+
+
+def sheet(ps: list) -> slice | None:
+    """안내 창과 그 속의 칸들이 있는 자리 — 메인 창 안에 얹혀 뜬다."""
+    at = next((n for n, p in enumerate(ps) if p[0] == NOTICE), None)
+    if at is None:
+        return None
+    first = next((n for n in range(at, -1, -1) if ps[n][0] == "_SheetFrame"), at)
+    last = next((n for n in range(first, len(ps)) if not inside(rect(ps[n]), rect(ps[first]))), len(ps))
+    return slice(first, last)
+
+
+def notice(old: list, new: list, was: dict, now: dict) -> list[str]:
+    """안내 창에서 글이 바뀐 탓이 아닌 것.  안내마다 글이 다르니 글자와 자리는 견주지 않고, 적은 글이 보이는지와 그 밖의 칸이 그대로인지를 본다."""
+    def words(note):
+        said = [note.get("headline"), note.get("summary"), note.get("notice"), *(x for row in note.get("others", ()) for x in row)]
+        return {app_walk.plain(x)[:40] for x in said if x}
+
+    def rest(ps, note):          # 안내 글 · 날짜 · 점, 안내에 따라 있거나 없는 두 묶음의 제목을 뺀 칸
+        day, mine = note.get("date", "-").replace("-", "."), words(note) | {"", "·"}
+        mine |= {"whatsNewNotice", "주의"} if note.get("notice") else set()
+        mine |= {"그 밖에 달라진 점"} if note.get("others") else set()
+        return Counter((p[0], p[1].replace(day, "날짜"), p[2]) for p in ps if p[1] not in mine)
+    top = [now.get("headline"), now.get("summary"), *(line for _, line in now.get("others", ())[:1])]        # 그 아래는 스크롤에 가릴 수 있다
+    out = [f"안내에 적은 글이 안 보임: {x}" for x in (app_walk.plain(x)[:40] for x in top if x) if x not in {p[1] for p in new}]
+    a, b = rest(old, was), rest(new, now)
+    for said, more in (("없어짐", a - b), ("생김", b - a)):
+        out += [f"안내 창의 {called(p)} {said}" for p in more]
+    return out
+
+
+def windows(a: Path, x: str, b: Path, y: str, notes=({}, {})) -> list[tuple[str, tuple, str]]:
     """창 하나의 두 그림에서 달라진 것 [(무엇이, 자리, 그 자리의 전후 모습)]."""
     if x == y and (a / f"{x}.json").read_bytes() == (b / f"{y}.json").read_bytes():
         return []
     old, new, found = parts(a, x), parts(b, y), []
+    was, now = picture(a, x), picture(b, y)
+    if notes[0] != notes[1] and all(at := [sheet(ps) for ps in (old, new)]):
+        r, o = new[at[1]][0], old[at[0]][0]
+        box = (*map(min, rect(r)[:2], rect(o)[:2]), *map(max, rect(r)[2:], rect(o)[2:]))
+        found += [(said, box) for said in (*notice(old[at[0]], new[at[1]], *notes), NOTICE_LINE)]
+        for ps, s, px in zip((old, new), at, (was, now)):                  # 안내 창은 여기서 다 봤다 — 뒤의 화면만 이어서 견준다
+            del ps[s]
+            px[box[1]:box[3], box[0]:box[2]] = 0
     match = defaultdict(list)
     for p in old:
         match[p[0], p[1]].append(p)
@@ -189,7 +239,6 @@ def windows(a: Path, x: str, b: Path, y: str) -> list[tuple[str, tuple, str]]:
         r = rect(outer[0])
         o = r[0] - dx, r[1] - dy, r[2] - dx - dw, r[3] - dy - dh          # 옛 자리 — 그림에 옛 자리와 새 자리가 함께 보이게
         found.append((f"{called(outer[0])}{f' 등 {len(ps)}칸' if len(ps) > 1 else ''} 자리나 크기가 달라짐({how})", (*map(min, r[:2], o[:2]), *map(max, r[2:], o[2:]))))
-    was, now = picture(a, x), picture(b, y)
     if was.shape != now.shape:
         found.insert(0, (f"창 크기가 {was.shape[1]}×{was.shape[0]} 에서 {now.shape[1]}×{now.shape[0]} (으)로", (0, 0, 0, 0)))
     for box in lumps(repainted(old, new, pairs, was, now)):
@@ -266,9 +315,13 @@ def frames(a: Path, s: dict, b: Path, t: dict) -> str | None:
 FLOWS = ("매칭", "KLA 매칭")      # 결과 화면까지 걸어야 하는 장면
 
 
-def compare(a: Path, b: Path) -> list[dict]:
-    """한 장면을 견준다 → [{무엇, 어디, 옛 · 새 그림, 자리}]."""
+def compare(a: Path, b: Path, notes=({}, {})) -> list[dict]:
+    """한 장면을 견준다 → [{무엇, 어디, 옛 · 새 그림, 자리}].  ``notes`` = 두 앱의 업데이트 안내 — 다르면 그 글 때문에 달라진 것을 한 줄로 접는다."""
     old, new, found = steps(a), steps(b), []
+    if notes[0] != notes[1]:                                               # 어느 안내를 보았는지는 저마다 제 것이면 같은 것이다
+        for walked, note in zip((old, new), notes):
+            for s in walked.values():
+                s["did"] = [x.replace(f'whats_new_seen = "{note.get("id")}"', "whats_new_seen = 맨 위 안내") for x in s["did"]]
 
     def add(what, key, shots=(None, None), box=None, look=""):
         found.append({"무엇": what, "어디": key, "옛": shots[0], "새": shots[1], "자리": box, "모습": look})
@@ -311,7 +364,7 @@ def compare(a: Path, b: Path) -> list[dict]:
             y = next((h for n, h in left if n == w), None)
             if y is not None:
                 left.remove([w, y])
-                for what, box, look in windows(a, x, b, y):
+                for what, box, look in windows(a, x, b, y, notes):
                     add(what, key, (x, y), box, look)
         if t["blocked"] > max(2 * s["blocked"], s["blocked"] + STUCK_S):
             add(f"화면이 {s['blocked']:.1f}초에서 {t['blocked']:.1f}초로 더 오래 굳음", key)
@@ -372,7 +425,7 @@ def fold(groups: list[dict]) -> list[dict]:
                 out[first] = {**out[first], "무엇": f"{said} {len(many)}가지: {' · '.join(names)}", "곳": sum(g["곳"] for g in many),
                               "모습": [look for g in many for look in g["모습"][:1]], "그림 수": 12}
                 out = [g for g in out if not any(g is m for m in many)]
-    return sorted(out, key=lambda g: not g["무엇"].startswith("오류"))                # 오류가 다른 것들의 까닭일 때가 많다
+    return sorted(out, key=lambda g: (g["무엇"] == NOTICE_LINE, not g["무엇"].startswith("오류")))      # 오류가 다른 것들의 까닭일 때가 많다
 
 
 # ── 한 번에 ─────────────────────────────────────────────────────────
@@ -406,10 +459,12 @@ class Check:
             if re.sub(r"-\d$", "", d.name) not in (kept.name, now.name):
                 shutil.rmtree(d, ignore_errors=True)
 
+        notes = [newest_note(trees[c]) for c in (old, new)]
+
         def one(scene):
             for tree, out in ((trees[old], kept), (trees[new], now)):
                 self.once(tree, scene, out)
-            got = [{**f, "장면": scene} for f in compare(kept / scene, now / scene)]
+            got = [{**f, "장면": scene} for f in compare(kept / scene, now / scene, notes)]
             say(f"  {scene}: 다른 것 {len(got)}", flush=True)
             return got
         with ThreadPoolExecutor(AT_ONCE) as pool:

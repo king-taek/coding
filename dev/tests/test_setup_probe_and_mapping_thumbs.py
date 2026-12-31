@@ -28,7 +28,8 @@ def test_headless_stays_synchronous(styled_qapp, tmp_path):
     """헤드리스는 동기 — `_validate()` 의 반환값을 그 자리에서 믿을 수 있어야 한다."""
     page = SP.SetupPage()
     assert page._sync_probe, "offscreen 인데 비동기로 확인한다"
-    (tmp_path / "a.jpg").write_bytes(b"x")     # 사진 없는 폴더는 통과 못 한다(E2)
+    (tmp_path / "W1").mkdir()                  # 매칭은 웨이퍼 폴더가 든 LOT 폴더를 받는다
+    (tmp_path / "W1" / "a.jpg").write_bytes(b"x")     # 사진 없는 폴더는 통과 못 한다(E2)
     page.ref_path_edit.setText(str(tmp_path))
     page.val_path_edit.setText(str(tmp_path))
     assert page._validate() is True
@@ -90,7 +91,8 @@ def test_missing_folder_still_marks_the_field(styled_qapp, tmp_path):
     page._on_dir_probe_done(page._probe_token, bad, "missing",
                             str(tmp_path), "")
     assert page.ref_path_edit.property("state") == "invalid"
-    assert page._start_hint.text() == i18n.KO.START_BLOCKED_HINT
+    assert page.ref_path_edit.property("_errLabel").text() == i18n.KO.SETUP_INVALID_FOLDER
+    assert page._start_hint.text() == "", "까닭은 칸이 말한다 — '먼저 지정하세요' 를 겹쳐 말하지 않는다"
     assert not page.start_btn.isEnabled()
     page.deleteLater()
 

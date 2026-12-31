@@ -57,6 +57,7 @@ class JourneyRail(QWidget):
         self._labels: tuple[str, ...] = tuple(i18n.KO.JOURNEY_RAIL_STEPS)
         self._index = 0
         self._navigable: frozenset[int] = frozenset()
+        self._skipped: frozenset[int] = frozenset()
         self._criteria = ""
         # 도구 화면(사진 정보·Wafer Map)에서는 단계 대신 그 화면 제목을 띄운다 — 줄은 남긴다.
         self._title = ""
@@ -169,6 +170,21 @@ class JourneyRail(QWidget):
         self._hit = []
         self.update()
 
+    def set_skipped(self, indexes) -> None:
+        """이번 실행이 **거치지 않는** 단계 — 그리지 않고, 보이는 단계끼리 번호를 다시 센다(흠 7).
+
+        단계 번호(:meth:`set_current` · :meth:`set_navigable` · ``step_clicked``)는 그대로다 — 창이 가진
+        '어느 단계로 돌아가나' 표를 건드리지 않게."""
+        new = frozenset(int(i) for i in (indexes or ()))
+        if new == self._skipped:
+            return
+        self._skipped = new
+        self._hit = []
+        self.update()
+
+    def _shown(self) -> list[int]:
+        return [i for i in range(len(self._labels)) if i == self._index or i not in self._skipped]
+
     def set_navigable(self, indexes) -> None:
         """지금 화면에서 **되돌아갈 수 있는** 단계들.
 
@@ -247,21 +263,19 @@ class JourneyRail(QWidget):
         bold.setBold(True)
         fm_b, fm_o = QFontMetrics(bold), QFontMetrics(base)
         x = self.PAD_X + fm_b.horizontalAdvance(i18n.KO.APP_TITLE) + self.WORDMARK_GAP
-        for i, text in enumerate(self._labels):
+        shown = self._shown()
+        for i in shown:
             fm = fm_b if i == self._index else fm_o
-            x += self.MARK_D + 7 + fm.horizontalAdvance(text)
-            if i < len(self._labels) - 1:
-                x += 10
-        return x
+            x += self.MARK_D + 7 + fm.horizontalAdvance(self._labels[i])
+        return x + 10 * (len(shown) - 1)
 
     def _link_room(self, x: int, right_edge: int, i: int) -> int:
         """단계 ``i`` 의 다음 연결선 하나에 줄 수 있는 폭 — 뒤따르는 이름들이 쓸 폭은 뺀다."""
         base = self.font()
         fm = QFontMetrics(base)
-        rest = sum(self.MARK_D + 7 + fm.horizontalAdvance(t)
-                   for t in self._labels[i + 1:])
-        links = len(self._labels) - 1 - i
-        return (right_edge - x - rest) // max(1, links)
+        after = [j for j in self._shown() if j > i]
+        rest = sum(self.MARK_D + 7 + fm.horizontalAdvance(self._labels[j]) for j in after)
+        return (right_edge - x - rest) // max(1, len(after))
 
     def paintEvent(self, event):  # noqa: N802
         p = QPainter(self)
@@ -320,7 +334,7 @@ class JourneyRail(QWidget):
                    int(Qt.AlignmentFlag.AlignLeft
                        | Qt.AlignmentFlag.AlignVCenter), i18n.KO.APP_TITLE)
 
-        self._hit = []
+        self._hit = [QRect() for _ in self._labels]      # 안 그린 단계는 빈 자리 — 눌리지 않는다
         x = self.PAD_X + mark_w + self.WORDMARK_GAP
         if self._title:
             # 도구 화면 — 단계 자리에 그 화면 제목만(현재 단계 이름과 같은 굵기·잉크).
@@ -330,7 +344,9 @@ class JourneyRail(QWidget):
                        int(Qt.AlignmentFlag.AlignLeft
                            | Qt.AlignmentFlag.AlignVCenter), self._title)
             return
-        for i, text in enumerate(self._labels):
+        shown = self._shown()
+        for k, i in enumerate(shown):
+            text = self._labels[i]
             done_step, current = i < self._index, i == self._index
             fm = fm_cur if current else fm_oth
             tw = fm.horizontalAdvance(text)
@@ -380,7 +396,7 @@ class JourneyRail(QWidget):
                                 if base.pointSizeF() > 0 else 8.0)
                 p.setFont(f)
                 p.setPen(accent if current else mute)
-                p.drawText(mark, int(Qt.AlignmentFlag.AlignCenter), str(i + 1))
+                p.drawText(mark, int(Qt.AlignmentFlag.AlignCenter), str(k + 1))
             # 이름 — 현재만 본문 잉크(굵게), 완료는 ink2(눌러서 갈 수 있는 곳),
             # 예정은 보조색.
             p.setFont(cur_font if current else oth_font)
@@ -390,7 +406,7 @@ class JourneyRail(QWidget):
                        int(Qt.AlignmentFlag.AlignLeft
                            | Qt.AlignmentFlag.AlignVCenter), text)
             # 클릭 영역은 표식+이름 전체 — 작은 점만 노리게 하지 않는다.
-            self._hit.append(QRect(x - 4, 0, d + 11 + tw, h - 1))
+            self._hit[i] = QRect(x - 4, 0, d + 11 + tw, h - 1)
             # 되돌아갈 수 있는 완료 단계에는 밑줄로 '누를 수 있다'를 말한다
             # (색만으로 말하면 색각 이상에서 사라진다).
             if i in self._navigable:
@@ -398,7 +414,7 @@ class JourneyRail(QWidget):
                 p.drawLine(text_x, cy + fm.ascent() // 2 + 3,
                            text_x + tw, cy + fm.ascent() // 2 + 3)
             x = text_x + tw
-            if i < len(self._labels) - 1:
+            if k < len(shown) - 1:
                 # 연결선 — 지나온 구간만 accent.  남는 폭이 모자라면 줄인다.
                 # ★ 남은 폭에서 **남은 단계 이름의 폭**을 먼저 빼고 나눈다 — 예전엔 이름 폭을
                 #   빼지 않아 8단계에서 선이 줄지 않고 마지막 단계가 판정 기준 줄을 덮었다.
@@ -411,7 +427,7 @@ class JourneyRail(QWidget):
                 # 현재 단계로 **들어오는** 구간만 부분적으로 찬다 — 그 채워짐이
                 # 끝나야 페이지가 움직인다(21안-A).  지나온 구간은 통째로 accent.
                 if i < self._index:
-                    frac = self._fill if i == self._index - 1 else 1.0
+                    frac = self._fill if shown[k + 1] == self._index else 1.0
                     if frac > 0:
                         pen = QPen(accent)
                         pen.setWidth(1)

@@ -53,6 +53,7 @@ from ..coords import calibration as _calib
 from ..coords import notch as _notch
 from ..coords import scan_start as _scan_start
 from ..coords.models import gate_cells
+from ..coords.place import distance_score
 from .. import i18n
 from ..models.slot import ImageItem
 from .matcher import score_ref_classical
@@ -86,17 +87,12 @@ def _select_coord_candidates(
     score 인코딩은 ``_RunnerUpTile`` 역산과 round-trip 되게 유지한다:
     dist ≤ tol 은 양수(1-dist/tol), tol < dist ≤ tol×3 은 음수(-dist/tol).
     """
-    def score_of(dist: float) -> float:
-        if dist <= tol:
-            return max(0.0, 1.0 - dist / tol) if tol > 0 else 1.0
-        return -(dist / tol) if tol > 0 else -1.0
-
     ordered = sorted(within3, key=lambda x: x[1])
     if not ordered:
         return []
     if ordered[0][1] <= _confident_dist(tol):
         ordered = ordered[:1]
-    return [(p, score_of(d)) for p, d in ordered]
+    return [(p, distance_score(d, tol)) for p, d in ordered]
 
 
 def _match_neighbors(
@@ -165,6 +161,9 @@ class CoordScheduler(QThread):
         self.classical_refs: Set[Tuple[str, Path]] = set()
         # col/row 를 확실히 정하지 못한 슬롯 — ``signals.number_risk`` 와 같은 값.
         self.number_risk: tuple = ()
+        # 매칭이 실제로 비교한 좌표 사본(번호 출발점 · notch · 보정까지) — 매치 없음 검토가 후보의 자리를
+        # 말할 때 쓴다(`coords.place`).  화면 · 엑셀 번호로 쓰지 마라.
+        self.match_coords: dict = {}
         # 두 Scanresult 스캔의 번호 출발점이 달라 매칭에서만 맞춘 슬롯 → (dc, dr)(`_scan_start`).
         self.start_shifts: Dict[str, Tuple[int, int]] = {}
 
@@ -290,6 +289,7 @@ class CoordScheduler(QThread):
                 return
         # ★ 사용자 보정값은 **이 사본에만** 더한다 — resolve 캐시·엑셀·화면 좌표는 원래 값.
         coord_cache = _calib.apply_offset(coord_cache, self._offset)
+        self.match_coords = coord_cache
 
         # ── 좌표 없는 경우 조기 종료 ────────────────────────────────────
         total_refs = sum(len(refs) for _, refs, _ in self._tasks)

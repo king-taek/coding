@@ -34,6 +34,9 @@ CANDIDATES_FAILED = "차순위 후보를 만들지 못했습니다"
 # 호출부에서는 이 줄 자체가 보이지 않는다(하위 호환: 문구 하나만 뜬다).
 LOADING_STAGE_FMT = "단계 {idx:02d} / {total:02d}"
 LOADING_COUNT_FMT = "진행 {done} / {total}"
+# 무엇을 세는지 아는 문구에서만 (`loading_overlay._COUNT_FMT_OF`)
+LOADING_COUNT_FOLDER_FMT = "폴더 {done} / {total}"
+LOADING_COUNT_PHOTO_FMT = "사진 {done} / {total}"
 LOADING_ETA_FMT = "남은 시간 약 {text}"
 # 표본이 모자라거나(<5) 총량을 모르는 단계 — 없는 정보를 지어내지 않는다.
 LOADING_ETA_UNKNOWN = "—"
@@ -53,6 +56,7 @@ BTN_EXCLUDE = "제외"
 # 되돌리기 키는 앱 어디서나 Z(Ctrl+Z 도 받음, `ui/undo_keys.py`) — 라벨에도 같은 꼴로 적는다
 #   (현택님 결정 2026-11-24).  선별·매칭·Overkill·Zone 이 이 라벨을 함께 쓴다.
 BTN_UNDO = "되돌리기 (Z)"
+BTN_UNDO_MANY_FMT = "{n}장 되돌리기 (Z)"      # 여러 장을 한 번에 옮긴 직후(후보 선별)
 BTN_SELECT_MODE = "여러 장 고르기"
 # Stage 1 좌측 패널 — 사진을 여러 장 고르면 헤더에 나타나는 일괄 액션.
 # ★ 예전엔 클릭 선택이 아무 데도 연결되지 않아 '테두리만 생기고 할 수 있는 게 없는'
@@ -67,6 +71,7 @@ BULK_SELECT_SUMMARY_FMT = "선택됨: {n}장"
 #   훨씬 많은 사진이 함께 처리될 수 있다.  실행 직전에 그 간극을 화면이 말한다.
 BULK_SELECT_SUMMARY_OFFPAGE_FMT = "선택됨: {n}장 (이 페이지 밖 {m}장 포함)"
 BULK_SELECT_EMPTY = "표시할 사진이 없습니다."
+BULK_GROUP_COUNT_FMT = " · {n} / {total}장"        # 웨이퍼 이름 옆 — 고른 장수 / 그 웨이퍼 전체(다른 쪽까지)
 BULK_SELECT_ALL = "전체 선택"
 BULK_DESELECT_ALL = "선택 해제"
 # 사진 크기 슬라이더 / 페이지네이션 / 우클릭 확대 (대량 표시 대응)
@@ -211,6 +216,15 @@ UNMATCHED_SHEET_TITLE = BTN_REVIEW_UNMATCHED
 # 좌표로 매칭한 세션에서 이 화면만 유사도로 줄을 세운다는 사실을 알린다 (U-18).
 #   좌표 모드로 검증했는데 후보 순서가 좌표와 무관해 보여 혼란을 준 지점이다.
 UNMATCHED_REVIEW_COORD_NOTE = "후보 순서는 좌표 거리가 아니라 사진 유사도입니다"
+UNMATCHED_REVIEW_NEAR_NOTE = "후보 순서는 사진 유사도가 아니라 좌표 거리입니다"      # [가까운 순]
+# 후보의 자리(좌표로 매칭한 실행, 현택님 2026-12-31).  다른 die 에는 µm 를 적지 않는다 — 실제 거리를 모른다.
+UNMATCHED_PLACE_SAME_FMT = "같은 die · {dist:,.0f} µm"
+UNMATCHED_PLACE_NEXT = "옆 die"
+UNMATCHED_PLACE_FAR_FMT = "{n}칸 떨어진 die"
+UNMATCHED_PLACE_NONE = "자리 모름"
+UNMATCHED_PLACE_UNSURE_FMT = "⚠ {place}"            # col / row 번호가 불확실한 웨이퍼
+UNMATCHED_ORDER_SIM = "유사도 순"
+UNMATCHED_ORDER_NEAR = "가까운 순"
 UNMATCHED_REVIEW_NO_CANDIDATES = "이 슬롯에는 검증 장비 후보가 없습니다."
 UNMATCHED_REVIEW_DONE_FMT = "Defect {n}개의 신규 매치를 확정했습니다."
 UNMATCHED_REVIEW_EMPTY = "검토할 매치 없음 사진이 없습니다."
@@ -435,7 +449,12 @@ UPDATE_GIT_DEPS = "\n\n필요한 패키지 목록이 바뀌었습니다. require
 UPDATE_CHECKING = "업데이트 확인 중"
 UPDATE_LATEST = "최신 버전입니다."
 CLOSE_CONFIRM_TITLE = "진행 중인 검증이 있습니다"
-CLOSE_CONFIRM_FMT = "지금 닫으면 사라지는 것: {lost}\n(다음에 켜면 폴더·설정만 돌아옵니다)"
+CLOSE_CONFIRM_FMT = "지금 닫으면 사라지는 것: {lost}"
+# 다음에 켰을 때 실제로 돌아오는 것 — 폴더·호기는 이어하기 띠, 고른 사진은 [그대로 쓰기] 로(`_close_back_line`).
+CLOSE_BACK_FMT = "\n(다음에 켜면 {back}만 돌아옵니다)"
+CLOSE_BACK_INPUT = "폴더·호기"
+CLOSE_BACK_AND = "와 "
+CLOSE_BACK_PICKS_FMT = "고른 사진 {n}장"
 CLOSE_LOST_SELECT_FMT = "선별 결정 {n}장"
 CLOSE_LOST_MATCH = "매칭 진행"
 CLOSE_LOST_REVIEW = "검토 결과"
@@ -584,7 +603,9 @@ TALLY_KEPT_FMT = "유지 {n}"
 TALLY_OK_FMT = "매치 {n}"
 TALLY_OVER_FMT = "허용 초과 {n}"
 TALLY_NO_MATCH_FMT = "매치 없음 {n}"
-TALLY_COORD_FAILED_FMT = "매치 실패 {n}"
+# 자동이 짝을 하나도 못 찾은 기준 사진 — 목록에 줄이 없다.  정하신 낱말은 '매치 없음' 이지만 바로 옆 칩(손으로
+# 되돌린 것)과 같은 말이 되므로 까닭으로 부른다(흠 6, 2026-12-31).
+TALLY_COORD_FAILED_FMT = "후보 없음 {n}"
 # 네 낱말이 서로 어떻게 다른지 화면에서 설명한다 (U-13) — 이름만 봐서는
 # '매치 없음' 과 '매치 실패' 가 같은 말로 읽힌다.
 TALLY_JUMP_TIP = "누르면 이 종류의 다음 줄로 갑니다"
@@ -592,7 +613,7 @@ TALLY_TOOLTIP = (
     "매치 — 허용 오차 안\n"
     "허용 초과 — 짝은 찾았지만 허용 오차를 넘음\n"
     "매치 없음 — 검토에서 직접 되돌림\n"
-    "매치 실패 — 후보가 허용 오차의 3배 밖"
+    "후보 없음 — 허용 오차의 3배 안에 후보가 없음"
 )
 CHIP_OVER = "허용 초과"
 CHIP_NO_MATCH = "매치 없음"
@@ -749,6 +770,11 @@ SCOPE_SUBSET_COUNT_FMT = "일부 슬롯 ({n}/{total})"
 # 입력 유효성 — 왜 [검증 시작] 을 누를 수 없는지 눈에 보이게.
 SETUP_INVALID_FOLDER = "폴더 없음"
 SETUP_NO_PHOTOS = "사진 0장"
+# 매칭 설정의 폴더 칸이 답한다(매칭 · 설정 A안 2026-12-31) — 사진 수가 아니라 폴더 수다.
+SETUP_WAFER_COUNT_FMT = "웨이퍼 폴더 {n}개"
+SETUP_WAFER_FOLDER = "웨이퍼 한 장 폴더 · 한 칸 위 LOT 폴더가 필요합니다"
+SETUP_LOTS_FMT = "LOT 폴더 {n}개가 들어 있음 · 그중 하나를 넣으세요"
+SETUP_LIFTED_FMT = "윗 LOT 폴더로 바꿈 · {name}"
 START_BLOCKED_HINT = "기준·검증 폴더를 먼저 지정하세요."
 # 폴더 존재 확인이 아직 안 끝났을 때 — 네트워크 폴더는 응답이 느릴 수 있다 (P-15).
 START_CHECKING_HINT = "폴더를 확인하는 중"
@@ -814,7 +840,8 @@ INFO_ALREADY_MATCHED_SECTION = "이미 매치됨 (자동 제외)"
 # 저장까지 안 간 세션마다 빈 xlsx 가 남았다).
 SAVE_NAME_TITLE = "저장할 파일 이름"
 SAVE_NAME_FOLDER_FMT = "저장 폴더: {path}"
-# 이름 아래 칸들 — 추천값이 들어 있고, 고친 뒤 버튼을 누르면 위 이름을 다시 만든다(사용자 요청 2026-10-30).
+# 이름 아래 칸들 — 추천값이 들어 있고, 고치면 위 이름이 따라 바뀐다(결과 B안 2026-12-31).
+# 이 버튼은 이름을 손으로 고친 뒤에만 보인다(누르면 칸대로 되돌린다, 사용자 요청 2026-10-30).
 SAVE_NAME_AUTO = "제목 자동 생성"
 SAVE_NAME_FIELD_VAL = "검증 장비"
 SAVE_NAME_FIELD_REF = "기준 장비"
@@ -934,6 +961,9 @@ DEFECT_NUMBER_WARN_SHIFT_UNKNOWN = "화면 번호 시프트를 쓴 적 있는 �
 DEFECT_NUMBER_WARN_SHIFT_DOUBT = "Conder 맵 불량 칸과 맞지 않는 col / row — 몇 칸 어긋났을 수 있음, 장비 화면으로 확인"
 DEFECT_NUMBER_WARN_PITCH_UNCHECKED = "정보파일 없이 정한 col / row — 장비 화면으로 확인"
 DEFECT_NUMBER_WARN_FMT = "⚠ {text}"
+# Defect 정보 화면은 결론(`ZO_ROW_NUMBER_WARN`)을 첫 줄에 따로 적으므로 까닭 줄에서만 이 되풀이를 뺀다.  위 문장은 그대로 —
+# 이전 엑셀을 다시 읽을 때 글자 그대로 견준다(`utils/excel_ref`).
+DEFECT_NUMBER_WARN_TAILS = (" — 장비 화면으로 확인", ", 장비 화면으로 확인")
 # 매칭·검토 화면 위 큰 경고 — col / row 를 장비 번호표 없이 계산한 웨이퍼(`coords.number_risk`).
 # 좌표 매칭 중 좌표를 못 읽어 사진 모양(유사도)으로 짝을 찾은 사진 — 검토 화면.  {side} 는 왼쪽 열
 # (교차검증 2차는 검증 사진이다).
@@ -978,6 +1008,7 @@ IMAGE_INFO_TITLE = IMAGE_INFO_BUTTON
 IMAGE_INFO_PICK = "사진 선택"
 # 도구 화면 빈 화면 — 가운데 큰 [사진 선택]/[폴더 선택] 아래 짧은 한 줄(현택님 2026-11-24 B1 안 B).
 EMPTY_DROP_HINT = "끌어다 놓기 가능"
+EMPTY_RECENT_FMT = "{folder} 열기"          # 빈 화면 — 방금 다른 도구에서 연 폴더
 IMAGE_INFO_LISTING = "사진 목록 읽는 중"
 IMAGE_INFO_NO_PHOTOS = "사진 없음"
 IMAGE_INFO_PHOTO_POS_FMT = "{i} / {n}   ← →"  # 여러 장 넘겨 보기 — 지금 사진 / 전체 + 방향키 힌트
@@ -1085,10 +1116,10 @@ VIEWER_NO_CANDIDATES = "후보 없음"
 # 매치 실패 검토
 UNMATCHED_FAIL_LIST_TITLE = "매치 없음"
 UNMATCHED_CAND_COUNT_FMT = "후보 {n}장 (유사도 순)"
+UNMATCHED_CAND_COUNT_PLAIN_FMT = "후보 {n}장"     # 좌표로 매칭한 실행 — 순서는 옆의 두 버튼이 말한다
 # 후보가 300장 이상인 좌표 세션 — 유사도를 다시 계산하지 않고 좌표 매칭이 만든
-# 순서를 그대로 쓴다.  그때는 위 문구('유사도 순')와 백분율이 모두 거짓이 되므로
-# 순서 기준을 바로 적고, 점수 자리에는 아래 문구를 쓴다 (C-2).
-UNMATCHED_CAND_COUNT_COORD_FMT = "후보 {n}장 (좌표 거리 순)"
+# 순서를 그대로 쓴다.  그때는 백분율이 거짓이 되므로 점수 자리에는 아래 문구를 쓰고,
+# 순서 버튼은 [가까운 순] 에 선다 (C-2).
 # ★ 점수 자리에 그대로 들어가므로 **백분율만큼 짧게** 유지한다 — 타일은 고정
 #   크기라(`_CandidateTile`) 길면 잘린다(실측 굵은 서체: "100.0 %"=54px,
 #   "계산 안 함"=55px, "유사도 계산 안 함"=95px).  무엇을 계산 안 했는지는 바로
@@ -1328,6 +1359,10 @@ WAFER_MAP_LEGEND_ALL = "All Defect"              # Surface.flt 의 Defect 전부
 WAFER_MAP_CHIP_FMT = "{label} {n:,}개"
 WAFER_MAP_COUNT_FMT = "{n}개"
 WAFER_MAP_DEFECT_TOTAL_FMT = "Defect {n:,}개"
+WAFER_MAP_PICKED_FMT = "고른 Defect {n:,}개"      # 네모로 고른 것 — 범례 뒤에 붙는다
+WAFER_MAP_PICKED_NO_PHOTO_FMT = "사진 없음 {n:,}개"
+WAFER_MAP_PICKED_POS_FMT = "({col}, {row})"       # 사진 왼쪽 아래 — 장비 화면 번호
+WAFER_MAP_PICKED_MORE_FMT = "더 보기 +{n:,}"
 WAFER_MAP_UNPLACED_FMT = "좌표 없음 {n}장"
 WAFER_MAP_CENTER_ASSUMED = "중심 가정(±½ die)"
 WAFER_MAP_GRID_COMPUTED = "die 격자: 계산값(장비 die 맵 없음)"
@@ -1522,7 +1557,7 @@ COORD_CAL_DIST_FMT = "{d:.0f} µm"
 COORD_CAL_PAIRED_FMT = "✓ {i}번 쌍"
 COORD_CAL_PAIRS_NONE = (
     "고른 쌍이 없습니다 — 이대로 [보정 건너뛰기] 하면 허용 오차({tol:.0f} µm)보다 큰 짝은 "
-    "대부분 매치 실패로 나옵니다.")
+    "대부분 매치 없음으로 나옵니다.")
 COORD_CAL_PAIR_ROW_FMT = "{i}.  {a}  ↔  {b}      가로 {dx:+.0f} · 세로 {dy:+.0f} µm"
 COORD_CAL_RESULT_FMT = "보정값  가로 {dx:+.0f} µm · 세로 {dy:+.0f} µm   ({n}쌍 · 쌍별 남은 오차 최대 {r:.0f} µm)"
 COORD_CAL_RESIDUAL_WARN_FMT = (
@@ -1555,7 +1590,7 @@ COORD_CAL_UNDECIDED_TITLE = "좌표 보정을 정하지 못했습니다"
 COORD_CAL_UNDECIDED_FMT = (
     "KLA 와 Camtek 의 기준점 차이(보정값)를 정하지 못한 채 매칭합니다.\n"
     "{why}\n\n"
-    "두 장비의 차이가 허용 오차({tol:.0f} µm)보다 크면 대부분의 짝이 매치 실패로 나올 수 있습니다. "
+    "두 장비의 차이가 허용 오차({tol:.0f} µm)보다 크면 대부분의 짝이 매치 없음으로 나올 수 있습니다. "
     "결과가 이상하면 이 경고를 떠올리세요.")
 COORD_CAL_UNDECIDED_NO_CAND = "가까운 짝 후보가 있는 사진이 없었습니다(차이가 아주 크거나, 같은 웨이퍼가 아닐 수 있습니다)."
 COORD_CAL_REMOVE = "지우기"
@@ -1587,6 +1622,13 @@ GL_BUTTON = "GL 히스토그램"
 IMAGE_INFO_GL = GL_BUTTON          # 이 화면을 여는 버튼 = 메뉴 이름
 IMAGE_INFO_GL_CHECKING = "짝 Scan 을 찾는 중입니다 — 찾으면 켜집니다"
 IMAGE_INFO_GL_NO_SCAN = "짝 Scan 을 못 찾아 GL 로 볼 수 없습니다"
+IMAGE_INFO_GL_UNREAD = "사진을 읽지 못해 GL 로 볼 수 없습니다"
+IMAGE_INFO_GL_COLOR = "컬러 사진은 GL 로 볼 수 없습니다"
+# 못 누르는 동안 단추가 스스로 말하는 까닭(현택님이 고르신 안 2026-12-31).
+IMAGE_INFO_GL_CHECKING_BTN = "Scan 찾는 중"
+IMAGE_INFO_GL_NO_SCAN_BTN = "Scan 없음"
+IMAGE_INFO_GL_UNREAD_BTN = "사진 못 읽음"
+IMAGE_INFO_GL_COLOR_BTN = "컬러 Scan"
 GL_COMING_SOON = "Coming soon"
 GL_COMING_SOON_TOOLTIP = "GL 히스토그램 — 준비 중입니다"
 GL_TITLE = GL_BUTTON
@@ -1691,7 +1733,7 @@ GL_TOO_SMALL = "도형이 너무 작습니다 (최소 2 px)"
 GL_LOUPE_FMT = "X {x}  Y {y}  GL {gl}"
 GL_LOUPE_LOW = "  ▼하한 이하"
 GL_LOUPE_HIGH = "  ▲상한 이상"
-GL_HIST_HOVER_FMT = "GL {gl:,} · {items}"
+GL_HIST_HOVER_FMT = "GL {a:,}–{b:,} · {items}"      # 사진에서 또렷이 남는 밝기 범위와 같다
 GL_HIST_HOVER_ONE_FMT = "{n:,}개 ({pct:.2f}%)"
 GL_HIST_HOVER_ITEM_FMT = "{name} {n:,}개 ({pct:.2f}%)"
 GL_PNG_ROIS = "ROI 선·이름도 그리기"
@@ -1958,7 +2000,13 @@ TM_CAL_BTN = "좌표 수동 보정"
 TM_CAL_NO_PAIRS = "고를 만한 Defect 쌍이 없습니다"
 TM_NO_PAIR = "짝 없음"
 TM_NO_PAIR_NEAR = "짝 없음 — 이 자리 근처(±1 die · 3×허용오차)에 Defect 사진이 없습니다"
-TM_NO_WAFER = "짝 없음 — 이 Step 에 같은 웨이퍼 폴더가 없습니다"
+# 못 본 Step — '짝 없음'(찍었는데 이 자리에 없음)과 나눠 Step 줄 · 엑셀 칸에 적는다(현택님이 고르신 안 2026-12-31).
+TM_MISS_FOLDER = "폴더 없음"
+TM_MISS_COORD = "좌표 없음"
+TM_MISS_READ = "못 읽음"                   # 서버가 끊기는 등 읽기에 실패 — 있는지 없는지 모른다
+TM_MISS_HALT = "멈춤"                      # 엑셀에는 'TM_EXCEL_ST_UNREAD' 로 적는다
+TM_NO_WAFER = TM_MISS_FOLDER + " — 이 Step 에 같은 웨이퍼 폴더가 없습니다"
+TM_NO_READ = TM_MISS_READ + " — 이 Step 의 폴더나 파일을 읽지 못했습니다"
 TM_NO_COORD_FMT = "좌표를 못 읽은 사진 {n}장"
 TM_OFFSET_FMT = "KLA↔Camtek 어긋남 ({dx:+.0f}, {dy:+.0f}) µm 보정"
 TM_CAND_DIST_FMT = "{d:.0f} µm"

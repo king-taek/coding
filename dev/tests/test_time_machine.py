@@ -1,6 +1,8 @@
 """Defect 타임머신 — 폴더 구조 · 웨이퍼 ID 짝 · 후보 고르기 · 보정 적용 조건(순수 로직, 합성 트리)."""
 from __future__ import annotations
 
+import errno
+import os
 from pathlib import Path
 
 import pytest
@@ -617,3 +619,76 @@ def test_candidates_carry_the_number_warning():
     c = DefectCoord(col=3, row=5, x=11.0, y=10.0, source="camtek_ini", number_warn="no_table")
     found, _ = TM.select_candidates(t, {(3, 5): [(Path("b.jpg"), c)]}, 100.0)
     assert [x.number_warn for x in found] == ["no_table"]
+
+
+# ---------------------------------------------------------------- 못 읽음 — '없음' 과 가른다
+def _fail_scandir(monkeypatch, bad: Path, exc: OSError) -> None:
+    real = os.scandir
+
+    def fake(path="."):
+        if Path(os.fspath(path)) == bad:
+            raise exc
+        return real(path)
+    monkeypatch.setattr(os, "scandir", fake)
+
+
+@pytest.mark.parametrize("exc", [OSError(errno.EIO, "순단"), PermissionError(errno.EACCES, "막힘"),
+                                 FileNotFoundError(errno.ENOENT, "드라이브가 떨어짐")])
+def test_wafer_folder_that_failed_to_list_marks_the_unit_unread(tmp_path, monkeypatch, exc):
+    """방금 목록에 있던 폴더를 못 연 것은 '없음' 이 아니라 읽기 실패다(드라이브 문자가 떨어지면 '없는 폴더' 로 온다)."""
+    step = tmp_path / "2. PIDS3"
+    for w in (WID, "OTHER0000001"):
+        (step / w).mkdir(parents=True)
+        (step / w / "a.jpg").write_bytes(b"")
+    assert [u.unread for u in TM.units_of_step(step)] == [False]
+    _fail_scandir(monkeypatch, step / WID, exc)
+    u, = TM.units_of_step(step)
+    assert u.unread and u.wafer_dirs == (step / "OTHER0000001",)
+    tab = TM._prepare_unit(u, [], [], [WID], None)
+    assert tab.base.unread and TM.W_NO_WAFER in tab.base.warnings
+    tab = TM._prepare_unit(u, [], [], ["OTHER0000001"], None)            # 읽은 웨이퍼는 본 것이다
+    assert not tab.base.unread
+
+
+def test_unread_step_does_not_leave_the_list_but_is_never_the_base(tmp_path, monkeypatch):
+    lot = tmp_path / "3. LOT (S)"
+    for s in ("1. RDL4", "2. PIDS3"):
+        (lot / s / WID).mkdir(parents=True)
+        (lot / s / WID / "a.jpg").write_bytes(b"")
+    (lot / "3. 빈 Step").mkdir()
+    assert [u.label for u in TM.open_path(lot).units] == ["1. RDL4", "2. PIDS3"]
+    _fail_scandir(monkeypatch, lot / "1. RDL4", OSError(errno.EIO, "순단"))
+    op = TM.open_path(lot)
+    assert [(u.label, u.unread) for u in op.units] == [("1. RDL4", True), ("2. PIDS3", False)]
+    assert op.base.label == "2. PIDS3"
+    monkeypatch.undo()
+    for s in ("1. RDL4", "2. PIDS3"):
+        (lot / s / WID / "a.jpg").unlink()
+    _fail_scandir(monkeypatch, lot / "1. RDL4", OSError(errno.EIO, "순단"))
+    assert TM.open_path(lot).kind == "none"                # 볼 웨이퍼가 하나도 없으면 예전처럼 '못 찾음'
+
+
+def test_wafer_id_that_failed_to_read_is_unread_not_missing(tmp_path, monkeypatch):
+    """KLA 폴더 이름은 시각이라 헤더를 못 읽으면 짝을 모른다 — 폴더가 없다고 하지 않는다(기준 쪽을 못 읽어도 같다)."""
+    from aoi_verification.app.coords import clear_caches
+    kla = tmp_path / "2. PIDS3" / "2026-09-24-19-51_25"
+    kla.mkdir(parents=True)
+    (kla / "info.001").write_text('FileVersion 1 2;\nWaferID "OTHER0000001";\n', encoding="utf-8")
+    (kla / "a.jpg").write_bytes(b"")
+    clear_caches()
+    u, = TM.units_of_step(tmp_path / "2. PIDS3")
+    base = tmp_path / "1. RDL4" / "2026-09-24-19-02_20"
+    base.mkdir(parents=True)
+    (base / "a.jpg").write_bytes(b"")
+    bu = TM.units_of_step(tmp_path / "1. RDL4")[0]
+    def unread() -> bool:
+        clear_caches()
+        tab = TM.prepare(bu, base, [bu, u]).tables[u.key]
+        assert TM.W_NO_WAFER in tab.base.warnings
+        return tab.base.unread
+    assert not unread()
+    for broken in (kla, base):
+        _fail_scandir(monkeypatch, broken, OSError(errno.EIO, "순단"))
+        assert unread(), broken
+        monkeypatch.undo()
+    clear_caches()

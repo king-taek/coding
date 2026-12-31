@@ -62,12 +62,16 @@ def golden(answer: str, day: str, said: str, *before) -> str:
     return json.dumps({"지키는 것": "맨 아래 띠", "답": answer, "말씀": [day, said], "지난 답": list(before)}, ensure_ascii=False)
 
 
-# 두 앱의 main.py 를 줄마다 견주는 앱 견주기
-COMPARE = '''import subprocess
+# 두 앱의 main.py 를 줄마다 견주는 앱 견주기.  '끊김' 파일이 있으면 도중에 꺼진다
+COMPARE = '''import os, subprocess, tempfile
+from pathlib import Path
 
 class Check:
     def __init__(self, work): pass
     def run(self, old, new):
+        print("견주는 중", sorted(p.name for p in Path(tempfile.gettempdir(), "aoi-review").glob("*/*")), flush=True)
+        if Path(tempfile.gettempdir(), "끊김").exists():
+            os._exit(9)
         a, b = (subprocess.run(["git", "show", f"{c}:main.py"], capture_output=True, text=True).stdout.split() for c in (old, new))
         return [{"번호": n, "글": f"{n}. 단추 {x}"} for n, x in enumerate(sorted(set(a) ^ set(b)), 1)]
 '''
@@ -78,10 +82,14 @@ def repo(tmp_path, monkeypatch):
     """작은 저장소 + 올릴 곳.  앱은 main.py 하나이고, 그 안에 'bug' 가 있으면 시험이 실패한다."""
     for k in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_PREFIX"):
         monkeypatch.delenv(k, raising=False)
-    work = tmp_path / "work"
+    work, temp = tmp_path / "work", tmp_path / "temp"
+    temp.mkdir()
+    for k in ("TMPDIR", "TEMP", "TMP"):                          # 부탁문 폴더(이름이 폴더 내용의 번호)를 다른 시험과 나눠 쓰지 않게
+        monkeypatch.setenv(k, str(temp))
 
     class Repo:
         path = work
+        temp = tmp_path / "temp"
 
         def git(self, *args, ok=True):
             r = subprocess.run(["git", *args], cwd=work, capture_output=True, text=True, encoding="utf-8")
@@ -98,14 +106,29 @@ def repo(tmp_path, monkeypatch):
             self.git("add", "-A")
             self.git("commit", "-qm", "x")
 
-        def check(self, *because, review="없음"):
-            told = []
-            if review is not None:
-                (tmp_path / "검토.txt").write_text(review, encoding="utf-8")
-                told = ["--review", str(tmp_path / "검토.txt")]
-            r = subprocess.run([sys.executable, str(SCRIPT), *told, *(x for b in because for x in ("--because", b))], cwd=work,
-                               capture_output=True, text=True, encoding="utf-8")
+        def run(self, *args):
+            r = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=work, capture_output=True, text=True, encoding="utf-8")
             return r.returncode == 0, r.stdout + r.stderr
+
+        def answer(self, found: str, seen: str | None = None) -> str:
+            """검토 답 파일.  ``seen`` 을 안 주면 견주기.txt 의 번호를 적는다."""
+            if seen is None:
+                (note,) = temp.glob("aoi-review/*/견주기.txt")
+                seen = note.read_text(encoding="utf-8").splitlines()[0].removeprefix("견주기 번호: ")
+            (tmp_path / "검토.txt").write_text(f"견주기\t{seen}\n{found}", encoding="utf-8")
+            return str(tmp_path / "검토.txt")
+
+        def check(self, *because, review="없음"):
+            """돌리고, 검토가 필요하면 견주기까지 본 답을 넘겨 다시 돌린다."""
+            told, said = [x for b in because for x in ("--because", b)], ""
+            if review is not None:
+                shutil.rmtree(temp / "aoi-review", ignore_errors=True)
+                ok, said = self.run()
+                if "따로 검토 ......... ✗ 아직" not in said:
+                    return ok, said
+                told = ["--review", self.answer(review), *told]
+            ok, more = self.run(*told)
+            return ok, said + more
 
         def push(self):
             r = self.git("push", "origin", "HEAD:work", ok=False)
@@ -144,6 +167,52 @@ def test_only_what_was_checked_goes_up(repo):
     repo.write({"main.py": "열기 닫기 지우기\n"})                          # 점검한 뒤 더 고친 것
     repo.commit()
     assert not repo.push()[0]
+
+
+def test_quick_tests_are_real_files():
+    assert [n for n in CBM.QUICK if not (ROOT / f"dev/tests/test_{n}.py").exists()] == []
+
+
+def test_a_lost_quick_test_stops_before_the_long_ones(repo, tmp_path):
+    ran = tmp_path / "전체 시험이 돌았다"
+    repo.write({"pytest.ini": "[pytest]\n", "dev/tests/test_layering.py": "def test_layers():\n    assert 0\n",
+                "dev/tests/test_long.py": f"def test_long():\n    open({str(ran)!r}, 'w').close()\n"})
+    ok, said = repo.run()
+    assert not ok and "✗ 실패: dev/tests/test_layering.py::test_layers\n" in said and not ran.exists(), said
+    repo.write({"dev/tests/test_layering.py": "def test_layers():\n    pass\n"})
+    ok, said = repo.run()
+    assert ok and ran.exists(), said
+
+
+@pytest.mark.parametrize("always", [True, False])
+def test_a_stuck_test_is_cut_named_and_counted(repo, tmp_path, always):
+    """아무도 안 누르는 창을 기다리는 시험은 끊고 실패로 센다 — 나머지 시험은 끝까지 돌고, 다시 돌려도 멈추면 더 돌리지 않는다."""
+    pytest.importorskip("PyQt6.QtWidgets")
+    conftest = (ROOT / "dev/tests/conftest.py").read_text(encoding="utf-8")
+    assert conftest.count("\nSTUCK_S = 300\n") == 1
+    once, ran = tmp_path / "한 번 멈춤", tmp_path / "나머지"
+    repo.write({"pytest.ini": "[pytest]\ntestpaths = dev/tests\nmarkers =\n    ui: Qt\n", "main.py": "열기 닫기\n",
+                "dev/tests/conftest.py": conftest.replace("STUCK_S = 300", "STUCK_S = 3"), "dev/tests/test_window.py": f"""
+from pathlib import Path
+
+def test_window():
+    from PyQt6.QtWidgets import QApplication, QDialog
+    once = Path({str(once)!r})
+    if {always} or not once.exists():
+        once.touch()
+        app = QApplication([])
+        QDialog().exec()
+
+def test_rest():
+    Path({str(ran)!r}).touch()
+"""})
+    ok, said = repo.run()
+    name = "dev/tests/test_window.py::test_window"
+    assert not ok and f"멈춰서 끊은 시험(3초, 실패로 셈): {name}" in said and ran.exists(), said
+    assert ("[1/4] 전체 시험 ......... ✗ 실패: " + name in said) is always, said
+    assert (f"다시 돌려도 멈춥니다: {name}" in said) is always and ("더 돌립니다(2/" in said) is False, said
+    if not always:
+        assert f"다시 돌려서야 통과한 시험: {name}" in next(repo.temp.glob("aoi-review/*/견주기.txt")).read_text(encoding="utf-8")
 
 
 def test_failed_test_stops_it(repo):
@@ -229,6 +298,59 @@ def test_an_app_change_needs_a_separate_review(repo):
     assert ok, said
 
 
+def test_the_review_starts_while_the_apps_are_compared(repo):
+    """부탁문은 견주기보다 먼저 나오고, 견주기 결과는 끝난 뒤에야 놓인다."""
+    repo.write({"main.py": "열기\n닫기\n"})
+    ok, said = repo.run()
+    assert not ok and "견주는 중 ['diff.patch', '지시.md']" in said, said
+    assert said.index("지금 시작합니다") < said.index("견주는 중") < said.index("--review"), said
+    folder = next(repo.temp.glob("aoi-review/*"))
+    assert "단추 닫기" in (folder / "견주기.txt").read_text(encoding="utf-8") and "닫기" in (folder / "diff.patch").read_text(encoding="utf-8")
+
+
+def test_a_review_that_did_not_see_the_comparison_is_not_enough(repo):
+    repo.write({"main.py": "열기\n닫기\n"})
+    repo.run()
+    for seen in ("못 봄", "abc123", ""):
+        ok, said = repo.run("--review", repo.answer("확인\t두 번 누르면 멈춘다\n", seen))
+        assert not ok and "견주기 결과를 보지 않은 답입니다" in said and "먼저 확인한 흠: 두 번 누르면 멈춘다" in said, said
+    repo.commit()
+    ok, said = repo.push()
+    assert not ok and "견주기 결과를 아직 보지 않았습니다" in said, said
+    ok, said = repo.run("--review", repo.answer("없음"))          # 먼저 확인한 흠이 나중 답에서 말없이 빠져도 남는다
+    assert not ok and "1. 검토에서 확인: 두 번 누르면 멈춘다" in said, said
+    ok, said = repo.run("--because", "1=알고 올린다고 하심")
+    assert ok and repo.push()[0], said
+
+
+def test_a_broken_off_check_goes_on_from_there(repo, tmp_path):
+    """견주다 끊기면 시험은 다시 하지 않고 견주기부터 잇는다.  그 사이에 낸 검토 답은 남지만 그것만으로는 통과하지 않는다."""
+    ran = tmp_path / "시험이 돈 횟수"
+    repo.write({"main.py": "열기\n닫기\n", "dev/tests/test_count.py":
+                f"def test_count():\n    with open({str(ran)!r}, 'a') as f:\n        f.write('.')\n"})
+    (repo.temp / "끊김").touch()
+    assert "견주는 중" in repo.run()[1]
+    ok, said = repo.run("--review", repo.answer("의심\t느린 NAS\n", "못 봄"))
+    assert not ok and "도는 중이면" in said and "견주는 중" not in said, said      # 견주기를 하나 더 띄우지 않는다
+    repo.commit()
+    ok, said = repo.push()
+    assert not ok and "앱 견주기가 끝나지 않았습니다" in said, said
+    (repo.temp / "끊김").unlink()
+    ok, said = repo.run()
+    assert not ok and "통과한 그대로" in said and "견주는 중" in said and ran.read_text() == ".", said
+    ok, said = repo.run("--review", repo.answer("없음"))
+    assert ok and repo.push()[0], said
+
+
+def test_a_review_of_what_was_fixed_since_is_not_taken(repo):
+    repo.write({"main.py": "열기\n닫기\n"})
+    repo.run()
+    old = repo.answer("없음")
+    repo.write({"main.py": "열기\n닫기\n지우기\n"})
+    ok, said = repo.run("--review", old)
+    assert not ok and "아직 점검하지 않았습니다" in said, said
+
+
 @pytest.mark.parametrize("bad", ["", "괜찮음", "확인\t"])
 def test_a_review_answer_must_have_its_shape(repo, bad):
     repo.write({"main.py": "열기\n닫기\n"})
@@ -269,5 +391,5 @@ def test_a_test_that_loses_on_a_busy_machine_does_not_stop_it(repo, tmp_path, lo
     assert count.read_text() == str(min(losses + 1, 5)), said
     assert ("[1/4] 전체 시험 ......... 통과" in said) is passes, said
     if passes:
-        note = Path(said.split(" — ")[-1].split(" 에 request.txt")[0].strip(), "견주기.txt").read_text(encoding="utf-8")
+        note = next(repo.temp.glob("aoi-review/*/견주기.txt")).read_text(encoding="utf-8")
         assert "다시 돌려서야 통과한 시험: dev/tests/test_busy.py::test_busy" in note, note

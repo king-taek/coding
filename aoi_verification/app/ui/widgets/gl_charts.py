@@ -96,6 +96,7 @@ class HistogramChart(QWidget):
     editRequested = pyqtSignal(str, QRectF)     # 어느 쪽, 값 칩이 그려진 자리
     rowClicked = pyqtSignal(int)                # ALL_ROW 또는 ROI 번호
     hoverText = pyqtSignal(str)
+    nearGl = pyqtSignal(object)                 # 그래프에서 가리키는 GL | None — 사진에서 그 밝기를 보인다
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -110,6 +111,7 @@ class HistogramChart(QWidget):
         self._drag: Optional[str] = None
         self._active = "lo"                     # 방향키가 옮길 손잡이
         self._hover_gl: Optional[int] = None    # 사진 위 마우스가 가리키는 GL — 얇은 세로선
+        self._near: Optional[tuple[int, int]] = None      # 사진에 남겨 둔 밝기 범위 — 그래프에는 옅은 띠
         self._plot = QRectF()
         self._chips: dict[str, QRectF] = {}
         self._row_rects: list[QRectF] = []       # 줄 전체(이름·비율 포함)
@@ -189,6 +191,15 @@ class HistogramChart(QWidget):
 
     def hover_gl(self) -> Optional[int]:
         return self._hover_gl
+
+    def set_near(self, band: Optional[tuple[int, int]]) -> None:
+        """사진에서 또렷이 남겨 둔 밝기 범위 — 그래프의 그 자리를 옅게 깐다(None 이면 지운다)."""
+        if band != self._near:
+            self._near = band
+            self.update()
+
+    def near(self) -> Optional[tuple[int, int]]:
+        return self._near
 
     def _empty(self) -> bool:
         return not self._rows and not self._series      # 사진 전 — 값이 없다
@@ -301,6 +312,11 @@ class HistogramChart(QWidget):
         hi_c.setAlpha(26)
         p.fillRect(QRectF(pl.left(), pl.top(), max(0.0, xl - pl.left()), pl.height()), lo_c)
         p.fillRect(QRectF(xh, pl.top(), max(0.0, pl.right() - xh), pl.height()), hi_c)
+        if self._near is not None:
+            xa, xb = self._line_x(self._near[0] - 0.5), self._line_x(self._near[1] + 0.5)
+            near_c = QColor(theme.INK or "#1B1A17")
+            near_c.setAlpha(33)
+            p.fillRect(QRectF(xa, pl.top(), xb - xa, pl.height()), near_c)
 
     def paintEvent(self, e):  # noqa: N802
         self._layout()
@@ -549,6 +565,7 @@ class HistogramChart(QWidget):
         if e.button() != Qt.MouseButton.LeftButton or self._empty():
             return
         self._layout()
+        self.nearGl.emit(None)                      # 누르는 것은 문턱 · ROI 를 고르는 일이다
         pos = e.position()
         for which, box in self._chips.items():      # 값 칩을 누르면 그 자리에서 직접 입력
             if box.adjusted(-2, -2, 2, 2).contains(pos):
@@ -591,22 +608,27 @@ class HistogramChart(QWidget):
             hover = [(n, c, h) for i, n, c, h in self._rows if i == rid]
         else:
             hover = self._series
-        if self._plot.left() <= x <= self._plot.right() and hover:
-            gl = self._x_gl(x)
+        inside = self._plot.left() <= x <= self._plot.right() and bool(hover)
+        # 손잡이 곁과 그래프 아래(축 · 값 칩)는 문턱을 만지는 자리라 사진을 바꾸지 않는다.
+        self.nearGl.emit(self._x_gl(x) if inside and self._nearest(x) is None
+                         and e.position().y() <= self._plot.bottom() else None)
+        if inside:
+            a, b = analysis.near_band(self._x_gl(x), self._levels)
             parts = []
             for name, _c, h in hover:
-                n = int(h[gl]) if gl < len(h) else 0
+                n = int(h[a:b + 1].sum())
                 tot = int(h.sum()) or 1
-                fmt = (i18n.KO.GL_HIST_HOVER_ITEM_FMT if len(hover) > 1 or self.stack_mode()
-                       else i18n.KO.GL_HIST_HOVER_ONE_FMT)
+                # 줄 쌓기는 마우스가 놓인 줄 하나다 — 이름까지 적으면 칸을 넘어 숫자가 잘린다.
+                fmt = i18n.KO.GL_HIST_HOVER_ITEM_FMT if len(hover) > 1 else i18n.KO.GL_HIST_HOVER_ONE_FMT
                 parts.append(fmt.format(name=name, n=n, pct=n / tot * 100))
-            self.hoverText.emit(i18n.KO.GL_HIST_HOVER_FMT.format(gl=gl, items=" · ".join(parts)))
+            self.hoverText.emit(i18n.KO.GL_HIST_HOVER_FMT.format(a=a, b=b, items=" · ".join(parts)))
 
     def mouseReleaseEvent(self, e):  # noqa: N802
         self._drag = None
 
     def leaveEvent(self, e):  # noqa: N802
         self.hoverText.emit("")
+        self.nearGl.emit(None)
         super().leaveEvent(e)
 
     # -- 키보드 ----------------------------------------------------------

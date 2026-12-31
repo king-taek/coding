@@ -92,6 +92,41 @@ def test_work_queue_marks_finished_current_and_pending_steps(overlay):
     assert q.height() == q.ROW_H * len(steps)
 
 
+@pytest.mark.parametrize("message, text", [
+    (i18n.KO.LOAD_SCAN, "폴더 12 / 25"),
+    # 검증 장비가 여럿이면 앞에 '검증 장비 2/3 (AOI-5) — ' 가 붙는다.
+    (i18n.KO.MULTI_VAL_LEG_FMT.format(n=2, total=3, machine="AOI-5", msg=i18n.KO.LOAD_SCAN),
+     "폴더 12 / 25"),
+    (i18n.KO.LOAD_KLA_DETECT, "폴더 12 / 25"),
+    (i18n.KO.LOAD_KLA_INFO, "폴더 12 / 25"),
+    (i18n.KO.KLA_FOUND_FMT.format(side="기준"), "폴더 12 / 25"),
+    (i18n.KO.LOAD_KLA_OCR, "폴더 12 / 25"),
+    (i18n.KO.LOAD_THUMBNAIL, "사진 12 / 25"),
+    (i18n.KO.LOAD_THUMBNAIL_CROSS_B, "사진 12 / 25"),
+    (i18n.KO.PHASE_COORD_PARSE, "사진 12 / 25"),
+    (i18n.KO.PHASE_COORD, "진행 12 / 25"),        # 쌍 수(기준 × 검증)
+    (i18n.KO.PHASE_SCORING, "진행 12 / 25"),
+    (i18n.KO.NOTCH_CHECKING, "진행 12 / 25"),     # 네 방향
+    ("모르는 일", "진행 12 / 25"),
+])
+def test_the_count_line_says_what_it_counts(overlay, message, text):
+    """로딩 화면 A안(2026-12-31) — 숫자 앞에 폴더인지 사진인지 적는다.  모르면 '진행'."""
+    overlay.show_overlay(message)
+    overlay.set_progress(12, 25, message)
+    assert overlay._count_label.text() == text
+
+
+def test_the_unit_follows_the_stage(overlay):
+    """폴더 읽기 → 썸네일로 넘어가면 '폴더 25 / 25' 가 '사진 1 / 480' 이 된다."""
+    overlay.show_overlay(i18n.KO.LOAD_SCAN)
+    overlay.set_progress(25, 25, i18n.KO.LOAD_SCAN)
+    assert overlay._count_label.text() == "폴더 25 / 25"
+    overlay.set_progress(1, 480, i18n.KO.LOAD_THUMBNAIL)
+    assert overlay._count_label.text() == "사진 1 / 480"
+    overlay.set_progress(2, 480)                  # 문구 없이 불러도 하던 일의 단위다
+    assert overlay._count_label.text().startswith("사진 ")
+
+
 def test_the_count_line_is_the_single_source_of_numbers(overlay):
     """수치의 단일 출처 — 큐가 떠 있든 아니든 `진행 n / N` 줄 **하나**만 숫자를 적는다.
 
@@ -102,7 +137,7 @@ def test_the_count_line_is_the_single_source_of_numbers(overlay):
     overlay.set_progress(3, 10, i18n.KO.LOAD_SCAN)
     assert not overlay._steps.isHidden()
     assert not overlay._count_label.isHidden()
-    assert overlay._count_label.text() == i18n.KO.LOADING_COUNT_FMT.format(
+    assert overlay._count_label.text() == i18n.KO.LOADING_COUNT_FOLDER_FMT.format(
         done=3, total=10)
     assert not hasattr(overlay._steps, "_counts"), "스텝 줄이 수치를 다시 들었다"
 
@@ -197,6 +232,65 @@ def test_review_to_setup_asks_before_discarding_everything(window, monkeypatch):
                         lambda *a, **k: QMessageBox.StandardButton.Yes)
     window._rail.step_clicked.emit(0)
     assert reset == [1], "'예' 인데 되돌아가지 않았다"
+
+
+def _painted_rail(rail) -> list:
+    """레일이 실제로 그린 단계 이름 — 자리(클릭 영역)가 있는 것만."""
+    rail.grab()
+    return [t for t, r in zip(rail._labels, rail._hit) if not r.isNull()]
+
+
+def test_rail_drops_the_steps_it_never_passes(window):
+    """흠 7(2026-12-31) — '모든 사진 자동' 은 후보 선별을 거치지 않는다.  남아서 ✓ 가 찍히면 안 된다."""
+    from aoi_verification.app.utils.prefs import AutomationLevel
+    page, rail = window._setup_page, window._rail
+    window.resize(1400, 900)
+    assert _painted_rail(rail) == ["설정", "후보 선별", "매칭", "매치 검토", "결과"]
+    page.auto_group.set_current_key(AutomationLevel.AUTO_ALL, emit=True)
+    assert _painted_rail(rail) == ["설정", "매칭", "매치 검토", "결과"], "고르는 순간 바뀐다"
+    page._cross_switch.setChecked(True)
+    assert _painted_rail(rail) == ["설정", "1차 매칭", "1차 검토", "2차 매칭", "2차 검토", "결과"]
+    page._cross_switch.setChecked(False)
+    page.set_extract_mode(True)
+    assert _painted_rail(rail) == ["설정", "저장"]
+    page.set_extract_mode(False)
+    page.auto_group.set_current_key(AutomationLevel.USER_SELECT, emit=True)
+    assert _painted_rail(rail) == ["설정", "후보 선별", "매칭", "매치 검토", "결과"]
+
+
+def test_rail_is_right_from_the_first_screen(styled_qapp, monkeypatch, isolated_cache):
+    """지난번에 '모든 사진 자동' 으로 끝냈으면 켜자마자 그 단계 줄이다(값을 기억하는 칸이다)."""
+    from aoi_verification.app.utils import prefs
+    from aoi_verification.app.utils.prefs import AutomationLevel
+    monkeypatch.setattr(mw.MainWindow, "_check_for_update_async", lambda self: None)
+    monkeypatch.setattr(mw.MainWindow, "_start_backend_import_async", lambda self: None)
+    before = prefs.load().automation_level
+    prefs.patch(automation_level=AutomationLevel.AUTO_ALL)
+    win = mw.MainWindow()
+    try:
+        win.resize(1400, 900)
+        assert _painted_rail(win._rail) == ["설정", "매칭", "매치 검토", "결과"]
+    finally:
+        prefs.patch(automation_level=before)
+        win.close()
+        win.deleteLater()
+
+
+def test_a_running_session_keeps_its_own_steps(window, tmp_path):
+    """뒤 화면은 **시작한 실행** 의 자동화 수준을 따른다 — 눌러서 돌아가는 곳도 그대로다."""
+    from aoi_verification.app.ui.pages.setup_page import SetupInput
+    from aoi_verification.app.utils.prefs import AutomationLevel
+    window._input = SetupInput(mode="single", ref_root=tmp_path, val_root=tmp_path, ref_machine="A",
+                               val_machine="B", threshold=.5, automation_level=AutomationLevel.AUTO_ALL)
+    went: list = []
+    window._reenter_review = lambda: went.append("review")
+    window._show_page(window._result_page, animate=False)
+    assert _painted_rail(window._rail) == ["설정", "매칭", "매치 검토", "결과"]
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    QTest.mouseClick(window._rail, Qt.MouseButton.LeftButton, pos=window._rail._hit[3].center())
+    assert went == ["review"], "번호를 당기면서 다른 단계로 갔다"
+    window._input = None
 
 
 def test_rail_click_area_covers_the_label_not_just_the_dot(styled_qapp):

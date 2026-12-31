@@ -43,7 +43,7 @@ from ..coords import kla_info as _kla_info
 from ..coords import notch as _notch
 from ..coords import resolve_batch as _resolve_batch
 from ..coords import scan_start as _scan_start
-from ..coords.ini_text import cache_reads, note_read_failure
+from ..coords.ini_text import cache_reads, note_read_failure, read_failures
 from ..coords.models import DefectCoord, gate_cells
 from ..coords.scan_image import is_scan_name
 from ..coords.wafer_geometry import is_alignment_photo
@@ -107,6 +107,12 @@ def _subdirs(d: Path) -> List[Path]:
         return []
 
 
+def _note_lost(d: Path, exc: OSError) -> None:
+    """목록에서 막 본 폴더를 못 연 것 — 드라이브가 떨어지면 '그런 폴더 없음' 으로 오므로 종류를 가리지 않고 읽기 실패로 센다."""
+    _LOG.warning("타임머신 폴더 읽기 실패: %s (%s)", d, exc)
+    note_read_failure(OSError(str(exc)))
+
+
 def is_defect_photo(name: str) -> bool:
     """결함 사진인가 — 사진 확장자이고 Camtek Scan(``X.Y.t.jpeg``) · 정렬(``.wlup``) · 웨이퍼 전경 사진이 아니다."""
     return (_config.CONFIG.is_image(name) and not is_scan_name(name) and not is_overview_name(name)
@@ -116,7 +122,8 @@ def is_defect_photo(name: str) -> bool:
 def _image_names(d: Path) -> List[str]:
     try:
         return sorted(e.name for e in os.scandir(d) if e.is_file() and _config.CONFIG.is_image(e.name))
-    except OSError:
+    except OSError as e:
+        _note_lost(d, e)
         return []
 
 
@@ -139,6 +146,13 @@ def wafers_under(folder: Path, max_depth: int = _MAX_DEPTH) -> List[Path]:
     return [w for w, _n in _walk_wafers(Path(folder), max_depth)]
 
 
+def _wafers_and_unread(folder: Path, max_depth: int = _MAX_DEPTH) -> Tuple[List[Path], bool]:
+    """:func:`wafers_under` 와 '못 읽은 폴더가 있었나' — 있었으면 빠진 웨이퍼를 '없다' 고 하지 않는다."""
+    before = read_failures()
+    ws = wafers_under(folder, max_depth)
+    return ws, read_failures() != before
+
+
 def _walk_wafers(folder: Path, depth: int) -> List[Tuple[Path, int]]:
     """:func:`wafers_under` 의 ``(웨이퍼 폴더, 직접 든 결함 사진 수)`` — 폴더마다 ``scandir`` 한 번(NAS 왕복)."""
     photos, own, subs = False, 0, []
@@ -150,7 +164,8 @@ def _walk_wafers(folder: Path, depth: int) -> List[Tuple[Path, int]]:
                 elif e.is_file() and _config.CONFIG.is_image(e.name):
                     photos = True
                     own += is_defect_photo(e.name)
-    except OSError:
+    except OSError as e:
+        _note_lost(folder, e)
         return []
     here = [(folder, own)]
     if photos and (not subs or depth <= 0 or not is_step_name(folder.name)
@@ -242,6 +257,7 @@ class Unit:
     number: Optional[int] = None
     wafer_dirs: Tuple[Path, ...] = ()
     lot_dir: Optional[Path] = None
+    unread: bool = False             # 살피다 못 읽은 폴더가 있다 — ``wafer_dirs`` 에 없다고 '폴더 없음' 이 아니다
 
     @property
     def key(self) -> Tuple[str, Tuple[str, ...]]:
@@ -262,7 +278,8 @@ def units_of_step(step: Path, lot: Optional[Path] = None, prefix: str = "") -> L
     """Step 폴더 → (Step, 구분) 단위들.  구분이 하나뿐이면 이름에 붙이지 않는다(구분이 여럿일 때만)."""
     step = Path(step)
     groups: Dict[Tuple[str, ...], List[Path]] = {}
-    for w in wafers_under(step):
+    wafers, unread = _wafers_and_unread(step)
+    for w in wafers:
         try:
             rel = w.relative_to(step).parts[:-1] if w != step else ()
         except ValueError:
@@ -274,7 +291,7 @@ def units_of_step(step: Path, lot: Optional[Path] = None, prefix: str = "") -> L
     out = []
     for g, ws in groups.items():
         label = step.name + ("".join(f" · {x}" for x in g) if many else "")
-        out.append(Unit(step, g, KIND_CONDER, prefix + label, step_number(step.name), tuple(ws), lot))
+        out.append(Unit(step, g, KIND_CONDER, prefix + label, step_number(step.name), tuple(ws), lot, unread))
     return sorted(out, key=_unit_sort_key)
 
 
@@ -293,7 +310,8 @@ def units_of_scanresult(folder: Path) -> List[Unit]:
         return []
     tool = root.parent.name
     groups: Dict[Path, List[Path]] = {}
-    for w in wafers_under(folder, _SCAN_DEPTH):
+    wafers, unread = _wafers_and_unread(folder, _SCAN_DEPTH)
+    for w in wafers:
         try:
             rel = w.relative_to(root).parts
         except ValueError:
@@ -317,18 +335,19 @@ def units_of_scanresult(folder: Path) -> List[Unit]:
         bits = ["Scanresult", tool, job] if tool else ["Scanresult", job]
         if len(rel) > 1 and len(setups_per_job.get(job, ())) > 1:
             bits.append(rel[1])
-        out.append(Unit(key, (), KIND_SCAN, " · ".join(bits), None, tuple(ws)))
+        out.append(Unit(key, (), KIND_SCAN, " · ".join(bits), None, tuple(ws), unread=unread))
     return sorted(out, key=lambda u: u.label.lower())
 
 
 def unit_of_folder(folder: Path) -> Unit:
     """그 밖의 폴더(KLA 원본 등) 하나 = 한 단위.  웨이퍼 폴더 자신이면 이름은 부모 폴더 이름도 붙인다."""
     folder = Path(folder)
-    ws = tuple(wafers_under(folder))
+    found, unread = _wafers_and_unread(folder)
+    ws = tuple(found)
     label = folder.name
     if ws == (folder,) and folder.parent.name:
         label = f"{folder.parent.name} · {folder.name}"
-    return Unit(folder, (), KIND_OTHER, label, None, ws)
+    return Unit(folder, (), KIND_OTHER, label, None, ws, unread=unread)
 
 
 def units_of_other(folder: Path) -> List[Unit]:
@@ -337,11 +356,12 @@ def units_of_other(folder: Path) -> List[Unit]:
     KLA 날짜 폴더(``H:\날짜``)를 넣으면 예전에는 'H' 한 칸에 모든 Job 의 웨이퍼가 섞였다."""
     folder = Path(folder)
     groups: Dict[Path, List[Path]] = {}
-    for w in wafers_under(folder):
+    wafers, unread = _wafers_and_unread(folder)
+    for w in wafers:
         groups.setdefault(w.parent if w != folder else folder, []).append(w)
     if not groups or list(groups) == [folder]:
         return [unit_of_folder(folder)]
-    return [Unit(g, (), KIND_OTHER, g.name, None, tuple(ws))
+    return [Unit(g, (), KIND_OTHER, g.name, None, tuple(ws), unread=unread)
             for g, ws in sorted(groups.items(), key=lambda kv: str(kv[0]).lower())]
 
 
@@ -410,10 +430,10 @@ def open_path(path: Path) -> Opened:
         # 꼬리표 없는 LOT — 구조로 짐작(예전 동작): 위로 올라가며 LOT 같은 첫 폴더.
         lot = next((q for q in (start, *start.parents) if q.name and _looks_like_lot(q)), None)
     if lot is not None:
-        units = [u for u in units_of_lot(lot) if u.wafer_dirs]
-        if not units:
-            return Opened("none", Path(path), lot=lot)
+        units = [u for u in units_of_lot(lot) if u.wafer_dirs or u.unread]      # 못 읽은 Step 은 말없이 빼지 않는다
         base, wafer = _pick_base(units, start)
+        if base is None:
+            return Opened("none", Path(path), lot=lot)
         return Opened("lot", Path(path), lot=lot, units=units, base=base, wafer=wafer,
                       photo=photo, corrected=start != lot)
     units = [u for u in units_of_other(start) if u.wafer_dirs]
@@ -448,7 +468,7 @@ def extra_units(folder: Path, have: Sequence[Unit] = ()) -> Tuple[List[Unit], in
     keys = {u.key for u in have}
     out, skipped = [], 0
     for u in found:
-        if not u.wafer_dirs:
+        if not u.wafer_dirs and not u.unread:
             continue
         if u.key in keys:
             skipped += 1
@@ -456,7 +476,7 @@ def extra_units(folder: Path, have: Sequence[Unit] = ()) -> Tuple[List[Unit], in
         if u.lot_dir is not None and any(h.lot_dir == u.lot_dir for h in have):
             # 이미 연 LOT 의 단위면 이름표 앞 LOT 이름은 뗀다(같은 LOT 안이라 필요 없다).
             u = Unit(u.step_dir, u.gubun, u.kind, u.label[len(u.lot_dir.name) + 3:], u.number,
-                     u.wafer_dirs, u.lot_dir)
+                     u.wafer_dirs, u.lot_dir, u.unread)
         keys.add(u.key)
         out.append(u)
     return out, skipped
@@ -616,6 +636,7 @@ class StepResult:
     warnings: List[str] = field(default_factory=list)
     unit: Optional[Unit] = None
     info_file: Optional[Path] = None                 # W_KLA_INFO_EMPTY 일 때 빈 정보파일
+    unread: bool = False                             # 폴더 · 사진 · 좌표를 읽다 실패했다 — 짝이 없어도 '없음' 이 아니다
 
 
 @dataclass
@@ -680,7 +701,9 @@ def prepare(base_unit: Unit, base_wafer: Path, units: Sequence[Unit], *, tol: Op
     (KLA↔Camtek 일 때만).  저장하지 않고 이 계산 사본에만 쓴다."""
     base_wafer = Path(base_wafer)
     tol = float(tol) if tol and tol > 0 else _config.DEFAULT_COORD_TOLERANCE
+    before = read_failures()
     ids = wafer_ids(base_wafer)
+    ids_unread = read_failures() != before           # 기준 웨이퍼가 어느 웨이퍼인지 못 읽었다 — 짝 폴더를 찾을 수 없다
     wafer_label(base_wafer)                          # 화면 스레드가 처음 읽지 않게
     photos = list_photos(base_wafer)
     own_wafers = list(base_unit.wafer_dirs) or [base_wafer]
@@ -710,11 +733,14 @@ def prepare(base_unit: Unit, base_wafer: Path, units: Sequence[Unit], *, tol: Op
         if stop is not None and stop():
             break
         say(i - 1, total, u.label)
+        before = read_failures()
         try:
             tab = _prepare_unit(u, photos, own_wafers, ids, stop, tol, (offsets or {}).get(u.key))
         except Exception:                               # 한 단위가 깨져도 나머지는 계속
             _LOG.warning("타임머신 Step 읽기 실패: %s", u.step_dir, exc_info=True)
             tab = _UnitTable(u, StepResult(u.step_dir, u.label, u.number, unit=u, warnings=[W_FRAME]))
+        if read_failures() != before or (ids_unread and not tab.base.wafer_dirs):
+            tab.base.unread = True
         sess.tables[u.key] = tab
         if on_table is not None:
             on_table(u.key, tab)
@@ -734,6 +760,7 @@ def _prepare_unit(u: Unit, base_photos: Sequence[Path], own_wafers: Sequence[Pat
         wafer_label(d)                               # 화면 스레드가 처음 읽지 않게
     if not matched:
         res.warnings.append(W_NO_WAFER)
+        res.unread = u.unread                        # 못 읽은 폴더가 이 웨이퍼였을 수 있다
         if any(empty_info_file(w) is not None for w in wafers):
             res.warnings.append(W_EMPTY_INFO_HERE)
         return tab
@@ -929,7 +956,7 @@ def locate(sess: Session, photo: Path) -> SearchResult:
         b = tab.base
         res = StepResult(b.step_dir, b.name, b.number, False, b.tool, list(b.wafer_dirs), b.offset,
                          b.offset_applied, b.offset_confident, [], False, b.n_photos, b.n_no_coord,
-                         list(b.warnings), u)
+                         list(b.warnings), u, unread=b.unread)
         t = tab.target_coords.get(photo)
         if t is None:
             if b.wafer_dirs and W_TARGET_NO_COORD not in res.warnings:

@@ -248,6 +248,7 @@ class MultiValFlow:
                 "val_pool": lc.val_pool if lc else {},
                 # 키가 (슬롯, 기준 파일명)이라 장비 번호가 필요 없다 — 장비별 lane 이 가른다.
                 "candidates_by_ref": lc.candidates_by_ref if lc else None,
+                "match_coords": getattr(lc.ctx, "match_coords", {}) if lc else {},
                 "missing": missing,
             })
             if lc is not None:
@@ -409,6 +410,7 @@ class MultiValFlow:
             unmatched_keys=self._b_unmatched_keys,
             number_risk=getattr(ctx, "number_risk", ()),
             coord_classical_refs=getattr(ctx, "coord_classical_refs", ()),
+            match_coords=getattr(ctx, "match_coords", {}),
             slot_numbers=self._slot_numbers())
         self._legs[self._leg_idx]["b_done"] = False
         self._show_page(self._match_review_page)

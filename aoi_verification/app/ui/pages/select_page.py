@@ -8,7 +8,7 @@
 키보드 단축키 — **화면 배치와 같은 방향**이다:
   →  → 검증 (오른쪽 '검증 대상' 패널로 보낸다)
   ←  → 제외
-  Z  → 되돌리기
+  Z  → 되돌리기(한 장씩 정한 것은 직전 한 장 · 여러 장을 한 번에 옮긴 것은 그 전부, 현택님 2026-12-31)
 
 ★ 예전에는 ←가 검증이었다.  그런데 '검증 대상' 패널은 **오른쪽**이라, 왼쪽을 누르면
   사진이 오른쪽으로 가는 모순이 있었다.  버튼도 [검증][제외] 순이라 화면과 어긋났다.
@@ -51,14 +51,52 @@ from ..widgets import sheet_host as sheets
 
 
 # ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Moved:
+    """여러 장을 한 번에 옮긴 것 — Z 한 번에 모두 있던 자리로 돌아간다(현택님 2026-12-31)."""
+    items: list[ImageItem]
+    pool: str                                    # 있던 곳 — "queue" | "targets" | "excluded"
+    before: dict[str, list[ImageItem]]           # 옮기기 전 그 목록(큐는 키 "" 하나, 나머지는 웨이퍼마다)
+
+
+def _put_back(now: list, back: set, before: list) -> None:
+    """``back`` 을 ``now`` 의 제자리에 — ``before`` 에서 바로 앞에 있던 사진 뒤(없으면 맨 앞)."""
+    here, after, at = set(now), defaultdict(list), None
+    for it in before:
+        if it in back:
+            after[at].append(it)
+        elif it in here:
+            at = it
+    now[:] = after[None] + [x for it in now for x in (it, *after.get(it, ()))]
+
+
 @dataclass
 class Stage1State:
     """페이지가 들고 있는 상태 (외부에서 주입/회수)."""
     queue: list[ImageItem]                       # 남은 후보 (앞에서 pop)
     targets: dict[str, list[ImageItem]] = field(default_factory=lambda: defaultdict(list))
     excluded: dict[str, list[ImageItem]] = field(default_factory=lambda: defaultdict(list))
-    history: list[tuple[str, ImageItem]] = field(default_factory=list)
-    # history: ("verify"|"exclude", item)
+    history: list[tuple] = field(default_factory=list)
+    # history: 한 장 = ("verify"|"exclude", item) · 여러 장을 한 번에 = ("move", Moved)
+
+    def undo(self) -> None:
+        """마지막 기록 하나를 되돌린다 — 한 장은 큐 맨 앞으로, 한 번에 옮긴 것은 전부 있던 자리로.
+
+        사진은 큐 · 검증 · 제외 중 **한 곳에만** 있어야 한다 — 옮긴 뒤 한 장씩 고쳤으면([가운데로] ·
+        [제외로]) 기록과 다른 곳에 있으므로 세 곳 모두에서 빼고 넣는다."""
+        action, what = self.history.pop()
+        items = what.items if action == "move" else [what]
+        back = set(items)
+        lists = [self.queue] + [pool[slot] for pool in (self.targets, self.excluded)
+                                for slot in {it.slot for it in items} if slot in pool]
+        for lst in lists:
+            lst[:] = [x for x in lst if x not in back]
+        if action != "move":
+            self.queue.insert(0, what)
+            return
+        for slot, before in what.before.items():
+            _put_back(self.queue if what.pool == "queue"
+                      else getattr(self, what.pool).setdefault(slot, []), back, before)
 
 
 class _SidePanel(QFrame):
@@ -805,6 +843,7 @@ class SelectPage(ProgressRowMixin, QWidget):
             history=list(history or []),
         )
         self._phase_b_already_matched = phase_b_already_matched or {}
+        self._refresh_undo_button()
         self._refresh_all()
         self._advance_to_next()
 
@@ -906,6 +945,12 @@ class SelectPage(ProgressRowMixin, QWidget):
         self.btn_end_selection.setEnabled(
             n_remaining > 0 or (self._extract and self._state is not None))
 
+    def _refresh_undo_button(self) -> None:
+        """여러 장을 한 번에 옮긴 직후에는 [되돌리기] 가 몇 장이 돌아오는지 말한다."""
+        history = self._state.history if self._state is not None else None
+        many = len(history[-1][1].items) if history and history[-1][0] == "move" else 0
+        self.btn_undo.setText(i18n.KO.BTN_UNDO_MANY_FMT.format(n=many) if many else i18n.KO.BTN_UNDO)
+
     def _refresh_excluded_button(self) -> None:
         if self._state is None:
             self.btn_view_excluded.setText(
@@ -919,7 +964,8 @@ class SelectPage(ProgressRowMixin, QWidget):
         )
         self.btn_view_excluded.setEnabled(n > 0)
 
-    def _advance_to_next(self) -> None:
+    def _advance_to_next(self, *, finish: bool = True) -> None:
+        """큐 맨 앞 사진을 가운데로.  큐가 비었으면 끝난 것이다(``finish=False`` 는 되돌리기 — 끝내지 않는다)."""
         if self._state is None:
             return
         if not self._state.queue:
@@ -929,7 +975,8 @@ class SelectPage(ProgressRowMixin, QWidget):
             self._clear_progress()
             if self._extract:       # 저장을 취소하면 이 화면에 남는다 — 낡은 목록을 두지 않는다
                 self._refresh_all()
-            self.finished.emit()
+            if finish:
+                self.finished.emit()
             return
         self._current = self._state.queue[0]
         self._show_center(self._current)
@@ -1115,6 +1162,7 @@ class SelectPage(ProgressRowMixin, QWidget):
         target_pool = self._state.targets if action == "verify" else self._state.excluded
         target_pool[item.slot].append(item)
         self._state.history.append((action, item))
+        self._refresh_undo_button()
         self.state_changed.emit()
         # ★ 다음 사진은 **즉시** 보인다(사용자 결정 2026-10-25, '짧은 잔상' 안).  예전
         #   26안은 앞 사진이 180ms 밀려난 뒤 다음 사진이 120ms 떠올랐는데, 그 300ms 동안
@@ -1249,33 +1297,27 @@ class SelectPage(ProgressRowMixin, QWidget):
 
 
     def undo_last(self) -> None:
-        """마지막 결정 한 장을 가운데로 되돌린다([되돌리기 (Z)] 와 같다).
+        """마지막 결정을 되돌린다([되돌리기 (Z)] 와 같다).
 
         고른 사진이 0장인 채 선별을 끝냈을 때 [계속 고르기] 가 쓴다 — 가운데가 빈 채
-        남지 않게."""
-        self._undo()
+        남지 않게, 볼 사진이 돌아올 때까지 되돌린다(마지막이 오른쪽 칸 정리였으면 한 번 더)."""
+        self._undo(until_photo=True)
 
-    def _undo(self) -> None:
+    def _undo(self, until_photo: bool = False) -> None:
         # Z 가 MatchPage 가 보일 때도 SelectPage 로 전달되는 것을 차단.
         if not self.isVisible():
             return
         if self._state is None or not self._state.history:
             return
-        action, item = self._state.history.pop()
-        # 되돌리기 = 그 사진을 큐 맨 앞으로.  사진은 큐 · 검증 · 제외 중 **한 곳에만** 있어야 한다 —
-        # 결정 뒤 오른쪽 · 아래 칸에서 옮겼으면([가운데로] · [제외로]) 기록과 다른 곳에 있으므로
-        # 두 풀 모두에서 빼고, 이미 큐에 있으면 맨 앞으로만 옮긴다(예전엔 큐에 한 번 더 넣었다).
-        for pool in (self._state.targets, self._state.excluded):
-            lst = pool.get(item.slot)            # get — 빈 슬롯 칸을 새로 만들지 않는다
-            if lst and item in lst:
-                lst.remove(item)
-        if item in self._state.queue:
-            self._state.queue.remove(item)
-        self._state.queue.insert(0, item)
+        self._state.undo()
+        while until_photo and self._state.history and not self._state.queue:
+            self._state.undo()
+        self._refresh_undo_button()
         self.state_changed.emit()
         from .. import motion
         # 고를 때처럼 사진이 툭 갈리지 않게 — 옛 사진의 사본이 옅어진다.
-        motion.swap_over(self._img_scroll, self._advance_to_next, duration=motion.DUR_SWIPE_IN)
+        motion.swap_over(self._img_scroll, lambda: self._advance_to_next(finish=False),
+                         duration=motion.DUR_SWIPE_IN)
 
     # ------------------------------------------------------------------
     # Batch actions from panels
@@ -1287,9 +1329,18 @@ class SelectPage(ProgressRowMixin, QWidget):
         # 고른 사진을 원래 목록에서 **한 번에** 뺀다 — 한 장씩 `in` · `remove` 하면 전체 선택 뒤
         # 장수² 만큼 비교했다(5,000장 2.4 초).  사진은 목록마다 한 번만 있으므로 결과는 같다.
         drop = set(items)
+        slots = {it.slot for it in items}
+        # ★ 여러 장을 한 번에 옮긴 것은 어느 칸에서든 **기록 하나**로 남긴다 — Z 한 번에 모두 제자리로
+        #   (현택님 2026-12-31).  한 장은 예전 그대로다: 왼쪽 칸의 한 장은 가운데 결정과 같은 기록,
+        #   오른쪽 · 제외 칸의 한 장 옮기기는 정정이라 기록하지 않는다.
+        if len(items) > 1:
+            pool = {self.PANEL_RIGHT: "targets", self.PANEL_BOTTOM: "excluded"}.get(panel, "queue")
+            src = {"": self._state.queue} if pool == "queue" else getattr(self._state, pool)
+            before = {k: list(v) for k, v in src.items() if pool == "queue" or k in slots}
+            self._state.history.append(("move", Moved(list(items), pool, before)))
 
         def _drop_from(lists) -> None:
-            for slot in {it.slot for it in items}:
+            for slot in slots:
                 if slot in lists:
                     lists[slot][:] = [x for x in lists[slot] if x not in drop]
 
@@ -1309,21 +1360,16 @@ class SelectPage(ProgressRowMixin, QWidget):
                 elif action_id == "recenter":
                     self._state.queue.insert(0, it)
         elif panel == self.PANEL_LEFT:
-            # ★ 큐에서 곧바로 내리는 이 두 액션은 가운데에서 한 장씩 내리는 결정과
-            #   **같은 일**이다 — 그러므로 `_decide` 와 똑같이 되돌리기 기록을 남긴다.
-            #   남기지 않으면 `Z` 가 이 일괄 처리를 건너뛰고 **그 이전의 한 장짜리
-            #   결정**을 대신 취소한다: 사용자는 방금 보낸 3장이 돌아올 줄 알았는데
-            #   손대지 않은 다른 사진이 조용히 큐로 되돌아온다(실측 확인).
-            #   기록 단위는 `_end_selection_now` 와 같은 **장당 1건**이다 — `Z` 는
-            #   "직전 한 장" 이라는 화면·설명서의 약속을 그대로 지킨다.
+            # ★ 큐에서 곧바로 내리는 이 두 액션은 가운데에서 한 장씩 내리는 결정과 **같은 일**이라
+            #   반드시 기록한다.  남기지 않으면 `Z` 가 이 일괄 처리를 건너뛰고 **그 이전의 한 장짜리
+            #   결정**을 대신 취소한다 — 손대지 않은 다른 사진이 조용히 큐로 되돌아온다(실측 확인).
             self._state.queue[:] = [x for x in self._state.queue if x not in drop]
+            verify = action_id == "batch_verify"
             for it in items:
-                if action_id == "batch_verify":
-                    self._state.targets[it.slot].append(it)
-                    self._state.history.append(("verify", it))
-                elif action_id == "batch_exclude":
-                    self._state.excluded[it.slot].append(it)
-                    self._state.history.append(("exclude", it))
+                (self._state.targets if verify else self._state.excluded)[it.slot].append(it)
+            if len(items) == 1:
+                self._state.history.append(("verify" if verify else "exclude", items[0]))
+        self._refresh_undo_button()
         self.state_changed.emit()
         self._advance_to_next()
 
@@ -1425,17 +1471,8 @@ class SelectPage(ProgressRowMixin, QWidget):
         )
         if ret != QMessageBox.StandardButton.Yes:
             return
-        # 큐의 모든 항목을 슬롯별 excluded 에 추가 + history 기록.
-        # 큐의 사본을 만든 뒤 비운다 (반복 중 mutate 방지).
-        for it in list(self._state.queue):
-            self._state.excluded[it.slot].append(it)
-            self._state.history.append(("exclude", it))
-        self._state.queue.clear()
-        # 현재 결정 중인 사진은 _advance_to_next 에서 자연스럽게 None 으로
-        # 떨어지면서 finished 시그널이 emit 된다.
-        self._current = None
-        self.state_changed.emit()
-        self._advance_to_next()
+        # 남은 사진을 통째로 제외한 것이다 — 큐가 비면 `_advance_to_next` 가 finished 를 낸다.
+        self._on_batch_action(self.PANEL_LEFT, "batch_exclude", list(self._state.queue))
 
     # ------------------------------------------------------------------
     # 검증 제외 사진 팝업 다이얼로그

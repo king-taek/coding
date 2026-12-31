@@ -43,6 +43,7 @@ def test_asset_url_is_absolute_and_forward_slashed():
 
 @pytest.mark.parametrize("name,token", [
     ("check.svg", "accent"),
+    ("check_some.svg", "accent"),
     ("check_disabled.svg", "disabled_ink"),
     ("chevron_down.svg", "ink2"),
     ("chevron_down_disabled.svg", "disabled_ink"),

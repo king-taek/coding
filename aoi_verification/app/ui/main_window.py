@@ -938,6 +938,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         # 설정으로 돌아가는 다른 경로들과 같게 절전 억제를 푼다 — 빠뜨리면
         # 검증을 접었는데도 화면보호기가 세션 내내 막힌 채로 남는다.
         wakelock.release()
+        self._stop_coord_prefetch()
         self._show_page(self._setup_page)
 
     def _on_match_cancelled(self) -> None:
@@ -1729,6 +1730,7 @@ class MainWindow(MultiValFlow, QMainWindow):
     _cross_b_pool = None
     _b_wait_pool = None
     _b_wait_queue: Optional[list] = None
+    _coord_prefetch = None        # 고르시는 동안 좌표를 미리 읽는 스레드(`workers/coord_prefetch`)
 
     def _new_thumb_pool(self, **kw):
         from ..workers.thumbnailer import ThumbnailPool
@@ -1745,6 +1747,22 @@ class MainWindow(MultiValFlow, QMainWindow):
             num_workers=max(1, (os.cpu_count() or 2) // 2), low_priority=True)
         self._mid_pool.enqueue(items)
         self._mid_pool.start()
+
+    def _start_coord_prefetch(self) -> None:
+        """사진을 고르시는 동안 좌표 파일을 뒤에서 미리 읽는다 — [선택 종료] 뒤의 기다림이 그만큼 준다."""
+        engine = getattr(self._input, "engine_mode", EngineMode.COORDINATE)
+        if not EngineMode.is_coordinate(engine) or self._is_extract() or self._scan is None:
+            return
+        from ..workers import coord_prefetch
+        slots = [self._scan.slots[n] for n in self._scan.common_slot_names]
+        self._coord_prefetch = coord_prefetch.CoordPrefetch(
+            [it.path for s in slots for it in (*s.ref_images, *s.val_images)])
+        self._coord_prefetch.start()
+
+    def _stop_coord_prefetch(self) -> None:
+        pre, self._coord_prefetch = self._coord_prefetch, None
+        if pre is not None:
+            pre.stop()
 
     def _on_coord_candidates(self, _slot: str, items: list) -> None:
         """좌표 매칭이 슬롯 하나를 끝냈다 — 그 슬롯의 후보 사진 썸네일을 뒤에서 만든다.
@@ -1826,7 +1844,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._show_page(self._select_page)
 
     def _stop_lazy_thumb_pools(self, wait_ms: int = 0) -> None:
-        """뒤에서 도는 썸네일 풀을 멈춘다 — 새 실행·새 세션·종료 때."""
+        """뒤에서 도는 썸네일 풀과 좌표 미리 읽기를 멈춘다 — 새 실행·새 세션·종료 때."""
+        self._stop_coord_prefetch()
         for name in ("_cand_pool", "_mid_pool", "_cross_b_pool", "_b_wait_pool"):
             pool = getattr(self, name, None)
             if pool is not None:
@@ -1954,6 +1973,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         if self._multi_skip_select():        # 둘째 검증 장비부터 — 선별은 한 번만
             return
         self._phase = PHASE_A_SELECT
+        self._start_coord_prefetch()
         self._enter_stage1_phase_a()
 
     # ==================================================================
@@ -2059,7 +2079,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         # ★ B 를 MatchPage 에 싣는 순간 A 의 선계산 결과(fast_results)가 지워진다.
         #   결과 화면의 실패 검토가 A 쪽 미매칭에도 그 값을 쓰므로 사본을 떠 둔다.
         ctx = self._review_ctx()
-        self._ctx_a = (dict(ctx.fast_results), frozenset(ctx.coord_classical_refs))
+        self._ctx_a = (dict(ctx.fast_results), frozenset(ctx.coord_classical_refs),
+                       getattr(ctx, "match_coords", {}))
         sr = self._scan
         val_by_slot = {n: list(sr.slots[n].val_images) for n in sr.common_slot_names}
         by_slot = cross_check.reverse_queue(val_by_slot, self._a_final_matches())
@@ -2364,6 +2385,12 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._calib_worker = worker
         start_detached(worker, _LIVE_SCANS)
 
+    def _finish_coord_prefetch(self):
+        """미리 읽기를 멈추고, 읽은 것을 써도 되는지 확인하는 일을 돌려준다 — 폴더를 다시 보므로 일꾼에서 부른다."""
+        pre = self._coord_prefetch
+        self._stop_coord_prefetch()         # 남은 폴더는 매칭이 읽는다 — 같은 폴더를 둘이 읽지 않게
+        return pre.finish if pre is not None else (lambda: None)
+
     def _start_notch_auto(self) -> bool:
         """Notch 방향을 **자동으로** 확인한다(백그라운드) — 시작했으면 True.
 
@@ -2385,7 +2412,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._loading.set_progress(0, 0, i18n.KO.NOTCH_CHECKING)
         # 폴더의 Notch 표기(KLA 정보파일 헤더)도 일꾼에서 읽는다 — 슬롯마다 폴더 전체 열거라
         # 덮개가 뜨기도 전에 창이 멈췄다(최적화 검토 6).
-        w = BgCall(lambda: (guess("ref_dir"), guess("val_dir")),
+        settle = self._finish_coord_prefetch()
+        w = BgCall(lambda: (settle(), guess("ref_dir"), guess("val_dir"))[1:],
                    failed=(notch.DEFAULT, notch.DEFAULT))
         w.done.connect(self._on_notch_guess)
         self._bg_check = w
@@ -2620,8 +2648,10 @@ class MainWindow(MultiValFlow, QMainWindow):
             coord_failed_count=ctx.coord_failed_count,
             number_risk=getattr(ctx, "number_risk", ()),
             coord_classical_refs=getattr(ctx, "coord_classical_refs", ()),
+            match_coords=getattr(ctx, "match_coords", {}),
             slot_numbers=self._slot_numbers(),
         )
+        self._notify_ready_for_review()
         self._show_page(self._match_review_page)
 
     def _on_result_edited(self, matches: list, unmatched: list) -> None:
@@ -2737,9 +2767,9 @@ class MainWindow(MultiValFlow, QMainWindow):
             unmatched_keys=marked,
             number_risk=getattr(ctx, "number_risk", ()),
             coord_classical_refs=getattr(ctx, "coord_classical_refs", ()),
+            match_coords=getattr(ctx, "match_coords", {}),
             slot_numbers=self._slot_numbers(),
         )
-        self._notify_ready_for_review()
         self._show_page(self._match_review_page)
 
     def _notify_ready_for_review(self) -> None:
@@ -3139,12 +3169,14 @@ class MainWindow(MultiValFlow, QMainWindow):
             review_pool[(slot_name, "val")] = list(slot.ref_images)
         ctx = self._review_ctx()
         fast_results, classical = ctx.fast_results, ctx.coord_classical_refs
+        coords_a = coords_b = getattr(ctx, "match_coords", {})
         if self._ctx_a is not None:
             # 교차검증 — A 의 선계산(키 = 기준 사진)과 B 의 것(키 = 검증 사진)을 합친다.
             #   키가 겹치지 않는다: 같은 경로가 양쪽 폴더에 있을 수 없다.
             #   점수 캐시는 MatchPage 가 같은 객체를 계속 쓰고 키가 방향을 가진다
             #   ((기준, 검증) ↔ (검증, 기준)) — 따로 합칠 것이 없다.
-            a_fast, a_classical = self._ctx_a
+            #   좌표 사본은 **합치지 않는다** — 번호 출발점을 맞추는 쪽이 방향마다 반대라 같은 사진의 값이 다르다.
+            a_fast, a_classical, coords_a = self._ctx_a
             fast_results = {**a_fast, **fast_results}
             classical = frozenset(a_classical) | frozenset(classical)
         self._result_page.show_result(
@@ -3158,6 +3190,7 @@ class MainWindow(MultiValFlow, QMainWindow):
             tolerance=ctx.tolerance,
             review_scores=ctx.review_scores,
             coord_classical_refs=classical,
+            match_coords={"ref": coords_a, "val": coords_b},
         )
         # 단일 실행이면 장비 버튼을 감춘다(여러 장비면 `_multi_show_result` 가 다시 건다).
         self._result_page.set_equipments([], 0, None)
@@ -3400,6 +3433,8 @@ class MainWindow(MultiValFlow, QMainWindow):
         self._setup_page.update_check_requested.connect(self._manual_update_check)
         self._setup_page.extract_mode_changed.connect(self._on_extract_mode_changed)
         self._setup_page.cross_mode_changed.connect(self._on_extract_mode_changed)
+        self._setup_page.auto_all_changed.connect(self._on_extract_mode_changed)
+        self._sync_rail(self._setup_page)             # 지난번 자동화 수준을 기억하므로 켤 때부터 맞춘다
         # Wafer Map '맵만 보기' — 시트일 때처럼 상태바까지 비켜 준다.
         self._setup_page.tool_fullscreen_changed.connect(self._on_tool_fullscreen)
         # 사진 정보 · Wafer Map · GL 화면에서는 위 단계 줄에 단계 대신 화면 제목을 띄운다(사용자 요청).
@@ -3658,6 +3693,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         먼저 채워지고, 창은 그 뒤에 화면을 밀어 넣는다(21안-A)."""
         idx = self._rail_index(w)
         self._rail.set_labels(self._rail_labels(w))
+        self._rail.set_skipped(self._rail_skipped(w))
         self._rail.set_current(idx, animate=animate)
         self._rail.set_navigable(self._rail_routes(idx))
 
@@ -3676,6 +3712,15 @@ class MainWindow(MultiValFlow, QMainWindow):
             return i18n.KO.EXTRACT_JOURNEY_RAIL_STEPS
         return (i18n.KO.CROSS_JOURNEY_RAIL_STEPS if cross
                 else i18n.KO.JOURNEY_RAIL_STEPS)
+
+    def _rail_skipped(self, w: QWidget) -> tuple[int, ...]:
+        """거치지 않아 레일에서 빼는 단계 — '모든 사진 자동' 의 후보 선별(교차검증은 1차 · 2차 둘 다)."""
+        if w is self._setup_page and self._setup_page is not None:
+            auto, cross = self._setup_page.is_auto_all(), self._setup_page.is_cross_mode()
+        else:
+            auto = getattr(self._input, "automation_level", "") == AutomationLevel.AUTO_ALL
+            cross = bool(self._cross_stage)
+        return () if not auto else (1, 4) if cross else (1,)
 
     def _on_extract_mode_changed(self, _on: bool) -> None:
         self._sync_rail(self._stack.currentWidget())
@@ -3752,7 +3797,7 @@ class MainWindow(MultiValFlow, QMainWindow):
     def _back_to_select(self) -> None:
         """F2 — 매칭·검토 결과를 버리고 선별 결정을 그대로 둔 채 선별 화면으로.
 
-        스캔·썸네일은 그대로다.  마지막 결정 한 장을 가운데로 되돌려 큐가 비지
+        스캔·썸네일은 그대로다.  마지막 결정(Z 한 번과 같은 만큼)을 되돌려 큐가 비지
         않게 한다 — 빈 큐로 `load_state` 하면 곧바로 finished 가 나 매칭으로 간다."""
         if not self._can_back_to_select():
             return
@@ -3772,21 +3817,18 @@ class MainWindow(MultiValFlow, QMainWindow):
         if self._match_page is not None:
             self._match_page.discard_run()
         self._drop_match_state()
-        targets = {k: list(v) for k, v in snap.get("targets", {}).items()}
-        excluded = {k: list(v) for k, v in snap.get("excluded", {}).items()}
-        history = list(snap.get("history", []))
-        if history:
-            _act, item = history.pop()
-        else:                   # 기록 없이 고른 것(재사용 등) — 검증 대상 마지막 장
-            slot = sorted(k for k, v in targets.items() if v)[-1]
-            item = targets[slot][-1]
-        for pool in (targets, excluded):
-            lst = pool.get(item.slot)
-            if lst and item in lst:
-                lst.remove(item)
+        from .pages.select_page import Stage1State
+        st = Stage1State(queue=[], targets={k: list(v) for k, v in snap.get("targets", {}).items()},
+                         excluded={k: list(v) for k, v in snap.get("excluded", {}).items()},
+                         history=list(snap.get("history", [])))
+        while st.history and not st.queue:
+            st.undo()
+        if not st.queue:        # 기록 없이 고른 것(재사용 등) — 검증 대상 마지막 장
+            slot = sorted(k for k, v in st.targets.items() if v)[-1]
+            st.queue.append(st.targets[slot].pop())
         self._phase = PHASE_A_SELECT
         self._select_page.load_state(
-            queue=[item], targets=targets, excluded=excluded, history=history,
+            queue=st.queue, targets=st.targets, excluded=st.excluded, history=st.history,
             slot_numbers=self._slot_numbers(),
         )
         self._show_page(self._select_page)
@@ -3989,6 +4031,32 @@ class MainWindow(MultiValFlow, QMainWindow):
     # ==================================================================
     # Cleanup
     # ==================================================================
+    def _close_back_line(self) -> str:
+        """지금 닫으면 다음에 **실제로** 돌아오는 것 한 줄 — 아무것도 없으면 빈 글(추출은 기록하지 않는다).
+
+        · 폴더·호기: 이어하기 띠.  결과까지 간 실행은 그 기록이 지워진다(`_write_run_log`).
+        · 고른 기준 사진: 같은 기준 폴더로 시작할 때 [그대로 쓰기](`_maybe_restore_ref_selection`)."""
+        inp = getattr(self, "_input", None)
+        if inp is None or self._is_extract():
+            return ""
+        back = []
+        if self._phase != PHASE_NONE:
+            back.append(i18n.KO.CLOSE_BACK_INPUT)
+        targets = (self._stage1_a_snapshot or {}).get("targets") or {}
+        if self._phase == PHASE_A_SELECT:
+            state = self._select_page.get_state()
+            targets = state.targets if state is not None else {}
+        n = sum(len(v) for v in targets.values())
+        if n:
+            back.append(i18n.KO.CLOSE_BACK_PICKS_FMT.format(n=n))
+        return i18n.KO.CLOSE_BACK_FMT.format(back=i18n.KO.CLOSE_BACK_AND.join(back)) if back else ""
+
+    def _save_pending_picks(self) -> None:
+        """고른 사진 기록은 1.2초 묶어서 쓴다(`_schedule_autosave`) — 남은 것을 닫기 전에 마저 쓴다."""
+        if self._ref_history_timer.isActive():
+            self._ref_history_timer.stop()
+            self._flush_ref_history()
+
     def _confirm_close(self) -> bool:
         """F3 — 진행 중인 검증이 있으면 닫기 전에 한 번 묻는다.  닫아도 되면 True."""
         if getattr(self, "_close_without_asking", False):
@@ -4019,7 +4087,8 @@ class MainWindow(MultiValFlow, QMainWindow):
             if n:                                    # 두 번 묻지 않는다 — 한 물음에 덧붙인다
                 lost += " · " + i18n.KO.TM_CLOSE_LOST_BASKET_FMT.format(n=n)
             key = sheets.choose(self, i18n.KO.CLOSE_CONFIRM_TITLE,
-                                i18n.KO.CLOSE_CONFIRM_FMT.format(lost=lost),
+                                i18n.KO.CLOSE_CONFIRM_FMT.format(lost=lost)
+                                + MainWindow._close_back_line(self),
                                 [("quit", i18n.KO.CLOSE_CONFIRM_CLOSE, "danger"),
                                  ("keep", i18n.KO.CLOSE_CONFIRM_KEEP, "primary")],
                                 default="keep")
@@ -4040,6 +4109,7 @@ class MainWindow(MultiValFlow, QMainWindow):
         if not self._confirm_close():
             event.ignore()
             return
+        self._save_pending_picks()
         # 종료 직전 마지막 크기/최대화 상태 저장 → 다음 실행에서 그대로 복원.
         self._persist_geometry()
         # ★ 열린 시트의 중첩 루프를 끝낸다.  시트는 창이 숨을 때 저절로 닫히지 않는다

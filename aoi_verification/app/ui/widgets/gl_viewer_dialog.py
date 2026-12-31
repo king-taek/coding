@@ -77,6 +77,7 @@ _CMP_A, _CMP_B = "#2C5A86", "#C2410C"
 
 
 _INSPECTOR_W = 360      # 오른쪽 인스펙터 고정 폭
+_NEAR_WAIT_MS = 150     # 그래프 위에 이만큼 머물면 사진에서 그 밝기를 보인다 — 지나가기만 할 때 번쩍이지 않게
 
 
 def _tool_icon(kind: str) -> QIcon:
@@ -220,6 +221,12 @@ class GlViewerDialog(DropTarget, QDialog):
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.setInterval(0)
         self._refresh_timer.timeout.connect(self._refresh)
+        # 그래프에서 가리킨 밝기 — 켜질 때는 잠깐 머문 뒤, 켜진 뒤에는 밀린 움직임을 모아 마지막 것만 그린다.
+        self._near_gl: Optional[int] = None
+        self._near_grays: dict = {}          # 사진(A · B) → 화면용 회색.  처음 가리킬 때 만든다
+        self._near_timer = QTimer(self)
+        self._near_timer.setSingleShot(True)
+        self._near_timer.timeout.connect(self._show_near)
         # OS 파일 창은 전부 비동기(`ui/folder_picker.py`) — `exec()` 는 Windows 에서
         # UI 스레드를 세운다.  열기 · 비교는 같은 사진 폴더를, 저장 둘은 같은 저장 폴더를 기억한다.
         self._open_picker = FilePicker(self, purpose="gl_open")
@@ -496,7 +503,8 @@ class GlViewerDialog(DropTarget, QDialog):
                                   (analysis.SCOPE_OFF, _KO.GL_SCOPE_OFF)],
                                  current=analysis.SCOPE_ALL, fixed_cols=3, role="segment",
                                  min_tile_w=64)
-        self.scope.selection_changed.connect(lambda _k: self._schedule_refresh())
+        self._roi_scope = False                 # ROI 가 없어 잠시 '사진 전체' 로 칠하는 중(고르신 것은 'ROI 안쪽만')
+        self.scope.selection_changed.connect(self._on_scope)
         for k in self.scope.keys():
             self.scope.button(k).setProperty("grade", "gl")      # 인스펙터 안 32 px · 같은 글자 크기
         col.addWidget(self.scope)
@@ -538,6 +546,7 @@ class GlViewerDialog(DropTarget, QDialog):
         self.hist_info = QLabel("", self)
         self.hist_info.setProperty("role", "mono")
         self.hist.hoverText.connect(self.hist_info.setText)
+        self.hist.nearGl.connect(self._on_near_gl)
         col.addWidget(self.hist_info)
         col.addWidget(self.thr_note)
         return host
@@ -562,6 +571,24 @@ class GlViewerDialog(DropTarget, QDialog):
             btn.blockSignals(False)
         btn.setEnabled(ok)
         btn.setToolTip("" if ok else (_KO.GL_HIST_BY_ROI_CMP if comparing else _KO.GL_HIST_BY_ROI_NEED))
+
+    def _sync_scope(self) -> None:
+        """ROI 가 없으면 'ROI 안쪽만' 은 칠할 곳이 없다 — 못 누르게 하고, 고른 채 다 지웠으면 '사진 전체' 로.
+
+        다음 사진을 열어 ROI 를 다시 그리면 고르셨던 'ROI 안쪽만' 으로 돌아온다."""
+        has = bool(self.canvas.rois.rois)
+        self.scope.button(analysis.SCOPE_ROI).setEnabled(has)
+        self.scope.set_option_tooltip(analysis.SCOPE_ROI, "" if has else _KO.GL_HIST_BY_ROI_NEED)
+        if not has and self.scope.current_key() == analysis.SCOPE_ROI:
+            self._roi_scope = True
+            self.scope.set_current_key(analysis.SCOPE_ALL)
+        elif has and self._roi_scope:
+            self._roi_scope = False
+            self.scope.set_current_key(analysis.SCOPE_ROI)
+
+    def _on_scope(self, _key: str) -> None:
+        self._roi_scope = False                 # 손으로 고른 것이 먼저다
+        self._schedule_refresh()
 
     def _edit_threshold(self, which: str, at) -> None:
         """히스토그램 값 칩 자리에 입력칸을 띄운다(Enter 나 다른 곳을 누르면 닫힌다)."""
@@ -680,6 +707,7 @@ class GlViewerDialog(DropTarget, QDialog):
                 a=f"{_shape_txt(v.image)} · {v.image.bits} bit"), error=True)
         self._view = v
         self._gl = v.image
+        self._drop_near()
         self.canvas.rois.reset()
         self._defect_id = None
         self._bits = v.image.bits
@@ -773,6 +801,7 @@ class GlViewerDialog(DropTarget, QDialog):
                 b=f"{_shape_txt(b)} · {b.bits} bit"), error=True)
             return
         self._view_b, self._gl_b = v, b
+        self._drop_near()
         self._full_hist_b = analysis.histogram(b.data, self._bits)
         self.canvas_b.set_image(b.data, self._make_rgb(b), fit=False)
         self.canvas_b.set_view_state(self.canvas.view_state())
@@ -791,6 +820,7 @@ class GlViewerDialog(DropTarget, QDialog):
 
     def _close_compare(self) -> None:
         self._gl_b = self._view_b = self._full_hist_b = None
+        self._drop_near()
         if not self._slide_compare(False):
             self.pane_b.setVisible(False)
         motion.reveal(self.cap_a, False)
@@ -943,6 +973,7 @@ class GlViewerDialog(DropTarget, QDialog):
     def _refresh(self) -> None:
         if self._gl is None:
             return
+        self._sync_scope()
         self.canvas.set_display(self._make_rgb())
         self.canvas.set_thresholds(self._lo, self._hi)
         if self._gl_b is not None:
@@ -951,6 +982,36 @@ class GlViewerDialog(DropTarget, QDialog):
         self._refresh_charts()
         self.undo_btn.setEnabled(self.canvas.rois.can_undo())
         self._update_status()
+
+    # -- 그래프 → 사진 : 가리킨 밝기는 어디 ------------------------------
+    def _on_near_gl(self, gl: Optional[int]) -> None:
+        self._near_gl = gl
+        if gl is not None:
+            self._near_timer.start(0 if self.hist.near() is not None else _NEAR_WAIT_MS)
+            return
+        self._near_timer.stop()
+        self.hist.set_near(None)
+        self.canvas.set_near(None)
+        self.canvas_b.set_near(None)
+
+    def _show_near(self) -> None:
+        """그 밝기의 화소만 제 밝기로 남긴 그림을 얹는다 — 보기 전용(저장 그림 · 엑셀은 이 그림을 쓰지 않는다)."""
+        if self._near_gl is None or self._gl is None:
+            return
+        a, b = band = analysis.near_band(self._near_gl, self._levels())
+        self.hist.set_near(band)
+        for key, canvas, gl in (("a", self.canvas, self._gl), ("b", self.canvas_b, self._gl_b)):
+            if gl is None:
+                continue
+            if key not in self._near_grays:
+                self._near_grays[key] = np.ascontiguousarray(analysis.overlay_rgb(
+                    gl.data, analysis.display_range(self._bits), 0, 0, analysis.SCOPE_OFF, [])[:, :, 0])
+            canvas.set_near(analysis.near_gray(gl.data, self._near_grays[key], a, b))
+
+    def _drop_near(self) -> None:
+        """사진이 바뀐다 — 앞 사진의 회색을 버린다."""
+        self._on_near_gl(None)
+        self._near_grays = {}
 
     def _refresh_charts(self) -> None:
         data = self._gl.data

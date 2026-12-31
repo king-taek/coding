@@ -21,7 +21,7 @@ import pytest
 pytest.importorskip("PyQt6.QtWidgets")
 np = pytest.importorskip("numpy")
 
-from PyQt6.QtCore import QPoint, QPointF, Qt                       # noqa: E402
+from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt                       # noqa: E402
 from PyQt6.QtTest import QTest                                     # noqa: E402
 from PyQt6.QtWidgets import QApplication                           # noqa: E402
 
@@ -736,6 +736,47 @@ def test_scope_segment_is_first_in_the_inspector(dlg):
     assert not any(w.text() == "판정 임계값" for w in host.findChildren(QLabel))
 
 
+def test_roi_only_scope_needs_a_roi(dlg):
+    """흠 9(2026-12-31) — ROI 없이 'ROI 안쪽만' 을 고르면 색이 모두 사라져 고장처럼 보였다."""
+    from aoi_verification.app import i18n
+    btn = dlg.scope.button(analysis.SCOPE_ROI)
+    assert not btn.isEnabled() and btn.toolTip() == i18n.KO.GL_HIST_BY_ROI_NEED
+    dlg._set_tool(R.RECT)
+    _drag(dlg.canvas, _pt(dlg.canvas, 30, 20), _pt(dlg.canvas, 80, 50))
+    assert btn.isEnabled() and btn.toolTip() == ""
+    btn.click()
+    _pump()
+    dlg.clear_btn.click()                               # 고른 채로 ROI 를 모두 지웠다 — 사진 전체로 돌아온다
+    _pump()
+    assert not btn.isEnabled() and dlg.scope.current_key() == analysis.SCOPE_ALL
+    assert np.array_equal(dlg.canvas._rgb, dlg._make_rgb())
+    assert (dlg.canvas._rgb[..., 0] != dlg.canvas._rgb[..., 2]).any()      # 색이 남아 있다
+
+
+def test_roi_only_choice_comes_back_with_the_next_roi(dlg):
+    """'ROI 안쪽만' 을 고른 채 사진을 넘기면 말없이 '사진 전체' 가 됐다(따로 검토에서 찾음, 2026-12-31)."""
+    def draw():
+        dlg._set_tool(R.RECT)
+        _drag(dlg.canvas, _pt(dlg.canvas, 30, 20), _pt(dlg.canvas, 80, 50))
+        _pump()
+
+    def no_roi():
+        dlg.clear_btn.click()                           # 다음 사진을 열 때처럼 ROI 가 없어진다
+        _pump()
+    draw()
+    dlg.scope.button(analysis.SCOPE_ROI).click()
+    _pump()
+    no_roi()
+    assert dlg.scope.current_key() == analysis.SCOPE_ALL
+    draw()
+    assert dlg.scope.current_key() == analysis.SCOPE_ROI
+    no_roi()
+    dlg.scope.button(analysis.SCOPE_OFF).click()        # 그 사이 손으로 고르면 그것이 먼저다
+    _pump()
+    draw()
+    assert dlg.scope.current_key() == analysis.SCOPE_OFF
+
+
 def test_status_bar_shows_hover_readout_and_only_zoom_on_the_right(dlg):
     """D3 — 왼쪽: 마우스 아래 x y GL · 구역(색은 역할), 오른쪽: 배율만.  고정 힌트 · 크기 중복은 없다."""
     from aoi_verification.app import i18n
@@ -1088,3 +1129,114 @@ def test_app_close_waits_for_a_running_gl_save(dlg, tmp_path, styled_qapp):
     assert done == [1] and time.monotonic() - t >= 0.15
     for _ in range(20):
         styled_qapp.processEvents()
+
+
+# ------------------------------------------------------------------ 그래프 → 사진 (B안 '이 밝기는 어디', 2026-12-31)
+def _peaks(bits=8):
+    """어두운 바탕(레벨의 1/4) 위에 밝은 네모(1/2) 하나."""
+    top = 1 << bits
+    data = np.full((H, W), top // 4, np.uint8 if bits == 8 else np.uint16)
+    data[40:80, 60:120] = top // 2
+    return data
+
+
+def _over(dlg, gl, *, row=0):
+    """그래프의 ``gl`` 자리로 마우스를 옮긴다."""
+    h = dlg.hist
+    h._layout()
+    QTest.mouseMove(h, QPointF(h._gl_x(gl), h._row_plots[row].center().y()).toPoint())
+    _pump()
+
+
+def _is_near(canvas, data, bits, gl) -> bool:
+    a, b = analysis.near_band(gl, 1 << bits)
+    on = (data >= a) & (data <= b)
+    got = canvas.near_gray()
+    gray = analysis.to_display(data, analysis.display_range(bits))
+    return (got is not None and np.array_equal(got[on], gray[on])
+            and (got[~on] < gray[~on]).all())
+
+
+@pytest.mark.parametrize("bits", [8, 12, 16])
+def test_hovering_the_graph_keeps_only_that_brightness_in_the_photo(styled_qapp, bits):
+    data = _peaks(bits)
+    dlg = _make(styled_qapp, data, bits=bits)
+    try:
+        dlg._set_thresholds(0, (1 << bits) - 1, "hi")
+        _pump()
+        shown = dlg.canvas._rgb.copy()
+        saved = dlg.render_overlay(True)
+        gl = (1 << bits) // 2
+        _over(dlg, gl)
+        assert dlg.canvas.near_gray() is None                         # 지나가기만 하면 켜지지 않는다
+        assert _wait(lambda: dlg.canvas.near_gray() is not None)
+        x = dlg.hist._near[0] + dlg.hist._near[1]
+        assert _is_near(dlg.canvas, data, bits, dlg._near_gl) and abs(x / 2 - gl) < (1 << bits) / 100
+        a, b = dlg.hist._near
+        assert dlg.hist_info.text().startswith(f"GL {a:,}–{b:,} · {60 * 40:,}개")
+        # 화면에 놓아 둔 그림 · 저장하는 그림은 그대로다
+        assert np.array_equal(dlg.canvas._rgb, shown) and dlg.render_overlay(True) == saved
+        QTest.mouseMove(dlg.canvas, QPoint(5, 5))
+        QApplication.sendEvent(dlg.hist, QEvent(QEvent.Type.Leave))
+        assert _wait(lambda: dlg.canvas.near_gray() is None) and dlg.hist._near is None
+    finally:
+        dlg.close()
+
+
+def test_near_brightness_stays_off_while_a_threshold_is_dragged(styled_qapp):
+    dlg = _make(styled_qapp, _peaks(), bits=8)
+    try:
+        dlg._set_thresholds(40, 200, "hi")
+        _over(dlg, 128)
+        assert _wait(lambda: dlg.canvas.near_gray() is not None)
+        h = dlg.hist
+        y = int(h._plot.center().y())
+        QTest.mousePress(h, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(int(h._gl_x(200)), y))
+        for gl in (190, 170, 150):
+            QTest.mouseMove(h, QPoint(int(h._gl_x(gl)), y))
+            _pump()
+        assert _wait(lambda: dlg.canvas.near_gray() is None)
+        assert not _wait(lambda: dlg.canvas.near_gray() is not None, 300)
+        QTest.mouseRelease(h, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(int(h._gl_x(150)), y))
+        _over(dlg, dlg._hi)                                           # 손잡이 위 — 끌려는 자리라 켜지지 않는다
+        assert not _wait(lambda: dlg.canvas.near_gray() is not None, 300)
+    finally:
+        dlg.close()
+
+
+def test_near_brightness_in_compare_and_by_roi(styled_qapp):
+    data = _peaks()
+    dlg = _make(styled_qapp, data, bits=8)
+    try:
+        dlg._set_thresholds(0, 255, "hi")
+        dlg._set_tool(R.RECT)
+        _drag(dlg.canvas, _pt(dlg.canvas, 60, 40), _pt(dlg.canvas, 90, 60))
+        dlg.by_roi_btn.click()
+        _pump()
+        _over(dlg, 128, row=1)                                        # ROI 줄 — 사진 전체에서 그 밝기를 보인다
+        assert _wait(lambda: dlg.canvas.near_gray() is not None) and _is_near(dlg.canvas, data, 8, dlg._near_gl)
+        assert " · 600개 (100.00%)" in dlg.hist_info.text()              # 숫자는 마우스가 놓인 줄의 것
+        other = data[::-1].copy()
+        dlg.show_compare(loader.ViewLoad(loader.GlImage(other, 8, False, "b.tif", [])))
+        _pump()
+        _over(dlg, 128, row=1)
+        assert _wait(lambda: dlg.canvas_b.near_gray() is not None)
+        assert _is_near(dlg.canvas, data, 8, dlg._near_gl) and _is_near(dlg.canvas_b, other, 8, dlg._near_gl)
+    finally:
+        dlg.close()
+
+
+def test_new_photo_drops_the_near_brightness(styled_qapp):
+    dlg = _make(styled_qapp, _peaks(), bits=8)
+    try:
+        dlg._set_thresholds(0, 255, "hi")
+        _over(dlg, 128)
+        assert _wait(lambda: dlg.canvas.near_gray() is not None)
+        small = _peaks()[:60, :70].copy()
+        dlg.show_view(loader.ViewLoad(loader.GlImage(small, 8, False, "c.tif", [])))
+        assert dlg.canvas.near_gray() is None and dlg.hist._near is None
+        dlg._set_thresholds(0, 255, "hi")
+        _over(dlg, 64)
+        assert _wait(lambda: dlg.canvas.near_gray() is not None) and dlg.canvas.near_gray().shape == small.shape
+    finally:
+        dlg.close()

@@ -38,8 +38,9 @@ def test_setup_blocks_start_on_photoless_folder(styled_qapp, tmp_path):
         err = page.ref_path_edit.property("_errLabel")
         assert err.text() == i18n.KO.SETUP_NO_PHOTOS
         assert not page.start_btn.isEnabled()
-        (ref / "a.jpg").write_bytes(b"x")
-        (val / "a.jpg").write_bytes(b"x")
+        for d in (ref, val):
+            (d / "W1").mkdir()
+            (d / "W1" / "a.jpg").write_bytes(b"x")
         assert page._validate() is True
         assert err.text() == ""
     finally:

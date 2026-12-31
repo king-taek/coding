@@ -8,6 +8,8 @@
 - 점수 캐시에 없는 (ref, val) 쌍은 그 자리에서 ``pipeline.score`` 로 계산
   (대부분 Stage 2 precompute 단계에서 이미 캐싱되어 있음).
 - 이미 다른 매칭에 쓰인 val 은 후보에서 자동 제외 → 중복 매칭 방지.
+- 좌표로 매칭한 실행이면 타일이 후보의 **자리**('같은 die · 640 µm' · '옆 die')를 말하고 [가까운 순] 으로도
+  볼 수 있다(현택님 2026-12-31).  매칭이 비교한 좌표 사본(``match_coords``)의 차이만 쓴다 — 새로 읽지 않는다.
 
 ★ 이 창이 **직접 계산한 점수는 공유 ``SlotScoreCache`` 에 넣지 않는다** (C-1).
   넣으면 ``match_page._launch_matcher`` 의 ``has_all_pairs`` 가 True 로 뒤집혀,
@@ -49,6 +51,7 @@ from ... import config, i18n
 from .. import motion, theme
 from ..score_fmt import fmt_score
 from ..detached import start_detached
+from ...coords.place import pair_score, place_of
 from ...models.result import MatchResult, MissEntry
 from ...models.slot import ImageItem
 from ...utils import image_io
@@ -74,6 +77,23 @@ _CAND_COLS = 3          # 후보 목표 열 수(폭이 모자라면 줄어든다
 _NAME_KEEP = 6          # 후보·목록 이름은 앞 6자만 보인다(전체는 툴팁)
 _CAND_CAP_PX = 28       # 캡션 한 줄
 _CAND_SCORE_PX = 28     # 사진 아래 % 한 줄
+
+
+def _place_text(place) -> str:
+    """후보의 자리 한 마디(``coords.place.Place`` 또는 None)."""
+    if place is None:
+        return i18n.KO.UNMATCHED_PLACE_NONE
+    text = (i18n.KO.UNMATCHED_PLACE_SAME_FMT.format(dist=place.dist) if place.cells == 0 else
+            i18n.KO.UNMATCHED_PLACE_NEXT if place.cells == 1 else
+            i18n.KO.UNMATCHED_PLACE_FAR_FMT.format(n=place.cells))
+    return i18n.KO.UNMATCHED_PLACE_UNSURE_FMT.format(place=text) if place.unsure else text
+
+
+def _far(place) -> tuple:
+    """[가까운 순] 의 차례 — 같은 die(거리 순) → 옆 die → 먼 die → 자리 모름."""
+    if place is None:
+        return (float("inf"), 0.0)
+    return (place.cells, 0.0 if place.cells else place.dist)
 
 
 def _short_name(name: str) -> str:
@@ -263,6 +283,19 @@ class _CandidateTile(PhotoClicks, QFrame):
         cap.setToolTip(item.filename)
         self._cap = cap
         lay.addWidget(cap)
+        self.rank = 0                           # 점수 순서에서 몇 번째 — [유사도 순] 으로 돌아올 자리
+        self.place = None                       # 매칭 좌표로 본 자리(``coords.place.Place``)
+
+    def show_place(self, place) -> None:
+        """이름 줄 대신 지금 기준 사진에서 본 자리를 적는다(좌표로 매칭한 실행) — 파일명은 툴팁에."""
+        self.place = place
+        self._cap.setText(_place_text(place))
+        unsure = "true" if place is not None and place.unsure else "false"
+        if self._cap.property("unsure") != unsure:      # 후보가 많으면 타일마다 스타일을 다시 재는 값이 크다
+            self._cap.setProperty("role", "tilePlace")
+            self._cap.setProperty("unsure", unsure)
+            self._cap.style().unpolish(self._cap)
+            self._cap.style().polish(self._cap)
 
     def set_display_size(self, size: int) -> None:
         """슬라이더로 타일 크기 변경 (#1) — 재생성/재디코드 없이."""
@@ -331,7 +364,8 @@ class UnmatchedReviewDialog(QDialog):
                  coord_mode: bool = False,
                  tolerance: float = _DFLT_TOL,
                  review_scores=None,
-                 coord_classical_refs=()) -> None:
+                 coord_classical_refs=(),
+                 match_coords: dict | None = None) -> None:
         """``val_pool`` 키는 두 형태를 모두 지원:
 
         - ``(slot, side)`` → list[ImageItem]  : 후보 풀
@@ -343,6 +377,8 @@ class UnmatchedReviewDialog(QDialog):
         (모듈 docstring 참고) — 실제 호출부(`result_page`)는 반드시 준다.
         ``coord_classical_refs`` 는 좌표 세션에서 **고전 유사도로 폴백 채점된**
         {(slot, ref_path)} 집합이다(C-2).
+        ``match_coords`` 는 ``{"ref"|"val": {사진 경로: DefectCoord | None}}`` — 그 쪽 미매칭을 낸 방향의
+        매칭이 비교한 좌표 사본이다.  없으면 자리는 모두 '자리 모름' 이다.
         """
         super().__init__(parent)
         self._unmatched = list(unmatched)
@@ -363,6 +399,8 @@ class UnmatchedReviewDialog(QDialog):
         self._review_scores = review_scores
         # 좌표 세션에서 고전 유사도로 폴백 채점된 ref 들 — 점수 표기를 가른다 (C-2).
         self._coord_classical_refs = frozenset(coord_classical_refs or ())
+        self._match_coords = match_coords or {}
+        self._near = False                  # [가까운 순] 을 골랐나 — 다음 사진에도 이어진다(기본은 유사도 순)
         # 쌍당 캐시 조회 1회 (C-5) — `_count_recompute`·`_score_candidates`·
         # `_lookup_or_compute_score` 가 같은 쌍을 세 번 물어 `SlotScoreCache` 의
         # 락을 후보 1장당 3번 잡았다(후보 299장이면 897회).  렌더 세대마다 **새
@@ -382,6 +420,7 @@ class UnmatchedReviewDialog(QDialog):
         #   "여기는 유사도 순" 이라고 알려 준다(U-18).  둘을 한 필드로 합치면
         #   점수 표기가 좌표 거리 형식으로 바뀌어 버린다.
         self._session_coord_mode = bool(coord_mode)
+        self._by_distance = False           # 지금 후보의 점수가 좌표 거리인가(후보 300장 이상, C-2)
         # 채점 워커 (P-03) — 세대 번호로 늦게 온 옛 결과를 버린다.
         self._score_token = 0
         self._scoring: _CandidateScoring | None = None
@@ -568,7 +607,20 @@ class UnmatchedReviewDialog(QDialog):
         rl.addLayout(cand_head)
         self.candidates_summary = QLabel("", right)
         self.candidates_summary.setProperty("role", "mutedPad2")
-        rl.addWidget(self.candidates_summary)
+        count_row = QHBoxLayout()
+        count_row.setSpacing(6)
+        count_row.addWidget(self.candidates_summary)
+        if self._session_coord_mode:
+            self.btn_order_sim = NeonButton(i18n.KO.UNMATCHED_ORDER_SIM, role="ghost")
+            self.btn_order_near = NeonButton(i18n.KO.UNMATCHED_ORDER_NEAR, role="ghost")
+            for b, near in ((self.btn_order_sim, False), (self.btn_order_near, True)):
+                b.setProperty("grade", "soft")
+                b.setCheckable(True)
+                b.clicked.connect(lambda _on=False, n=near: self._on_order(n))
+                count_row.addWidget(b)
+            self._show_order(False, known=False)
+        count_row.addStretch(1)
+        rl.addLayout(count_row)
         self._scroll = QScrollArea(right)
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -870,12 +922,7 @@ class UnmatchedReviewDialog(QDialog):
         # 계산에 실패한 후보(점수 None)는 실제 점수들 뒤로 보낸다.
         scored = sorted(scored, key=lambda x: (x[0] is not None, x[0] or 0.0),
                         reverse=True)
-        # 좌표 순으로 줄을 세운 화면에서는 U-18 안내('순서 기준은 유사도')가
-        # 거짓이 된다 — 그 경우에만 감춘다.
-        note = getattr(self, "coord_note", None)
-        if note is not None:
-            note.setVisible(not score_unknown)
-
+        self._by_distance = score_unknown and bool(scored)      # 점수가 곧 좌표 거리 — 유사도 순은 없다(C-2)
         if not scored:
             self._clear_grid()
             self._cand_tiles = []
@@ -884,6 +931,8 @@ class UnmatchedReviewDialog(QDialog):
             empty.setProperty("role", "mutedPad")
             self._grid.addWidget(empty, 0, 0)
             self.candidates_summary.setText(i18n.KO.UNMATCHED_CAND_NONE)
+            if self._session_coord_mode:
+                self._show_order(False, known=False)
             return
 
         if cand_key == self._last_cand_key and self._cand_tiles:
@@ -912,9 +961,16 @@ class UnmatchedReviewDialog(QDialog):
                 self._cand_tiles.append(tile)
             self._last_cand_key = cand_key
 
-        fmt = (i18n.KO.UNMATCHED_CAND_COUNT_COORD_FMT if score_unknown
+        fmt = (i18n.KO.UNMATCHED_CAND_COUNT_PLAIN_FMT if self._session_coord_mode
                else i18n.KO.UNMATCHED_CAND_COUNT_FMT)
         self.candidates_summary.setText(fmt.format(n=len(self._cand_tiles)))
+        if self._session_coord_mode:
+            coords = self._match_coords.get(cur.side) or {}
+            here = coords.get(Path(cur.path))
+            for i, t in enumerate(self._cand_tiles):
+                t.rank = i
+                t.show_place(place_of(here, coords.get(Path(t.item.path))))
+            self._sort_tiles()
         # 현재 ref 의 선택(보류) 상태를 테두리로 반영 (#1a).
         sel = self._pending.get(self._idx)
         for t in self._cand_tiles:
@@ -922,6 +978,33 @@ class UnmatchedReviewDialog(QDialog):
         self._relayout_candidates()
         # 다음 사진으로 넘어오면 스크롤 최상단 복귀 (#1d).
         self._scroll.verticalScrollBar().setValue(0)
+
+    # ------------------------------------------------------------------
+    # 후보 순서 — 유사도 순(기본) · 가까운 순(좌표로 매칭한 실행만)
+    # ------------------------------------------------------------------
+    def _on_order(self, near: bool) -> None:
+        self._near = near
+
+        def change() -> None:
+            self._sort_tiles()
+            self._relayout_candidates()
+            self._scroll.verticalScrollBar().setValue(0)
+        motion.swap_over(self._scroll, change)
+
+    def _sort_tiles(self) -> None:
+        known = any(t.place is not None for t in self._cand_tiles)
+        near = known and (self._near or self._by_distance)
+        self._cand_tiles.sort(key=lambda t: (_far(t.place) if near else (), t.rank))
+        self._show_order(near or self._by_distance, known=known)
+
+    def _show_order(self, near: bool, *, known: bool) -> None:
+        """버튼과 위 안내를 **지금 실제 순서**에 맞춘다 — 자리를 하나도 모르는 사진에서는 [가까운 순] 을 끈다."""
+        self.btn_order_sim.setChecked(not near)
+        self.btn_order_near.setChecked(near)
+        self.btn_order_sim.setEnabled(not self._by_distance)
+        self.btn_order_near.setEnabled(known or near)
+        self.coord_note.setText(i18n.KO.UNMATCHED_REVIEW_NEAR_NOTE if near
+                                else i18n.KO.UNMATCHED_REVIEW_COORD_NOTE)
 
     # ------------------------------------------------------------------
     def _relayout_candidates(self) -> None:
@@ -1131,13 +1214,14 @@ class UnmatchedReviewDialog(QDialog):
 
     def _open_compare(self, start_index: int, origin=None) -> None:
         """좌(기준)·우(후보) 비교 크게보기 — 후보 우클릭 및 기준 우클릭
-        공용.  ``self._cand_tiles`` 는 이미 유사도 내림차순이므로 start_index=0
-        이면 가장 유사한 후보부터 보인다 (기준 우클릭용)."""
+        공용.  차례는 화면의 타일 순서 그대로라 start_index=0 이면 맨 앞 후보부터 보인다
+        (기준 우클릭용 — 기본은 가장 유사한 후보)."""
         from .side_by_side_viewer import SideBySideViewer
         cur = self._current()
         if cur is None or not self._cand_tiles:
             return
-        candidates = [(t.item, t.score_text()) for t in self._cand_tiles]
+        candidates = [(t.item, f"{t.score_text()} · {_place_text(t.place)}" if self._session_coord_mode
+                       else t.score_text()) for t in self._cand_tiles]
         start = max(0, min(int(start_index), len(candidates) - 1))
         viewer = SideBySideViewer(
             Path(cur.path), candidates, start,
@@ -1173,7 +1257,17 @@ class UnmatchedReviewDialog(QDialog):
         """선택된 (ref, 후보) 한 쌍을 MatchResult 로 확정 (side 별 ref/val 교환)."""
         cur_path = Path(ref_entry.path)
         cand_path = Path(val_item.path)
-        score = self._lookup_or_compute_score(ref_entry, val_item)
+        # ★ 좌표로 매칭한 실행의 점수는 거리로 읽힌다(`score_fmt`) — 유사도를 그대로 남기면 검토 화면에서
+        #   34.9% 가 '130 µm' 로 보였다.  거리로 말할 수 있는 짝이면 그 거리를 남기고, 아니면 유사도를 남긴다
+        #   (검토 화면이 같은 기준 `pair_score` 로 갈라 % 로 보인다).
+        score = None
+        if self._session_coord_mode:
+            coords = self._match_coords.get(ref_entry.side) or {}
+            score = pair_score(coords.get(cur_path), coords.get(cand_path), self._tolerance)
+        if score is None:
+            score = self._lookup_or_compute_score(ref_entry, val_item)
+            if score is _SCORE_FAILED:
+                score = float("nan")        # 사진을 못 읽어 유사도가 없다 — 짝은 눈으로 보고 정한 것이다
         if ref_entry.side == "val":
             ref_path, val_path = cand_path, cur_path
         else:

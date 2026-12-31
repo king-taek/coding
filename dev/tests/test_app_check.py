@@ -51,9 +51,9 @@ def walked(folder: Path, *steps: dict) -> Path:
 @pytest.fixture
 def said(tmp_path):
     """두 걸음을 견주어 나온 말."""
-    def compare(old, new) -> list[str]:
+    def compare(old, new, **more) -> list[str]:
         old, new = (s if isinstance(s, list) else [s] for s in (old, new))
-        return [f["무엇"] for f in AC.compare(walked(tmp_path / "옛", *old), walked(tmp_path / "새", *new))]
+        return [f["무엇"] for f in AC.compare(walked(tmp_path / "옛", *old), walked(tmp_path / "새", *new), **more)]
     return compare
 
 
@@ -155,6 +155,67 @@ def test_same_change_in_many_places_is_one_line(tmp_path):
     assert [(g["무엇"], g["곳"]) for g in got] == [("글자 ‘판정 기준’ 이(가) ‘판전 기준’ (으)로", 5)]
 
 
+# ── 업데이트 안내 ─────────────────────────────────────────────────────
+NOTES = ({"id": "하나", "date": "2026-01-02", "headline": "앱이\n빨라졌습니다", "summary": "옛 설명", "others": [("결과", "옛 줄")], "notice": "옛 주의"},
+         {"id": "둘", "date": "2026-02-03", "headline": "새 도구", "summary": "새 설명", "others": [("설정", "새 줄"), ("", "더")]})
+
+
+def told(note: dict, *more, w=90, hide=(), button="확인", behind="검증 시작") -> tuple:
+    """안내 창이 얹힌 화면의 칸들(``app_walk.parts`` 의 차례 — 메인 창의 칸 다음에 안내 창과 그 속)."""
+    words = [f"업데이트 · {note['date'].replace('-', '.')}", note["headline"].replace("\n", " "), note["summary"], "그 밖에 달라진 점",
+             *(x for a, b in note["others"] for x in ("", a, "·", b)), *(["주의", note["notice"]] if note.get("notice") else [])]
+    return (WINDOW, ["NeonButton", behind, "", 150, 90, 40, 20], ["SheetHost", "", "", 0, 0, 200, 120], ["_SheetFrame", "", "", 10, 5, w, 100],
+            ["_CloseIcon", "닫기", "닫기", 60, 6, 10, 5], ["WhatsNewDialog", "", "", 12, 12, w - 4, 90], ["QFrame", "whatsNewHero", "", 12, 12, w - 4, 20],
+            *(["QLabel", x, "", 14, 14 + 5 * i, 50, 4] for i, x in enumerate(words) if x not in hide),
+            *([["QFrame", "whatsNewNotice", "", 14, 80, 50, 8]] if note.get("notice") else []),
+            *([["NeonButton", button, "", 50, 92, 20, 8]] if button else []), *more)
+
+
+@pytest.fixture
+def notice(said):
+    """안내 글이 바뀐 두 앱을 견주어 나온 말."""
+    def compare(new: dict = {}, **more):
+        old, now = (step("[업데이트 안내] › 열림", ps, ink, did=[f'기억해 둔 설정이 바뀜: whats_new_seen = "{note["id"]}"'])
+                    for note, ps, ink in ((NOTES[0], told(NOTES[0]), [(20, 20, 9, 9, 0)]), (NOTES[1], told(NOTES[1], w=80, **new), [(30, 50, 9, 9, 90)])))
+        return said(old, now | more, notes=NOTES)
+    return compare
+
+
+def test_a_new_notice_is_one_line(notice):
+    assert notice() == [AC.NOTICE_LINE]
+
+
+@pytest.mark.parametrize("new, more, words", [
+    ({"hide": ("새 도구",)}, {}, "안내에 적은 글이 안 보임: 새 도구"),
+    ({"hide": ("새 줄",)}, {}, "안내에 적은 글이 안 보임: 새 줄"),
+    ({"button": None}, {}, "안내 창의 단추 ‘확인’ 없어짐"),
+    ({"button": "닫음"}, {}, "안내 창의 단추 ‘닫음’ 생김"),
+    ({"behind": "시작"}, {}, "단추 ‘검증 시작’ 이(가) ‘시작’ (으)로"),                                     # 안내 창 뒤의 화면
+    ({}, {"ink": [(30, 50, 9, 9, 90), (155, 95, 9, 9, 0)]}, "단추 ‘검증 시작’ 모습이 달라짐"),
+    ({}, {"did": []}, "한 일이(가) 없어짐: 기억해 둔 설정이 바뀜: whats_new_seen = 맨 위 안내"),             # 켤 때마다 다시 뜬다
+    ({}, {"errors": ["ValueError: x"]}, "오류: ValueError: x"),
+])
+def test_a_broken_notice_is_not_folded_away(notice, new, more, words):
+    assert words in notice(new, **more)
+
+
+def test_a_notice_that_never_opens_is_said(said):
+    old = [step("켜짐"), step("[업데이트 안내] › 열림", told(NOTES[0]), ink=[(20, 20, 9, 9, 0)])]
+    assert said(old, old[:1], notes=NOTES) == ["할 수 있는 일이 없어짐: 열림"]
+
+
+def test_the_same_notice_is_compared_as_any_window(said):
+    """안내 글이 그대로면 그 창도 다른 창처럼 견준다."""
+    got = said(step(parts=told(NOTES[0])), step(parts=told(NOTES[0], w=80)), notes=(NOTES[0], NOTES[0]))
+    assert any("_SheetFrame" in x for x in got) and AC.NOTICE_LINE not in got
+
+
+def test_the_notice_comes_last(notice):
+    got = AC.fold(AC.group([{"무엇": x, "어디": "매칭 › 처음", "장면": "매칭", "옛": None, "새": None, "모습": "", "자리": None}
+                            for x in (AC.NOTICE_LINE, "글자 ‘가’ 생김", "오류: x", AC.NOTICE_LINE)]))
+    assert [(g["무엇"], g["곳"]) for g in got] == [("오류: x", 1), ("글자 ‘가’ 생김", 1), (AC.NOTICE_LINE, 2)]
+
+
 # ── 앱 둘을 실제로 ─────────────────────────────────────────────────────
 def test_lost_steps_of_one_screen_are_one_line(tmp_path):
     """한 화면에서 할 수 있던 일이 여럿 없어지면 이름을 모아 한 줄로 적는다."""
@@ -199,6 +260,54 @@ def test_stamps_see_every_file(tmp_path):
     assert not list(app_walk.stamps(str(tmp_path / "없음")))
 
 
+@pytest.fixture
+def laid(tmp_path):
+    """보관해 둔 자료(폴더 셋 · 파일 하나)와 빈 작업 자리.  → (자료, 자리, 걸음마다 새로 생긴 파일을 말하는 함수, saw)."""
+    import app_walk
+    for name in ("가/a.txt", "가/속/b.txt", "나/c.txt", "다/d.txt", "메모.txt"):
+        p = tmp_path / "보관" / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(name, encoding="utf-8")
+    root, saw = tmp_path / "자리" / "자료", {"did": [], "opens": 0, "files": {}}
+    root.mkdir(parents=True)
+    paths = {"가": root / "가" / "속", "나": root / "나", "자료": root, "저장": root.parent / "저장", "결과": root.parent / "결과"}
+    samples = app_walk.Samples({k: str(v) for k, v in paths.items()}, tmp_path / "보관", saw)
+    walk = type("Walk", (), {"samples": samples, "saw": saw, "at_start": False, "files": app_walk.Walk.files})()
+    return samples, root, walk.files, saw
+
+
+def test_only_what_a_scene_names_is_laid(laid):
+    samples, root, files, _ = laid
+    assert files() == [] and not any(root.iterdir())
+    assert Path(samples["가"], "b.txt").read_text(encoding="utf-8") == "가/속/b.txt"
+    assert sorted(p.name for p in root.iterdir()) == ["가"] and (root / "가" / "a.txt").exists()      # 옆의 것도 함께
+    assert files() == []                                    # 우리가 놓은 것은 앱이 만든 파일이 아니다
+
+
+def test_a_file_the_app_leaves_or_changes_anywhere_is_seen(laid):
+    samples, root, files, _ = laid
+    samples["가"]
+    files()
+    for p in (root / "맨 위.txt", root / "가" / "속" / "몰래.txt", root / "새 폴더" / "x.txt", root.parent / "저장" / "y.csv", root.parent / "결과" / "z.csv"):
+        p.parent.mkdir(exist_ok=True)
+        p.write_text("몰래", encoding="utf-8")
+    (root / "가" / "a.txt").write_text("앱이 고침", encoding="utf-8")
+    assert sorted(x.split(":")[0] for x in files()) == ["파일 a.txt", "파일 x.txt", "파일 y.csv", "파일 z.csv", "파일 맨 위.txt", "파일 몰래.txt"]
+    samples["나"]                                          # 나중에 놓은 자료도 그때부터 본다
+    (root / "나" / "c.txt").write_text("앱이 고침", encoding="utf-8")
+    assert [x.split(":")[0] for x in files()] == ["파일 c.txt"]
+
+
+@pytest.mark.parametrize("path, laid_now", [("", ["가", "나", "다", "메모.txt"]), ("다/d.txt", ["가", "다"]), ("없는 것", ["가"])])
+def test_what_no_scene_named_is_laid_when_the_app_looks_for_it(laid, path, laid_now):
+    """앱이 자료 폴더 맨 위를 훑거나 안 놓인 것을 열면, 읽기 직전에 놓이고 한 일에 적힌다 — 조용히 빠지지 않는다."""
+    samples, root, files, saw = laid
+    samples["가"]
+    samples.peek(root / path if path else root)
+    assert sorted(p.name for p in root.iterdir()) == laid_now and files() == []
+    assert saw["did"] == ([f"이 장면에 넣지 않은 자료 {len(laid_now) - 1}개까지 읽음"] if len(laid_now) > 1 else [])
+
+
 def test_a_stopped_check_goes_on_from_there(tmp_path, monkeypatch):
     """도중에 멈춘 장면만 다시 걷는다 — 걸음을 쓰다 만 폴더를 다 걸은 것으로 여기지 않는다."""
     walks = []
@@ -215,16 +324,16 @@ WIDE, FAR, FAR_WIDE = ({"parts": (WINDOW, ["NeonButton", "저장", "", x, 20, w,
 
 
 def test_two_real_apps(tmp_path, monkeypatch):
-    """지금 앱과, 거기서 문구 한 줄만 바꾼 앱 — 가장 짧은 장면 하나를 걷는다."""
+    """지금 앱과, 거기서 문구 한 줄을 바꾸고 업데이트 안내를 더한 앱 — 가장 짧은 장면 하나를 걷는다."""
     pytest.importorskip("PyQt6.QtWidgets")
     if subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True).returncode:
         pytest.skip("git 저장소가 아니다")
-    ko = "aoi_verification/app/i18n/ko.py"
-    text = (ROOT / ko).read_text(encoding="utf-8")
+    ko, news = "aoi_verification/app/i18n/ko.py", AC.NOTICE_FILE
+    text, note = ((ROOT / f).read_text(encoding="utf-8") for f in (ko, news))
     old = 'WAFER_MAP_BUTTON = "Defect Map"'
-    assert text.count(old) == 1
+    assert text.count(old) == note.count("ENTRIES = [\n") == 1
 
-    def tree(words: str) -> str:
+    def tree(files: dict) -> str:
         env = {"GIT_INDEX_FILE": str(tmp_path / "index")}
 
         def git(*args, **more):
@@ -232,11 +341,15 @@ def test_two_real_apps(tmp_path, monkeypatch):
                                   text=True, encoding="utf-8", **more).stdout.strip()
         git("read-tree", "HEAD")
         git("add", "-A")
-        blob = git("hash-object", "-w", "--stdin", input=words)
-        git("update-index", "--cacheinfo", f"100644,{blob},{ko}")
+        for name, words in files.items():
+            blob = git("hash-object", "-w", "--stdin", input=words)
+            git("update-index", "--cacheinfo", f"100644,{blob},{name}")
         return git("write-tree")
     monkeypatch.setattr(AC, "SCENES", ("폴더 모양",))
-    got = AC.Check(tmp_path / "점검").run(tree(text), tree(text.replace(old, old.replace("Map", "Mop"))), say=lambda *_, **__: None)
+    got = AC.Check(tmp_path / "점검").run(
+        tree({}), tree({ko: text.replace(old, old.replace("Map", "Mop")), news: note.replace("ENTRIES = [\n", f"ENTRIES = [\n    {NOTES[1]!r},\n")}),
+        say=lambda *_, **__: None)
+    assert got.pop()["무엇"] == AC.NOTICE_LINE, got            # 안내 글이 바뀐 것은 맨 아래 한 줄
     # 모습 · 움직임 줄은 붐비면 같은 앱끼리도 난다(참고 줄) — 글 · 단추 줄에 남의 것이 없는지만 본다
     assert any("Mop" in g["무엇"] for g in got) and all("Mop" in g["무엇"] or "모습" in g["무엇"] for g in got), got
 

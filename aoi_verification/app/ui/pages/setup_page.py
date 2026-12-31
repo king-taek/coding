@@ -32,6 +32,7 @@ from ...utils.prefs import AutomationLevel, EngineMode
 from ..rail_icons import rail_icon
 from ..detached import BgCall, start_detached
 from ..widgets.app_logo import build_logo_label
+from ..widgets.folder_edit import FolderEdit
 from ..widgets.neon_button import NeonButton
 from ..widgets.neon_card import NeonCard
 from ..widgets.no_wheel_slider import InputOnlyDoubleSpinBox, NoWheelSlider
@@ -108,6 +109,9 @@ _LIVE_DIE_SCANS: set = set()
 
 _LIVE_DIR_PROBES: set = set()
 
+# 폴더 칸을 빨갛게 하고 [검증 시작] 을 끄는 상태들 — 까닭은 칸 아래 한 줄이 말한다(`_set_field_state`).
+_BAD_STATES = ("missing", "nophoto", "wafer", "lots")
+
 
 # 끌어놓은 경로 → 폴더 — 하나뿐인 계산(`ui.drop_paths.folders_of`).  테스트가 이 이름을 쓴다.
 extract_drop_folders = folders_of
@@ -121,6 +125,7 @@ class SetupPage(QWidget):
     update_check_requested = pyqtSignal()            # '업데이트 확인' 버튼
     extract_mode_changed = pyqtSignal(bool)          # Defect 추출 ↔ 매칭 (레일 단계 이름)
     cross_mode_changed = pyqtSignal(bool)            # 교차검증 스위치 (레일 단계 이름)
+    auto_all_changed = pyqtSignal(bool)              # 모든 사진 자동 (레일에서 후보 선별을 뺀다)
     page_changed = pyqtSignal(str)                   # 왼쪽 메뉴로 바꾼 화면(창이 단계 줄을 감춘다)
     tool_fullscreen_changed = pyqtSignal(bool)       # Wafer Map '맵만 보기' (창이 여정 레일을 감춘다)
 
@@ -151,6 +156,8 @@ class SetupPage(QWidget):
         self._extra_probing: set[str] = set()     # 줄별 확인 중 경로
         # 줄별 확인 결과 — ``_probed`` 와 섞지 않는다(먼저 써 두면 본 확인이 '바뀐 것 없음' 이 된다).
         self._row_probed: dict[str, str] = {}
+        # 매칭 폴더 칸의 자세한 답(폴더 수 · 윗 LOT) — {경로: `models.slot.FolderLook`}.
+        self._looks: dict = {}
         # [폴더 선택…] 의 OS 브라우저 — 비동기(`ui/folder_picker.py`).  어느 입력란이
         # 눌렀는지는 `_browse_target` 에 기억해 두고 `picked` 에서 채운다.
         # 정지 로그는 이 페이지가 쓴다 — 페이지가 돌리는 워커(폴더 확인 · die 스캔)를 덧붙인다.
@@ -615,7 +622,7 @@ class SetupPage(QWidget):
         label = QLabel("", body)
         label.setProperty("role", "cardTitle")   # 첫 줄 제목과 같은 글씨
         label.setFixedWidth(self._row_label_w(label))
-        edit = QLineEdit(body)
+        edit = FolderEdit(body)
         edit.setPlaceholderText(placeholder)
         edit.setAcceptDrops(False)               # 놓기는 페이지가 받는다(`dropEvent`)
         err = QLabel("", host)
@@ -761,6 +768,7 @@ class SetupPage(QWidget):
         edit.setText(path)
         edit.textEdited.connect(lambda t: self._normalize_pasted(edit, t))
         edit.textChanged.connect(lambda _t: self._schedule_validate())
+        edit.editingFinished.connect(self._schedule_validate)
         machine_edit = self._row_machine_edit(body, i18n.KO.MULTI_VAL_MACHINE_PLACEHOLDER)
         machine_edit.setText(machine)
         browse = self._row_button(i18n.KO.BTN_BROWSE, field=True)
@@ -788,6 +796,7 @@ class SetupPage(QWidget):
         rec["label"].setText("")    # 접히는 동안 같은 번호가 둘 보이지 않게
         self._refresh_val_add_btn()
         self._close_row(rec["host"])
+        self._schedule_validate()       # 지운 줄이 빨간 줄이었으면 [검증 시작] 이 다시 켜져야 한다
 
     def _refresh_val_add_btn(self) -> None:
         n = len(self._val_rows) + 1
@@ -1182,6 +1191,8 @@ class SetupPage(QWidget):
                                            i18n.KO.AUTOMATION_AUTO_ALL)
         self.auto_group.selection_changed.connect(
             lambda key: _prefs.patch(automation_level=key))
+        self.auto_group.selection_changed.connect(
+            lambda _key: self.auto_all_changed.emit(self.is_auto_all()))
         auto_row = self._labeled_segment_row(card, i18n.KO.AUTOMATION_TITLE,
                                              self.auto_group)
         col.addWidget(auto_row)
@@ -2190,7 +2201,7 @@ class SetupPage(QWidget):
         grid.setVerticalSpacing(4)
         grid.setColumnStretch(1, 1)          # 입력란이 늘어난다
 
-        path_edit = QLineEdit(card)
+        path_edit = FolderEdit(card)
         # 폴더 경로는 읽혀야 의미가 있다 — 컨테이너 계산이 어긋나도 이 하한은 남는다
         # (B안 그리드 칸에서 104px 까지 짜부라진 적이 있다).
         path_edit.setMinimumWidth(self._PATH_MIN_W)
@@ -2230,6 +2241,7 @@ class SetupPage(QWidget):
         # 유효성 표시를 위해 오류 라벨을 입력란에 붙여 둔다.
         path_edit.setProperty("_errLabel", err)
         path_edit.textChanged.connect(self._schedule_validate)
+        path_edit.editingFinished.connect(self._schedule_validate)     # 다 쳤다 — 윗 LOT 로 바꿀 때다
         return card, path_edit, machine_edit
 
     # ── 입력 유효성 — 비활성 버튼이 이유를 말하게 ─────────────────────────────
@@ -2266,6 +2278,24 @@ class SetupPage(QWidget):
         return "" if has_any_image(Path(text.strip())) else "nophoto"
 
     @staticmethod
+    def _match_look(text: str):
+        """매칭의 폴더 칸 하나 → `FolderLook`(LOT 폴더인지까지).  확인 워커에서만 부른다."""
+        from ...models.slot import FolderLook, look_for_match
+        state = SetupPage._dir_state(text)
+        return FolderLook(state) if state else look_for_match(Path(text.strip()))
+
+    def _take_look(self, text: str, got) -> str:
+        """확인 결과에서 자세한 답을 떼어 두고 상태 글자만 돌려준다(추출은 상태 글자만 온다)."""
+        if isinstance(got, str):
+            return got
+        text = text.strip()
+        if self._looks.get(text) != got:
+            self._looks[text] = got
+            self._probed.pop(text, None)          # 상태는 같고 폴더 수만 바뀌어도 다시 그린다
+            self._row_probed.pop(text, None)
+        return got.state
+
+    @staticmethod
     def split_roots(text: str) -> list[str]:
         """LOT 줄들을 이은 문자열(줄바꿈 구분) → 폴더 목록.  경로에 올 수 없는 글자다."""
         return [t.strip() for t in (text or "").split("\n") if t.strip()]
@@ -2288,14 +2318,32 @@ class SetupPage(QWidget):
             err.style().unpolish(err)
             err.style().polish(err)
 
+    _ERR_GAP = 10            # 칸 아래 한 줄과 그 밑 단추 사이 — 글이 있을 때만
+
+    def _write_err(self, err: QLabel, text: str) -> None:
+        """칸 아래 한 줄을 쓴다.  글이 있으면 밑의 단추와 띄우고, 그 높이는 툭 밀지 않게 몰아서 연다."""
+        if err.text() == text:
+            return
+        h0, m = err.height(), err.contentsMargins()
+        err.setText(text)
+        err.setContentsMargins(m.left(), 0, 0, self._ERR_GAP if text else 0)
+        if err.isVisible() and motion.enabled():
+            h1 = err.heightForWidth(err.width()) if err.hasHeightForWidth() else err.sizeHint().height()
+            motion.animate_height(err, h0, max(12, h1), duration=motion.DUR_TILE_TOGGLE,
+                                  on_tick=motion.settle_layout)
+
     def _set_field_state(self, edit: QLineEdit, state: str) -> None:
         """동적 프로퍼티 + repolish(안 하면 QSS 가 다시 그려지지 않는다).
 
         P3A — 상태가 **실제로 바뀔 때만** 입력란을 140ms 겹쳐 바꾸고, 오류 문구는 6px
         아래에서 떠오른다.  고치면 옛 문구가 120ms 가속으로 빠진다.  `_validate` 가
         자주 부르므로 같은 상태면 아무 모션도 없다."""
-        new = "invalid" if state in ("missing", "nophoto") else ""
+        bad = state in _BAD_STATES
+        new = "invalid" if bad else ""
         err = edit.property("_errLabel")
+        look = None if self._extract_mode else self._looks.get(edit.text().strip())
+        edit.set_note(i18n.KO.SETUP_WAFER_COUNT_FMT.format(n=look.n)
+                      if look is not None and not look.state and look.n and not bad else "")
         changed = ((edit.property("state") or "") != new
                    and motion.enabled() and edit.isVisible())
         edit_pm = motion.grab_in_place(edit) if changed else None
@@ -2311,23 +2359,25 @@ class SetupPage(QWidget):
             #   않기 때문에(빈 상태에서 빨간 테두리로 겁주지 않으려는 의도) 도달할 수
             #   없고, 같은 말은 이미 버튼 옆 `_start_hint`(START_BLOCKED_HINT)가 한다.
             #   도달 불가 분기는 '처리되고 있다'는 착각만 남긴다.
-            if state in ("missing", "nophoto"):      # 두 상태가 같은 모양(빨간 테두리 + 짧은 빨간 글)
-                self._set_err_role(err, "error")
-                err.setText(i18n.KO.SETUP_INVALID_FOLDER if state == "missing"
-                            else i18n.KO.SETUP_NO_PHOTOS)
+            if bad:                                  # 모두 같은 모양(빨간 테두리 + 짧은 빨간 글)
+                self._set_err_role(err, "fieldError")
+                self._write_err(err, {
+                    "missing": i18n.KO.SETUP_INVALID_FOLDER, "nophoto": i18n.KO.SETUP_NO_PHOTOS,
+                    "wafer": i18n.KO.SETUP_WAFER_FOLDER,
+                    "lots": i18n.KO.SETUP_LOTS_FMT.format(n=look.n if look is not None else "")}[state])
                 if changed:
                     motion.rise_in(err, rise_px=motion.TOAST_RISE_PX,
                                    duration=motion.DUR_TOAST_IN)
             else:
-                # F8② — 오류가 없으면 같은 자리에 '어디서 왔나' 한 줄(엑셀 기준).  오류가 먼저다.
+                # F8② — 오류가 없으면 같은 자리에 '어디서 왔나' 한 줄(엑셀 기준 · 윗 LOT 로 바꿈).  오류가 먼저다.
                 note = ((edit.property("_okNote") or "")
                         if edit.text() == (edit.property("_okNoteFor") or "") else "")
                 self._set_err_role(err, "muted" if note else "error")
-                err.setText(note)
+                self._write_err(err, note)
                 if err_pm is not None:
                     motion.crossfade_over(err, err_pm, duration=motion.DUR_FADE_OUT,
                                           easing=motion.EASE_EXIT)
-            # ★ setVisible 을 쓰지 않는다 — 자리를 예약해 뒀으므로 문자열만 바꾼다.
+            # ★ setVisible 을 쓰지 않는다 — 자리는 늘 있고 글과 높이만 바꾼다(`_write_err`).
 
     def set_backend_ready(self, ready: bool) -> None:
         """무거운 구성 요소가 준비됐는지 알린다 — 창을 먼저 띄우는 시작 흐름용.
@@ -2355,6 +2405,10 @@ class SetupPage(QWidget):
         """교차검증 스위치 — 추출 모드에서는 숨겨지므로 꺼진 것으로 본다."""
         return not self._extract_mode and self._cross_switch.isChecked()
 
+    def is_auto_all(self) -> bool:
+        """'모든 사진 자동' — 후보 선별을 거치지 않는다."""
+        return self.auto_group.current_key() == AutomationLevel.AUTO_ALL
+
     def set_extract_mode(self, on: bool) -> None:
         """Defect 추출 ↔ 매칭 검증.  **같은 화면**에서 한쪽만 받도록 바꾼다(사용자 결정).
 
@@ -2363,6 +2417,12 @@ class SetupPage(QWidget):
         건너뛰기, 진행 범위 = 일부 슬롯).  입력값은 그대로 둔다 — 되돌아오면 이어서 쓴다."""
         on = bool(on)
         self._extract_mode = on
+        # 두 화면은 폴더를 다르게 본다(추출은 웨이퍼 폴더도 받는다) — 저쪽에서 확인한 답과 '통째로 넣었다' 를 잇지 않는다.
+        self._probe_token += 1
+        self._probing_for = None
+        self._probed.clear()
+        self._row_probed.clear()
+        self.ref_path_edit.put = False
         self._title_label.setText(i18n.KO.EXTRACT_TITLE if on else i18n.KO.SETUP_TITLE)
         head = self.ref_group.property("_headLabel")
         if head is not None:
@@ -2427,25 +2487,29 @@ class SetupPage(QWidget):
         `is_dir()` 은 OS 타임아웃까지(수십 초) 안 돌아온다 — 그동안 부를 때마다
         스레드를 새로 띄우면 답도 없는 확인만 쌓인다.  확인이 끝나면 풀리므로 '매번
         다시 확인' 은 그대로다(`_on_dir_probe_done`)."""
+        # 답은 앞뒤 빈칸을 뗀 글자로 찾는다(`_probe_state`) — 엑셀 칸을 복사해 붙이면 끝에 줄바꿈이 딸려 온다.
+        ref_text, val_text = ref_text.strip(), val_text.strip()
         if (ref_text, val_text) == self._probing_for:
             return
         self._probing_for = (ref_text, val_text)
         self._probe_token += 1
-        probe = self._dir_probe(self._probe_token, ref_text, val_text, self._extract_mode)
+        probe = self._dir_probe(self._probe_token, ref_text, val_text,
+                                self._dirs_input_state if self._extract_mode else self._match_look)
         probe.done.connect(self._on_dir_probed)
         start_detached(probe, _LIVE_DIR_PROBES)
 
-    def _dir_probe(self, token: int, ref_text: str, val_text: str, multi: bool) -> BgCall:
+    def _dir_probe(self, token: int, ref_text: str, val_text: str, state) -> BgCall:
         """두 폴더가 실제로 있는지 일꾼에서 확인한다(P-15) — NAS 의 `is_dir()` 은 초 단위로 늦고, 끊긴
-        경로는 OS 타임아웃까지 안 돌아온다.  ``token`` 은 늦게 온 옛 확인을 버리는 세대 번호."""
-        # Defect 추출 — 입력란에 폴더 여러 개(`;` 구분).  매칭은 경로 하나다.
-        state = SetupPage._dirs_input_state if multi else SetupPage._dir_input_state
+        경로는 OS 타임아웃까지 안 돌아온다.  ``token`` 은 늦게 온 옛 확인을 버리는 세대 번호,
+        ``state`` 는 글자 하나를 판정하는 함수(추출은 폴더 여러 개, 매칭은 `_match_look`)."""
         # 실패해도 답은 보낸다 — 안 보내면 안내가 영원히 '확인 중' 이다.
         return BgCall(lambda: (ref_text, state(ref_text), val_text, state(val_text)), gen=token,
                       failed=(ref_text, "missing", val_text, "missing"))
 
     def _on_dir_probed(self, token: int, res, _err: str) -> None:
-        self._on_dir_probe_done(token, *res)
+        ref_text, ref, val_text, val = res
+        self._on_dir_probe_done(token, ref_text, self._take_look(ref_text, ref),
+                                val_text, self._take_look(val_text, val))
 
     def _on_dir_probe_done(self, token: int, ref_text: str, ref_state: str,
                            val_text: str, val_state: str) -> None:
@@ -2467,32 +2531,59 @@ class SetupPage(QWidget):
             return [r["edit"] for r in getattr(self, "_lot_rows", ())]
         return [r["edit"] for r in getattr(self, "_val_rows", ())]
 
-    def _validate_extra_rows(self, probe: bool = True) -> None:
-        """줄마다 '폴더 없음 · 사진 0장' 을 말한다(시작 가부는 바꾸지 않는다).
+    def _validate_extra_rows(self, probe: bool = True) -> bool:
+        """줄마다 까닭을 말한다 — 빨간 줄이 하나라도 있으면 True(매칭은 그동안 시작을 끈다).
 
         부를 때마다 다시 확인한다(그 사이 폴더를 만들었을 수 있다) — 확인 중인 경로는 건너뛴다."""
+        look = self._dir_input_state if self._extract_mode else self._match_look
+        any_bad = False
         for edit in self._row_edits():
             text = edit.text().strip()
             if not text:
                 state: Optional[str] = ""
             elif self._sync_probe:
-                state = self._dir_input_state(text)
+                state = self._take_look(text, look(text))
             else:
                 state = self._row_probed.get(text)
                 if probe and text not in self._extra_probing:
                     self._extra_probing.add(text)
-                    worker = self._dir_probe(0, text, "", False)
+                    worker = self._dir_probe(0, text, "", look)
                     worker.done.connect(self._on_extra_probed)
                     start_detached(worker, _LIVE_DIR_PROBES)
-            self._set_field_state(edit, state if state in ("missing", "nophoto") else "")
+            if self._lift_to_lot(edit, state):
+                return self._validate_extra_rows(probe)
+            self._set_field_state(edit, state or "")
+            any_bad = any_bad or state in _BAD_STATES
+        return any_bad
 
     def _on_extra_probed(self, token: int, res, _err: str) -> None:
-        self._on_extra_probe_done(token, *res)
+        text, got, _v, _s = res
+        self._on_extra_probe_done(token, text, self._take_look(text, got), "", "")
 
     def _on_extra_probe_done(self, _token: int, text: str, state: str, _v: str, _s: str) -> None:
         self._extra_probing.discard(text.strip())
+        changed = self._row_probed.get(text.strip()) != state
         self._row_probed[text.strip()] = state
-        self._validate_extra_rows(probe=False)
+        if changed and not self._extract_mode:
+            self._validate()                  # 매칭은 이 줄이 시작 가부를 바꾼다(재귀는 1회)
+        else:
+            self._validate_extra_rows(probe=False)
+
+    def _lift_to_lot(self, edit, state) -> bool:
+        """웨이퍼 한 장 폴더를 통째로 넣었으면 한 칸 위 LOT 폴더로 바꿔 넣는다(현택님 말씀 2026-12-31).
+
+        조용히 바꾸면 1장이 25장이 된 줄 모른다 — 칸 아래 줄에 남긴다.  윗 폴더가 LOT 로 보이지
+        않거나(`slot._lot_above`) 글자를 치는 중이면 손대지 않는다.  추출은 웨이퍼 폴더도 받는다."""
+        if self._extract_mode or state != "wafer" or not edit.put:
+            return False
+        text = edit.text().strip()
+        lot = self._looks[text].lot if text in self._looks else ""
+        if not lot:
+            return False
+        self._put_folder(edit, lot)
+        edit.setProperty("_okNote", i18n.KO.SETUP_LIFTED_FMT.format(name=Path(text).name))
+        edit.setProperty("_okNoteFor", lot)
+        return True
 
     def _validate(self) -> bool:
         """두 폴더가 모두 유효하고 **구성 요소가 준비됐을 때만** [검증 시작] 활성화.
@@ -2507,23 +2598,25 @@ class SetupPage(QWidget):
         # 추출 모드는 검증 폴더를 받지 않는다 — 기준 폴더를 한 번 더 보면 판정이 같다.
         val_text = ref_text if self._extract_mode else self.val_path_edit.text()
         if self._sync_probe:
-            judge = self._dirs_input_state if self._extract_mode else self._dir_input_state
-            ref_state: Optional[str] = judge(ref_text)
-            val_state: Optional[str] = judge(val_text)
+            judge = self._dirs_input_state if self._extract_mode else self._match_look
+            ref_state: Optional[str] = self._take_look(ref_text, judge(ref_text))
+            val_state: Optional[str] = self._take_look(val_text, judge(val_text))
         else:
             self._start_dir_probe(ref_text, val_text)
             ref_state = self._probe_state(ref_text)
             val_state = self._probe_state(val_text)
+        lifted = [self._lift_to_lot(self.ref_path_edit, ref_state),
+                  self._lift_to_lot(self.val_path_edit, val_state)]
+        if any(lifted):
+            return self._validate()               # 바꿔 넣은 LOT 폴더로 다시 본다
         checking = ref_state is None or val_state is None
         # 비어 있는 초기 상태에서 빨간 테두리로 겁주지 않는다 — 문구만 조용히.
         # 확인 중(None)도 마찬가지다 — 아직 모르는 것을 틀렸다고 칠할 수는 없다.
         if not self._extract_mode:
-            self._set_field_state(self.ref_path_edit,
-                                  ref_state if ref_state in ("missing", "nophoto") else "")
-        self._set_field_state(self.val_path_edit,
-                              val_state if val_state in ("missing", "nophoto") else "")
-        self._validate_extra_rows()
-        dirs_ok = ref_state == "" and val_state == ""
+            self._set_field_state(self.ref_path_edit, ref_state or "")
+        self._set_field_state(self.val_path_edit, val_state or "")
+        rows_bad = self._validate_extra_rows() and not self._extract_mode     # 추출은 위 판정에 이미 들어 있다
+        dirs_ok = ref_state == "" and val_state == "" and not rows_bad
         query_hint = self._query_blocked_hint()         # 좌표로 찾기 — 조건이 비면 시작을 막는다
         ok = dirs_ok and self._backend_ready and not query_hint
         # P2B — 눌러도 되게 **된 순간만** 회색→파랑을 겹쳐 바꾼다(꺼질 때는 즉시).
@@ -2539,9 +2632,11 @@ class SetupPage(QWidget):
             if checking:
                 self._start_hint.setText(i18n.KO.START_CHECKING_HINT)
             elif not dirs_ok:
-                self._start_hint.setText(i18n.KO.EXTRACT_BLOCKED_HINT
-                                         if self._extract_mode
-                                         else i18n.KO.START_BLOCKED_HINT)
+                # 빈 칸이 있을 때만 — 넣은 폴더가 틀렸으면 까닭은 그 칸이 말한다.
+                self._start_hint.setText(
+                    "" if "empty" not in (ref_state, val_state)
+                    else i18n.KO.EXTRACT_BLOCKED_HINT if self._extract_mode
+                    else i18n.KO.START_BLOCKED_HINT)
             elif query_hint:
                 self._start_hint.setText(query_hint)
             elif not self._backend_ready:
@@ -2755,6 +2850,8 @@ class SetupPage(QWidget):
         if target is self.ref_path_edit:
             self._reset_slot_selection()
             self._reset_excel_ref_btn()
+        target.setProperty("_okNote", "")
+        target.put = True
         # 입력란에 넣는 일 자체가 비싼지(textChanged 연쇄) — 보통 0.00초여야 한다.
         _LOG.info("폴더 선택: 입력란에 넣기 %.3f초 — %s",
                   time.perf_counter() - t0, path)

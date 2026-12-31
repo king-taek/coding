@@ -63,6 +63,13 @@ class GlCanvas(QWidget):
         self._zoom_anim.setEndValue(1.0)
         self._zoom_anim.valueChanged.connect(self._on_zoom_tick)
         self._zoom_plan: Optional[dict] = None
+        # 그래프에서 가리킨 밝기만 남긴 그림 — 사진 위에 얹어 서서히 켜고 끈다.  ``_rgb`` 는 건드리지 않는다.
+        self._near: Optional[np.ndarray] = None
+        self._near_qimg: Optional[QImage] = None
+        self._near_on, self._near_op = False, 0.0
+        self._near_anim = QVariantAnimation(self)
+        self._near_anim.setDuration(motion.DUR_SWIPE_IN)
+        self._near_anim.valueChanged.connect(self._on_near_fade)
         self._zoom_goal: Optional[tuple] = None     # 목표 (배율, 오프셋) — 연속 휠이 여기에 쌓인다
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
@@ -76,6 +83,9 @@ class GlCanvas(QWidget):
     def set_image(self, data: np.ndarray, rgb: np.ndarray, *, fit: bool = True) -> None:
         """분석 배열(원본)과 표시용 RGB 를 함께 받는다.  ``fit`` 이면 화면에 맞춘다."""
         self._data = data
+        self._near_anim.stop()                      # 앞 사진의 것
+        self._near = self._near_qimg = None
+        self._near_on, self._near_op = False, 0.0
         self.set_display(rgb)
         if fit:
             self.fit()
@@ -85,6 +95,33 @@ class GlCanvas(QWidget):
         self._rgb = np.ascontiguousarray(rgb)
         h, w = self._rgb.shape[:2]
         self._qimg = QImage(self._rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888)
+        self.update()
+
+    def set_near(self, gray: Optional[np.ndarray]) -> None:
+        """가리킨 밝기만 남긴 회색 그림(원본 크기 uint8)을 얹는다.  None 이면 원래 사진으로 돌아간다."""
+        on = gray is not None
+        if on:
+            self._near = gray
+            h, w = gray.shape
+            self._near_qimg = QImage(gray.data, w, h, w, QImage.Format.Format_Grayscale8)
+        if on != self._near_on:
+            self._near_on = on
+            self._near_anim.stop()
+            self._near_anim.setStartValue(self._near_op)
+            self._near_anim.setEndValue(float(on))
+            if motion.enabled() and self.isVisible():
+                self._near_anim.start()
+            else:
+                self._on_near_fade(float(on))
+        self.update()
+
+    def near_gray(self) -> Optional[np.ndarray]:
+        return self._near
+
+    def _on_near_fade(self, v) -> None:
+        self._near_op = float(v)
+        if not self._near_on and self._near_op == 0.0:
+            self._near = self._near_qimg = None
         self.update()
 
     def set_thresholds(self, lo, hi) -> None:
@@ -245,6 +282,9 @@ class GlCanvas(QWidget):
         p.translate(self._off)
         p.scale(self._scale, self._scale)
         p.drawImage(0, 0, self._qimg)
+        if self._near_qimg is not None:
+            p.setOpacity(self._near_op)
+            p.drawImage(0, 0, self._near_qimg)
         p.restore()
         if self._scale >= _GRID_FROM:
             self._paint_grid(p)
