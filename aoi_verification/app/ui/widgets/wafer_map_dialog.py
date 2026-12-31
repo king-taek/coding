@@ -463,15 +463,16 @@ class _MiniMap(QuietFocusButton):
 
     told = pyqtSignal(str, str)             # 레시피, Zone
 
-    def __init__(self, recipe: str, zone: str, label: str, points: list, parent=None) -> None:
+    def __init__(self, recipe: str, zone: str, label: str, xy, parent=None) -> None:
         super().__init__(parent)
-        self.recipe, self.zone, self.label, self.points = recipe, zone, label, points
+        self.recipe, self.zone, self.label = recipe, zone, label
+        self.xy, self.n = xy, len(xy)       # 평면 좌표 숫자판
         self.pic = QPixmap()
         self.setCheckable(True)
         self.setAutoDefault(False)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.clicked.connect(self._tell)
-        self.setAccessibleName(f"{label} {len(points)}")
+        self.setAccessibleName(f"{label} {self.n}")
         self.setToolTip(label)
 
     def _tell(self) -> None:
@@ -492,7 +493,7 @@ class _MiniMap(QuietFocusButton):
         p.drawRoundedRect(box, 8, 8)
         side = self.pic.deviceIndependentSize().width()
         p.drawPixmap(QPointF((self.width() - side) / 2, 5), self.pic)
-        fm, n = self.fontMetrics(), f" {len(self.points):,}"
+        fm, n = self.fontMetrics(), f" {self.n:,}"
         name = fm.elidedText(self.label, Qt.TextElideMode.ElideMiddle, self.width() - 10 - fm.horizontalAdvance(n))
         x = (self.width() - fm.horizontalAdvance(name + n)) / 2
         y = self.height() - 6 - fm.descent()
@@ -547,6 +548,11 @@ class _MiniMaps(QScrollArea):
         self._tree = tree if len(tree) > 1 or any(len(z) > 1 for _r, _n, z in tree) else []
         self._data = data
         self._clear()
+        if self._tree:
+            import numpy as np
+            pts = data.points
+            self._xy = np.array([(p.x, p.y) for p in pts], float)
+            self._of = [np.array([getattr(p.facet, k) if p.facet else "" for p in pts], object) for k in ("recipe", "zone")]
         return self._tree
 
     def known(self, recipe: str, zone: str) -> tuple[str, str]:
@@ -580,17 +586,17 @@ class _MiniMaps(QScrollArea):
     def _fill(self, opened: str) -> None:
         self._clear()
         self._opened = opened
-        pts = self._data.points
-        first = [("", "", i18n.KO.WAFER_MAP_ALL_RECIPES, list(pts))]
+        recipe, zone = self._of
+        first = [("", "", i18n.KO.WAFER_MAP_ALL_RECIPES, self._xy)]
         if len(self._tree) > 1:
-            first += [(r, "", r, [p for p in pts if p.facet and p.facet.recipe == r]) for r, _n, _z in self._tree]
+            first += [(r, "", r, self._xy[recipe == r]) for r, _n, _z in self._tree]
         zones = next((z for r, _n, z in self._tree if r == opened), [])
-        second = [(opened, z, z, [p for p in pts if p.facet and p.facet.recipe == opened
-                                  and (p.facet.zone or i18n.KO.WAFER_MAP_ZONE_UNKNOWN) == z]) for z, _n in zones]
+        second = [(opened, z, z, self._xy[(recipe == opened) & (zone == ("" if z == i18n.KO.WAFER_MAP_ZONE_UNKNOWN else z))])
+                  for z, _n in zones]
         for items, host in ((first, self._host), (second if len(second) > 1 else [], self._zones_box)):
             col = []
-            for r, z, label, points in items:
-                b = _MiniMap(r, z, label, points, host)
+            for r, z, label, xy in items:
+                b = _MiniMap(r, z, label, xy, host)
                 b.told.connect(self._on_click)
                 b.show()
                 col.append(b)
@@ -628,7 +634,7 @@ class _MiniMaps(QScrollArea):
                 b.fit(w, px)
                 key = (px, dpr, rot)
                 if getattr(b, "_key", None) != key:
-                    b._key, b.pic = key, render_mini(self._data, b.points, px, dpr, rot)
+                    b._key, b.pic = key, render_mini(self._data.frame.radius, b.xy, px, dpr, rot)
                     b.update()
                 b.move(0 if i == 0 else 4, y)
                 y += b.height() + MINI_GAP
@@ -750,6 +756,7 @@ class _MapPanel(QWidget):
         self._full = data if self._mixed or tree else None
         self._chips.setVisible(self._mixed and self._chrome)
         self.minis.setVisible(bool(tree) and self._chrome)
+        self.strip.keep_right = bool(tree)         # 사진 줄이 왼쪽 작은 맵을 덮지 않게
         self.view.set_shot_mode(self._mixed)
         # 칩이 있는 줄은 높이를 [번호 복사] 에 맞춰 둔다 — 단추가 나올 때 줄이 커져 맵이 줄지 않게.
         self._chips.setMinimumHeight(self.copy_btn.sizeHint().height())
@@ -781,7 +788,7 @@ class _MapPanel(QWidget):
         if full is None:
             return
         self._recipe, self._zone = self.minis.known(self._recipe, self._zone)
-        here = [p for p in full.points if self._recipe in ("", p.facet and p.facet.recipe)
+        here = full.points if not self._recipe else [p for p in full.points if self._recipe == (p.facet and p.facet.recipe)
                 and (not self._zone or (p.facet.zone or i18n.KO.WAFER_MAP_ZONE_UNKNOWN) == self._zone)]
         counts = Counter(map(mf.shot_of, here))
         if not counts[self._shot] or not self._mixed:
@@ -1051,6 +1058,13 @@ def folder_map(folders: list[Path], report) -> tuple[MapData, dict]:
             caps.append(cap)
     points = tuple(replace(p, facet=found[p.path], has_photo=found[p.path].shot == mf.COLOR) for p in data.points)
     return replace(data, points=points, cut_caps=tuple(caps)), owner
+
+
+def _mark_scan_only(data: MapData, owner: dict) -> MapData:
+    """끌어놓은 흑백 Scan 에서 펼친 Defect — 컬러 사진은 없어도 그 Scan 이 있으니 '흑백 사진만' 이다."""
+    points = tuple(replace(p, facet=mf.Facet(shot=mf.GRAY), has_photo=False)
+                   if p.path in owner and not (p.has_photo and p.path.is_file()) else p for p in data.points)
+    return replace(data, points=points)
 
 
 def _has_records(folder: Path) -> bool:
@@ -1759,7 +1773,7 @@ class WaferMapDialog(DropTarget, QDialog):
         def job(report):
             report(i18n.KO.WAFER_MAP_LOADING_COORDS)
             coords, owner = map_coords(paths, _coord_progress(report))
-            return build_map(coords), None, owner
+            return _mark_scan_only(build_map(coords), owner), None, owner
 
         def done(data, _right, owner):
             self._scan_owner = owner or {}

@@ -225,22 +225,25 @@ def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
         for p in data.points:
             kinds.setdefault(kind_of(p), []).append(p)
 
-        def ink(kind, pale: bool) -> float:
-            """붓을 잡고, 빈 동그라미면 테두리가 점 크기를 넘지 않게 줄일 반지름을 낸다."""
+        def dots(kind, points, r_: float, pale: bool) -> None:
             c = _pale(brush[kind], col["wafer"]) if pale else brush[kind]
-            hollow = shots and kind in (mf.NONE, mf.UNSURE)
-            painter.setPen(QPen(c, 1.5) if hollow else QPen(Qt.PenStyle.NoPen))
-            painter.setBrush(col["wafer"] if hollow else c)
-            return 0.5 if hollow else 0.0
+            if shots and kind in (mf.NONE, mf.UNSURE):
+                ring = _ring(r_ - 0.5, c, col["wafer"], painter.device().devicePixelRatioF())
+                half = ring.deviceIndependentSize().width() / 2
+                for p in points:
+                    q = m.to_px(p.x, p.y)
+                    painter.drawPixmap(QPointF(q.x() - half, q.y() - half), ring)
+                return
+            painter.setBrush(c)
+            for p in points:
+                painter.drawEllipse(m.to_px(p.x, p.y), r_, r_)
         for lit in (None,) if picked is None else (False, True):      # 고른 점이 흐린 점 위에
             for kind in brush:
-                r_ = (dot_r * _PICK_GROW if lit else dot_r) - ink(kind, lit is False)
-                for p in kinds.get(kind, ()):
-                    if lit is None or (p.path in picked) is lit:
-                        painter.drawEllipse(m.to_px(p.x, p.y), r_, r_)
+                here = kinds.get(kind, ())
+                dots(kind, here if lit is None else [p for p in here if (p.path in picked) is lit],
+                     dot_r * _PICK_GROW if lit else dot_r, lit is False)
         if picked is not None and hot is not None:
-            r_ = dot_r * _HOT_GROW - ink(kind_of(hot), False)
-            painter.drawEllipse(m.to_px(hot.x, hot.y), r_, r_)
+            dots(kind_of(hot), (hot,), dot_r * _HOT_GROW, False)
     painter.restore()
     if show_count:
         _paint_count(painter, rect, count_text(data), col)
@@ -320,13 +323,34 @@ def render_map_png(data: Optional[MapData], size: int) -> bytes:
     return bytes(buf.data())
 
 
-def render_mini(data: MapData, points, size: int, dpr: float, rot: int) -> QPixmap:
-    """작은 맵 — 원과 점만(고르는 단추의 그림).  점이 수만 개여도 빠르게 점 묶음으로 찍는다."""
+def _ring(r: float, edge: QColor, ground: QColor, dpr: float) -> QPixmap:
+    """빈 동그라미 한 개의 그림 — 점마다 테두리를 새로 그리면 수만 점에서 느려서 찍어 쓴다."""
+    side = int(2 * r + 4)
+    pm = QPixmap(round(side * dpr), round(side * dpr))
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setPen(QPen(edge, 1.5))
+    p.setBrush(ground)
+    p.drawEllipse(QPointF(side / 2, side / 2), r, r)
+    p.end()
+    return pm
+
+
+def render_mini(radius: float, xy, size: int, dpr: float, rot: int) -> QPixmap:
+    """작은 맵 — 원과 점만(고르는 단추의 그림).  ``xy`` = 평면 좌표 숫자판(N×2).
+
+    점이 수만 개여도 같은 자리(반 픽셀)에 겹친 것은 한 번만 찍는다."""
+    import numpy as np
     pm = QPixmap(round(size * dpr), round(size * dpr))
     pm.setDevicePixelRatio(dpr)
     pm.fill(Qt.GlobalColor.transparent)
     col, rect = _colors(), QRectF(0, 0, size, size)
-    m = _Mapper(rect, data.frame.radius, rot=rot)
+    m = _Mapper(rect, radius, rot=rot)
+    o, ex, ey = m.to_px(0.0, 0.0), m.to_px(1.0, 0.0), m.to_px(0.0, 1.0)      # 회전 · 크기는 _Mapper 하나가 정한다
+    px = (np.array([o.x(), o.y()]) + xy @ np.array([[ex.x() - o.x(), ex.y() - o.y()], [ey.x() - o.x(), ey.y() - o.y()]]))
+    spots = np.unique(np.round(px * 2), axis=0) / 2
     painter = QPainter(pm)
     try:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -336,7 +360,7 @@ def render_mini(data: MapData, points, size: int, dpr: float, rot: int) -> QPixm
         pen = QPen(col["neutral"], 2.4)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
-        painter.drawPoints(QPolygonF([m.to_px(p.x, p.y) for p in points]))
+        painter.drawPoints(QPolygonF([QPointF(x, y) for x, y in spots.tolist()]))
     finally:
         painter.end()
     return pm

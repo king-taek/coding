@@ -16,6 +16,7 @@ import io
 import logging
 import math
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from pathlib import Path
 from typing import Iterable, NamedTuple, Optional
 
@@ -125,13 +126,12 @@ def recipe_tree(points: Iterable[MapPoint]) -> list:
 
     Zone 이름을 모르는 점은 다른 Zone 이 있을 때만 빈 이름으로 넣는다 — 합이 레시피 수와 맞게."""
     tree: dict = {}
-    for p in points:
-        f = p.facet
+    for f, n in Counter(p.facet for p in points).items():
         if f is None or not f.recipe:
             continue
         zones = tree.setdefault((f.recipe_no, f.recipe), {})
         z = (not f.zone, f.zone_no, f.zone)
-        zones[z] = zones.get(z, 0) + 1
+        zones[z] = zones.get(z, 0) + n
     merged: dict = {}                   # LOT 합산에서 웨이퍼마다 번호가 달라도 이름이 같으면 하나다
     for (_no, name), zones in sorted(tree.items()):
         into = merged.setdefault(name, {})

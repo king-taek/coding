@@ -168,7 +168,7 @@ def test_small_maps_pick_recipe_then_zone_and_release(panel, styled_qapp):
     styled_qapp.processEvents()
     size = panel.view.size()
     first, second = panel.minis._columns
-    assert [(b.label, len(b.points)) for b in first] == [("전체", 951), ("x20", 926), ("x5", 25)] and not second
+    assert [(b.label, b.n) for b in first] == [("전체", 951), ("x20", 926), ("x5", 25)] and not second
     assert first[0].isChecked() and panel.view.data() is data
     _press(panel, 0, 1)
     assert panel.count.text() == "Defect 926개" and panel.shot_chips["none"].text() == "사진 없음  926"
@@ -231,3 +231,28 @@ def test_tip_says_recipe_zone_and_no_photo():
     p = next(p for p in _map(X5).points if p.facet.zone == "2um_Outer")
     html = WaferMapView._tip_html(p, None)
     assert "x20 · 2um_Outer" in html and "사진 없음" in html and "Surface.flt" not in html
+
+
+def test_dropped_scan_photo_is_not_called_missing(flu, styled_qapp):
+    """끌어놓은 흑백 Scan 안의 Defect 는 '사진 없음' 이 아니다(독립 검토 2026-12-31)."""
+    for p in flu.glob("*.c.*"):
+        p.unlink()
+    scan = next(p for p in sorted(flu.glob("*.t.*")) if si.defects_in(p).hits)
+    dlg = wmd.WaferMapDialog()
+    try:
+        dlg.show_images([scan])
+        dlg._build_thread.wait(20000)
+        styled_qapp.processEvents()
+        points = dlg.left.view.data().points
+        assert points and {mf.shot_of(p) for p in points} == {mf.GRAY}
+        assert not dlg.left.minis.has_choice()                      # 끌어놓은 사진 맵에는 작은 맵이 없다
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+
+
+def test_photo_strip_does_not_cover_the_small_maps(panel):
+    panel.show_map("맵", _map(X5))
+    assert panel.strip.keep_right
+    panel.show_map("맵", wm.MapData(frame=panel.view.data().frame, points=(), unplaced=()))
+    assert not panel.strip.keep_right
