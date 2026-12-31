@@ -79,20 +79,25 @@ def compose_title(fields: dict[str, str]) -> str:
     return " ".join(_compose(g, tag).split())
 
 
+def _with_aoi(machine: str) -> str:
+    """자재도 Layer 도 모를 때 이름 맨 앞 — 호기에 AOI 가 이미 있으면 또 붙이지 않는다(엑셀 머리칸과 같게)."""
+    return machine if "aoi" in machine.lower() else f"AOI {machine}"
+
+
 def _compose(g: dict[str, str], tag: str) -> str:
     if "machine" in g:
         if not tag:
-            return i18n.KO.EXTRACT_FILE_TITLE_FALLBACK_FMT.format(machine=g["machine"])
+            return i18n.KO.EXTRACT_FILE_TITLE_FALLBACK_FMT.format(machine=_with_aoi(g["machine"]))
         return i18n.KO.EXTRACT_FILE_TITLE_FMT.format(machine=g["machine"], tag=tag)
     if g.get("cross"):
         if not tag:
             return i18n.KO.CROSS_FILE_TITLE_FALLBACK_FMT.format(
-                val=g.get("val", ""), ref=g.get("ref", ""))
+                val=g.get("val", ""), ref=_with_aoi(g.get("ref", "")))
         return i18n.KO.CROSS_FILE_TITLE_FMT.format(
             val=g.get("val", ""), ref=g.get("ref", ""), tag=tag)
     if not tag:
         return i18n.KO.RESULT_FILE_TITLE_FALLBACK_FMT.format(
-            val=g.get("val", ""), ref=g.get("ref", ""))
+            val=_with_aoi(g.get("val", "")), ref=g.get("ref", ""))
     return i18n.KO.RESULT_FILE_TITLE_FMT.format(
         val=g.get("val", ""), ref=g.get("ref", ""), tag=tag)
 
@@ -132,7 +137,9 @@ class SaveNameDialog(QDialog):
         # 칸이 아닌 제목 종류 표시(``cross``) — 칸 입력과 함께 이름 재생성에 넘긴다.
         self._kind = {k: v for k, v in (fields or {}).items() if k == "cross"}
         # 이름을 손으로 정했나 — 그러면 칸이 이름을 건드리지 않는다(지난번에 손으로 정한 이름으로 다시 열려도).
-        self._by_hand = bool(fields) and _STAMP.sub("", suggested) != compose_title(fields)
+        #   ``AOI `` 를 늘 붙이던 때의 이름(끝낸 검증을 다시 열 때)도 손으로 정한 것이 아니다.
+        auto = compose_title(fields) if fields else ""
+        self._by_hand = bool(fields) and _STAMP.sub("", suggested) not in (auto, f"AOI {auto}")
         self._build(suggested, self._folder, fields)
 
     @property

@@ -2,7 +2,7 @@
 
 지키는 계약:
 
-- 확대하지 않은 맵은 그냥 끌면 네모, 확대한 뒤에는 끌면 이동이고 Shift 를 누른 채 끌면 네모다.
+- 끌면 언제나 이동, 오른쪽으로 끌면 언제나 네모다 — 확대와 상관없다(현택님 2026-12-31 'B안').
 - 네모 안의 점만 진하고 나머지는 흐리다.  맵의 크기 · 자리 · 점 자료는 그대로다.
 - 사진은 원 옆 빈 곳에 뜬다.  모자라면 한 줄로, 그래도 맵에 걸리면 고른 점을 덜 가리는 쪽에.
 - 사진이 없는 Defect 는 칸을 만들지 않고 '사진 없음 n개' 로 센다 — 정보파일에 있어도 파일이 없으면 없는 것이다.
@@ -76,15 +76,15 @@ def panel(styled_qapp):
         p.deleteLater()
 
 
-def _drag(view, um0, um1, mods=Qt.KeyboardModifier.NoModifier, release=True):
+def _drag(view, um0, um1, button=Qt.MouseButton.RightButton, release=True):
     """평면 µm 두 점을 잇는 끌기."""
     m = view._mapper()
     a, b = m.to_px(*um0).toPoint(), m.to_px(*um1).toPoint()
-    QTest.mousePress(view, Qt.MouseButton.LeftButton, mods, a)
+    QTest.mousePress(view, button, pos=a)
     for k in (1, 2, 3):
         QTest.mouseMove(view, a + (b - a) * k / 3)
     if release:
-        QTest.mouseRelease(view, Qt.MouseButton.LeftButton, mods, b)
+        QTest.mouseRelease(view, button, pos=b)
 
 
 def _zoom(view, z: float) -> None:
@@ -135,13 +135,47 @@ def test_unpicked_points_are_pale_and_the_data_is_untouched(panel, tmp_path):
     assert cell(75000, 15000) == full and cell(-55000, 15000) != full
 
 
-def test_zoomed_map_pans_on_drag_and_picks_with_shift(panel, tmp_path):
+@pytest.mark.parametrize("zoom", [1.0, 2.0])
+def test_drag_always_moves_and_right_drag_always_picks(panel, tmp_path, zoom):
     p = panel([_point(tmp_path, 0, 5000, 5000)])
-    _zoom(p.view, 2.0)
+    _zoom(p.view, zoom)
+    _drag(p.view, (0, 0), (10000, 10000), Qt.MouseButton.LeftButton)
+    moved = QPointF(p.view._pan)
+    assert not p.view.has_pick() and moved != QPointF(0, 0)
     _drag(p.view, (0, 0), (10000, 10000))
-    assert not p.view.has_pick() and p.view._pan != QPointF(0, 0)        # 지금처럼 이동
-    _drag(p.view, (0, 0), (10000, 10000), Qt.KeyboardModifier.ShiftModifier)
-    assert p.view.has_pick() and len(p.view.picked_points()) == 1
+    assert len(p.view.picked_points()) == 1 and p.view._pan == moved
+    _drag(p.view, (20000, 0), (40000, 10000), Qt.MouseButton.LeftButton)   # 고른 채 옮겨도 풀리지 않는다
+    assert p.view.has_pick() and p.view._pan != moved
+    assert p.view.cursor().shape() == Qt.CursorShape.OpenHandCursor
+
+
+def test_a_shaky_click_or_another_button_does_not_move_the_map(panel, tmp_path):
+    p = panel([_point(tmp_path, 0, 5000, 5000)])
+    v, L, R = p.view, Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton
+    at = v.rect().center()
+    QTest.mousePress(v, L, pos=at)
+    QTest.mouseMove(v, at + QPoint(2, 1))
+    QTest.mouseRelease(v, L, pos=at + QPoint(2, 1))
+    assert v._pan == QPointF(0, 0)
+    QTest.mouseClick(v, R, pos=at)                                       # 오른쪽을 누르기만 하면 아무 일도 없다
+    assert not v.has_pick() and v._pan == QPointF(0, 0)
+    QTest.mousePress(v, L, pos=at)
+    QTest.mouseMove(v, at + QPoint(40, 0))
+    QTest.mousePress(v, R, pos=at + QPoint(40, 0))                       # 옮기는 중에 오른쪽을 눌러도 이동이 이어진다
+    QTest.mouseRelease(v, R, pos=at + QPoint(40, 0))
+    QTest.mouseMove(v, at + QPoint(80, 0))
+    QTest.mouseRelease(v, L, pos=at + QPoint(80, 0))
+    assert not v.has_pick() and round(-v._pan.x() * v._mapper().scale) == 80
+
+
+def test_wheel_out_brings_a_moved_map_back_to_the_middle(panel, tmp_path):
+    from PyQt6.QtGui import QWheelEvent
+    p = panel([_point(tmp_path, 0, 5000, 5000)])
+    _drag(p.view, (0, 0), (60000, 10000), Qt.MouseButton.LeftButton)
+    c = QPointF(p.view.rect().center())
+    p.view.wheelEvent(QWheelEvent(c, c, QPoint(0, 0), QPoint(0, -120), Qt.MouseButton.NoButton,
+                                  Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False))
+    assert p.view._pan == QPointF(0, 0) and p.view.zoom() == 1.0
 
 
 def test_empty_box_and_empty_click_and_rotation_unpick(panel, styled_qapp, tmp_path):
@@ -174,7 +208,7 @@ def test_defects_without_a_photo_are_counted_not_drawn(panel, styled_qapp, tmp_p
     _drag(p.view, (-5000, -5000), (9000, 5000), release=False)
     assert "고른 Defect 3개" in p.legend.text() and not p.strip.isVisible()      # 끄는 동안은 수만
     m = p.view._mapper()
-    QTest.mouseRelease(p.view, Qt.MouseButton.LeftButton, pos=m.to_px(9000, 5000).toPoint())
+    QTest.mouseRelease(p.view, Qt.MouseButton.RightButton, pos=m.to_px(9000, 5000).toPoint())
     assert _spin(styled_qapp, lambda: "사진 없음 2개" in p.legend.text())
     assert [q.name for q in p.strip._tiles] == ["p0.jpeg"]
 
@@ -322,3 +356,30 @@ def test_picked_photo_shows_the_screen_number(panel, styled_qapp, tmp_path):
     assert _spin(styled_qapp, lambda: len(p.strip._tiles) == 1)
     assert p.strip._tiles[photo].cap.text() == f"({coord.col - 1}, {coord.row + 2})"
     clear_caches()
+
+
+def test_right_double_click_starts_another_box_instead_of_opening(panel, tmp_path):
+    p = panel([_point(tmp_path, 0, 5000, 5000)])
+    got = []
+    p.view.point_activated.connect(got.append)
+    at = p.view.point_px(p.view.data().points[0]).toPoint()
+    QTest.mouseDClick(p.view, Qt.MouseButton.RightButton, pos=at)
+    assert not got
+
+
+def test_a_lost_release_does_not_freeze_the_left_button(panel, tmp_path):
+    """오른쪽 끌기의 놓기 신호를 못 받아도(다른 창이 뜸) 왼쪽을 누르면 새로 시작한다."""
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtGui import QMouseEvent
+    p = panel([_point(tmp_path, 0, 5000, 5000)])
+    v, L, R = p.view, Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton
+
+    def send(kind, x, button, held):
+        at = QPointF(v.rect().center()) + QPointF(x, 0)
+        fn = {QEvent.Type.MouseButtonPress: v.mousePressEvent, QEvent.Type.MouseMove: v.mouseMoveEvent}[kind]
+        fn(QMouseEvent(kind, at, at, button, held, Qt.KeyboardModifier.NoModifier))
+    send(QEvent.Type.MouseButtonPress, 0, R, R)
+    send(QEvent.Type.MouseMove, 40, Qt.MouseButton.NoButton, R)
+    send(QEvent.Type.MouseButtonPress, 0, L, L)                   # 오른쪽은 이미 놓여 있다
+    send(QEvent.Type.MouseMove, 60, Qt.MouseButton.NoButton, L)
+    assert v._box_from is None and v._pan != QPointF(0, 0)

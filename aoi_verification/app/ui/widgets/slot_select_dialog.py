@@ -220,6 +220,17 @@ class _SlotTile(NeonButton):
         if self._count.text() != text:
             self._count.setText(text)
 
+    def set_note(self, text: str, lines: int) -> None:
+        """둘째 줄에 까닭을 적는다 — ``lines`` 는 이 창의 타일이 비워 둘 줄 수(타일 높이를 같게), 전체는 툴팁."""
+        self._count.setText(text)
+        if text:
+            self.setToolTip(f"{self.toolTip()}\n{text}")
+        if lines > 1:
+            self.setProperty("tall", True)
+            self._count.setAlignment(Qt.AlignmentFlag.AlignTop)
+            self._count.setFixedHeight(lines * self._count.fontMetrics().lineSpacing())
+            self.style().polish(self)
+
     def count_text(self) -> str:
         return self._count.text()
 
@@ -291,9 +302,10 @@ class SlotSelectDialog(QDialog):
         self._count_token = 0
         self._count_scan: Optional[_SlotCountScan] = None
         self._build()
+        lines = min(2, max((t.count("\n") + 1 for t in (notes or {}).values()), default=1))
         for name, text in (notes or {}).items():
             if name in self._tiles:
-                self._tiles[name].set_count_text(text)
+                self._tiles[name].set_note(text, lines)
         self._size_to_content()
         if ref_dirs:
             self._start_counting(ref_dirs, val_root)

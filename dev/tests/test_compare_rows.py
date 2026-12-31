@@ -266,3 +266,20 @@ def test_top_bar_fits_the_smallest_window(page, monkeypatch):
     def script(v):
         assert v.minimumSizeHint().width() <= 800 - 16, v.minimumSizeHint().width()
     _in_window(monkeypatch, page, 0, script)
+
+
+def test_photos_fade_only_when_the_row_changes(page, monkeypatch):
+    """줄이 바뀔 때만 앞 사진이 옅어진다 — 후보를 넘기는 것은 견주는 일이라 바로 바뀐다(재점검 2026-12-31)."""
+    from aoi_verification.app.ui import motion
+    faded = []
+    monkeypatch.setattr(motion, "enabled", lambda: True)
+    monkeypatch.setattr(motion, "grab_in_place", lambda w: w)
+    monkeypatch.setattr(motion, "crossfade_over", lambda w, was, **k: faded.append(w))
+
+    def script(v):
+        faded.clear()
+        v._next()
+        assert faded == []
+        v.btn_row_next.click()
+        assert faded == [v._ref_pane, v._cand_pane]
+    _in_window(monkeypatch, page, 0, script)

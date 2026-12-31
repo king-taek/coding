@@ -275,3 +275,123 @@ def test_filled_dots_have_no_outline(styled_qapp, matched, key):
     assert solid and all(img.pixelColor(x, y) == want for x, y in solid)
     white = [img.pixelColor(x, 360).name() for x in (355, 365)]     # 반지름 4.5 밖은 웨이퍼 바탕
     assert white == [wv._colors()["wafer"].name()] * 2
+
+
+def test_hover_and_hit_do_not_redraw_or_scan_every_point(panel, styled_qapp, monkeypatch):
+    """마우스가 지날 때 맵을 다시 그리지 않고, 고른 점은 하나씩 잰 것과 같다(점이 수만 개인 LOT 에서 끊겼다)."""
+    from PyQt6.QtCore import QPointF
+    from aoi_verification.app.ui.widgets import wafer_map_view as wv
+    panel.show_map("맵", _map(X5))
+    v, drawn = panel.view, []
+    v.repaint()
+    real = wv.paint_map
+    monkeypatch.setattr(wv, "paint_map", lambda *a, **k: (drawn.append(1), real(*a, **k))[1])
+    points, m = v.data().points, v._mapper()
+    for p in points[::40]:
+        q = m.to_px(p.x, p.y) + QPointF(1.5, -1.0)
+        slow = None
+        for o in points:
+            at = m.to_px(o.x, o.y)
+            d = (at.x() - q.x()) ** 2 + (at.y() - q.y()) ** 2
+            if d <= (slow[0] if slow else wv.HIT_PX ** 2):
+                slow = d, o
+        assert v.point_at(q) is slow[1]
+        v._set_hover(slow[1])
+        v.repaint()
+    assert not drawn
+    v.set_dot_radius(6)                                             # 보기 값이 바뀌면 다시 그린다
+    v.repaint()
+    assert drawn == [1]
+
+
+def test_turning_map_leaves_the_small_maps_out(panel):
+    """노치를 돌릴 때 찍는 그림에 작은 맵이 같이 찍히면 그것도 도는 것처럼 비친다(재점검 2026-12-31)."""
+    from aoi_verification.app.ui import theme
+    panel.show_map("맵", _map(X5))
+    b = panel.minis._columns[0][0]
+    at = b.mapTo(panel.view, b.rect().center())
+    pm = panel.view._map_only()
+    r = pm.devicePixelRatio()
+    assert pm.toImage().pixelColor(round(at.x() * r), round(at.y() * r)).name() == theme.PANEL.lower()
+
+
+def test_reading_wafers_together_gives_the_same_map(tmp_path, flu):
+    """폴더 여덟 곳을 함께 읽어도 점 · 순서 · 레시피 · 사진 종류가 하나씩 읽은 것과 같다."""
+    from dataclasses import replace
+    lot = tmp_path / "LOT"
+    for i, src in enumerate((X5, flu, OLD, X5, flu)):
+        shutil.copytree(src, lot / f"W{i}")
+    for p in sorted((lot / "W4").glob("*.c.*"))[::2]:
+        p.unlink()
+    folders = sorted(lot.iterdir())
+    photos = [p for f in folders for p in wmd._map_photos(f)]
+    data = wm.build_map(wmd.map_coords(photos, whole_folder=True, folders=folders)[0])
+    kinds = mf.facets([p.path for p in data.points], set(photos))
+    want = tuple(replace(p, facet=kinds[p.path], has_photo=kinds[p.path].shot == mf.COLOR) for p in data.points)
+    for _ in range(3):
+        coords.clear_caches()
+        si.clear_caches()
+        got = _map(*folders)
+        assert got.points == want and (got.frame, got.unplaced) == (data.frame, data.unplaced)
+
+
+def test_stopping_does_not_read_the_remaining_wafers(tmp_path, monkeypatch):
+    for i in range(30):
+        shutil.copytree(OLD, tmp_path / f"W{i:02d}")
+    read = []
+    real = wmd._read_ahead
+    monkeypatch.setattr(wmd, "_read_ahead", lambda f: (read.append(f), real(f))[1])
+
+    def stop(*_a):
+        raise wmd._BuildStopped
+    with pytest.raises(wmd._BuildStopped):
+        wmd.folder_map(sorted(tmp_path.iterdir()), stop)
+    assert len(read) < 30
+
+
+def test_many_points_keep_the_map_still_while_dragging(panel, monkeypatch):
+    """점이 아주 많으면 끄는 동안은 네모와 수만 바뀌고, 손을 떼면 고른 것만 진해진다."""
+    from PyQt6.QtCore import QPointF
+    from aoi_verification.app.ui.widgets import wafer_map_view as wv
+    monkeypatch.setattr(wv, "LIVE_PICK", 100)
+    panel.show_map("맵", _map(X5))
+    v = panel.view
+    v.repaint()
+    drawn, real = [], wv.paint_map
+    monkeypatch.setattr(wv, "paint_map", lambda *a, **k: (drawn.append(k["picked"]), real(*a, **k))[1])
+    m = v._mapper()
+    v._box_from = m.to_plane(QPointF(500, 100))
+    for i in range(4):
+        got = v._pick_to(m, QPointF(700 + 20 * i, 400))
+        v.repaint()
+    assert got and not drawn
+    v._box_from = None
+    v.repaint()
+    assert drawn == [v._picked]
+
+
+def test_moving_a_crowded_map_slides_the_picture_then_draws_it(panel, monkeypatch):
+    """점이 아주 많으면 옮기는 동안 그려 둔 그림을 밀고, 손을 떼면 그 자리에 제대로 그린다 — 두 자리가 같다."""
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+    from aoi_verification.app.ui.widgets import wafer_map_view as wv
+    monkeypatch.setattr(wv, "LIVE_PICK", 100)
+    panel.show_map("맵", _map(X5))
+    v, at = panel.view, panel.view.rect().center()
+    v.repaint()
+    drawn, real = [], wv.paint_map
+    monkeypatch.setattr(wv, "paint_map", lambda *a, **k: (drawn.append(1), real(*a, **k))[1])
+    QTest.mousePress(v, Qt.MouseButton.LeftButton, pos=at)
+    for i in range(1, 6):
+        QTest.mouseMove(v, at + QPoint(12 * i, 7 * i))
+        v.repaint()
+    slid = v.grab().toImage()
+    assert not drawn
+    QTest.mouseRelease(v, Qt.MouseButton.LeftButton, pos=at + QPoint(60, 35))
+    v.repaint()
+    assert drawn == [1]
+    done = v.grab().toImage()
+    r = done.devicePixelRatio()
+    inside = [(x, y) for x in range(560, 860, 9) for y in range(200, 500, 9)]
+    same = sum(slid.pixelColor(round(x * r), round(y * r)) == done.pixelColor(round(x * r), round(y * r)) for x, y in inside)
+    assert same / len(inside) > .97                                 # 가장자리 반올림만 다르다

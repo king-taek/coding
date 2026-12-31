@@ -411,6 +411,8 @@ class UnmatchedReviewDialog(QDialog):
         """
         super().__init__(parent)
         self._unmatched = list(unmatched)
+        # [눈으로 비교] 로 연 때 — 모두 견줄 수 없던 사진이면 창도 그렇게 부른다.
+        self._cannot_only = bool(self._unmatched) and all(getattr(u, "cannot", "") for u in self._unmatched)
         # (slot, side) 또는 slot 키 모두 받아들이도록 통일.
         self._val_pool_keyed: dict = {}
         for k, v in (val_pool or {}).items():
@@ -483,7 +485,8 @@ class UnmatchedReviewDialog(QDialog):
         # exec() 직후엔 Python 측 new_matches/resolved_refs 접근이 여전히 안전.
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(
-            i18n.KO.UNMATCHED_REVIEW_TITLE.format(n=len(self._unmatched))
+            (i18n.KO.CANNOT_REVIEW_TITLE if self._cannot_only else i18n.KO.UNMATCHED_REVIEW_TITLE).format(
+                n=len(self._unmatched))
         )
         self.setModal(True)
         scr = (self.parent().screen() if self.parent() is not None
@@ -573,7 +576,7 @@ class UnmatchedReviewDialog(QDialog):
         lpl = QVBoxLayout(list_panel)
         lpl.setContentsMargins(12, 12, 12, 12)
         lpl.setSpacing(6)
-        list_title = QLabel(i18n.KO.UNMATCHED_FAIL_LIST_TITLE, list_panel)
+        list_title = QLabel(i18n.KO.STAT_CANNOT if self._cannot_only else i18n.KO.UNMATCHED_FAIL_LIST_TITLE, list_panel)
         list_title.setProperty("role", "paneTitle")
         lpl.addWidget(list_title)
         self.fail_list = QListWidget(list_panel)

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 
 from PyQt6.QtWidgets import QMessageBox
@@ -210,9 +211,13 @@ class GapFlow:
         if len(names) < 2:
             return names
         from .widgets.slot_select_dialog import SlotSelectDialog
-        words = {self._gap_wafer(g): " · ".join(gap_words([g], self._gap_sides())) for g in self._seen_gaps()}
+        words: dict = {}
+        for g in self._seen_gaps():             # 한 웨이퍼가 양쪽 다 모자랄 수 있다
+            # 이름은 타일에 이미 있다 — 까닭만 적어야 한 줄에 들어간다.
+            words.setdefault(self._gap_wafer(g), []).append(replace(g, look=replace(g.look, label="")))
+        words = {n: "\n".join(" ".join(w.split()) for w in gap_words(gs, self._gap_sides())) for n, gs in words.items()}
         dlg = SlotSelectDialog(names, preselected=names if all_on else (), title=title, parent=self,
-                               notes={n: " ".join(words.get(n, "").replace(n, "").split()) for n in names})
+                               notes={n: words.get(n, "") for n in names})
         sheets.run(dlg)
         return sorted(dlg.selected) if dlg.accepted_ok else []
 

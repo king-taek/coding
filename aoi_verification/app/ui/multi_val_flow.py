@@ -365,6 +365,9 @@ class MultiValFlow:
             self._multi_showing_result = False
         self._result_page.set_equipments(self._leg_labels(), i,
                                          self._multi_all_results)
+        kept, self._kept_export = self._kept_export, None
+        if kept is not None and kept[2] is not None:
+            self._result_page.return_from_review(kept[2])
 
     def _on_equip_requested(self, i: int) -> None:
         """결과 화면의 장비 버튼 — 저장 여부·경로는 장비를 바꿔도 이어 간다(파일 하나)."""

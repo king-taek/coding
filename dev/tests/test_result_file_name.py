@@ -219,11 +219,15 @@ def test_compose_title():
     assert compose_title({**f, "material": "", "sm": "GFW"}) == \
         "4F-AOI-03 RDL4_GFW 검증(AOI-24 기준).xlsx"
     assert compose_title({**f, "layer": " ", "material": ""}) == \
-        "AOI 4F-AOI-03 검증 (AOI-24 기준).xlsx"
+        "4F-AOI-03 검증 (AOI-24 기준).xlsx"
     ex = {"machine": "17", "layer": "RDL4", "material": "TB500"}
     assert compose_title(ex) == "17 TB500_RDL4 Defect 추출.xlsx"
     assert compose_title({**ex, "sm": "GFW"}) == "17 TB500_RDL4_GFW Defect 추출.xlsx"
     assert compose_title({**ex, "layer": "", "material": ""}) == "AOI 17 Defect 추출.xlsx"
+    # 호기에 AOI 가 이미 있으면 두 번 적지 않는다(엑셀 머리칸과 같게, 재점검 2026-12-31)
+    assert compose_title({**ex, "machine": "AOI-5", "layer": "", "material": ""}) == "AOI-5 Defect 추출.xlsx"
+    assert compose_title({"cross": "1", "ref": "AOI-3", "val": "AOI-5"}) == "AOI-3 vs AOI-5 교차검증.xlsx"
+    assert compose_title({"ref": "3", "val": "5"}) == "AOI 5 검증 (3 기준).xlsx"
     # 장비 칸을 비워도 이름에 이중 공백이 남지 않는다.
     assert "  " not in compose_title({**f, "val": ""})
 
@@ -713,3 +717,13 @@ def test_extract_without_machine_leaves_it_out_of_the_name(tmp_path):
     fields = MainWindow._title_fields(inp)
     assert fields["machine"] == ""
     assert i18n.KO.DEFAULT_REF_MACHINE not in compose_title(fields)
+
+
+def test_a_name_from_before_the_aoi_fix_still_follows_the_fields(styled_qapp, tmp_path):
+    """끝낸 검증을 다시 열면 옛 이름(``AOI AOI-3 …``)이 온다 — 손으로 정한 이름으로 보면 Layer 를 적어도 안 바뀐다."""
+    from aoi_verification.app.ui.widgets.save_name_dialog import SaveNameDialog, compose_title
+    f = {"val": "AOI-3", "ref": "AOI-5", "material": "", "layer": "", "sm": ""}
+    for name, by_hand in ((f"AOI {compose_title(f)}", False), (compose_title(f), False), ("내가 정한 이름.xlsx", True)):
+        dlg = SaveNameDialog(name, tmp_path, fields=f)
+        assert dlg._by_hand is by_hand, name
+        dlg.deleteLater()

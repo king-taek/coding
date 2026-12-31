@@ -1050,6 +1050,10 @@ QPushButton[role="slotTile"] {
     text-align: left;
     min-height: 22px;
 }
+/* 까닭이 두 줄인 타일(빠진 웨이퍼 고르기) — 아랫줄 자리를 한 줄 더 비운다. */
+QPushButton[role="slotTile"][tall="true"] {
+    padding-bottom: 40px;
+}
 /* 아랫줄 — 작고 흐리게.  이름이 주인공이고 개수는 곁들이는 정보다. */
 QLabel[role="slotTileCount"] {
     background: transparent;

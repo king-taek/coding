@@ -129,3 +129,82 @@ def test_slot_numbers_survive_a_reread():
     assert lot_info.read_active_slot.cache_info().currsize == 1
     coords.clear_caches()
     assert lot_info.read_active_slot.cache_info().currsize == 0
+
+
+def _saved(app, w, monkeypatch):
+    """[엑셀로 저장] 을 누른 것과 같은 상태 — 파일은 만들지 않는다."""
+    r = w._result_page
+    monkeypatch.setattr(r, "_offer_open_saved_file", lambda: None)
+    r._target_path = w._working_xlsx
+    r._on_export_done(str(w._working_xlsx))
+    app.processEvents()
+    assert r._exported and not r.has_unsaved_result()
+    return r
+
+
+def _again(app, w, change=None):
+    w._reenter_review()
+    page = w._match_review_page
+    if change:
+        change(page)
+    page._on_done()
+    spin(app, lambda: w._stack.currentWidget() is w._result_page and w._keep_call is None and w._keep_next is None)
+
+
+@pytest.mark.parametrize("path", ["저장", "다시 연 것"])
+def test_visiting_the_review_after_saving(styled_qapp, win, tmp_path, roots, monkeypatch, path):    # noqa: F811
+    """저장한 뒤 검토에 다녀오면 — 그대로면 '저장했음' 이 이어지고, 바꿨으면 '다시 저장 필요', 되돌리면 다시 풀린다(재점검 2026-12-31)."""
+    lot(tmp_path, broken=())
+    start(styled_qapp, win, tmp_path)
+    spin(styled_qapp, lambda: win._keep_call is None and win._keep_next is None)
+    r = _saved(styled_qapp, win, monkeypatch)
+    if path == "다시 연 것":
+        win._keep_finished(touched=False)
+        spin(styled_qapp, lambda: win._keep_call is None and win._keep_next is None)
+        reopen(styled_qapp, win, roots)
+        r = win._result_page
+        assert not r._exported and not r.has_unsaved_result()
+    name = r._target_path
+    _again(styled_qapp, win)
+    assert not r.has_unsaved_result() and r._resave_label.isHidden() and r._target_path == name
+    assert r._exported == (path == "저장")                          # 다시 연 결과는 덮기 전에 이름 창으로 묻는다
+
+    def drop(page):
+        page._unmatched_keys.add(page.all_matches()[0].key)
+    _again(styled_qapp, win, drop)
+    assert r.has_unsaved_result() and not r._resave_label.isHidden()
+    _again(styled_qapp, win, lambda page: page._unmatched_keys.clear())
+    assert not r.has_unsaved_result() and r._resave_label.isHidden()
+
+
+def test_a_name_chosen_but_not_saved_is_asked_again(styled_qapp, win, tmp_path, monkeypatch):
+    """A 로 저장 → 매치를 바꾸고 이름 창에서 B 를 골랐지만 저장을 멈춤 → 되돌림.  B 를 묻지 않고 덮으면 안 된다(따로 검토 2026-12-31)."""
+    lot(tmp_path, broken=())
+    start(styled_qapp, win, tmp_path)
+    spin(styled_qapp, lambda: win._keep_call is None and win._keep_next is None)
+    r = _saved(styled_qapp, win, monkeypatch)
+    _again(styled_qapp, win, lambda page: page._unmatched_keys.add(page.all_matches()[0].key))
+    b = tmp_path / "B.xlsx"
+    b.write_bytes(b"other")
+    asked = []
+    monkeypatch.setattr(r, "_ask_save_name", lambda t: asked.append(t) or b)
+    monkeypatch.setattr(r, "_start_export", lambda: None)           # [중지] — 아무것도 저장되지 않았다
+    r._on_export()
+    assert len(asked) == 1
+    _again(styled_qapp, win, lambda page: page._unmatched_keys.clear())
+    assert not r._exported and not r.has_unsaved_result()            # A 에 같은 결과가 있다 — 경고는 없다
+    r._on_export()
+    assert len(asked) == 2, "저장한 적 없는 파일을 묻지 않고 덮는다"
+
+
+def test_saved_warning_that_is_gone_needs_saving_again(styled_qapp, win, tmp_path, monkeypatch):
+    """저장한 엑셀에 '후보 N장 못 읽음' 이 적혔는데 다시 읽어 없어졌으면, 짝이 그대로여도 다시 저장해야 한다."""
+    lot(tmp_path, broken=())
+    start(styled_qapp, win, tmp_path)
+    spin(styled_qapp, lambda: win._keep_call is None and win._keep_next is None)
+    r = win._result_page
+    r._result.pool_unknown[("ref", "W1")] = 3
+    r = _saved(styled_qapp, win, monkeypatch)
+    r._result.pool_unknown.clear()
+    r.return_from_review(r._target_path)
+    assert r.has_unsaved_result() and r._resave

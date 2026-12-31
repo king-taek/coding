@@ -85,7 +85,7 @@ def test_show_final_result_restores_kept_name(styled_qapp, monkeypatch, tmp_path
     page = SimpleNamespace(
         show_result=lambda *a, **k: None,
         set_equipments=lambda *a, **k: None,
-        restore_export_state=calls.append,
+        return_from_review=calls.append,
     )
     win = MW.MainWindow.__new__(MW.MainWindow)
     win._input = None
@@ -102,7 +102,7 @@ def test_show_final_result_restores_kept_name(styled_qapp, monkeypatch, tmp_path
     chosen = tmp_path / "b.xlsx"
     win._kept_export = (True, chosen, chosen)
     win._show_final_result(_result("single"))
-    assert calls == [(False, None, chosen)]
+    assert calls == [chosen]
     assert win._kept_export is None
     win._show_final_result(_result("single"))
     assert len(calls) == 1

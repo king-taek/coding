@@ -255,6 +255,7 @@ SKIPPED_DIALOG_EMPTY = "매치 없음 사진이 없습니다."
 # 매치 실패 사진 검토 다이얼로그 (#8)
 BTN_REVIEW_UNMATCHED = "매치 없음 사진 검토"
 UNMATCHED_REVIEW_TITLE = "매치 없음 사진 검토 — {n}장"
+CANNOT_REVIEW_TITLE = "비교 못 함 — {n}장"            # 결과 화면의 [눈으로 비교] 로 연 때
 UNMATCHED_REVIEW_PROGRESS_FMT = "남은 {left}장 중 {k}번째 — {slot}"
 # 이 창에서 뜨는 안내·질문 시트의 제목(앱 이름 대신, 현택님 2026-11-24).
 UNMATCHED_SHEET_TITLE = BTN_REVIEW_UNMATCHED
@@ -398,11 +399,11 @@ EXPAND_VIEW_TOOLTIP = "크게 보기"
 # 추천한다(`models/lot_info.py`, 사용자 결정·요청 2026-10-30).  모두 못
 # 읽으면 아래 폴백 이름을 쓴다 — 저장 창에서 사용자가 칸을 채워 다시 만들 수 있다.
 RESULT_FILE_TITLE_FMT = "{val} {tag} 검증({ref} 기준).xlsx"
-RESULT_FILE_TITLE_FALLBACK_FMT = "AOI {val} 검증 ({ref} 기준).xlsx"
+RESULT_FILE_TITLE_FALLBACK_FMT = "{val} 검증 ({ref} 기준).xlsx"
 # 교차검증은 양방향(기준→검증 + 검증→기준)이라 '어느 쪽 기준'이 없다 — 두 장비를 ↔ 로 묶는다.
 #   예: `AOI-24 vs 4F-AOI-03 TB500_RDL4_GFW 교차검증.xlsx`
 CROSS_FILE_TITLE_FMT = "{ref} vs {val} {tag} 교차검증.xlsx"
-CROSS_FILE_TITLE_FALLBACK_FMT = "AOI {ref} vs {val} 교차검증.xlsx"
+CROSS_FILE_TITLE_FALLBACK_FMT = "{ref} vs {val} 교차검증.xlsx"
 TEMPLATE_NOT_FOUND_TITLE = "양식 파일 없음"
 TEMPLATE_NOT_FOUND_BODY = (
     "‘양식’ 폴더 안의 ‘양식.xlsx’ 를 찾을 수 없습니다.\n"
@@ -1599,7 +1600,7 @@ EXPORT_PREPARE_IMAGES = "엑셀에 넣을 사진 준비 중"
 EXTRACT_SUMMARY_BACK = "돌아가기"
 # 저장 파일 이름 — 결과 엑셀 제목 규칙에 '추출' 을 붙인 것(사용자 결정).
 EXTRACT_FILE_TITLE_FMT = "{machine} {tag} Defect 추출.xlsx"
-EXTRACT_FILE_TITLE_FALLBACK_FMT = "AOI {machine} Defect 추출.xlsx"
+EXTRACT_FILE_TITLE_FALLBACK_FMT = "{machine} Defect 추출.xlsx"
 # 엑셀 — 요약 시트 D열 머리(C열 사진의 파일명·계측·좌표 칸)와 Wafer Map 시트 머리.
 EXTRACT_INFO_HEADER = "정보"
 EXTRACT_MAP_SHEET_COL = "Defect 위치"
