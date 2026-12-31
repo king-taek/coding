@@ -651,6 +651,7 @@ class StepResult:
     unit: Optional[Unit] = None
     info_file: Optional[Path] = None                 # W_KLA_INFO_EMPTY 일 때 빈 정보파일
     unread: bool = False                             # 폴더 · 사진 · 좌표를 읽다 실패했다 — 짝이 없어도 '없음' 이 아니다
+    wafer_names: List[str] = field(default_factory=list)      # ``wafer_dirs`` 를 화면에 적을 이름 — 준비하는 일꾼이 읽는다
 
 
 @dataclass
@@ -772,8 +773,7 @@ def _prepare_unit(u: Unit, base_photos: Sequence[Path], own_wafers: Sequence[Pat
     wafers = list(u.wafer_dirs)
     matched = pair_wafer_dirs(ids, wafers)
     res.wafer_dirs = matched
-    for d in matched:
-        wafer_shown(d)                               # 화면 스레드가 처음 읽지 않게
+    res.wafer_names = [wafer_shown(d) for d in matched]      # 화면 스레드가 읽지 않게
     if not matched:
         res.warnings.append(W_NO_WAFER)
         res.unread = u.unread                        # 못 읽은 폴더가 이 웨이퍼였을 수 있다
@@ -972,7 +972,7 @@ def locate(sess: Session, photo: Path) -> SearchResult:
         b = tab.base
         res = StepResult(b.step_dir, b.name, b.number, False, b.tool, list(b.wafer_dirs), b.offset,
                          b.offset_applied, b.offset_confident, [], False, b.n_photos, b.n_no_coord,
-                         list(b.warnings), u, unread=b.unread)
+                         list(b.warnings), u, unread=b.unread, wafer_names=list(b.wafer_names))
         t = tab.target_coords.get(photo)
         if t is None:
             if b.wafer_dirs and W_TARGET_NO_COORD not in res.warnings:

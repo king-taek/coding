@@ -1805,7 +1805,7 @@ class TimeMachineDialog(DropTarget, QDialog):
         if res.tool:
             out.append(res.tool)
         if res.wafer_dirs:
-            out.append(", ".join(self._shown_name(d) for d in res.wafer_dirs))
+            out.append(", ".join(res.wafer_names or map(self._shown_name, res.wafer_dirs)))
         if res.offset_applied:
             out.append(_KO.TM_OFFSET_FMT.format(dx=res.offset[0], dy=res.offset[1]))
         return out

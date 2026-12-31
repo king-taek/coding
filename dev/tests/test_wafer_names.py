@@ -345,3 +345,17 @@ def test_the_check_mark_does_not_cover_the_name(styled_qapp):
     finally:
         dlg.close()
         dlg.deleteLater()
+
+
+def test_time_machine_steps_carry_their_names(tmp_path):
+    """다른 화면이 기억을 비운 뒤 웨이퍼를 바꾸면 Step 마다 이름을 다시 읽었다 — 준비하는 일꾼이 읽어 표에 담는다."""
+    from aoi_verification.app.models import time_machine as TM
+    for k in (1, 2):
+        d = camtek(tmp_path / f"{k}. S{k}", "S3RNW098XMC5", "S3RNW098XMC5", 3)
+        (d / "a.jpg").unlink()
+        (d / f"R_X_LIVE_S{k}_NMT_S3RNW098XMC5_2_0_6112.7_31800.4_Bump.jpg").write_bytes(b"")
+    units = TM.units_of_lot(tmp_path)
+    sess = TM.prepare(units[0], units[0].wafer_dirs[0], units)
+    clear_caches()
+    step = next(s for s in TM.locate(sess, sess.photos[0]).steps if not s.is_target)
+    assert step.wafer_names == ["S3RNW098XMC5(#3)"]
