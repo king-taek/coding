@@ -766,6 +766,10 @@ SETUP_WAFER_COUNT_FMT = "웨이퍼 폴더 {n}개"
 SETUP_WAFER_FOLDER = "웨이퍼 한 장 폴더 · 한 칸 위 LOT 폴더가 필요합니다"
 SETUP_LOTS_FMT = "LOT 폴더 {n}개가 들어 있음 · 그중 하나를 넣으세요"
 SETUP_LIFTED_FMT = "윗 LOT 폴더로 바꿈 · {name}"
+# 맞는 짝인지 시작 전에 말한다(현택님 고르심 2026-12-31) — 검증 칸 아래 한 줄.
+SETUP_PAIR_LAYER_FMT = "기준 {ref} · 검증 {val} — 공정이 다릅니다"
+SETUP_PAIR_NONE = "기준과 같은 웨이퍼 없음"
+SETUP_PAIR_SAME_FMT = "기준과 같은 웨이퍼 {n}장"
 START_BLOCKED_HINT = "기준·검증 폴더를 먼저 지정하세요."
 # 폴더 존재 확인이 아직 안 끝났을 때 — 네트워크 폴더는 응답이 느릴 수 있다 (P-15).
 START_CHECKING_HINT = "폴더를 확인하는 중"

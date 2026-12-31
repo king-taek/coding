@@ -182,6 +182,10 @@ class FolderLook:
     state: str = ""     # '' LOT 폴더(쓸 수 있다) · 'nophoto' · 'wafer' 웨이퍼 한 장 폴더 · 'lots' LOT 여러 개가 든 폴더
     n: int = 0          # '' 이면 웨이퍼 폴더 수, 'lots' 면 LOT 폴더 수
     lot: str = ""       # 'wafer' 이고 한 칸 위가 LOT 폴더로 보이면 그 경로
+    # 맞는 짝인지 견줄 것(`models/folder_pair.py`) — '' 일 때만 채운다.
+    names: tuple = ()   # 웨이퍼 폴더 이름들
+    layer: str = ""     # 공정(RDL4) — 첫 웨이퍼 폴더에서 읽는다.  못 읽으면 빈 값
+    kla: bool = False   # 첫 웨이퍼 폴더가 KLA — 폴더 이름이 웨이퍼 이름이 아니다
 
 
 _PEEK = 3               # 옆 · 아래 폴더를 몇 개 열어 보고 정하나(NAS 는 폴더마다 왕복이다)
@@ -194,10 +198,13 @@ def look_for_match(root: Path) -> FolderLook:
     부른다 — UI 스레드 금지."""
     photos, subs = _peek(Path(root))
     # 하위 폴더에 사진 · ``.001`` 이 있으면 LOT 바로 안에 안내 사진이 낀 것이다(:func:`_looks_like_lot`).
-    if photos and not any(_has_slot_content(d) for d in subs):
+    first = next((d for d in subs if (_has_slot_content if photos else _first_image_in)(d)), None)
+    if photos and first is None:
         return FolderLook("wafer", lot=_lot_above(Path(root)))
-    if photos or any(_first_image_in(d) for d in subs):
-        return FolderLook("", n=len(subs))
+    if first is not None:
+        from .lot_info import read_layer
+        layer, kla = read_layer(first)
+        return FolderLook("", n=len(subs), names=tuple(d.name for d in subs), layer=layer, kla=kla)
     if subs and all(any(_first_image_in(w) for w in _peek(d)[1][:_PEEK]) for d in subs[:_PEEK]):
         return FolderLook("lots", n=len(subs))
     return FolderLook("nophoto")

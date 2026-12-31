@@ -2371,12 +2371,29 @@ class SetupPage(QWidget):
                 # F8② — 오류가 없으면 같은 자리에 '어디서 왔나' 한 줄(엑셀 기준 · 윗 LOT 로 바꿈).  오류가 먼저다.
                 note = ((edit.property("_okNote") or "")
                         if edit.text() == (edit.property("_okNoteFor") or "") else "")
-                self._set_err_role(err, "muted" if note else "error")
-                self._write_err(err, note)
+                pair, wrong = self._pair_line(edit, look)
+                self._set_err_role(err, "warn" if wrong else "muted" if note or pair else "error")
+                self._write_err(err, "\n".join(t for t in (note, pair) if t))
                 if err_pm is not None:
                     motion.crossfade_over(err, err_pm, duration=motion.DUR_FADE_OUT,
                                           easing=motion.EASE_EXIT)
             # ★ setVisible 을 쓰지 않는다 — 자리는 늘 있고 글과 높이만 바꾼다(`_write_err`).
+
+    def _pair_line(self, edit: QLineEdit, look) -> tuple[str, bool]:
+        """검증 칸 아래 ``(기준과 맞는 짝인지 한 줄, 틀린 짝으로 보이나)`` — 모르면 아무 말도 하지 않는다.
+
+        [검증 시작] 은 막지 않는다 — 일부러 다른 공정을 견주실 수도 있다."""
+        ref = self._looks.get(self.ref_path_edit.text().strip())
+        if edit is self.ref_path_edit or look is None or ref is None or look.state or ref.state:
+            return "", False
+        from ...models.folder_pair import look_at_pair
+        pair = look_at_pair(ref, look)
+        said = [i18n.KO.SETUP_PAIR_LAYER_FMT.format(ref=ref.layer, val=look.layer)] if pair.other_layer else []
+        if pair.same == 0:
+            said.append(i18n.KO.SETUP_PAIR_NONE)
+        if said:
+            return " · ".join(said), True
+        return (i18n.KO.SETUP_PAIR_SAME_FMT.format(n=pair.same) if pair.same else ""), False
 
     def set_backend_ready(self, ready: bool) -> None:
         """무거운 구성 요소가 준비됐는지 알린다 — 창을 먼저 띄우는 시작 흐름용.
