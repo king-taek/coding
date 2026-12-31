@@ -92,6 +92,16 @@ class FinishedFlow:
         if self._keep_call is None:
             self._start_keep()
 
+    def _finished_reread(self, slots) -> None:
+        """[다시 읽기] 로 새로 읽은 웨이퍼 — 고쳐진 정보파일이 '바뀐 폴더' 로 걸리지 않게 그 폴더의 지문만 다시 뜬다."""
+        run, sr = self._finished_run, self._scan
+        if run is None or run["prints"] is None or sr is None:
+            return
+        dirs = {str(it.path.parent) for n in slots if n in sr.slots
+                for it in (*sr.slots[n].ref_images, *sr.slots[n].val_images)}
+        dirs |= {str(d) for n in slots if n in sr.slots for d in (sr.slots[n].ref_dir, sr.slots[n].val_dir) if d}
+        run["prints"] = {d: p for d, p in run["prints"].items() if d not in dirs}
+
     def _on_result_saved(self) -> None:
         self._keep_finished(touched=False)
 
@@ -120,7 +130,8 @@ class FinishedFlow:
             "match": self._match_page.run_state(), "result": self._result_page.saved_state(),
             "slot_numbers": [r.slot_numbers for r in results]})
         head = {"when": run["when"], "matches": sum(len(r.matches) for r in results),
-                "misses": sum(len(r.unmatched_refs) for r in results)}
+                "misses": sum(not u.cannot for r in results for u in r.unmatched_refs),
+                "cannot": sum(bool(u.cannot) for r in results for u in r.unmatched_refs)}
         # 여러 장비면 구간의 `_input` 은 추가 검증 폴더를 모른다 — 첫 구간의 것이 넣으신 그대로다.
         return SimpleNamespace(roots=_roots_of(legs[0]["input"]), head=head, pack=pack, state=state,
                                dirs=list(dirs), run=run, keys=_keys())
@@ -129,8 +140,10 @@ class FinishedFlow:
         job, self._keep_next = self._keep_next, None
 
         def work() -> SimpleNamespace:
-            if job.run["prints"] is None:
-                job.run["prints"] = session_mod.take_prints(job.dirs)
+            prints = job.run["prints"] or {}
+            missing = [d for d in job.dirs if d not in prints]      # 처음이면 전부, [다시 읽기] 뒤면 그 웨이퍼만
+            if missing:
+                job.run["prints"] = {**prints, **session_mod.take_prints(missing)}
             session_mod.save_finished(job.roots, job.head, job.pack, job.state, job.run["prints"], job.keys)
             return job
 
@@ -172,9 +185,10 @@ class FinishedFlow:
         head = session_mod.peek_finished(roots, _types(), _keys())
         if head is None:
             return ""
-        return i18n.KO.REOPEN_BAR_FMT.format(
+        text = i18n.KO.REOPEN_BAR_FMT.format(
             when=datetime.fromtimestamp(head["when"]).strftime("%m-%d %H:%M"),
             matches=head["matches"], misses=head["misses"])
+        return text + (i18n.KO.REOPEN_BAR_CANNOT_FMT.format(n=head["cannot"]) if head["cannot"] else "")
 
     # -- 다시 열기 --------------------------------------------------------
     def _reopen_finished(self, roots: list) -> None:

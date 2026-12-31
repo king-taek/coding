@@ -644,7 +644,7 @@ class MatchPage(ProgressRowMixin, QWidget):
     RUN_ATTRS = ("_state", "_threshold", "_engine_cfg", "_slot_numbers", "_reverse", "_cross",
                  "_fast_mode", "_efficiency_mode", "_coord_mode", "_fast_results",
                  "_score_cache", "_review_scores", "_coord_classical_refs", "_coord_failed_set",
-                 "_match_coords", "_number_risk", "_precompute_elapsed")
+                 "_match_coords", "_number_risk", "_precompute_elapsed", "_cannot", "_pool_unknown")
 
     def run_state(self) -> dict:
         return {a: getattr(self, a) for a in self.RUN_ATTRS}

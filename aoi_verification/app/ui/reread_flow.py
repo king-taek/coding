@@ -134,6 +134,8 @@ class RereadFlow:
                 taken |= {m.val_path for m in new}
                 todo.append((side, new, part))
         self._result_page.mark_changed()
+        self._finished_reread({s for part in out.parts.values() for s in part.slots})
+        self._keep_finished()
         self._reread_todo = todo
         if todo:
             self._review_reread()

@@ -319,3 +319,25 @@ def test_closing_while_rereading_does_not_reopen_the_window(styled_qapp, win, tm
     end = time.monotonic() + 0.3
     spin(styled_qapp, lambda: time.monotonic() > end)
     assert win._reread is None and not win.isVisible() and not win.said
+
+
+def test_reread_result_opens_again_later(styled_qapp, win, tmp_path):
+    """[다시 읽기] 로 정보파일이 고쳐진 웨이퍼 — 끝낸 검증 기록이 '바뀐 폴더' 로 막히지 않고, 띠도 둘을 따로 센다."""
+    hidden = lot(tmp_path)
+    start(styled_qapp, win, tmp_path)
+    spin(styled_qapp, lambda: win._keep_call is None)
+    roots = [tmp_path / "ref", tmp_path / "val"]
+    assert KO.REOPEN_BAR_CANNOT_FMT.format(n=N) in win._finished_text(roots)
+    for ini, text in hidden.items():
+        ini.write_text(text, encoding="utf-8")
+    win._result_page.reread_requested.emit()
+    spin(styled_qapp, lambda: win._stack.currentWidget() is win._match_review_page)
+    win._match_review_page._on_done()
+    spin(styled_qapp, lambda: win._stack.currentWidget() is win._result_page and win._keep_call is None)
+    want = win._result_page._result.matches
+    assert "비교 못 함" not in win._finished_text(roots)
+    win._reset_for_new_session()
+    win._show_page(win._setup_page)
+    win._reopen_finished(roots)
+    spin(styled_qapp, lambda: win._reopen_call is None)
+    assert win.said == [] and win._result_page._result.matches == want

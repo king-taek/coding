@@ -1977,6 +1977,7 @@ RESUME_BAR_LOAD = "이전 입력값 불러오기"
 RESUME_BAR_CLEAR = "지우기"
 # 끝낸 검증 다시 열기 — 위와 같은 띠
 REOPEN_BAR_FMT = "{when} 에 끝낸 검증 · 매치 {matches} · 매치 없음 {misses}"
+REOPEN_BAR_CANNOT_FMT = " · 비교 못 함 {n}"
 REOPEN_BAR_OPEN = "다시 열기"
 LOAD_REOPEN = "그때 파일이 그대로인지 확인 중"
 REOPEN_FAILED_TITLE = "다시 열 수 없습니다"
