@@ -34,6 +34,9 @@ CANDIDATES_FAILED = "차순위 후보를 만들지 못했습니다"
 # 호출부에서는 이 줄 자체가 보이지 않는다(하위 호환: 문구 하나만 뜬다).
 LOADING_STAGE_FMT = "단계 {idx:02d} / {total:02d}"
 LOADING_COUNT_FMT = "진행 {done} / {total}"
+# 무엇을 세는지 아는 문구에서만 (`loading_overlay._COUNT_FMT_OF`)
+LOADING_COUNT_FOLDER_FMT = "폴더 {done} / {total}"
+LOADING_COUNT_PHOTO_FMT = "사진 {done} / {total}"
 LOADING_ETA_FMT = "남은 시간 약 {text}"
 # 표본이 모자라거나(<5) 총량을 모르는 단계 — 없는 정보를 지어내지 않는다.
 LOADING_ETA_UNKNOWN = "—"

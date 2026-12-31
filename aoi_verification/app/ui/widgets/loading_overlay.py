@@ -9,7 +9,7 @@
     │  │ ▪▪▪▪▪ │   ● 썸네일               │
     │  │▪▪▪▪▪▪▪│   ○ 매칭 준비            │
     │  │ ▪▪▪▪▪ │   62%                    │ ← 큰 진행률
-    │  ╰───────╯   진행 298 / 480         │
+    │  ╰───────╯   사진 298 / 480         │
     │              남은 시간 약 1분 20초  │
     └────────────────────────────────────┘
 
@@ -69,6 +69,26 @@ from .. import theme
 from .. import motion
 from .neon_button import NeonButton
 
+
+# 숫자 앞의 말 — 그 문구가 떠 있는 동안 **실제로 세는 것**이다(보내는 워커의 코드로 확인한 것만 적는다,
+# 로딩 화면 A안 2026-12-31).  여기 없는 문구(쌍 수 · 엑셀 줄 수 · Notch 방향 …)는 '진행' 이다.
+_COUNT_FMT_OF = (
+    (i18n.KO.LOADING_COUNT_FOLDER_FMT, (
+        i18n.KO.LOAD_SCAN, i18n.KO.LOAD_KLA_DETECT, i18n.KO.LOAD_KLA_INFO, i18n.KO.LOAD_KLA_OCR,
+        i18n.KO.KLA_FOUND_FMT.rpartition("}")[2],
+        i18n.KO.OVERKILL_LOADING_WAFERS, i18n.KO.ZO_LOADING_WAFERS)),
+    (i18n.KO.LOADING_COUNT_PHOTO_FMT, (
+        i18n.KO.LOAD_THUMBNAIL, i18n.KO.LOAD_THUMBNAIL_CROSS_B, i18n.KO.PHASE_COORD_PARSE,
+        i18n.KO.WAFER_MAP_LOADING_COORDS, i18n.KO.COORD_CAL_LOADING, i18n.KO.PHASE_FEATURE,
+        i18n.KO.LOAD_AUTO_MATCH, i18n.KO.EXCEL_REF_LOADING, i18n.KO.THRESH_PREVIEW_PHOTOS,
+        i18n.KO.THRESH_EXPORT_PHOTOS)),
+)
+
+
+def _count_fmt(message: str) -> str:
+    """문구 → 숫자 줄의 틀.  앞에 '검증 장비 2/3 — ' 이 붙는 문구가 있어 끝을 본다."""
+    return next((fmt for fmt, msgs in _COUNT_FMT_OF if message.endswith(msgs)),
+                i18n.KO.LOADING_COUNT_FMT)
 
 
 def _fmt_duration(seconds: float) -> str:
@@ -556,6 +576,7 @@ class LoadingOverlay(QWidget):
         self._wafer = _WaferMap(self._content)
         self._count_label = QLabel("", self._content)
         self._count_label.setProperty("role", "progressCount")
+        self._count_text = i18n.KO.LOADING_COUNT_FMT
         self._target_val = 0
         # 결정형 부드러운 채움 — QVariantAnimation(OutQuart) 로 프레임 균일.
         # ★ tick 마다 OutQuart 를 걸면 매 갱신이 끝에서 감속해 채움이 절뚝인다.
@@ -748,7 +769,7 @@ class LoadingOverlay(QWidget):
         total = self._wafer.maximum()
         self._wafer.setValue(v)
         self._set_text(self._count_label,
-                       i18n.KO.LOADING_COUNT_FMT.format(done=v, total=total))
+                       self._count_text.format(done=v, total=total))
         self._set_text(self._pct_label, f"{int(v * 100 / max(1, total))}%")
         self._set_done_state(v >= total and self._target_val >= total)
 
@@ -873,6 +894,7 @@ class LoadingOverlay(QWidget):
         """표제를 적는다.  줄 수가 달라지면 패널 높이도 다시 잰다 — 안 재면 옛 높이에
         두 줄이 눌려 들어가 맵 아래가 잘린다."""
         self._title_text = _wrap_friendly(message)     # 완료 표시가 꺼지면 돌아올 진짜 제목
+        self._count_text = _count_fmt(message)
         text = (i18n.KO.LOADING_DONE_TITLE if getattr(self, "_done_state", False)
                 else self._title_text)
         if self._label.text() != text:

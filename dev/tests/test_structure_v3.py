@@ -92,6 +92,41 @@ def test_work_queue_marks_finished_current_and_pending_steps(overlay):
     assert q.height() == q.ROW_H * len(steps)
 
 
+@pytest.mark.parametrize("message, text", [
+    (i18n.KO.LOAD_SCAN, "폴더 12 / 25"),
+    # 검증 장비가 여럿이면 앞에 '검증 장비 2/3 (AOI-5) — ' 가 붙는다.
+    (i18n.KO.MULTI_VAL_LEG_FMT.format(n=2, total=3, machine="AOI-5", msg=i18n.KO.LOAD_SCAN),
+     "폴더 12 / 25"),
+    (i18n.KO.LOAD_KLA_DETECT, "폴더 12 / 25"),
+    (i18n.KO.LOAD_KLA_INFO, "폴더 12 / 25"),
+    (i18n.KO.KLA_FOUND_FMT.format(side="기준"), "폴더 12 / 25"),
+    (i18n.KO.LOAD_KLA_OCR, "폴더 12 / 25"),
+    (i18n.KO.LOAD_THUMBNAIL, "사진 12 / 25"),
+    (i18n.KO.LOAD_THUMBNAIL_CROSS_B, "사진 12 / 25"),
+    (i18n.KO.PHASE_COORD_PARSE, "사진 12 / 25"),
+    (i18n.KO.PHASE_COORD, "진행 12 / 25"),        # 쌍 수(기준 × 검증)
+    (i18n.KO.PHASE_SCORING, "진행 12 / 25"),
+    (i18n.KO.NOTCH_CHECKING, "진행 12 / 25"),     # 네 방향
+    ("모르는 일", "진행 12 / 25"),
+])
+def test_the_count_line_says_what_it_counts(overlay, message, text):
+    """로딩 화면 A안(2026-12-31) — 숫자 앞에 폴더인지 사진인지 적는다.  모르면 '진행'."""
+    overlay.show_overlay(message)
+    overlay.set_progress(12, 25, message)
+    assert overlay._count_label.text() == text
+
+
+def test_the_unit_follows_the_stage(overlay):
+    """폴더 읽기 → 썸네일로 넘어가면 '폴더 25 / 25' 가 '사진 1 / 480' 이 된다."""
+    overlay.show_overlay(i18n.KO.LOAD_SCAN)
+    overlay.set_progress(25, 25, i18n.KO.LOAD_SCAN)
+    assert overlay._count_label.text() == "폴더 25 / 25"
+    overlay.set_progress(1, 480, i18n.KO.LOAD_THUMBNAIL)
+    assert overlay._count_label.text() == "사진 1 / 480"
+    overlay.set_progress(2, 480)                  # 문구 없이 불러도 하던 일의 단위다
+    assert overlay._count_label.text().startswith("사진 ")
+
+
 def test_the_count_line_is_the_single_source_of_numbers(overlay):
     """수치의 단일 출처 — 큐가 떠 있든 아니든 `진행 n / N` 줄 **하나**만 숫자를 적는다.
 
@@ -102,7 +137,7 @@ def test_the_count_line_is_the_single_source_of_numbers(overlay):
     overlay.set_progress(3, 10, i18n.KO.LOAD_SCAN)
     assert not overlay._steps.isHidden()
     assert not overlay._count_label.isHidden()
-    assert overlay._count_label.text() == i18n.KO.LOADING_COUNT_FMT.format(
+    assert overlay._count_label.text() == i18n.KO.LOADING_COUNT_FOLDER_FMT.format(
         done=3, total=10)
     assert not hasattr(overlay._steps, "_counts"), "스텝 줄이 수치를 다시 들었다"
 
