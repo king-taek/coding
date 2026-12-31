@@ -37,10 +37,11 @@
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from typing import Iterable, Optional
 
-from PyQt6.QtCore import QObject, QSize, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QSize, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QCursor, QIcon, QPixmap
 from PyQt6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout,
                               QHBoxLayout, QLabel, QListWidget,
@@ -108,6 +109,8 @@ _LOG = logging.getLogger("aoi.ui")
 # `_lookup_or_compute_score` 가 '계산하다 실패했다' 를 알리는 표식 — None(재계산 불가로 제외)
 # 과 구분한다.
 _SCORE_FAILED = object()
+# 후보가 이만큼 많으면 채점이 끝나기를 기다리게 하지 않는다 — 좌표가 있으면 가까운 순으로 먼저 다 보인다.
+_MANY_CANDS = 300
 
 
 # 채점 워커가 살아 있는 동안 파이썬 참조를 붙잡아 두는 곳 — 지역 변수로만 두면
@@ -170,6 +173,32 @@ class _CandidateScoring(QThread):
             # 워커에서 예외가 새면 오버레이가 영영 '계산 중' 으로 남는다.
             scored = []
         self.signals.done.emit(self._token, scored)
+
+
+class _NearScoring(QThread):
+    """후보를 다 보인 채 **가까운 것부터** 유사도를 하나씩 채운다(후보가 많은 좌표 실행, 2026-12-31).
+
+    다른 사진으로 가거나 창을 닫으면 :meth:`stop` — 도는 한 장만 마치고 끝난다.  아는 점수는 보관돼 있어
+    돌아오면 남은 것만 이어서 잰다.  ``fn`` 은 ``_lookup_or_compute_score`` 다(Qt 를 만지지 않는다)."""
+
+    scored = pyqtSignal(int, object, object)     # token, 후보 경로, 점수(_SCORE_FAILED = 실패)
+    ended = pyqtSignal(int)                      # token — 끝까지 다 잰 때만
+
+    def __init__(self, token: int, fn, cur, items: list) -> None:
+        super().__init__()                       # 부모 없음(`start_detached`)
+        self._token, self._fn, self._cur, self._items = token, fn, cur, items
+        self._stop = threading.Event()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def run(self) -> None:      # type: ignore[override]
+        self.setPriority(QThread.Priority.LowestPriority)      # 보고 고르시는 동안 화면이 먼저다
+        for v in self._items:
+            if self._stop.is_set():
+                return
+            self.scored.emit(self._token, v.path, self._fn(self._cur, v))
+        self.ended.emit(self._token)
 
 
 # ---------------------------------------------------------------------------
@@ -309,10 +338,10 @@ class _CandidateTile(PhotoClicks, QFrame):
 
         갈라 두면 타일은 '계산 안 함' 인데 크게보기 캡션만 거짓 백분율을
         띄우는 식으로 조용히 어긋난다 (C-2)."""
-        if self.score is None:
-            return i18n.KO.SCORE_FAILED
         if self._score_unknown:
             return i18n.KO.SCORE_NOT_COMPUTED
+        if self.score is None:
+            return i18n.KO.SCORE_FAILED
         return fmt_score(self.score, self._coord_mode, self._tolerance)
 
     def set_score(self, score: float, *, unknown: bool | None = None) -> None:
@@ -424,6 +453,7 @@ class UnmatchedReviewDialog(QDialog):
         # 채점 워커 (P-03) — 세대 번호로 늦게 온 옛 결과를 버린다.
         self._score_token = 0
         self._scoring: _CandidateScoring | None = None
+        self._near_scoring: _NearScoring | None = None      # 후보를 보인 채 뒤에서 채우는 채점
         # 헤드리스(offscreen)에서는 동기로 채점한다 — 테스트가 `_render_current()`
         # 직후에 후보 타일을 검사하므로 한 틱 뒤로 미루면 성립하지 않는다.
         # (`widgets/zoom_window.py` 의 원본 로더가 쓰는 것과 같은 게이트.)
@@ -445,6 +475,7 @@ class UnmatchedReviewDialog(QDialog):
         # 현재 후보 타일들 + 후보 집합 키(같은 슬롯 재사용 판단, #1b).
         self._cand_tiles: list[_CandidateTile] = []
         self._last_cand_key: tuple | None = None
+        self._tile_by_path: dict = {}
         self._close_prompted = False
         # 확정 토스트를 지우는 타이머 — 첫 확정 때 만들어 재사용한다(`_show_toast`).
 
@@ -836,14 +867,26 @@ class UnmatchedReviewDialog(QDialog):
         # 새 세대 — 아직 돌고 있는 옛 채점의 결과는 이 번호가 달라 버려진다.
         self._score_token += 1
         token = self._score_token
+        self._stop_near_scoring()
         # 쌍당 조회 1회(C-5)의 메모는 **세대마다 새로** 시작한다.
         self._pair_memo = {}
         scored: list[tuple[float, ImageItem]] = []
         coord_reuse = False
         if candidates:
-            # 후보 풀이 300장 이상이면 효율 모드 선계산 점수를 재사용해 CPU 재계산을
-            # 건너뛴다(즉시 표시). 미만이면 기존처럼 캐시 miss 를 그 자리 계산 (#1).
-            allow_compute = len(candidates) < 300
+            # 후보 풀이 300장 이상이면 기다리게 하지 않는다 (#1):
+            #   · 좌표로 견줄 수 있으면 가까운 순으로 **모두** 보이고 유사도는 뒤에서 채운다
+            #     (좌표 실행은 이웃이 없는 사진의 선계산이 빈 목록이라 후보가 0장이었다).
+            #   · 아니면 선계산 점수를 그대로 쓴다.  그것도 없을 때만 아래 로딩([중지] 있음)으로 계산한다.
+            many = len(candidates) >= _MANY_CANDS
+            if many and self._has_places(cur, candidates):
+                known = [(self._known_score(cur.slot, Path(cur.path), Path(v.path)), v)
+                         for v in candidates]
+                missing = any(s is None for s, _v in known)
+                self._apply_scored(token, cur, cand_key, known, fill_later=missing)
+                if missing:
+                    self._start_near_scoring(token, cur)
+                return
+            allow_compute = not many or not self._has_precomputed(cur, candidates)
             # 그 재사용이 **좌표 거리 점수**면 유사도 %로 찍지 않는다 (C-2).
             coord_reuse = _reuses_coord_scores(
                 self._session_coord_mode, allow_compute, self._fast_results,
@@ -869,6 +912,54 @@ class UnmatchedReviewDialog(QDialog):
                            score_unknown=coord_reuse)
 
     # ------------------------------------------------------------------
+    def _has_places(self, cur: MissEntry, candidates: list) -> bool:
+        """이 사진과 후보의 자리를 매칭 좌표로 견줄 수 있는가(하나라도)."""
+        coords = self._match_coords.get(cur.side) or {}
+        here = coords.get(Path(cur.path)) if self._session_coord_mode else None
+        return here is not None and any(
+            place_of(here, coords.get(Path(v.path))) is not None for v in candidates)
+
+    def _has_precomputed(self, cur: MissEntry, candidates: list) -> bool:
+        """점수 없이도 보일 후보가 있는가 — 선계산 목록이나 점수 캐시에."""
+        ref_path = Path(cur.path)
+        paths = {Path(v.path) for v in candidates}
+        if any(Path(vp) in paths
+               for vp, _s in self._fast_results.get((cur.slot, ref_path)) or ()):
+            return True
+        return any(self._known_score(cur.slot, ref_path, p) is not None for p in paths)
+
+    def _start_near_scoring(self, token: int, cur: MissEntry) -> None:
+        """점수가 비어 있는 타일을 **화면 순서대로** 뒤에서 채운다."""
+        w = _NearScoring(token, self._lookup_or_compute_score, cur,
+                         [t.item for t in self._cand_tiles if t.score is None])
+        w.scored.connect(self._on_near_scored)
+        w.ended.connect(self._on_near_ended)
+        self._near_scoring = w
+        start_detached(w, _LIVE_SCORINGS)
+
+    def _on_near_scored(self, token: int, path, score) -> None:
+        if token != self._score_token:
+            return                                # 다른 사진으로 갔다 — 옛 사진의 점수다
+        t = self._tile_by_path.get(path)
+        if t is not None:
+            t.set_score(None if score is _SCORE_FAILED else score, unknown=False)
+
+    def _on_near_ended(self, token: int) -> None:
+        """다 쟀다 — 이제 [유사도 순] 도 고를 수 있다.  보시던 순서는 그대로 둔다."""
+        if token != self._score_token:
+            return
+        self._near_scoring = None
+        order = sorted(self._cand_tiles, key=lambda t: (t.score is None, -(t.score or 0.0)))
+        for i, t in enumerate(order):
+            t.rank = i
+        self._by_distance = False
+        self._show_order(True, known=True)
+
+    def _stop_near_scoring(self) -> None:
+        w, self._near_scoring = self._near_scoring, None
+        if w is not None:
+            w.stop()
+
     def _start_scoring(self, token: int, cur: MissEntry, candidates: list,
                        allow_compute: bool, need: int, cand_key: tuple) -> None:
         """채점 워커를 띄운다 — 결과가 오면 `_on_scoring_done` 이 이어서 그린다."""
@@ -912,17 +1003,19 @@ class UnmatchedReviewDialog(QDialog):
 
     # ------------------------------------------------------------------
     def _apply_scored(self, token: int, cur: MissEntry, cand_key: tuple,
-                      scored: list, *, score_unknown: bool = False) -> None:
+                      scored: list, *, score_unknown: bool = False,
+                      fill_later: bool = False) -> None:
         """점수가 나온 뒤의 그리기 — 동기·워커 두 경로가 함께 쓴다.
 
         ``score_unknown`` 이면 점수가 유사도가 아니므로(좌표 거리 재사용, C-2)
-        수치 대신 '계산 안 함' 을 보여 준다.  정렬은 그대로다."""
+        수치 대신 '계산 안 함' 을 보여 준다.  정렬은 그대로다.
+        ``fill_later`` 면 점수 없는 후보는 뒤에서 채울 것이라 '계산 안 함' 이고, 다 찰 때까지 가까운 순이다."""
         if token != self._score_token:
             return
         # 계산에 실패한 후보(점수 None)는 실제 점수들 뒤로 보낸다.
         scored = sorted(scored, key=lambda x: (x[0] is not None, x[0] or 0.0),
                         reverse=True)
-        self._by_distance = score_unknown and bool(scored)      # 점수가 곧 좌표 거리 — 유사도 순은 없다(C-2)
+        self._by_distance = (score_unknown or fill_later) and bool(scored)      # 점수가 곧 좌표 거리 — 유사도 순은 없다(C-2)
         if not scored:
             self._clear_grid()
             self._cand_tiles = []
@@ -943,7 +1036,7 @@ class UnmatchedReviewDialog(QDialog):
                 t = by_path.get(v.path)
                 if t is None:
                     continue
-                t.set_score(s, unknown=score_unknown)
+                t.set_score(s, unknown=score_unknown or (fill_later and s is None))
                 ordered.append(t)
             self._cand_tiles = ordered
         else:
@@ -955,11 +1048,12 @@ class UnmatchedReviewDialog(QDialog):
                                       size=self._cand_px,
                                       coord_mode=self._coord_mode,
                                       tolerance=self._tolerance,
-                                      score_unknown=score_unknown)
+                                      score_unknown=score_unknown or (fill_later and s is None))
                 tile.selected.connect(self._on_tile_selected)
                 tile.view_requested.connect(self._on_tile_view)
                 self._cand_tiles.append(tile)
             self._last_cand_key = cand_key
+            self._tile_by_path = {t.item.path: t for t in self._cand_tiles}
 
         fmt = (i18n.KO.UNMATCHED_CAND_COUNT_PLAIN_FMT if self._session_coord_mode
                else i18n.KO.UNMATCHED_CAND_COUNT_FMT)
@@ -1035,6 +1129,9 @@ class UnmatchedReviewDialog(QDialog):
             t.setVisible(True)
         for i, t in enumerate(self._cand_tiles):
             self._grid.addWidget(t, i // cols, i % cols)
+        # 자리를 지금 잡는다 — 다음 이벤트까지 두면 새 타일이 모두 왼쪽 위에 겹친 채 한 번 그려져, 안 보이는
+        # 수백 장까지 사진을 읽느라 보이는 9장이 맨 나중에 떴다(325장: 3.3초 → 0.4초).
+        QApplication.sendEvent(self._scroll, QEvent(QEvent.Type.LayoutRequest))
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
@@ -1107,9 +1204,9 @@ class UnmatchedReviewDialog(QDialog):
                           on_computed=None) -> list[tuple[float, ImageItem]]:
         """후보들의 (score, item) 목록 — 내림차순 정렬 전.
 
-        후보 풀이 300장 이상(``allow_compute=False``)이면 효율 모드 선계산
+        ``allow_compute=False``(후보 300장 이상 · 선계산 있음)면 효율 모드 선계산
         top-K(``_fast_results``)를 그대로 재사용하고, 그게 없으면 점수 캐시 hit
-        만 사용한다(둘 다 **CPU 재계산 없음**). 300장 미만이면 캐시 miss 를
+        만 사용한다(둘 다 **CPU 재계산 없음**).  그 밖에는 캐시 miss 를
         그 자리에서 계산한다 (#1)."""
         if not allow_compute:
             fres = self._fast_results.get((cur.slot, Path(cur.path)))
@@ -1386,6 +1483,7 @@ class UnmatchedReviewDialog(QDialog):
         C++ 객체가 먼저 사라져도 안전하다(`widgets/zoom_window.py` 와 같은 처방).
         ``_score_token`` 을 올려 두면 혹시 남은 연결이 있어도 옛 세대로 버려진다."""
         self._score_token += 1
+        self._stop_near_scoring()
         w = self._scoring
         if w is None:
             return
