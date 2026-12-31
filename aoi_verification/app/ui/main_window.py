@@ -3290,8 +3290,10 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
         # 단일 실행이면 장비 버튼을 감춘다(여러 장비면 `_multi_show_result` 가 다시 건다).
         self._result_page.set_equipments([], 0, None)
         kept, self._kept_export = self._kept_export, None
-        if kept is not None and kept[2] is not None:
-            self._result_page.restore_export_state((False, None, kept[2]))
+        if self._multi_showing_result:
+            self._kept_export = kept        # 장비가 여럿이면 장비 버튼까지 건 뒤에 견준다(`_multi_show_result`)
+        elif kept is not None and kept[2] is not None:
+            self._result_page.return_from_review(kept[2])
         # 결과 화면에 머문 채 장비만 바꿔 보는 것(`_on_equip_requested`)은 끝낸 때가 아니다.
         arrived = self._going_to is not self._result_page
         self._show_page(self._result_page)

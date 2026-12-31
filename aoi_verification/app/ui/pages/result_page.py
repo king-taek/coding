@@ -102,6 +102,7 @@ class ResultPage(QWidget):
         self._kept = False
         # 저장한 뒤에 결과가 바뀌었다 — 저장한 파일은 옛 결과다(`mark_changed`).  다시 저장하면 지운다.
         self._resave = False
+        self._saved_picks = None            # 마지막으로 저장한 짝들(:meth:`_picks`) — 검토를 다녀온 결과와 견준다
         # 검토하시는 동안 뒤에서 준비한 것(`workers/review_ahead.ReviewAhead`, 없으면 None) — 창이 넣고 뺀다.
         self._ahead = None
         # 여러 검증 장비 — 엑셀 저장 때 장비마다의 결과를 받아 오는 함수(None = 한 장비).
@@ -385,9 +386,10 @@ class ResultPage(QWidget):
             n_unmatched > 0 and self._val_pool is not None
         )
         if n_unmatched > 0:
+            n_cannot = sum(1 for u in result.unmatched_refs if u.cannot)       # 위 숫자처럼 '매치 없음' 과 따로 센다
             self.review_unmatched_btn.setText(
-                f"{i18n.KO.BTN_REVIEW_UNMATCHED} ({n_unmatched})"
-            )
+                f"{i18n.KO.BTN_REVIEW_UNMATCHED} ({n_unmatched - n_cannot})"
+                + (f" · {i18n.KO.STAT_CANNOT} ({n_cannot})" if n_cannot else ""))
         else:
             self.review_unmatched_btn.setText(i18n.KO.BTN_REVIEW_UNMATCHED)
 
@@ -614,6 +616,23 @@ class ResultPage(QWidget):
         self._untouched = any(state[3:])
         self._refresh_save_target()
 
+    def _picks(self) -> set:
+        """엑셀에 적히는 판정 전부 — 매치와 짝 없는 사진(장비가 여럿이면 모두)."""
+        results = self._results_provider() if self._results_provider else [self._result]
+        return {(i, *x) for i, r in enumerate(getattr(r, "result", r) for r in results) if r is not None
+                for x in ([(m.slot, m.ref_path, m.val_path) for m in r.matches]
+                          + [(u.slot, u.path, u.side, u.cannot) for u in r.unmatched_refs])}
+
+    def return_from_review(self, target: Path) -> None:
+        """검토를 다녀와 결과가 다시 그려졌다 — 고른 이름을 잇고, 저장한 것과 같으면 '저장했음' 도 잇는다.
+        달라졌으면 저장한 파일은 옛 결과라 '다시 저장 필요' 를 남긴다."""
+        now, before = self._saved_picks or (False, None)
+        same = before is not None and self._picks() == before
+        if before is not None:
+            self._resave = not same
+            self._resave_label.setVisible(self._resave)
+        self.restore_export_state((same and now, target if same and now else None, target, same and not now))
+
     # -- 끝낸 검증 다시 열기(`ui/finished_flow.py`) ---------------------
     def saved_state(self) -> dict:
         return {"target": self._target_path, "fields": self._title_fields,
@@ -629,6 +648,7 @@ class ResultPage(QWidget):
         for chk, on in zip((self.unmatched_original_chk, self.original_quality_chk), state["options"]):
             chk.setChecked(on)
         self.restore_export_state((False, None, state["target"], state["exported"]))
+        self._saved_picks = (False, self._picks()) if state["exported"] else None
 
     def set_ahead(self, ahead) -> None:
         self._ahead = ahead
@@ -741,6 +761,7 @@ class ResultPage(QWidget):
         """[검증 시작] 때 정한 제목 칸 추천값 — 저장 창이 이름 아래에 보여 준다."""
         self._title_fields = dict(fields) if fields else None
         self._resave = False                # 새 검증 — 지난 결과의 표시를 물려받지 않는다
+        self._saved_picks = None
 
     def _ask_save_name(self, target: Path):
         """저장 직전에 이름을 확인받는다 — 취소면 ``None``, 아니면 저장할 경로.
@@ -767,6 +788,7 @@ class ResultPage(QWidget):
     def _on_export_done(self, path: str) -> None:
         self._loading.hide_overlay()
         self._exported = True
+        self._saved_picks = (True, self._picks())       # (이번에 저장했나, 저장한 짝들)
         self._resave = False
         self._resave_label.setVisible(False)
         # 시트를 닫아도 '저장했다' 는 사실이 화면에 남는다(자리 예약 라벨).

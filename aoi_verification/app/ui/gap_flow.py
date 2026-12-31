@@ -210,7 +210,10 @@ class GapFlow:
         if len(names) < 2:
             return names
         from .widgets.slot_select_dialog import SlotSelectDialog
-        words = {self._gap_wafer(g): " · ".join(gap_words([g], self._gap_sides())) for g in self._seen_gaps()}
+        words: dict = {}
+        for g in self._seen_gaps():             # 한 웨이퍼가 양쪽 다 모자랄 수 있다
+            words.setdefault(self._gap_wafer(g), []).append(g)
+        words = {n: " · ".join(gap_words(gs, self._gap_sides())) for n, gs in words.items()}
         dlg = SlotSelectDialog(names, preselected=names if all_on else (), title=title, parent=self,
                                notes={n: " ".join(words.get(n, "").replace(n, "").split()) for n in names})
         sheets.run(dlg)

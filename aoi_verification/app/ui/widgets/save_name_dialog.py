@@ -79,20 +79,25 @@ def compose_title(fields: dict[str, str]) -> str:
     return " ".join(_compose(g, tag).split())
 
 
+def _with_aoi(machine: str) -> str:
+    """자재도 Layer 도 모를 때 이름 맨 앞 — 호기에 AOI 가 이미 있으면 또 붙이지 않는다(엑셀 머리칸과 같게)."""
+    return machine if "aoi" in machine.lower() else f"AOI {machine}"
+
+
 def _compose(g: dict[str, str], tag: str) -> str:
     if "machine" in g:
         if not tag:
-            return i18n.KO.EXTRACT_FILE_TITLE_FALLBACK_FMT.format(machine=g["machine"])
+            return i18n.KO.EXTRACT_FILE_TITLE_FALLBACK_FMT.format(machine=_with_aoi(g["machine"]))
         return i18n.KO.EXTRACT_FILE_TITLE_FMT.format(machine=g["machine"], tag=tag)
     if g.get("cross"):
         if not tag:
             return i18n.KO.CROSS_FILE_TITLE_FALLBACK_FMT.format(
-                val=g.get("val", ""), ref=g.get("ref", ""))
+                val=g.get("val", ""), ref=_with_aoi(g.get("ref", "")))
         return i18n.KO.CROSS_FILE_TITLE_FMT.format(
             val=g.get("val", ""), ref=g.get("ref", ""), tag=tag)
     if not tag:
         return i18n.KO.RESULT_FILE_TITLE_FALLBACK_FMT.format(
-            val=g.get("val", ""), ref=g.get("ref", ""))
+            val=_with_aoi(g.get("val", "")), ref=g.get("ref", ""))
     return i18n.KO.RESULT_FILE_TITLE_FMT.format(
         val=g.get("val", ""), ref=g.get("ref", ""), tag=tag)
 

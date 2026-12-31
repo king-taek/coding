@@ -375,3 +375,22 @@ def test_server_gone_is_not_a_missing_folder(tmp_path, monkeypatch):
     assert [g.kind for g in wg.survey([look], {}, gather=True).gaps] == [wg.UNREAD]
     folder.parent.mkdir()
     assert [g.kind for g in wg.survey([look], {}, gather=True).gaps] == [wg.NO_FOLDER]
+
+
+def test_a_wafer_short_on_both_sides_names_both(styled_qapp, win, tmp_path, monkeypatch):
+    """기준도 검증도 모자란 웨이퍼 — 고르는 창의 까닭에 한쪽만 남았다(재점검 2026-12-31)."""
+    from aoi_verification.app.ui.widgets import slot_select_dialog as ssd
+    short_lot(tmp_path)
+    for p in sorted((tmp_path / "ref/W2").glob("*.jpeg"))[3:]:
+        p.unlink()
+    _page, _bar = go(styled_qapp, win, tmp_path)
+    got = {}
+    real = ssd.SlotSelectDialog
+
+    def make(names, **k):
+        got.update(k["notes"])
+        return real(names, **k)
+    monkeypatch.setattr(ssd, "SlotSelectDialog", make)
+    monkeypatch.setattr("aoi_verification.app.ui.gap_flow.sheets.run", lambda *a, **k: 0)
+    win._pick_wafers(["W2", "W3"], "제목")
+    assert "기준" in got["W2"] and "검증" in got["W2"] and "3장" in got["W2"] and "2장" in got["W2"]

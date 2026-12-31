@@ -370,3 +370,18 @@ def test_undecided_offset_is_told(styled_qapp, win, tmp_path):
     win.said.clear()
     win._on_reread_done(Reread(parts={"ref": Part(slots=("W2",))}, undecided=True))
     assert win.said[0][0] == KO.COORD_CAL_UNDECIDED_TITLE
+
+
+def test_cannot_is_counted_and_named_apart_everywhere(styled_qapp, win, tmp_path, monkeypatch):
+    """'비교 못 함' 사진 — 아래 버튼 숫자도, [눈으로 비교] 창의 제목도 '매치 없음' 이라고 하지 않는다(재점검 2026-12-31)."""
+    from aoi_verification.app.ui.widgets.unmatched_review_dialog import UnmatchedReviewDialog
+    lot(tmp_path)
+    start(styled_qapp, win, tmp_path)
+    page = win._result_page
+    miss = tiles(page)[KO.STAT_NO_MATCH]
+    assert page.review_unmatched_btn.text() == f"{KO.BTN_REVIEW_UNMATCHED} ({miss}) · {KO.STAT_CANNOT} ({N})"
+    seen = []
+    monkeypatch.setattr("aoi_verification.app.ui.pages.result_page.sheets.run",
+                        lambda dlg, **k: seen.append(dlg.windowTitle()) if isinstance(dlg, UnmatchedReviewDialog) else 0)
+    page._review_unmatched_photos([u for u in page._result.unmatched_refs if u.cannot])
+    assert seen == [KO.CANNOT_REVIEW_TITLE.format(n=N)]

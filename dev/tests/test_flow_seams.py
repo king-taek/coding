@@ -129,3 +129,49 @@ def test_slot_numbers_survive_a_reread():
     assert lot_info.read_active_slot.cache_info().currsize == 1
     coords.clear_caches()
     assert lot_info.read_active_slot.cache_info().currsize == 0
+
+
+def _saved(app, w, monkeypatch):
+    """[엑셀로 저장] 을 누른 것과 같은 상태 — 파일은 만들지 않는다."""
+    r = w._result_page
+    monkeypatch.setattr(r, "_offer_open_saved_file", lambda: None)
+    r._target_path = w._working_xlsx
+    r._on_export_done(str(w._working_xlsx))
+    app.processEvents()
+    assert r._exported and not r.has_unsaved_result()
+    return r
+
+
+def _again(app, w, change=None):
+    w._reenter_review()
+    page = w._match_review_page
+    if change:
+        change(page)
+    page._on_done()
+    spin(app, lambda: w._stack.currentWidget() is w._result_page and w._keep_call is None and w._keep_next is None)
+
+
+@pytest.mark.parametrize("path", ["저장", "다시 연 것"])
+def test_visiting_the_review_after_saving(styled_qapp, win, tmp_path, roots, monkeypatch, path):    # noqa: F811
+    """저장한 뒤 검토에 다녀오면 — 그대로면 '저장했음' 이 이어지고, 바꿨으면 '다시 저장 필요', 되돌리면 다시 풀린다(재점검 2026-12-31)."""
+    lot(tmp_path, broken=())
+    start(styled_qapp, win, tmp_path)
+    spin(styled_qapp, lambda: win._keep_call is None and win._keep_next is None)
+    r = _saved(styled_qapp, win, monkeypatch)
+    if path == "다시 연 것":
+        win._keep_finished(touched=False)
+        spin(styled_qapp, lambda: win._keep_call is None and win._keep_next is None)
+        reopen(styled_qapp, win, roots)
+        r = win._result_page
+        assert not r._exported and not r.has_unsaved_result()
+    name = r._target_path
+    _again(styled_qapp, win)
+    assert not r.has_unsaved_result() and r._resave_label.isHidden() and r._target_path == name
+    assert r._exported == (path == "저장")                          # 다시 연 결과는 덮기 전에 이름 창으로 묻는다
+
+    def drop(page):
+        page._unmatched_keys.add(page.all_matches()[0].key)
+    _again(styled_qapp, win, drop)
+    assert r.has_unsaved_result() and not r._resave_label.isHidden()
+    _again(styled_qapp, win, lambda page: page._unmatched_keys.clear())
+    assert not r.has_unsaved_result() and r._resave_label.isHidden()

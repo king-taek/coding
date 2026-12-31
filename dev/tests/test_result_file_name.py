@@ -219,11 +219,15 @@ def test_compose_title():
     assert compose_title({**f, "material": "", "sm": "GFW"}) == \
         "4F-AOI-03 RDL4_GFW 검증(AOI-24 기준).xlsx"
     assert compose_title({**f, "layer": " ", "material": ""}) == \
-        "AOI 4F-AOI-03 검증 (AOI-24 기준).xlsx"
+        "4F-AOI-03 검증 (AOI-24 기준).xlsx"
     ex = {"machine": "17", "layer": "RDL4", "material": "TB500"}
     assert compose_title(ex) == "17 TB500_RDL4 Defect 추출.xlsx"
     assert compose_title({**ex, "sm": "GFW"}) == "17 TB500_RDL4_GFW Defect 추출.xlsx"
     assert compose_title({**ex, "layer": "", "material": ""}) == "AOI 17 Defect 추출.xlsx"
+    # 호기에 AOI 가 이미 있으면 두 번 적지 않는다(엑셀 머리칸과 같게, 재점검 2026-12-31)
+    assert compose_title({**ex, "machine": "AOI-5", "layer": "", "material": ""}) == "AOI-5 Defect 추출.xlsx"
+    assert compose_title({"cross": "1", "ref": "AOI-3", "val": "AOI-5"}) == "AOI-3 vs AOI-5 교차검증.xlsx"
+    assert compose_title({"ref": "3", "val": "5"}) == "AOI 5 검증 (3 기준).xlsx"
     # 장비 칸을 비워도 이름에 이중 공백이 남지 않는다.
     assert "  " not in compose_title({**f, "val": ""})
 
