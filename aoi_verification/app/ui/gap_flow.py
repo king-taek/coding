@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import QMessageBox
 from .. import i18n
 from ..coords import kla_info
 from ..models.lot_info import wafer_name
-from ..models.slot import LOT_SEP, ImageItem, Slot, lot_of, slot_label, wafer_title
+from ..models.slot import LOT_SEP, ImageItem, Slot, lot_of, slot_label
 from ..workers import wafer_gaps as wg
 from . import deferred
 from .detached import BgCall, start_detached
@@ -38,7 +38,7 @@ class GapFlow:
     _gap_adding = False            # 그것이 [다시 확인] 인가 — 선별에 사진을 더하는 것은 이것뿐이다
     _gap_pool = None               # 새로 온 기준 사진의 썸네일
     _gap_empty_ids: dict = {}      # 그중 KLA 폴더 → WaferID — 사진이 오면 처음 읽을 때처럼 slot명으로 쓴다
-    _gap_empty_names: dict = {}    # 그 폴더 → 화면에 적을 이름(확인하는 일꾼이 읽어 온다)
+    _gap_empty_names: dict = {}    # 그 폴더 → (폴더 이름, WaferID, 번호) — 확인하는 일꾼이 읽어 온다
     _gap_empty: dict = {}          # 추출에서 사진이 없어 빠진 폴더 {이름 → 폴더}
 
     # -- 무엇을 볼까 --------------------------------------------------------
@@ -113,7 +113,8 @@ class GapFlow:
             for n, d in empty.items():
                 lot = lot_of(n)
                 head = f"{lot}{LOT_SEP}" if lot else ""
-                names[n] = head + wafer_title(*wafer_name(d))
+                shown, no = wafer_name(d)
+                names[n] = (n, head + shown, no)
                 wid = kla_info.read_wafer_id(d)
                 if wid:
                     ids[n] = head + wid
@@ -195,7 +196,8 @@ class GapFlow:
         new: dict = {}
         for look, _f, _p in res.added:
             name = self._gap_empty_ids.get(look.slot)
-            if name and look.slot not in self._scan.slots and name not in self._scan.slots and name not in new.values():
+            taken = (*self._scan.slots, *self._scan.dropped, *new.values())     # 뺀 웨이퍼도 — [다시 넣기] 가 그 이름을 되살린다
+            if name and look.slot not in taken and name not in taken:
                 new[look.slot] = name
 
         def fix(look):
@@ -234,7 +236,7 @@ class GapFlow:
         return [g for g in self._gaps if self._gap_wafer(g) not in dropped]
 
     def _gap_titles(self) -> dict:
-        return {**self._gap_empty_names, **self._wafer_names()}
+        return self._wafer_names(self._gap_empty_names)
 
     def _show_gaps(self) -> None:
         if self._cross_stage == "B":        # 2차 선별 화면에는 이 줄이 없다

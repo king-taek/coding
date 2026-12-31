@@ -3402,9 +3402,10 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
         """
         return slot_numbers_of(self._scan, getattr(self, "_kla_folders", None))
 
-    def _wafer_names(self) -> dict:
+    def _wafer_names(self, more: dict | None = None) -> dict:
         """화면에 slot명 대신 적을 ``{slot명 → WaferID(#카세트 슬롯 번호)}``.
 
+        ``more`` = 스캔 결과에 없는 폴더 ``{이름 → (폴더 이름, WaferID, 번호)}`` — 같은 웨이퍼인지 함께 견준다.
         짝을 찾은 KLA 웨이퍼는 slot명이 이미 WaferID 지만, 짝 없는 것은 slot명이 폴더 이름(검사 시각)이다."""
         sr = self._scan
         if sr is None:
@@ -3420,7 +3421,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
             if key not in self._shown_nos:
                 self._shown_nos[key] = slot_numbers_of(SimpleNamespace(slots={n: s}), kla).get(n, "")
             nums[n] = self._shown_nos[key]
-        out = {n: (n, n, nums.get(n, "")) for n in (*sr.slots, *gone)}
+        out = {**(more or {}), **{n: (n, n, nums.get(n, "")) for n in (*sr.slots, *gone)}}
         for metas in (getattr(self, "_slot_meta_ref", None), getattr(self, "_slot_meta_val", None)):
             for n, m in (metas or {}).items():
                 if m.get("slot") and (n in sr.slots or n in gone):

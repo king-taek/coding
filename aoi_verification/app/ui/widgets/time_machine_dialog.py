@@ -711,6 +711,8 @@ class TimeMachineDialog(DropTarget, QDialog):
         self._wafer: Optional[Path] = None
         self._start_photo: Optional[Path] = None
         self._session: Optional[TM.Session] = None
+        self._open_names: dict = {}
+        self._reread_names: dict = {}
         self._shown_names: dict = {}         # 웨이퍼 폴더 → 화면에 적을 이름(`_shown_name`)
         self._sess_cache: Dict[tuple, TM.Session] = {}   # (기준 key, 웨이퍼) → 준비한 세션(같은 LOT 동안)
         # 아래 줄 — 기준 단위의 웨이퍼를 차례로 이어 붙인 결함 (웨이퍼, 사진).  웨이퍼마다 사진 목록은 일꾼이 읽는다.
@@ -1136,10 +1138,16 @@ class TimeMachineDialog(DropTarget, QDialog):
         self._add_gen += 1
         self._loading.show_overlay(_KO.TM_OPENING, cancelable=True, cancel_label=_KO.BTN_CANCEL)
         self._loading.set_progress(0, 0, _KO.TM_OPENING)
-        self._shown_names = {}
         clear_caches()                    # 못 읽은 답이 잠깐 기억돼 있다
         self._reread_lot = Path(lot)
-        bg = BgCall(lambda: TM.units_of_lot(lot), gen=self._add_gen)
+        shown, names = [*self._shown_names], {}
+        self._reread_names = names
+
+        def work():
+            units = TM.units_of_lot(lot)
+            names.update({w: TM.wafer_shown(w) for w in shown})      # 화면 스레드가 다시 읽지 않게
+            return units
+        bg = BgCall(work, gen=self._add_gen)
         bg.done.connect(self._on_reread)
         self._bg = bg
         start_detached(bg, _LIVE)
@@ -1153,6 +1161,7 @@ class TimeMachineDialog(DropTarget, QDialog):
             self._say(_KO.TM_FAILED_FMT.format(detail=err or "—"), kind="warn")
             self._resume_prepare()
             return
+        self._shown_names = dict(self._reread_names)
         here = self._here()
         old = {u.key: u for u in self._units}
         fresh = {u.key: u for u in units if u.wafer_dirs or u.unread}
@@ -1232,7 +1241,15 @@ class TimeMachineDialog(DropTarget, QDialog):
         if not CONFIG.is_image(p.name):
             remember_folder(p)
 
-        bg = BgCall(lambda: TM.open_path(p), gen=self._gen)
+        names: dict = {}
+        self._open_names = names
+
+        def work():
+            op = TM.open_path(p)
+            if op is not None and op.wafer is not None:
+                names[op.wafer] = TM.wafer_shown(op.wafer)
+            return op
+        bg = BgCall(work, gen=self._gen)
         bg.done.connect(self._on_opened)
         self._bg = bg
         start_detached(bg, _LIVE)
@@ -1252,7 +1269,8 @@ class TimeMachineDialog(DropTarget, QDialog):
             else:
                 self._say(_KO.TM_NOTHING, kind="warn")
             return
-        self._shown_names = {}
+        # 첫 그림은 여는 일꾼이 읽은 이름으로(비운 뒤 화면 스레드가 다시 읽지 않게) — 기준 웨이퍼를 읽고 나면 새 값으로 바꾼다.
+        self._shown_names = dict(self._open_names)
         clear_caches()                    # 새 LOT — 폴더 단위 캐시를 비운다(좌표 규칙: 검증을 새로 시작할 때)
         self._sess_cache.clear()
         self._manual_offsets.clear()
@@ -1487,6 +1505,7 @@ class TimeMachineDialog(DropTarget, QDialog):
             return
         if not self._overlay_taken():
             self._loading.hide_overlay()
+        self._shown_names.pop(sess.base_wafer, None)          # 일꾼이 방금 새로 읽었다(`TM.prepare`)
         # 일꾼이 계속 채우는 표와 섞이지 않게 화면 몫은 따로 둔다(표는 시그널로 하나씩 받는다).
         self._use_session(dataclasses.replace(sess, units=list(sess.units), tables={}))
         self._sess_cache[(sess.base_unit.key, str(sess.base_wafer))] = self._session

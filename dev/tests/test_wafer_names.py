@@ -215,22 +215,25 @@ def test_same_wafer_folders_on_the_red_line(tmp_path):
     assert [n for _d, _o, n in T.named_no_flt(tmp_path / "LOT")] == ["W6(#6)", "W6(#6) · W6 재검"]
 
 
+def listed_kla(tmp_path, name, wid, no, have):
+    """목록에 사진 8장이 적힌 KLA 폴더 — ``have`` 장만 와 있다."""
+    from .test_reread_flow import real_photos
+    d = tmp_path / "ref" / name
+    d.mkdir(parents=True)
+    names = [f"{name[-2:]}_{i}.jpg" for i in range(1, 9)]
+    rows = "".join(f"TiffFileName {n};\nDefectList\n 1 1 1 1 1 0 0;\n" for n in names)
+    (d / "x.001").write_text(f'WaferID "{wid}";\nSlot {no};\nDiePitch 1 1;\n{rows}EndOfFile;\n', encoding="utf-8")
+    real_photos([d / n for n in names[:have]])
+    return [d / n for n in names[have:]]
+
+
 def test_empty_kla_folder_is_named_by_wafer_after_its_photos_arrive(styled_qapp, win, tmp_path):    # noqa: F811
     """Defect 추출 — 빠졌던 KLA 폴더가 [다시 확인] 으로 오면 선별 화면과 엑셀도 처음 읽은 웨이퍼처럼 WaferID 로 부른다."""
     from .test_reread_flow import real_photos
     from .test_wafer_gaps import go, settle
 
-    def lot(name, wid, no, photos):
-        d = tmp_path / "ref" / name
-        d.mkdir(parents=True)
-        names = [f"{wid}_{i}.jpg" for i in range(1, 9)]
-        rows = "".join(f"TiffFileName {n};\nDefectList\n 1 1 1 1 1 0 0;\n" for n in names)
-        (d / "x.001").write_text(f'WaferID "{wid}";\nSlot {no};\nDiePitch 1 1;\n{rows}EndOfFile;\n', encoding="utf-8")
-        if photos:
-            real_photos([d / n for n in names])
-        return [d / n for n in names]
-    lot(KLA, "34155087EWC0", 20, True)
-    late = lot("2026-09-24-19-12_21", "34155086EWF1", 21, False)
+    listed_kla(tmp_path, KLA, "34155087EWC0", 20, 8)
+    late = listed_kla(tmp_path, "2026-09-24-19-12_21", "34155086EWF1", 21, 0)
     (tmp_path / "val").mkdir()
     page, bar = go(styled_qapp, win, tmp_path, extract=True)
     assert "34155086EWF1(#21)" in bar.label.full_text()
@@ -244,3 +247,26 @@ def test_empty_kla_folder_is_named_by_wafer_after_its_photos_arrive(styled_qapp,
     win._run_gap_survey(False)
     settle(styled_qapp, win)
     assert bar.isHidden()
+
+
+def test_late_folder_of_a_dropped_wafer_keeps_its_own_name(styled_qapp, win, tmp_path):    # noqa: F811
+    """같은 웨이퍼를 두 번 찍은 LOT — 하나를 뺀 뒤 다른 하나에 사진이 오면 그 이름을 물려받아, [다시 넣기] 가 덮어썼다."""
+    from .test_reread_flow import real_photos
+    from .test_wafer_gaps import go, settle
+    a, b = "2026-09-24-19-02_20", "2026-09-25-08-00_20"
+    listed_kla(tmp_path, a, "34155087EWC0", 20, 4)
+    late = listed_kla(tmp_path, b, "34155087EWC0", 20, 0)
+    listed_kla(tmp_path, "2026-09-24-19-12_21", "34155086EWF1", 21, 8)
+    (tmp_path / "val").mkdir()
+    page, bar = go(styled_qapp, win, tmp_path, extract=True)
+    line = bar.label.full_text()
+    assert line.count("34155087EWC0(#20)") == 2 and b in line, "두 폴더를 가를 수 있게"
+    win._scan.drop("34155087EWC0")
+    page.drop_slots(["34155087EWC0"])
+    real_photos(late)
+    bar.btn_recheck.click()
+    settle(styled_qapp, win)
+    assert b in win._scan.slots and "34155087EWC0" not in win._scan.slots
+    win._scan.undrop("34155087EWC0")
+    page.undrop_slots(["34155087EWC0"])
+    assert {n: len(x.ref_images) for n, x in win._scan.slots.items()} == {"34155087EWC0": 4, b: 8, "34155086EWF1": 8}
