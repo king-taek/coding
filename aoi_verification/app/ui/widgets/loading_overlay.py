@@ -1,6 +1,6 @@
 """로딩 오버레이 — **원형 웨이퍼 맵**으로 진행을 보여 주는 패널(개선안 2a).
 
-부모 위젯 위에 반투명 스크림 + 패널을 띄운다.  패널 구성(위에서 아래로):
+부모 위젯 위에 짙은 막을 치고 그 위에 내용을 바로 띄운다(박스 없음).  구성(위에서 아래로):
 
     ┌────────────────────────────────────┐
     │ 단계 02 / 03                [중지] │
@@ -55,6 +55,7 @@ import math
 import re
 import time
 
+from PyQt6 import sip
 from PyQt6.QtCore import (QEasingCurve, QElapsedTimer, QEvent, QRect, QRectF, Qt,
                           QTimer, QVariantAnimation, pyqtSignal)
 from PyQt6.QtGui import QColor, QPainter, QPen
@@ -89,7 +90,7 @@ class _JourneySteps(QWidget):
       싸고 레이아웃이 흔들리지 않는다(패널 높이 고정에도 유리하다).
     ★ 줄에는 수치를 적지 않는다(개선안 2a).  현재 단계의 수치는 웨이퍼 맵 옆의
       큰 진행률·`진행 n / N` 줄이 말한다 — 같은 숫자를 두 곳에 적지 않는다.
-    점의 뜻: 완료=pass 채움 · 현재=accent 채움 · 대기=line2 테두리.
+    점의 뜻: 완료=pass 채움 · 현재=accent 채움 · 대기=mute 테두리.
     """
 
     DOT_D = 10                  # 점 지름
@@ -118,9 +119,8 @@ class _JourneySteps(QWidget):
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        accent, line2 = QColor(theme.ACCENT), QColor(theme.LINE2)
-        ink, mute, passc = (QColor(theme.INK), QColor(theme.MUTE),
-                            QColor(theme.PASS))
+        accent, ink, passc = (QColor(theme.ACCENT), QColor(theme.INK),
+                              QColor(theme.PASS))
         w, d = self.width(), self.DOT_D
         for i, text in enumerate(self._labels):
             top = i * self.ROW_H
@@ -131,18 +131,18 @@ class _JourneySteps(QWidget):
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(passc if done_step else accent)
             else:
-                # 대기 — 트랙 등급(LINE2)의 1px 테두리만.
-                pen = QPen(line2)
+                # 대기 — 1px 테두리만(옅은 눈금색은 막 위에서 안 보인다).
+                pen = QPen(QColor(theme.MUTE))
                 pen.setWidth(1)
                 p.setPen(pen)
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 dot = dot.adjusted(0.5, 0.5, -0.5, -0.5)
             p.drawEllipse(dot)
-            # 이름 — 현재 단계만 본문 잉크(굵게), 나머지는 보조색.
+            # 이름 — 현재 단계만 굵게.
             f = self.font()
             f.setBold(current)
             p.setFont(f)
-            p.setPen(ink if current else mute)
+            p.setPen(ink)
             name_x = self.LEFT_INSET + d + 8
             p.drawText(QRect(name_x, top, max(0, w - name_x), self.ROW_H),
                        int(Qt.AlignmentFlag.AlignLeft
@@ -323,7 +323,7 @@ class _WaferMap(QWidget):
     def paintEvent(self, event):  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        # 웨이퍼 윤곽 — 패널보다 한 단 어두운 면($bg) 위에 눈금선(LINE) 1px.
+        # 웨이퍼 윤곽 — 막보다 밝은 면($bg) 위에 눈금선(LINE) 1px.
         p.setPen(QPen(QColor(theme.LINE), 1))
         p.setBrush(QColor(theme.BG))
         p.drawEllipse(QRectF(0.5, 0.5, self.SIZE - 1, self.SIZE - 1))
@@ -453,11 +453,51 @@ def _wrap_friendly(text: str) -> str:
 
 
 
+def _paint_veil(widget: QWidget, fade: float) -> None:
+    r, g, b, a = theme.LOADING_VEIL_RGBA
+    QPainter(widget).fillRect(widget.rect(), QColor(r, g, b, int(a * fade)))
+
+
+class FrameVeil(QWidget):
+    """화면(페이지) 덮개가 닿지 않는 창의 줄 — 단계 줄 · 맨 아래 줄 — 에 같은 막을 같은 진하기로 씌운다.
+
+    덮개는 페이지의 자식이라 페이지만 덮는다.  그대로 두면 로딩 중에 이 두 줄만 또렷하게 남는다
+    (사용자 지적 2026-12-30).  그림만 씌우고 클릭은 막지 않는다."""
+
+    def __init__(self, host: QWidget, overlays) -> None:
+        super().__init__(host)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._overlays = tuple(overlays)
+        self._fade = 0.0
+        self.hide()
+        host.installEventFilter(self)
+        for ov in self._overlays:
+            ov.faded.connect(self._sync)
+
+    def _sync(self) -> None:
+        self._fade = max((ov.veil() for ov in self._overlays if not sip.isdeleted(ov)), default=0.0)
+        if self._fade > 0.0:
+            self.setGeometry(self.parentWidget().rect())
+            self.raise_()
+        self.setVisible(self._fade > 0.0)
+        self.update()
+
+    @tolerate_teardown
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Resize:
+            self.setGeometry(obj.rect())
+        return False
+
+    def paintEvent(self, event):  # noqa: N802
+        _paint_veil(self, self._fade)
+
+
 class LoadingOverlay(QWidget):
     """부모 위젯 size 를 따라가는 풀-커버 오버레이 (페이드 인/아웃)."""
 
     cancel_requested = pyqtSignal()        # #8 중지 버튼 클릭
     active_changed = pyqtSignal(bool)      # L13: 새로 뜰 때 True, 완전히 걷힐 때 False
+    faded = pyqtSignal()                   # 막의 진하기가 바뀌었다 — 값은 `veil()`(숨으면 0)
 
     MIN_DISPLAY_MS = 350                   # 초단타 작업의 '깜빡임' 방지 래치
     RISE_IN_PX = 32                        # 등장: 중앙보다 이만큼 아래에서 시작
@@ -492,9 +532,9 @@ class LoadingOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         self.setAutoFillBackground(False)
 
-        # 콘텐츠는 **패널** 안에 모은다 — 스크림을 옅게 해도 읽히고, "화면이 전부
-        # 가려진다"는 느낌 대신 초점만 남는다.  패널은 레이아웃이 아니라 직접 배치해
-        # (중앙 기준 오프셋) 아래에서 올라오는 모션을 값싸게 만든다.
+        # 콘텐츠는 **패널** 안에 모은다 — 면도 테두리도 없는 묶음이다(글자의 바탕은 막).
+        # 패널은 레이아웃이 아니라 직접 배치해(중앙 기준 오프셋) 아래에서 올라오는
+        # 모션을 값싸게 만든다.
         self._panel = QWidget(self)
         self._panel.setProperty("role", "loadingPanel")
         self._content = self._panel                    # 이전 이름 유지(내부 참조 호환)
@@ -692,7 +732,8 @@ class LoadingOverlay(QWidget):
         self._fade = float(v)
         if self._content_eff is not None:
             self._content_eff.setOpacity(self._fade)
-        self.update()                     # 스크림 알파
+        self.update()                     # 막의 알파
+        self.faded.emit()
 
     def _on_rise(self, v) -> None:
         self._rise = float(v)
@@ -1038,6 +1079,10 @@ class LoadingOverlay(QWidget):
         """그림이 실제로 보이는가 — 떠 있어도 표시 지연 중이면 아직 아무것도 그리지 않는다."""
         return self.isVisible() and not self._veiled
 
+    def veil(self) -> float:
+        """지금 화면에 칠해진 막의 진하기(0..1) — 안 보이면 0."""
+        return self._fade if self.is_drawn() else 0.0
+
     def is_retiring(self) -> bool:
         """퇴장이 **예약되었거나 진행 중**인가 — 보이더라도 곧 사라진다.
 
@@ -1363,6 +1408,7 @@ class LoadingOverlay(QWidget):
         self._bar_timer.stop()
         self._hide_timer.stop()        # 대기 중인 최소표시 래치도 취소(토큰 가드의 이중화)
         self._wafer.stop()
+        self.faded.emit()
         super().hideEvent(event)
 
     # 오버레이가 떠 있는 동안 **버리는** 이벤트 — 목록의 주인은 `motion` 이다.
@@ -1471,7 +1517,4 @@ class LoadingOverlay(QWidget):
         self._panel.setGeometry((w - pw) // 2, (h - ph) // 2 + offset, pw, ph)
 
     def paintEvent(self, event):  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r, g, b, a = theme.SCRIM_RGBA
-        p.fillRect(self.rect(), QColor(r, g, b, int(a * self._fade)))
+        _paint_veil(self, self._fade)

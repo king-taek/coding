@@ -6,13 +6,14 @@ Setup 첫 화면에서 폴더를 고르면 `_detect_die_geometry` 가 슬롯마�
 — 사진 500장 × 슬롯 20개면 stat 1만 회고, NAS 에서는 그게 그대로 왕복 1만 회라
 폴더를 고르는 순간 창이 몇 초간 멈췄다(실측 10초).
 
-지금은 이름만 보면 되는 확장자 검사를 앞에 두어 사진이 stat 대상에서 빠진다.
-세 조건 모두 부작용이 없어 **결과는 바뀌지 않는다** — 아래 계약 테스트와 동치성
-테스트가 둘 다를 못 박는다.  누가 "가독성" 을 이유로 순서를 되돌리면 여기서 걸린다.
+지금은 폴더 목록을 **한 번만** 읽고(파일인지 폴더인지도 목록에 함께 온다) 파일을 따로 stat 하지
+않는다.  Camtek 폴더면 결과 파일(.txt · .dat …)을 열어 보지도 않는다.  **고르는 파일은 바뀌지
+않는다** — 아래 계약 테스트와 동치성 테스트가 둘 다를 못 박는다.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -23,16 +24,13 @@ _HEADER = 'DiePitch 3.7247930000e+004 4.4905340000e+004;\nWaferID "W6459076XYG1"
 
 
 @pytest.fixture
-def counting_stat(monkeypatch):
-    """`Path.is_file()` 호출을 세고 대상 이름을 기록한다."""
-    seen: list[str] = []
-    real = Path.is_file
-
-    def spy(self):
-        seen.append(self.name)
-        return real(self)
-
-    monkeypatch.setattr(Path, "is_file", spy)
+def nas_calls(monkeypatch):
+    """NAS 왕복이 되는 호출(목록 · stat · 열기)을 ``(종류, 이름)`` 으로 적는다."""
+    seen: list[tuple[str, str]] = []
+    for owner, name in ((os, "stat"), (os, "scandir"), (os, "listdir"), (Path, "stat"), (Path, "open")):
+        real = getattr(owner, name)
+        monkeypatch.setattr(owner, name, lambda p, *a, _r=real, _n=name, **k: (
+            seen.append((_n, Path(p).name)), _r(p, *a, **k))[1])
     return seen
 
 
@@ -47,34 +45,28 @@ def _slot(tmp_path, *, info_name: str | None, n_img: int = 40) -> Path:
 
 
 # ── 성능 계약 ────────────────────────────────────────────────────────────
-def test_find_info_file_does_not_stat_photos(tmp_path, counting_stat):
-    """★ 사진(.jpg)은 stat 대상이 아니다 — 확장자로 먼저 걸러야 한다."""
-    d = _slot(tmp_path, info_name="WAFERINFO")
-    assert kla_info._find_info_file(d).name == "WAFERINFO"
-    assert not [n for n in counting_stat if n.endswith(".jpg")], (
-        "사진을 stat 했다 — `is_file()` 이 확장자 검사보다 앞에 있다")
+@pytest.mark.parametrize("info_name", ["WAFERINFO", "LOT_W1.001"])
+def test_finding_the_info_file_reads_the_list_once(tmp_path, nas_calls, info_name):
+    """★ 폴더 목록 한 번이 전부다 — 사진도 후보도 stat 하지 않는다(사진 수와 무관)."""
+    d = _slot(tmp_path, info_name=info_name)
+    nas_calls.clear()
+    assert kla_info._find_info_file(d).name == info_name
+    assert nas_calls == [("scandir", "slot")]
+    nas_calls.clear()
+    assert [p.name for p in kla_info._info_candidates(d)] == [info_name]
+    assert nas_calls == [("scandir", "slot")]
 
 
-def test_info_candidates_does_not_stat_photos(tmp_path, counting_stat):
-    """`read_wafer_id` 가 쓰는 후보 열거도 같은 계약을 지킨다."""
-    d = _slot(tmp_path, info_name="WAFERINFO")
-    assert [p.name for p in kla_info._info_candidates(d)] == ["WAFERINFO"]
-    assert not [n for n in counting_stat if n.endswith(".jpg")]
-
-
-def test_stat_count_does_not_grow_with_photo_count(tmp_path, monkeypatch):
-    """사진이 10배가 돼도 stat 횟수는 그대로다(사진 수와 무관)."""
-    counts = []
-    for n_img in (20, 200):
-        seen: list[str] = []
-        real = Path.is_file
-        monkeypatch.setattr(Path, "is_file",
-                            lambda self: (seen.append(self.name), real(self))[1])
-        d = _slot(tmp_path / f"r{n_img}", info_name="WAFERINFO", n_img=n_img)
-        kla_info._find_info_file(d)
-        counts.append(len(seen))
-        monkeypatch.undo()
-    assert counts[0] == counts[1], f"사진 수에 비례해 stat 이 늘었다: {counts}"
+def test_camtek_result_files_are_not_opened(tmp_path, nas_calls):
+    """Camtek 폴더의 결과 파일은 열지 않는다 — 폴더마다 35개씩 열어 매칭 직전 'KLA 확인' 이 1분 가까이 걸렸다."""
+    d = _slot(tmp_path, info_name=None)
+    (d / "ColorImageGrabingInfo.ini").write_text("[1]\nX=1\n")
+    for i in range(30):
+        (d / f"result{i}{('.txt', '.dat', '.flt', '.csv', '.json')[i % 5]}").write_bytes(b"x")
+    nas_calls.clear()
+    assert kla_info._info_candidates(d) == []
+    assert kla_info.read_wafer_id(d) is None
+    assert not [c for c in nas_calls if c[0] == "open"]
 
 
 # ── 동치성 — 순서를 바꿔도 고르는 파일이 같다 ──────────────────────────────
@@ -93,6 +85,16 @@ def test_selection_is_unchanged_by_layout(tmp_path, extra, expected):
         (d / name).mkdir() if kind == "dir" else (d / name).write_bytes(b"x")
     got = kla_info._find_info_file(d)
     assert (got.name if got else None) == expected
+
+
+@pytest.mark.parametrize("info_name", ["LOT_W1.001", "WAFERINFO", "4DT-TB500-H-M1_TB500.INT846@6412_59295774EWF1"])
+def test_kla_info_in_a_camtek_folder_is_still_found(tmp_path, info_name):
+    """두 장비 파일이 한 폴더에 섞여도 KLA 정보파일은 후보에 남는다 — 확장자 없는 이름의 점(LOT)도 확장자로 치지 않는다."""
+    d = _slot(tmp_path, info_name=info_name)
+    (d / "WaferInfo.INI").write_text("[Wafer]\nActiveSlot=3\n")
+    (d / "Wafer.txt").write_bytes(b"x")
+    assert [p.name for p in kla_info._info_candidates(d)] == [info_name]
+    assert kla_info.read_wafer_id(d) == "W6459076XYG1"
 
 
 def test_unreadable_photo_does_not_break_lookup(tmp_path, monkeypatch):

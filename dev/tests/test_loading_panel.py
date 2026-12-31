@@ -1,4 +1,4 @@
-"""로딩 오버레이 — 반투명 스크림 + 패널이 아래에서 중앙으로 안착(사용자 요청).
+"""로딩 오버레이 — 막 위에 내용만(박스 없음) 아래에서 중앙으로 안착(사용자 요청).
 
 CLAUDE.md 로딩 계약(set_progress 의미·결정형/busy)은 그대로 유지되는지도 함께 지킨다.
 """
@@ -134,22 +134,28 @@ def test_exit_travels_less_than_entry(qapp):
     assert LoadingOverlay.RISE_OUT_PX < LoadingOverlay.RISE_IN_PX
 
 
-def test_scrim_lets_the_page_show_through(qapp):
-    """스크림이 화면을 '전부 가리지' 않아야 한다 — 완전 불투명 금지."""
-    assert theme.SCRIM_RGBA[3] < 255
-    assert theme.SCRIM_RGBA[3] <= 130, "너무 진하다"
-
-
-def test_panel_has_own_surface_for_readability(qapp):
-    """스크림이 옅어도 읽히도록 패널은 자기 면을 갖는다(QSS role)."""
-    host, ov = _overlay(qapp)
+def test_contents_float_on_the_veil_without_a_box(styled_qapp):
+    """박스가 없다(사용자 요청 2026-12-30) — 내용 묶음의 빈 자리가 묶음 바깥과 **같은 색**으로 칠해진다."""
+    host, ov = _overlay(styled_qapp)
     try:
-        assert ov._panel.property("role") == "loadingPanel"
-        assert 'QWidget[role="loadingPanel"]' in _QSS
-        out = theme.render_qss(_QSS)
-        assert "$" not in out
+        host.setObjectName("host")
+        host.setStyleSheet("#host { background: #ffffff }")          # 이 창만 — 덮개 안으로 번지지 않게
+        ov.show_overlay("작업 중")
+        ov.set_progress(1, 2)
+        _spin(styled_qapp, ov.RISE_IN_MS + 200)
+        img, box = host.grab().toImage(), ov._panel.geometry()
+        outside = img.pixelColor(5, 5)
+        assert outside.name() != "#ffffff"                              # 막은 칠해졌다
+        for x, y in ((box.left(), box.center().y()), (box.right() - 3, box.bottom() - 3),
+                     (box.center().x(), box.top()), (box.left() + 6, box.top() + 6)):
+            assert img.pixelColor(x, y) == outside, (x, y)
     finally:
         host.deleteLater()
+
+
+def test_veil_still_leaves_a_trace_of_the_page():
+    """막은 글자가 읽힐 만큼 짙되 완전 불투명은 아니다."""
+    assert 200 <= theme.LOADING_VEIL_RGBA[3] < 255
 
 
 # ---------------------------------------------------------------------------

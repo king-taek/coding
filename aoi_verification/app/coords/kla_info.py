@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import re
 from pathlib import Path
 from typing import Optional
@@ -25,7 +26,7 @@ from typing import Optional
 from . import excel_ref
 from .models import NUMBER_WARN_KLA_GUESS, DefectCoord
 from .wafer_geometry import KLA_CENTER_SOURCE, kla_geometry
-from .ini_text import decode_ini_bytes, is_file, read_ini_text, cache_reads, note_read_failure
+from .ini_text import decode_ini_bytes, read_ini_text, cache_reads, note_read_failure
 
 _LOG = logging.getLogger("aoi.coords")
 
@@ -37,6 +38,12 @@ __all__ = ["resolve", "load_folder", "load_folder_raw", "read_wafer_id", "read_l
 # 좌표용 :func:`_find_info_file` 이 정보파일을 못 골라 그 폴더 좌표가 통째로 빠졌다
 # (Conder CTY RDL4 00NUR030XYA3 — 확장자 없는 정보파일 + Thumbs.db, 좌표 있는 7장, 관측 2026-11-15).
 _NON_INFO_SUFFIXES = ('.jpg', '.jpeg', '.pass', '.ini', '.py', '.db')
+
+#: 이 가운데 하나가 있으면 Camtek 웨이퍼 폴더다(KLA 폴더에는 없다).
+CAMTEK_INFO = ("ColorImageGrabingInfo.ini", "WaferInfo.ini")
+# Camtek 폴더의 결과 파일(.txt · .dat · .flt …) — KLA 정보파일은 ``.001`` 이거나 확장자가 없다.
+# 확장자 없는 이름도 LOT 의 점 때문에 ``.INT846@6412_…`` 처럼 보일 수 있어 짧은 것만 확장자로 친다.
+_PLAIN_SUFFIX = re.compile(r'\.(?!001$)[a-z0-9]{1,5}')
 
 # DefectList 행: 공백/탭 구분 숫자 필드
 # 필드 순서(0-based): 0=ID, 1=X, 2=Y, 3=XREL, 4=YREL, 5=XINDEX, 6=YINDEX, ...
@@ -67,27 +74,41 @@ _SLOT_PAT = re.compile(r'^\s*Slot\s+(\d+)\s*;', re.IGNORECASE | re.MULTILINE)
 _HEAD_BYTES = 65536
 
 
+def _entries(folder: Path) -> list[os.DirEntry]:
+    """폴더 목록 한 번 — 파일인지 폴더인지도 목록에 함께 온다(파일마다 다시 묻지 않는다)."""
+    with os.scandir(folder) as it:
+        return list(it)
+
+
+def _other_files(folder: Path, entries: list[os.DirEntry]) -> list[Path]:
+    """사진 · 설정 · 숨김이 아닌 파일 — 정보파일일 수 있는 것."""
+    out = []
+    for e in entries:
+        p = folder / e.name
+        if p.suffix.lower() in _NON_INFO_SUFFIXES or e.name.startswith('.'):
+            continue
+        try:
+            if e.is_file():
+                out.append(p)
+        except OSError as err:
+            note_read_failure(err)
+    return out
+
+
 def _find_info_file(folder: Path) -> Optional[Path]:
     """폴더에서 KLA .001 정보 파일 탐색."""
     # 폴더가 없거나 읽을 수 없으면 OSError — 호출자(resolve)가 전체 실행을 중단하지 않게 None.
     try:
-        # 1순위: .001 확장자
-        for p in folder.glob("*.001"):
-            return p
-        # 2순위: .jpg/.pass 가 아닌 파일 (확장자 없는 파일 포함), .pass 제외
-        # ★ 조건 순서를 바꾸지 마라 — `is_file()` 은 파일 하나당 stat 이라 **맨 뒤**에 둔다.
-        #   맨 앞에 두면 폴더 안 사진을 전부 stat 한다(NAS 에서 사진 수만큼 왕복).  이름만
-        #   보면 되는 확장자로 먼저 거르면 stat 대상은 정보파일 후보 1~2개뿐이다.
-        #   세 조건 모두 부작용이 없어 순서를 바꿔도 결과는 같다(`test_kla_info_file_lookup`).
-        candidates = [
-            p for p in folder.iterdir()
-            if p.suffix.lower() not in _NON_INFO_SUFFIXES
-            and not p.name.startswith('.')
-            and is_file(p)
-        ]
+        entries = _entries(folder)
     except OSError as e:
         note_read_failure(e)
         return None
+    # 1순위: .001 확장자
+    for e in entries:
+        if e.name.endswith(".001"):
+            return folder / e.name
+    # 2순위: .jpg/.pass 가 아닌 파일 (확장자 없는 파일 포함), .pass 제외
+    candidates = _other_files(folder, entries)
     if len(candidates) == 1:
         return candidates[0]
     return None
@@ -98,15 +119,18 @@ def _info_candidates(folder: Path) -> list[Path]:
 
     KLA 결과 폴더에는 사진 외 파일이 1~2개 있고, 확장자가 ``.001`` 이 아니라 **아예
     없을 수도** 있다.  좌표용 :func:`_find_info_file` 은 후보가 2개면 어느 것이 정보파일인지
-    확신할 수 없어 None 을 주지만, WaferID 판독은 후보를 **전부** 훑어 첫 성공값을 쓴다."""
+    확신할 수 없어 None 을 주지만, WaferID 판독은 후보를 **전부** 훑어 첫 성공값을 쓴다.
+
+    Camtek 폴더면 결과 파일(.txt · .dat …)을 후보에서 뺀다 — 'KLA 가 아니다' 를 알려고 폴더마다
+    35개씩 여느라 매칭 직전 확인이 NAS 에서 1분 가까이 걸렸다(48폴더, 왕복 15 ms 흉내)."""
     try:
-        files = [p for p in folder.iterdir()
-                 if p.suffix.lower() not in _NON_INFO_SUFFIXES
-                 and not p.name.startswith('.')
-                 and is_file(p)]      # ★ stat 은 맨 뒤 — `_find_info_file` 주석 참조
+        entries = _entries(folder)
     except OSError as e:
         note_read_failure(e)
         return []
+    files = _other_files(folder, entries)
+    if {e.name.lower() for e in entries} & {n.lower() for n in CAMTEK_INFO}:
+        files = [p for p in files if not _PLAIN_SUFFIX.fullmatch(p.suffix.lower())]
     files.sort(key=lambda p: (p.suffix.lower() != '.001', p.name.lower()))
     return files
 

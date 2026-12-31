@@ -45,7 +45,7 @@ from ..utils.prefs import AutomationLevel, EngineMode
 from ..workers import thumb_plan      # 순수 로직(Qt·numpy 없음) — 무거운 썸네일러와 별개
 from .pages.setup_page import SetupInput, SetupPage
 from .widgets.journey_rail import JourneyRail
-from .widgets.loading_overlay import LoadingOverlay
+from .widgets.loading_overlay import FrameVeil, LoadingOverlay
 from .widgets import kla_side_dialog
 from .widgets import sheet_host as sheets
 from .widgets.sheet_host import SheetHost
@@ -2293,14 +2293,15 @@ class MainWindow(MultiValFlow, QMainWindow):
         if sr is None:
             return None
 
-        def is_kla(images, folder) -> bool:
-            d = images[0].path.parent if images else folder
-            return d is not None and kla_info.read_wafer_id(Path(d)) is not None
+        from ..workers.kla_info_read import kla_flags
 
-        for name in sr.common_slot_names:
-            slot = sr.slots[name]
-            rk = is_kla(slot.ref_images, slot.ref_dir)
-            vk = is_kla(slot.val_images, slot.val_dir)
+        def dir_of(images, folder):
+            return images[0].path.parent if images else folder
+
+        flags = kla_flags(d for n in sr.common_slot_names for slot in [sr.slots[n]]
+                          for d in (dir_of(slot.ref_images, slot.ref_dir),
+                                    dir_of(slot.val_images, slot.val_dir)))
+        for rk, vk in zip(flags, flags):        # 슬롯마다 (기준, 검증)
             if rk != vk:
                 return "ref" if rk else "val"
         return None
@@ -2884,8 +2885,8 @@ class MainWindow(MultiValFlow, QMainWindow):
 
         헤더 앞부분만 읽고 캐시된다(`kla_info.read_header_ids`) — 이어지는 slot명
         해석이 같은 값을 다시 읽지 않는다."""
-        return any(kla_info.read_wafer_id(s.ref_dir) is not None
-                   for s in sr.slots.values() if s.ref_dir)
+        from ..workers.kla_info_read import kla_flags
+        return any(kla_flags(s.ref_dir for s in sr.slots.values() if s.ref_dir))
 
     def _resolve_kla_extract(self, sr: ScanResult, on_done) -> None:
         """KLA 폴더의 slot명 = WaferID — **정보파일 우선, OCR 폴백**(매칭과 같은 순서).
@@ -3486,6 +3487,10 @@ class MainWindow(MultiValFlow, QMainWindow):
         # L13: 화면 덮개가 떠 있는 동안 단계 메뉴를 잠근다.
         for w in (self._match_page, self._result_page, self._match_review_page):
             w._loading.active_changed.connect(self._on_page_overlay)
+        # 화면 덮개는 페이지만 덮는다 — 단계 줄과 맨 아래 줄도 같은 막을 쓴다.
+        self._frame_veils = [
+            FrameVeil(host, [w._loading for w in (self._match_page, self._result_page, self._match_review_page)])
+            for host in (self._rail, self._status_bar)]
 
         self._select_page.finished.connect(self._on_select_finished)
         # Stage 1 [← 설정으로] — Stage 2 의 취소와 같은 자리로 돌아간다.

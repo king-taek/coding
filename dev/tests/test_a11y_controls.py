@@ -315,8 +315,22 @@ def test_text_behind_scrim_stays_readable():
     assert r >= 5.0, f"스크림(알파 {sa}) 아래 본문 {r:.2f}"
 
 
+@pytest.mark.parametrize("behind", ["#000000", "#FFFFFF", "bg"])
+def test_loading_text_reads_on_the_veil(behind):
+    """로딩 글자는 박스 없이 막 위에 바로 놓인다 — 뒤가 검은 사진이어도 읽히고, 여정 점은 막과 구별된다."""
+    c = theme.COLORS
+    r, g, b, a = theme.LOADING_VEIL_RGBA
+    under = _mix("#%02X%02X%02X" % (r, g, b), a, c.get(behind, behind))
+    assert _ratio(c["ink"], under) >= 5.0
+    if behind == "bg":
+        assert min(_ratio(c[k], under) for k in ("accent", "pass", "mute")) >= 3.0
+    for role in ("loadingStage", "loadingTitle", "loadingPct", "loadingEta", "progressCount"):
+        rule = _QSS.split(f'QLabel[role="{role}"] {{')[1].split("}")[0]
+        assert "color: $ink;" in rule, role
+
+
 def test_loading_indicator_reads_against_its_track(qapp):
-    """busy 혜성·여정 스텝이 **자기 트랙**과 3:1 이상.
+    """busy 혜성·웨이퍼 맵이 **자기 트랙**과 3:1 이상.
 
     '모션 줄이기' + busy 조합에서는 이 대비가 '살아 있다'는 유일한 신호다.
     트랙을 `LINE` 으로 두면 1.90/1.84 로 진행분이 보이지 않았다.
@@ -331,8 +345,7 @@ def test_loading_indicator_reads_against_its_track(qapp):
     import inspect
 
     from aoi_verification.app.ui.widgets import loading_overlay as lo
-    for fn in (lo._BusyStripe.paintEvent, lo._JourneySteps.paintEvent,
-               lo._WaferMap.paintEvent):
+    for fn in (lo._BusyStripe.paintEvent, lo._WaferMap.paintEvent):
         src = inspect.getsource(fn)
         code = "\n".join(ln for ln in src.splitlines()
                          if not ln.strip().startswith("#"))

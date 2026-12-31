@@ -831,12 +831,11 @@ QScrollArea[quietFocus="true"]:focus {      /* 마우스로 눌렀을 때(ui/inp
     border: none;
 }
 
-/* 로딩 패널 — 스크림을 옅게 해도 내용이 읽히도록 불투명 면.
-   "화면이 전부 가려진다"는 느낌 대신 초점만 남는다. */
+/* 로딩 내용 — 박스(면 · 테두리) 없이 막 위에 바로 뜬다(사용자 요청 2026-12-30).
+   글자의 바탕은 막(theme.LOADING_VEIL_RGBA)이다. */
 QWidget[role="loadingPanel"] {
-    background-color: $panel;
+    background: transparent;
     border: 1px solid transparent;
-    border-radius: $radius;
 }
 /* 패널 안 컨테이너 — 맨 QWidget 은 전역 규칙의 $bg 를 물려받아 패널 면 위에 색이 다른
    띠로 보인다.  투명으로 못 박는다. */
@@ -855,7 +854,7 @@ QLabel[role="loadingStage"] {
     font-family: $font_mono;
     font-size: $font_caption_sz;
     font-weight: 700;
-    color: $mute;
+    color: $ink;
 }
 /* 단계 이름 — 얇은 표제(제목 등급의 자간 규약을 그대로 쓴다). */
 QLabel[role="loadingTitle"] {
@@ -881,7 +880,7 @@ QLabel[role="loadingPct"] {
 QLabel[role="loadingEta"] {
     font-family: $font_mono;
     font-size: $font_caption_sz;
-    color: $mute;
+    color: $ink;
 }
 
 /* 배지 캡션 — ★ `role="colHead"`($mute) 를 쓰면 구형 상태의 warn_tint 면 위에서
@@ -1375,11 +1374,11 @@ QProgressBar::chunk {
     background: $accent;
     border-radius: $radius_sm;
 }
-/* 진행 수치 — 바 밖에서 모노로. 시트 면 위라 대비가 흔들리지 않는다. */
+/* 로딩의 진행 수치 — 바 밖에서 모노로. */
 QLabel[role="progressCount"] {
     font-family: $font_mono;
     font-size: $font_caption_sz;
-    color: $ink2;
+    color: $ink;
 }
 
 /* 선별·매칭 화면의 '몇 장 남았나' — ★ 이 화면에서 제목 다음으로 중요한 상태다.

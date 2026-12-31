@@ -126,11 +126,9 @@ def _list_images(folder: Path) -> list[Path]:
     웨이퍼 전경 사진과 ``.t.`` 사진은 ``is_ignored_name`` 으로 처음부터 건너뛴다 —
     열거가 유일한 소스라 썸네일도 만들어지지 않는다.
     """
-    if not folder.exists() or not folder.is_dir():
-        return []
     out: list[Path] = []
     try:
-        with os.scandir(folder) as it:
+        with os.scandir(folder) as it:          # 폴더가 없으면 OSError — 있는지 따로 묻지 않는다(NAS 왕복)
             for entry in it:
                 try:
                     if (entry.is_file()

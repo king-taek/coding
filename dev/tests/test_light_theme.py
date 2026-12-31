@@ -96,7 +96,7 @@ def test_viewer_keeps_black_paper_and_its_own_ink():
 
 
 def test_scrim_is_translucent_enough_to_see_through():
-    """로딩·시트 스크림이 화면을 '전부 가리지' 않아야 한다(사용자 요청)."""
+    """시트 스크림이 화면을 '전부 가리지' 않아야 한다(사용자 요청)."""
     assert theme.SCRIM_RGBA == (27, 26, 23, 84)
     assert 60 <= theme.SCRIM_RGBA[3] <= 130
 

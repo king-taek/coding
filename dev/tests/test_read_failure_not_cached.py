@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import errno
+import os
 import pathlib
 import shutil
 from pathlib import Path
@@ -28,16 +29,17 @@ def _fresh():
 
 
 def _fail_first(monkeypatch, method: str, match, exc=None):
-    """``Path.<method>`` 가 ``match`` 인 경로에서 **처음 한 번만** OSError."""
-    real = getattr(pathlib.Path, method)
+    """``Path.<method>``(목록 읽기 ``scandir`` 는 ``os.scandir``)가 ``match`` 인 경로에서 **처음 한 번만** OSError."""
+    owner = os if method == "scandir" else pathlib.Path
+    real = getattr(owner, method)
     left = [1]
 
     def fake(self, *a, **k):
-        if left[0] and match(self):
+        if left[0] and match(Path(self)):
             left[0] -= 1
             raise exc or OSError(errno.EIO, "순단", str(self))
         return real(self, *a, **k)
-    monkeypatch.setattr(pathlib.Path, method, fake)
+    monkeypatch.setattr(owner, method, fake)
     return left
 
 
@@ -71,7 +73,7 @@ def test_export_table_and_start_number_recover(tmp_path, monkeypatch):
         assert (wg.camtek_geometry(d), scan_start.scan_start(d)) == want, name
 
 
-@pytest.mark.parametrize("method", ["glob", "open", "read_bytes"])
+@pytest.mark.parametrize("method", ["scandir", "open", "read_bytes"])
 def test_kla_coords_recover_after_one_failed_read(tmp_path, monkeypatch, method):
     src = next(p.parent for p in sorted(KLA.rglob("*.001")) if p.stat().st_size > 1000)
     d = _copy(src, tmp_path)

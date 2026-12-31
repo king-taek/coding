@@ -55,9 +55,9 @@ _SHEET_MIN_H = 140
 
 
 class _Scrim(QWidget):
-    """시트 뒤를 덮는 반투명 막 — 로딩 오버레이와 같은 색(``theme.SCRIM_RGBA``).
+    """시트 뒤를 덮는 반투명 막(``theme.SCRIM_RGBA``) — 로딩 막보다 옅다.
 
-    알파에 ``_fade`` 를 곱해 그린다(``widgets/loading_overlay.py`` 의 스크림과 같은
+    알파에 ``_fade`` 를 곱해 그린다(``widgets/loading_overlay.py`` 의 막과 같은
     방식).  들어올 때는 그 값을 0→1 로 트윈해 어둠이 **슬램하지 않게** 하고, 나갈
     때는 트윈하지 않는다 — 퇴장은 :meth:`SheetHost._close` 가 닫는 그 프레임에
     ``hide()`` 로 끝낸다(사용자 결정: 팝업이 사라지는 순간 화면이 같이 밝아진다).

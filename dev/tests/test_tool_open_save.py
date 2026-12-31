@@ -207,6 +207,7 @@ def test_gl_save_shows_the_saved_line(styled_qapp, tmp_path, monkeypatch):
         dlg.show_view(loader.ViewLoad(loader.GlImage(rng.integers(0, 255, (40, 60)).astype(np.uint8),
                                                      8, False, "y.png", [])))
         monkeypatch.setattr(dlg, "_xlsx_job", lambda p: (lambda: None))   # 쓰기는 일꾼에서(A2)
+        monkeypatch.setattr(dlg, "_offer_open", lambda: None)     # '저장 완료' 창은 누를 사람이 없어 시험이 영원히 멈춘다
         assert dlg.saved_line.isHidden()
         dlg._on_xlsx_picked(str(tmp_path / "g.xlsx"))
         import time
