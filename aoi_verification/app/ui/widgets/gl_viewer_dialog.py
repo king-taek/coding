@@ -563,6 +563,14 @@ class GlViewerDialog(DropTarget, QDialog):
         btn.setEnabled(ok)
         btn.setToolTip("" if ok else (_KO.GL_HIST_BY_ROI_CMP if comparing else _KO.GL_HIST_BY_ROI_NEED))
 
+    def _sync_scope(self) -> None:
+        """ROI 가 없으면 'ROI 안쪽만' 은 칠할 곳이 없다 — 못 누르게 하고, 고른 채 다 지웠으면 '사진 전체' 로."""
+        has = bool(self.canvas.rois.rois)
+        self.scope.button(analysis.SCOPE_ROI).setEnabled(has)
+        self.scope.set_option_tooltip(analysis.SCOPE_ROI, "" if has else _KO.GL_HIST_BY_ROI_NEED)
+        if not has and self.scope.current_key() == analysis.SCOPE_ROI:
+            self.scope.set_current_key(analysis.SCOPE_ALL)
+
     def _edit_threshold(self, which: str, at) -> None:
         """히스토그램 값 칩 자리에 입력칸을 띄운다(Enter 나 다른 곳을 누르면 닫힌다)."""
         if self._gl is None:
@@ -943,6 +951,7 @@ class GlViewerDialog(DropTarget, QDialog):
     def _refresh(self) -> None:
         if self._gl is None:
             return
+        self._sync_scope()
         self.canvas.set_display(self._make_rgb())
         self.canvas.set_thresholds(self._lo, self._hi)
         if self._gl_b is not None:

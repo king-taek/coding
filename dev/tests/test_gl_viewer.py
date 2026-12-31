@@ -736,6 +736,23 @@ def test_scope_segment_is_first_in_the_inspector(dlg):
     assert not any(w.text() == "판정 임계값" for w in host.findChildren(QLabel))
 
 
+def test_roi_only_scope_needs_a_roi(dlg):
+    """흠 9(2026-12-31) — ROI 없이 'ROI 안쪽만' 을 고르면 색이 모두 사라져 고장처럼 보였다."""
+    from aoi_verification.app import i18n
+    btn = dlg.scope.button(analysis.SCOPE_ROI)
+    assert not btn.isEnabled() and btn.toolTip() == i18n.KO.GL_HIST_BY_ROI_NEED
+    dlg._set_tool(R.RECT)
+    _drag(dlg.canvas, _pt(dlg.canvas, 30, 20), _pt(dlg.canvas, 80, 50))
+    assert btn.isEnabled() and btn.toolTip() == ""
+    btn.click()
+    _pump()
+    dlg.clear_btn.click()                               # 고른 채로 ROI 를 모두 지웠다 — 사진 전체로 돌아온다
+    _pump()
+    assert not btn.isEnabled() and dlg.scope.current_key() == analysis.SCOPE_ALL
+    assert np.array_equal(dlg.canvas._rgb, dlg._make_rgb())
+    assert (dlg.canvas._rgb[..., 0] != dlg.canvas._rgb[..., 2]).any()      # 색이 남아 있다
+
+
 def test_status_bar_shows_hover_readout_and_only_zoom_on_the_right(dlg):
     """D3 — 왼쪽: 마우스 아래 x y GL · 구역(색은 역할), 오른쪽: 배율만.  고정 힌트 · 크기 중복은 없다."""
     from aoi_verification.app import i18n
