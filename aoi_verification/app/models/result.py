@@ -77,14 +77,11 @@ class FinalResult:
     pool_unknown: dict[tuple[str, str], int] = field(default_factory=dict)
     # 후보 선별에서 [이 웨이퍼 빼기] 로 뺀 웨이퍼 — 말없이 사라지지 않게 결과 화면 · 엑셀에 이름을 남긴다.
     dropped: list[str] = field(default_factory=list)
-    # 화면 · 엑셀에 slot명 대신 적을 {slot명 → (WaferID, 카세트 슬롯 번호)} — 짝 없는 KLA 웨이퍼는 slot명이 폴더 이름이다.
-    names: dict[str, tuple[str, str]] = field(default_factory=dict)
-
-    def name_of(self, slot: str) -> tuple[str, str]:
-        return self.names.get(slot) or (slot, self.slot_numbers.get(slot, ""))
+    # 화면 · 엑셀에 slot명 대신 적을 {slot명 → ``WaferID(#N)``} — 짝 없는 KLA 웨이퍼는 slot명이 폴더 이름이다.
+    names: dict[str, str] = field(default_factory=dict)
 
     def title(self, slot: str) -> str:
-        return wafer_title(*self.name_of(slot))
+        return self.names.get(slot) or wafer_title(slot, self.slot_numbers.get(slot))
 
 
 def extract_result(machine: str, picked: dict, *, kla_folders=None,

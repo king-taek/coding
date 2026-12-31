@@ -1646,6 +1646,8 @@ class WaferMapDialog(DropTarget, QDialog):
         self._selected = None
         self.slots_btn.hide()
 
+        shown = [folder.name]
+
         def job(report):
             report(i18n.KO.WAFER_MAP_LOADING_SCAN)
             if not folder.is_dir():
@@ -1655,7 +1657,7 @@ class WaferMapDialog(DropTarget, QDialog):
                 return MapData(None, (), ()), None, (kind, slots, {})
             data, owner = folder_map([folder] if kind == "slot" else [slots[n] for n in sorted(slots)], report)
             if kind == "slot":
-                wafer_name(folder)                  # 화면 스레드가 처음 읽지 않게
+                shown[0] = wafer_title(*wafer_name(folder))
             if not data.points and not data.unplaced:
                 kind = "empty"                      # 기록 파일이 비어 있다 — 그릴 것이 없다
             return data, None, (kind, slots, owner)
@@ -1663,8 +1665,7 @@ class WaferMapDialog(DropTarget, QDialog):
         def done(data, _right, extra):
             kind, slots, owner = extra or ("empty", {}, {})
             self._lot_slots = slots
-            if kind == "slot":
-                self._folder_name = wafer_title(*wafer_name(folder))
+            self._folder_name = shown[0]
             self._scan_owner = owner
             self.slots_btn.setVisible(kind == "lot")
             if kind == "missing":

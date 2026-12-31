@@ -37,7 +37,6 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFrame, Q
 from ... import i18n
 from ...coords import scan_image as SI
 from ...coords.single_info import fmt_value
-from ...models.lot_info import wafer_name
 from ...models.slot import wafer_title
 from ...threshold import browse as B
 from ...utils import image_io, paths
@@ -57,7 +56,7 @@ from ..deferred import call_later
 from ..detached import BgCall, start_detached, stop_export
 from ..teardown import tolerate_teardown
 from .threshold_preview_dialog import (_CountBar, _OnMark, _ThumbBus, _Tile, _clear_folder_caches, _mid_key,
-                                       _tile_key, expand_root, next_sort, no_flt_dirs, scan_crops)
+                                       _tile_key, expand_root, named_no_flt, next_sort, scan_crops)
 
 _LOG = logging.getLogger("aoi.zone_origin")
 _KO = i18n.KO
@@ -102,7 +101,7 @@ class _Load(QThread):
     class _Signals(QObject):
         progress = pyqtSignal(int, int, int, str)     # token, done, total, msg
         expanded = pyqtSignal(int, object, object)    # token, 고른 폴더, [웨이퍼 폴더]
-        no_flt = pyqtSignal(int, object, object)      # token, 고른 폴더, [(분류 정보 없는 폴더, 사진만인가)]
+        no_flt = pyqtSignal(int, object, object)      # token, 고른 폴더, [(분류 정보 없는 폴더, 사진만인가, 이름)]
         wafer = pyqtSignal(int, object, object)       # token, 웨이퍼 폴더, WaferItems
         done = pyqtSignal(int, bool)
 
@@ -124,7 +123,7 @@ class _Load(QThread):
                 if r not in self._expand:
                     self._expand[r] = [d for d, _real in expand_root(r)]
                     self.signals.expanded.emit(t, r, self._expand[r])
-                    self.signals.no_flt.emit(t, r, no_flt_dirs(r))
+                    self.signals.no_flt.emit(t, r, named_no_flt(r))
                 todo += [d for d in self._expand[r] if d not in self._ids and d not in todo]
             n = len(todo)
             if n:
@@ -332,6 +331,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         install_paste(self, self._add_dropped, self._on_paste_no_path)
         self._roots: list = []            # 고른 폴더(칩 하나씩)
         self._expand: dict = {}           # 고른 폴더 → [웨이퍼 폴더]
+        self._no_flt_names: dict = {}     # 그 폴더 → 화면에 적을 이름(일꾼이 읽어 온다)
         self._no_flt: dict = {}           # 고른 폴더 → [(분류 정보 없는 폴더, 사진만인가)]
         self._data: dict = {}             # 웨이퍼 폴더 → WaferItems (빼고 다시 더해도 다시 읽지 않는다)
         self._ids: dict = {}              # 웨이퍼 폴더 → 번호(Item.wafer)
@@ -761,7 +761,8 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         self._expand[root] = list(folders)
 
     def _on_no_flt(self, _token: int, root, dirs) -> None:
-        self._no_flt[root] = list(dirs)
+        self._no_flt[root] = [(d, only) for d, only, _n in dirs]
+        self._no_flt_names.update({d: n for d, _o, n in dirs})
 
     def _on_wafer(self, _token: int, folder, data) -> None:
         """웨이퍼 하나를 다 읽었다 — 번호를 붙여 둔다(끊겨도 버리지 않는다)."""
@@ -911,7 +912,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
 
     def _render_alert(self) -> None:
         lines = []
-        conder = [wafer_title(*wafer_name(d)) for r in self._roots for d, _only in self._no_flt.get(r, ())]
+        conder = [self._no_flt_names.get(d, d.name) for r in self._roots for d, _only in self._no_flt.get(r, ())]
         if conder:
             lines.append(_KO.ZO_NO_INFO_FMT.format(n=len(conder), names=" · ".join(conder[:6])
                                                    + (" …" if len(conder) > 6 else "")))

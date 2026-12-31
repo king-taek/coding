@@ -71,7 +71,7 @@ from ...coords.single_info import fmt_value
 from ...coords.zone_name import recipe_of
 from ..thread_pools import thread_pool
 from ...models.lot_info import read_active_slot, read_wafer_ids, wafer_name
-from ...models.slot import _list_images, list_slot_dirs, wafer_title
+from ...models.slot import _list_images, list_slot_dirs, wafer_title, wafer_titles
 from ...threshold import batch as B
 from ...threshold import classify as CL
 from ...threshold import pick_list as PL
@@ -333,9 +333,14 @@ def no_flt_dirs(p) -> list:
             continue
         photos = {f.name for f in _list_images(d)}
         if photos:
-            wafer_name(d)                   # 빨간 줄에 적을 이름 — 화면 스레드가 처음 읽지 않게
             out.append((d, all(n in photos or n.lower() == "thumbs.db" for n in names)))
     return out
+
+
+def named_no_flt(p) -> list:
+    """:func:`no_flt_dirs` 에 화면에 적을 이름까지 ``[(폴더, 사진만인가, 이름)]`` — 이름도 일꾼이 읽어 넘긴다.
+    화면이 그때그때 물으면, 다른 폴더를 읽느라 기억을 비운 뒤에 서버를 다시 읽다 창이 멈춘다."""
+    return [(d, only, wafer_title(*wafer_name(d))) for d, only in no_flt_dirs(p)]
 
 
 def key_of(d: P.Defect) -> tuple:
@@ -663,7 +668,7 @@ class _Load(QThread):
     class _Signals(QObject):
         progress = pyqtSignal(int, int, int, str)     # token, done, total, msg
         expanded = pyqtSignal(int, object, object)    # token, 고른 폴더, [(웨이퍼 폴더, 실제 경로 키)]
-        no_flt = pyqtSignal(int, object, object)      # token, 고른 폴더, [(Surface.flt 없는 웨이퍼 폴더, 사진만인가)]
+        no_flt = pyqtSignal(int, object, object)      # token, 고른 폴더, [(Surface.flt 없는 웨이퍼 폴더, 사진만인가, 이름)]
         wafer = pyqtSignal(int, object, object)       # token, 웨이퍼 폴더, WaferData
         done = pyqtSignal(int, bool)                  # token, 성공
 
@@ -686,7 +691,7 @@ class _Load(QThread):
                 if r not in self._expand:
                     self._expand[r] = expand_root(r)
                     self.signals.expanded.emit(t, r, self._expand[r])
-                    self.signals.no_flt.emit(t, r, no_flt_dirs(r))
+                    self.signals.no_flt.emit(t, r, named_no_flt(r))
                 for d, real in self._expand[r]:
                     if real not in seen:
                         seen.add(real)
@@ -1872,6 +1877,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self._roots: list = []            # 고른 폴더(웨이퍼 또는 LOT) — 칩 하나씩.  맨 앞이 합치기 기준 레시피를 정한다
         self._expand: dict = {}           # 고른 폴더 → [(웨이퍼 폴더, 실제 경로 키)] — LOT 을 NAS 에서 다시 훑지 않는다
         self._cache: dict = {}            # 웨이퍼 폴더 → WaferData — 빼기 · 더하기가 다시 읽지 않고 이걸로 합친다
+        self._no_flt_names: dict = {}     # 그 폴더 → 화면에 적을 이름(일꾼이 읽어 온다)
         self._no_flt: dict = {}           # 고른 폴더 → [(Surface.flt 없는 웨이퍼 폴더, 사진만인가)] — 빨간 줄로 알린다
         self._owner: dict = {}            # 웨이퍼 폴더 → 그걸 가진 칩(같은 웨이퍼를 두 칩이 가리켜도 앞 칩 하나만)
         self._order: list = []            # 합칠 웨이퍼 폴더(칩 순서)
@@ -2416,7 +2422,8 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self._render_chips()
 
     def _on_no_flt(self, _token: int, root, dirs) -> None:
-        self._no_flt[root] = list(dirs)
+        self._no_flt[root] = [(d, only) for d, only, _n in dirs]
+        self._no_flt_names.update({d: n for d, _o, n in dirs})
         self._render_alert()
 
     def _render_alert(self) -> None:
@@ -2425,7 +2432,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         for r in self._roots:
             dirs = self._no_flt.get(r, ())
             for photos_only, fmt in ((True, _KO.OVERKILL_ALERT_PHOTOS_ONLY), (False, _KO.OVERKILL_ALERT_NO_FLT)):
-                names = [wafer_title(*wafer_name(d)) for d, only in dirs if only == photos_only]
+                names = [self._no_flt_names.get(d, d.name) for d, only in dirs if only == photos_only]
                 if names:
                     lines.append(fmt.format(n=len(names), names=" · ".join(names)))
         w = self._w
@@ -2566,14 +2573,13 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
     # ------------------------------------------------------------------ 칩
     def _name_of(self, folder: Path) -> str:
         """화면에 적을 폴더 이름 — 웨이퍼면 ``WaferID(#N)``, LOT 이거나 아직 안 읽었으면 폴더 이름.
-        같은 웨이퍼의 폴더를 둘 넣었으면(전후 비교) 갈라 볼 수 있게 폴더 이름 그대로."""
-        data = self._cache.get(folder)
-        if data is None:
+        같은 웨이퍼의 폴더를 둘 넣었으면(전후 비교) 갈라 볼 수 있게 폴더 이름을 붙인다."""
+        if folder not in self._cache:
             return folder.name
-        name = _wafer_label(folder, data)
-        if any(f != folder and _wafer_label(f, d) == name for f, d in self._cache.items() if f in self._owner):
-            return folder.name
-        return name
+        return self._names_of({folder, *(f for f in self._owner if f in self._cache)})[folder]
+
+    def _names_of(self, folders) -> dict:
+        return wafer_titles({f: (f.name, self._cache[f].wafer_id, self._cache[f].slot) for f in folders})
 
     def _chip_info(self, root: Path, included: set) -> _ChipInfo:
         info = _ChipInfo(root, self._name_of(root), selected=root == self._sel, flash=self._flash.get(root, ""),
@@ -2609,14 +2615,15 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
             return (_KO.OVERKILL_CHIP_EX_UNREAD if data[d].note
                     else reasons.get(d, _KO.OVERKILL_CHIP_EX_RECIPE))
         if info.lot:
+            names = self._names_of(owned)
             info.tip += "\n" + "\n".join(
-                f"{self._name_of(d)}   " + (f"{len(data[d].defects):,}" if d in included or (d in self._off and not data[d].note)
+                f"{names[d]}   " + (f"{len(data[d].defects):,}" if d in included or (d in self._off and not data[d].note)
                                   else why(d))
                 for d in owned)
             lst = [d for d in owned if not data[d].note]
             if len(lst) >= 2:
                 info.open, info.by_count = root in self._open_lots, root in self._by_count
-                rows = [(d, _wafer_label(d, data[d]), len(data[d].defects), d not in self._off) for d in lst]
+                rows = [(d, names[d], len(data[d].defects), d not in self._off) for d in lst]
                 info.rows = tuple(sorted(rows, key=lambda t: -t[2]) if info.by_count else rows)
                 kept = [t for t in rows if t[3]]
                 if len(kept) < len(rows):

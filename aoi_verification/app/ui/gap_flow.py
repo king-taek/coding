@@ -16,7 +16,8 @@ from pathlib import Path
 from PyQt6.QtWidgets import QMessageBox
 
 from .. import i18n
-from ..models.slot import ImageItem, Slot, wafer_title
+from ..models.lot_info import wafer_name
+from ..models.slot import LOT_SEP, ImageItem, Slot, lot_of, wafer_title
 from ..workers import wafer_gaps as wg
 from . import deferred
 from .detached import BgCall, start_detached
@@ -35,6 +36,7 @@ class GapFlow:
     _gap_call = None               # 도는 확인(`BgCall`) — 늦게 온 답을 가른다
     _gap_adding = False            # 그것이 [다시 확인] 인가 — 선별에 사진을 더하는 것은 이것뿐이다
     _gap_pool = None               # 새로 온 기준 사진의 썸네일
+    _gap_empty_names: dict = {}    # 그 폴더 → 화면에 적을 이름(확인하는 일꾼이 읽어 온다)
     _gap_empty: dict = {}          # 추출에서 사진이 없어 빠진 폴더 {이름 → 폴더}
 
     # -- 무엇을 볼까 --------------------------------------------------------
@@ -102,7 +104,15 @@ class GapFlow:
         if gather:                          # 다시 확인은 말한 것만 다시 본다
             said = {(g.look.slot, g.look.side) for g in self._gaps}
             looks = [k for k in looks if (k.slot, k.side) in said]
-        w = BgCall(lambda: wg.survey(looks, known, gather=gather), gen=int(gather))
+        empty, names = dict(self._gap_empty), {}
+        self._gap_empty_names = names
+
+        def work():
+            for n, d in empty.items():
+                lot = lot_of(n)
+                names[n] = (f"{lot}{LOT_SEP}" if lot else "") + wafer_title(*wafer_name(d))
+            return wg.survey(looks, known, gather=gather)
+        w = BgCall(work, gen=int(gather))
         w.done.connect(self._on_gap_survey)
         self._gap_call, self._gap_adding = w, gather
         start_detached(w, _LIVE)
@@ -197,13 +207,16 @@ class GapFlow:
         dropped = self._scan.dropped if self._scan is not None else {}
         return [g for g in self._gaps if self._gap_wafer(g) not in dropped]
 
+    def _gap_titles(self) -> dict:
+        return {**self._gap_empty_names, **self._wafer_names()}
+
     def _show_gaps(self) -> None:
         if self._cross_stage == "B":        # 2차 선별 화면에는 이 줄이 없다
             return
-        names = self._wafer_names()
+        names = self._gap_titles()
 
         def shown(n):
-            return wafer_title(*names.get(n, (n, "")))
+            return names.get(n, n)
         dropped = [shown(n) for n in sorted(self._scan.dropped)] if self._scan is not None else []
         busy = self._gap_pool is not None or self._gap_adding
         gaps = [replace(g, look=replace(g.look, label=shown(self._gap_wafer(g)))) for g in self._seen_gaps()]
@@ -223,7 +236,7 @@ class GapFlow:
         words = {n: "\n".join(" ".join(w.split()) for w in gap_words(gs, self._gap_sides())) for n, gs in words.items()}
         dlg = SlotSelectDialog(names, preselected=names if all_on else (), title=title, parent=self,
                                notes={n: words.get(n, "") for n in names},
-                               titles={n: wafer_title(*v) for n, v in self._wafer_names().items()})
+                               titles=self._gap_titles())
         sheets.run(dlg)
         return sorted(dlg.selected) if dlg.accepted_ok else []
 

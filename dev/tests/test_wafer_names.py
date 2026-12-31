@@ -47,7 +47,7 @@ def test_wafer_name_comes_from_the_equipment_files(tmp_path):
 
 
 def test_result_shows_the_wafer_id_but_keeps_the_slot_key():
-    r = FinalResult("single", "AOI-1", "AOI-2", slot_only_ref=[KLA], names={KLA: ("34155087EWC0", "20")},
+    r = FinalResult("single", "AOI-1", "AOI-2", slot_only_ref=[KLA], names={KLA: "34155087EWC0(#20)"},
                     slot_numbers={"W1": "3"}, unmatched_refs=[MissEntry("W1", "ref", Path("a.jpg"), cannot="coord")])
     assert r.title(KLA) == "34155087EWC0(#20)" and r.title(KLA) == "34155087EWC0(#20)"
     assert r.title("W1") == "W1(#3)" and r.title("W9") == "W9" == wafer_title("W9", None)
@@ -59,7 +59,7 @@ def test_mismatch_sheet_writes_the_wafer_id():
     openpyxl = pytest.importorskip("openpyxl")
     from types import SimpleNamespace
     from aoi_verification.app.workers.exporter import ExcelExporter
-    r = FinalResult("single", "A", "B", slot_only_ref=[KLA], dropped=["W1"], names={KLA: ("34155087EWC0", "20"), "W1": ("W1", "3")})
+    r = FinalResult("single", "A", "B", slot_only_ref=[KLA], dropped=["W1"], names={KLA: "34155087EWC0(#20)", "W1": "W1(#3)"})
     wb = openpyxl.Workbook()
     ExcelExporter._write_slot_mismatch_sheet(SimpleNamespace(_result=r, _sheet_suffix=""), wb)
     ws = wb[wb.sheetnames[-1]]
@@ -119,7 +119,7 @@ def test_gap_line_picker_and_result_name_a_kla_folder_by_wafer(styled_qapp, win,
                            ref_only=[KLA], val_only=[])
     win._slot_meta_ref, win._slot_meta_val = {KLA: {"slot": "34155087ewc0", "slot_no": "20"}}, {}
     win._kla_folders = {"34155087EWC0": KLA}
-    want = {KLA: ("34155087EWC0", "20"), "W1": ("W1", "3")}
+    want = {KLA: "34155087EWC0(#20)", "W1": "W1(#3)"}
     assert win._wafer_names() == want
     win._scan.drop(KLA)
     win._scan.drop("W1")
@@ -132,3 +132,50 @@ def test_gap_line_picker_and_result_name_a_kla_folder_by_wafer(styled_qapp, win,
     assert shown[KLA][0] == "34155087EWC0(#20)" and KLA in shown[KLA][1]
     win._show_gaps()
     assert "34155087EWC0(#20)" in win._select_page.gap_bar.dropped.full_text()
+
+
+def test_same_wafer_scanned_twice_keeps_the_folder_name():
+    """짝을 찾은 폴더와 남은 폴더가 같은 웨이퍼면 같은 이름이 '비교함' 과 '슬롯 불일치' 에 함께 나왔다(따로 검토 2026-12-31)."""
+    from aoi_verification.app.models.slot import wafer_titles
+    got = wafer_titles({"34155087EWC0": ("34155087EWC0", "34155087EWC0", "20"), KLA: (KLA, "34155087EWC0", "20"),
+                        "W1": ("W1", "", ""), "다른 폴더": ("다른 폴더", "", "")})
+    assert got == {"34155087EWC0": "34155087EWC0(#20)", KLA: f"34155087EWC0(#20) · {KLA}", "W1": "W1", "다른 폴더": "다른 폴더"}
+
+
+@pytest.mark.parametrize("kind", ["Overkill", "Zone"])
+def test_red_line_does_not_read_the_server_again(styled_qapp, tmp_path, monkeypatch, kind):
+    """다른 폴더를 읽느라 기억을 비운 뒤 빨간 줄을 다시 그리며 화면 스레드가 서버를 읽었다 — 100 ms 서버에서 12초."""
+    from aoi_verification.app.ui.widgets import threshold_preview_dialog as T
+    from aoi_verification.app.ui.widgets import zone_origin_dialog as Z
+    lot = tmp_path / "LOT"
+    camtek(lot, "W6", "W6", 6)
+    dlg = (T.ThresholdPreviewDialog if kind == "Overkill" else Z.ZoneOriginDialog)()
+    try:
+        dlg._roots = [lot]
+        dlg._on_no_flt(0, lot, T.named_no_flt(lot))
+        clear_caches()
+        reads = []
+        for m in (T, lot_info):
+            monkeypatch.setattr(m, "wafer_name", lambda d: reads.append(d) or ("?", ""))
+        dlg._render_alert()
+        assert "W6(#6)" in dlg.alert_label.text() and not reads
+    finally:
+        dlg.deleteLater()
+
+
+def test_unmatched_list_fits_the_name(styled_qapp, tmp_path):
+    from PyQt6.QtTest import QTest
+    from aoi_verification.app.models.slot import wafer_title
+    from aoi_verification.app.ui.widgets.unmatched_review_dialog import UnmatchedReviewDialog
+    nos = {"34155087EWC0": "20", "W6459076XYG1": "24", "00MEU018XYG1": "25 / 24"}
+    dlg = UnmatchedReviewDialog([MissEntry(s, "ref", tmp_path / "165550.312377.c.866763794.jpeg") for s in nos for _ in range(9)], {},
+                                title_of=lambda s: wafer_title(s, nos[s]))
+    try:
+        dlg.resize(1280, 800)
+        dlg.show()
+        QTest.qWait(100)
+        assert dlg.fail_list.verticalScrollBar().maximum() > 0
+        assert dlg.fail_list.horizontalScrollBar().maximum() == 0
+    finally:
+        dlg.close()
+        dlg.deleteLater()

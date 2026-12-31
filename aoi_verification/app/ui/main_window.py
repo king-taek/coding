@@ -39,7 +39,7 @@ from ..models.slot import (LOT_SEP, ImageItem, ScanResult, drop_empty_unmatched,
                            kla_folder_slot_no, merge_unmatched_by_wafer_id,
                            push_one_sided_to_unmatched,
                            rename_slots_by_wafer_id, scan, scan_lots, typo_pairs,
-                           wafer_ids_from_broken_info, wafer_title)
+                           wafer_ids_from_broken_info, wafer_title, wafer_titles)
 from ..utils import nas_wait, paths, wafer_id, wakelock
 from ..utils import prefs as _prefs
 from ..utils.prefs import AutomationLevel, EngineMode
@@ -3401,7 +3401,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
         return slot_numbers_of(self._scan, getattr(self, "_kla_folders", None))
 
     def _wafer_names(self) -> dict:
-        """화면에 slot명 대신 적을 ``{slot명 → (WaferID, 카세트 슬롯 번호)}`` — 이름도 번호도 바뀔 것이 없으면 넣지 않는다.
+        """화면에 slot명 대신 적을 ``{slot명 → WaferID(#카세트 슬롯 번호)}``.
 
         짝을 찾은 KLA 웨이퍼는 slot명이 이미 WaferID 지만, 짝 없는 것은 slot명이 폴더 이름(검사 시각)이다."""
         sr = self._scan
@@ -3411,12 +3411,12 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
         gone = {n: s for n, (s, _only) in getattr(sr, "dropped", {}).items() if s is not None}
         kla = getattr(self, "_kla_folders", None)
         nums = {**slot_numbers_of(SimpleNamespace(slots=gone), kla), **self._slot_numbers()}
-        out = {n: (n, no) for n, no in nums.items()}
+        out = {n: (n, n, nums.get(n, "")) for n in (*sr.slots, *gone)}
         for metas in (getattr(self, "_slot_meta_ref", None), getattr(self, "_slot_meta_val", None)):
             for n, m in (metas or {}).items():
                 if m.get("slot") and (n in sr.slots or n in gone):
-                    out[n] = (str(m["slot"]).strip().upper(), m.get("slot_no") or nums.get(n, ""))
-        return out
+                    out[n] = (n, str(m["slot"]).strip().upper(), m.get("slot_no") or nums.get(n, ""))
+        return wafer_titles(out)
 
     @staticmethod
     def _title_fields(inp: SetupInput) -> dict[str, str]:

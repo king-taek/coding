@@ -651,7 +651,7 @@ class _FilmDelegate(QStyledItemDelegate):
             painter.translate(div.left() + 5, div.bottom())
             painter.rotate(-90)
             txt = QRectF(0, 0, div.height(), div.width() - 5)
-            name = QFontMetrics(f).elidedText(TM.wafer_shown(w) if w else "", Qt.TextElideMode.ElideLeft,
+            name = QFontMetrics(f).elidedText(TM.wafer_label(w) if w else "", Qt.TextElideMode.ElideLeft,
                                               int(txt.width()))
             painter.drawText(txt, Qt.AlignmentFlag.AlignCenter, name)
             painter.restore()

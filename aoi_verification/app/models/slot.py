@@ -60,6 +60,17 @@ def wafer_title(name: str, slot_no: Optional[str]) -> str:
     return KO.WAFER_TITLE_FMT.format(name=name, no=no)
 
 
+def wafer_titles(items: dict) -> dict:
+    """``{키 → (폴더 이름, WaferID, 슬롯 번호)}`` → ``{키 → 화면에 적을 이름}``.
+
+    같은 웨이퍼를 두 번 찍은 폴더는 WaferID 로 가를 수 없다 — 그것만 뒤에 폴더 이름을 붙인다."""
+    from collections import Counter
+    shown = {k: wafer_title(wid or folder, no) for k, (folder, wid, no) in items.items()}
+    many = Counter(shown.values())
+    return {k: f"{t} · {items[k][0]}" if many[t] > 1 and items[k][1] and items[k][0] != items[k][1] else t
+            for k, t in shown.items()}
+
+
 @dataclass
 class ScanResult:
     """루트 폴더 스캔 결과 + 한쪽에만 존재하는 Slot 목록."""
