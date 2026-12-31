@@ -87,6 +87,9 @@ class Zone:
     # 검출 단계 하한(``[Surface]`` DarkArea · DarkDiameter · BrightArea · BrightDiameter) → ``{(극성, 종류): 값}``.
     # 극성 'dark'/'bright', 종류 'area'(px²)/'width'(px).  0 이하·없음은 안 적는다(꺼짐).  레시피 자기 픽셀 단위.
     detect: dict = field(default_factory=dict)
+    # 켜져 있는 검출 알고리즘의 밝기 기준(Low_Delta · Bright_Thr …) → ``((ini 키, 값 글자), …)``.  앱이 못 바꾸는 값이라
+    # '기준과 다른 값' 표에만 적는다 — 합칠 수 있는지는 이 값으로 가르지 않는다(compare=False).
+    fixed: tuple = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -135,6 +138,29 @@ def _parse_detect(text: str, heads) -> dict:
     return {}
 
 
+# 검출 단계의 밝기 기준 — 크기(위 DETECT_KEYS)가 아니라 검출 자체를 정하는 값이다.
+_FIXED_KEYS = {"surface": ("Low_Delta", "High_Delta", "Bright_Thr"),
+               "genesisv12": ("AdaptDetect_Dark_Contrast_Seed", "AdaptDetect_Dark_Contrast_Body",
+                              "AdaptDetect_Bright_Contrast_Seed", "AdaptDetect_Bright_Contrast_Body",
+                              "FixedDetect_Dark_Contrast_Seed", "FixedDetect_Bright_Contrast_Seed")}
+
+
+def _parse_fixed(text: str, heads) -> tuple:
+    """켜져 있는(Enable=1) ``[Surface]`` · ``[GenesisV12]`` 의 밝기 기준 → :attr:`Zone.fixed`."""
+    out: dict = {}
+    for i, h in enumerate(heads):
+        keys = _FIXED_KEYS.get(h.group(1).strip().lower())
+        if keys is None:
+            continue
+        body = text[h.end(): heads[i + 1].start() if i + 1 < len(heads) else len(text)]
+        kv = {k.lower(): v.strip() for k, v in re.findall(r"(?m)^\s*([^=\s;#][^=\r\n]*?)\s*=\s*([^\r\n]*)", body)}
+        if kv.get("enable", "1") in ("1", "1.0"):
+            for k in keys:
+                if kv.get(k.lower()):
+                    out.setdefault(k, kv[k.lower()])
+    return tuple(out.items())
+
+
 def condition_matters(f: Filter) -> bool:
     """이 조건에 걸려 빠질 수 있는 값(0 이상 · :data:`DETECT_OFF` 미만)이 하나라도 있나.
 
@@ -170,7 +196,8 @@ def _parse_zone(text: str) -> Zone | None:
                 continue                # 무의미한 Length 기준 — 슬라이더로 내놓지 않는다(판정은 같다)
             fs.append(f)
     return Zone(int(zid.group(1)), name.group(1) if name else "",
-                {c: tuple(fs) for c, fs in bundles.items()}, _parse_detect(text, heads))
+                {c: tuple(fs) for c, fs in bundles.items()}, _parse_detect(text, heads),
+                _parse_fixed(text, heads))
 
 
 @cache_reads(64)
@@ -265,13 +292,13 @@ def zones_in_flt_px(folder: Path, zones: dict) -> dict:
         out[key] = Zone(z.zone_id, z.name, {c: tuple(
             Filter(f.feature, f.ftype, f.low * k.get(f.feature, 1.0), f.high * k.get(f.feature, 1.0), f.name) for f in fs)
             for c, fs in z.bundles.items()},
-            {(pol, kind): v * (area if kind == "area" else lin) for (pol, kind), v in z.detect.items()})   # inf × k = inf
+            {(pol, kind): v * (area if kind == "area" else lin) for (pol, kind), v in z.detect.items()},   # inf × k = inf
+            z.fixed)                               # 밝기라 픽셀 크기와 무관하다
     return out
 
 
 _SURF = ("Low_Delta", "High_Delta", "Bright_Thr", "DarkArea", "BrightArea", "DarkDiameter", "BrightDiameter")
-_GEN = ("AdaptDetect_Dark_Contrast_Seed", "AdaptDetect_Dark_Contrast_Body", "AdaptDetect_Bright_Contrast_Seed",
-        "AdaptDetect_Bright_Contrast_Body", "FixedDetect_Dark_Contrast_Seed", "FixedDetect_Bright_Contrast_Seed")
+_GEN = _FIXED_KEYS["genesisv12"]
 
 
 def read_detect_values(folder: Path, zone_dir: str, zone_id: int) -> list:

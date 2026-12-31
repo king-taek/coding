@@ -97,6 +97,49 @@ def test_rows_agree_with_misfit(tmp_path):
         assert bool(_rows(a, b)) == bool(why), b.folder.name
 
 
+def _fixed(z: R.Zone, **kw) -> R.Zone:
+    return replace(z, fixed=tuple(kw.items()))
+
+
+def test_detect_brightness_is_listed_but_never_decides(tmp_path):
+    """Low_Delta · Bright_Thr 의 차이를 표가 놓쳤다(2026-12-31).  다른 까닭으로 빠진 폴더의 표에는 함께 적고,
+    그것만 다른 폴더는 예전처럼 합쳐진다 — 제외가 늘면 Overkill 수가 달라진다."""
+    a = _w(tmp_path / "a", zones={("Zones", 1): _fixed(_zone(), Low_Delta="35", High_Delta="40", Bright_Thr="240"),
+                                  ("Recipe2-Zones", 1): _fixed(_zone(), Low_Delta="25")})
+    z = {("Zones", 1): _fixed(_zone(), Low_Delta="45", High_Delta="40.0", Bright_Thr="250"),
+         ("Recipe2-Zones", 1): _fixed(_zone())}
+    only = _w(tmp_path / "only", zones=z)
+    assert T._misfit(a.zones, a.optics, a.recipe_id, only) == "" and _rows(a, only) == ()
+    assert T.merge_wafers([a, only]).folders == (a.folder, only.folder)
+    sec1 = f"{K.OVERKILL_DIFF_SEC_ZONE} · {K.THRESH_PREVIEW_RECIPE_HEAD.format(n=1, name='x20')}"
+    sec2 = f"{K.OVERKILL_DIFF_SEC_ZONE} · {K.THRESH_PREVIEW_RECIPE_HEAD.format(n=2, name='x5')}"
+    fixed = [(sec1, "Scan Area · Low_Delta", "35", "45"), (sec1, "Scan Area · Bright_Thr", "240", "250"),
+             (sec2, "Scan Area · Low_Delta", "25", K.OVERKILL_DIFF_NONE)]
+    dark = _w(tmp_path / "dark", zones={**z, ("Zones", 1): replace(z[("Zones", 1)], detect={("dark", "area"): 40.0})})
+    assert list(_rows(a, dark)) == [*fixed[:2], (sec1, "Scan Area · DarkArea", "35", "40"), fixed[2]]
+    # 조명 때문에 빠진 폴더의 표에도 나온다 — 조명 줄이 먼저다
+    lamp = _w(tmp_path / "lamp", zones=z, optics={**a.optics, "Zones": (("mag", 5.0),)})
+    assert list(_rows(a, lamp))[-3:] == fixed and T._misfit(a.zones, a.optics, a.recipe_id, lamp) == K.OVERKILL_CHIP_EX_OPTICS
+
+
+def test_brightness_values_come_from_the_enabled_algorithm_of_real_files():
+    """받은 자료(실물 Zone ini): 켜진 알고리즘의 값만 읽고, 레시피 픽셀로 옮겨도 그대로다."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "Threshold 확인"
+    fs = root / "T254 FS UBM" / "27125535EWA5"
+    assert dict(R.read_zones(fs)[("Zones", 63)].fixed) == {"Low_Delta": "34", "High_Delta": "34", "Bright_Thr": "240"}
+    multi = root / "TB500_RDL2 Multi x10" / "S3M5S044XMC5"
+    raw = R.read_zones(multi)
+    assert dict(raw[("Zones", 3)].fixed)["AdaptDetect_Dark_Contrast_Seed"] == "35.000000"
+    assert "Low_Delta" not in dict(raw[("Zones", 3)].fixed)
+    moved = R.zones_in_flt_px(multi, raw)
+    assert {k: z.fixed for k, z in moved.items()} == {k: z.fixed for k, z in raw.items()}
+    w = T.WaferData(multi, zones=raw, scales={"Recipe2-Zones": (2.0, 4.0)})
+    assert {k: z.fixed for k, z in T._in_frame(w, {"Recipe2-Zones": (1.0, 1.0)}).zones.items()} == \
+        {k: z.fixed for k, z in raw.items()}
+    assert sum(bool(z.fixed) for z in raw.values()) == 4
+
+
 def test_merge_keeps_rows_of_skipped_wafers_only(tmp_path):
     a, same = _w(tmp_path / "a"), _w(tmp_path / "s")
     bright = _w(tmp_path / "b", optics={**a.optics, "Zones": (("lightsrcref_nominalgl", 800.0), ("mag", 10.0))})
