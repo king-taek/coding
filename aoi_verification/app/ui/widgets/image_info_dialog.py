@@ -646,6 +646,24 @@ class ImageInfoDialog(DropTarget, QDialog):
         잘린다.  창보다 크면 시트 호스트가 줄인다."""
         return QSize(1100, 800)
 
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        """사진 칸을 가장 작게 줄였을 때의 크기.
+
+        사진 칸은 지금 크기로 고정돼 있어 기본값은 '지금 크기' 를 최소로 내놓는다.  그러면 왼쪽 메뉴의
+        화면(스크롤 칸 안)에서 창을 줄여도 이 화면이 안 줄어, 사진을 다시 맞출 기회도 없이 아래 버튼이
+        창 밖으로 나갔다."""
+        hint = super().minimumSizeHint()
+        col, gap = self._preview_host, self._preview_host.layout().spacing()
+        least = _SCAN_MIN_SIDE
+        if not self.scan_view.isHidden():
+            least += self.scan_title.sizeHint().height() + _SCAN_MIN_SIDE + 2 * gap
+        spare = col.minimumSizeHint().height() - least
+        return QSize(hint.width(), hint.height() - max(0, spare))
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802
+        """줄바꿈 라벨(Scan 칸)이 있어 기본값은 참이고, 그러면 스크롤 칸이 위 최소 크기 대신 사진 칸의 고정 높이를 쓴다."""
+        return False
+
     # ------------------------------------------------------------------
     def _build(self) -> None:
         root = QVBoxLayout(self)
@@ -844,7 +862,8 @@ class ImageInfoDialog(DropTarget, QDialog):
         f.adjustSize()
         bottom = self.height() - 16
         if self.strip_bar.isVisible():
-            bottom -= self.strip_bar.sizeHint().height() + theme.PROFILE.section_gap // 2
+            # 칸을 막 만든 띠는 아직 글자 높이로 답한다 — 그대로 쓰면 버튼이 띠를 덮는다.
+            bottom -= max(_STRIP_PX, self.strip_bar.sizeHint().height()) + theme.PROFILE.section_gap // 2
         f.move(self.width() - 16 - f.width(), bottom - f.height())
 
     # ------------------------------------------------------------------
