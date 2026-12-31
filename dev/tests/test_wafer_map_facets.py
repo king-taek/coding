@@ -368,3 +368,30 @@ def test_many_points_keep_the_map_still_while_dragging(panel, monkeypatch):
     v._box_from = None
     v.repaint()
     assert drawn == [v._picked]
+
+
+def test_moving_a_crowded_map_slides_the_picture_then_draws_it(panel, monkeypatch):
+    """점이 아주 많으면 옮기는 동안 그려 둔 그림을 밀고, 손을 떼면 그 자리에 제대로 그린다 — 두 자리가 같다."""
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+    from aoi_verification.app.ui.widgets import wafer_map_view as wv
+    monkeypatch.setattr(wv, "LIVE_PICK", 100)
+    panel.show_map("맵", _map(X5))
+    v, at = panel.view, panel.view.rect().center()
+    v.repaint()
+    drawn, real = [], wv.paint_map
+    monkeypatch.setattr(wv, "paint_map", lambda *a, **k: (drawn.append(1), real(*a, **k))[1])
+    QTest.mousePress(v, Qt.MouseButton.LeftButton, pos=at)
+    for i in range(1, 6):
+        QTest.mouseMove(v, at + QPoint(12 * i, 7 * i))
+        v.repaint()
+    slid = v.grab().toImage()
+    assert not drawn
+    QTest.mouseRelease(v, Qt.MouseButton.LeftButton, pos=at + QPoint(60, 35))
+    v.repaint()
+    assert drawn == [1]
+    done = v.grab().toImage()
+    r = done.devicePixelRatio()
+    inside = [(x, y) for x in range(560, 860, 9) for y in range(200, 500, 9)]
+    same = sum(slid.pixelColor(round(x * r), round(y * r)) == done.pixelColor(round(x * r), round(y * r)) for x, y in inside)
+    assert same / len(inside) > .97                                 # 가장자리 반올림만 다르다

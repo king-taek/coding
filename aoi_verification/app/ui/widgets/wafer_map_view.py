@@ -22,7 +22,8 @@
 맵을 캡처해 쓰므로 거기 숫자가 박히면 안 된다(사용자 결정).  화면에서는 시트가 맵
 **밖**에 따로 적는다(``wafer_map_dialog._MapPanel.count``).
 
-상호작용: 휠 = 커서 기준 확대, 드래그 = 네모로 Defect 고르기(확대한 뒤에는 이동 — 네모는 Shift),
+상호작용: 휠 = 커서 기준 확대, 끌기 = 언제나 이동, **오른쪽 끌기** = 네모로 Defect 고르기(현택님 2026-12-31 'B안' —
+확대 전에는 고르기, 확대 뒤에는 이동이던 것이 헷갈렸다),
 호버 = 사진 썸네일 + col/row·x/y·레시피 · Zone 툴팁(흑백 Scan 만 있는 Defect 는 그 조각), 점 더블클릭 = ``point_activated(Path)``(상세 정보).  빈 곳 더블클릭은 아무것도 하지 않는다
 (사용자 결정 — 점을 빗맞히면 확대가 풀려 불편했다).
 고른 Defect 는 진하게, 나머지는 흐리게 그린다 — 사진은 시트가 맵 옆에 띄운다(:data:`WaferMapView.picked`,
@@ -61,8 +62,8 @@ ZOOM_STEP = 1.25
 ZOOM_MAX = 60.0
 _TOOLTIP_THUMB = 120   # = config.Sizing.MAP_THUMB_PX — 저화질 캐시를 그대로(업스케일 없이)
 _NOTCH_FRAC = 0.03     # 노치 표시 반지름 = 지름의 3% (실물 1 mm 는 보이지 않는다)
-LIVE_PICK = 5000       # 점이 이보다 많으면 네모를 끄는 동안 맵을 다시 그리지 않는다
-BOX_START_PX = 4       # 이만큼 끌어야 네모로 본다(그 아래는 누른 것)
+LIVE_PICK = 5000       # 점이 이보다 많으면 끄는 동안 맵을 다시 그리지 않는다(이동은 그려 둔 그림을 민다)
+DRAG_START_PX = 4      # 이만큼 끌어야 이동 · 네모로 본다(그 아래는 누른 것)
 _DIM = 0.22            # 고르는 동안 고르지 않은 점 · 칸의 진하기
 _PICK_GROW = 1.3       # 고른 점 · 가리킨 점의 크기(점 반지름의 배)
 _HOT_GROW = 1.7
@@ -394,6 +395,7 @@ class WaferMapView(QWidget):
         self._drag_from: Optional[QPoint] = None
         self._press_at = QPoint()                # 누른 자리 — 끌었는지 눌렀는지 가른다
         self._box_from: Optional[QPointF] = None  # 네모를 끄는 중 — 시작점(평면 좌표)
+        self._drag_button = Qt.MouseButton.LeftButton
         self._moved = False
         self._box: Optional[tuple] = None        # 네모 (x0, y0, x1, y1) — 평면 좌표라 확대 · 이동을 따라간다
         self._picked: Optional[frozenset] = None  # 고른 점의 경로들
@@ -406,7 +408,8 @@ class WaferMapView(QWidget):
         self._tip_ready.connect(self._on_tip_ready)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)      # 고른 뒤 Esc 를 이 화면이 받게
-        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)      # 오른쪽 끌기 = 네모
         self.setMinimumSize(240, 240)
         # P6A — 노치를 바꾸면 옛 그림이 실제 각도만큼 돈 뒤 새 그림으로 바뀐다.
         self._rot_pix = None
@@ -603,7 +606,12 @@ class WaferMapView(QWidget):
                 painter.end()
             return
         try:
-            painter.drawPixmap(0, 0, self._map_pixmap())
+            shift = self._pan_shift()
+            if shift is None:
+                painter.drawPixmap(0, 0, self._map_pixmap())
+            else:
+                painter.fillRect(self.rect(), _colors()["bg"])
+                painter.drawPixmap(shift, self._base[1])
             m = self._mapper()
             if m is not None and self._hover is not None:
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -621,6 +629,17 @@ class WaferMapView(QWidget):
                 painter.drawRect(QRectF(m.to_px(x0, y0), m.to_px(x1, y1)).normalized())
         finally:
             painter.end()
+
+    def _pan_shift(self) -> Optional[QPointF]:
+        """점이 아주 많은 맵을 끌어 옮기는 중이면 그려 둔 그림을 얼마나 밀지 — 아니면 None(제대로 그린다)."""
+        if (self._drag_from is None or not self._moved or self._box_from is not None or self._base is None
+                or self._data is None or len(self._data.points) <= LIVE_PICK):
+            return None
+        (data, size, _dpr, how), m = self._base[0], self._mapper()
+        if data is not self._data or size != self.size() or how["zoom"] != self._zoom or m is None:
+            return None
+        was = how["pan"]
+        return QPointF((was.x() - self._pan.x()) * m.scale, (self._pan.y() - was.y()) * m.scale)
 
     def _map_pixmap(self) -> QPixmap:
         """마우스 고리와 네모를 뺀 맵 — 보기 값이 그대로면 앞에 그린 것을 다시 쓴다.
@@ -704,6 +723,9 @@ class WaferMapView(QWidget):
         factor = ZOOM_STEP ** steps
         new_zoom = min(ZOOM_MAX, max(1.0, base * factor))
         if new_zoom == base:
+            if base == 1.0 and steps < 0 and self._pan != QPointF(0, 0):
+                self.reset_view()               # 다 줄인 채 옮겨 둔 맵 — 한 번 더 줄이면 가운데로
+                event.accept()
             return
         event.accept()
         # 커서 아래 평면 좌표가 확대 뒤에도 커서 아래 있도록 pan 을 보정한다.
@@ -742,28 +764,31 @@ class WaferMapView(QWidget):
             self._on_zoom_tick(1.0)
 
     def mousePressEvent(self, event):       # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._finish_zoom()
-            if self._rot_pix is not None:
-                self._end_rotate()
-                self.update()
-            self._drag_from = self._press_at = event.position().toPoint()
-            self._moved = False
-            m = self._mapper()
-            box = m is not None and (self._zoom == 1.0
-                                     or event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-            self._box_from = m.to_plane(event.position()) if box else None
+        left = event.button() == Qt.MouseButton.LeftButton
+        if self._drag_from is not None or not (left or event.button() == Qt.MouseButton.RightButton):
+            return                              # 끄는 중에 다른 단추를 눌러도 하던 것을 마저 한다
+        self._finish_zoom()
+        if self._rot_pix is not None:
+            self._end_rotate()
+            self.update()
+        self._drag_from = self._press_at = event.position().toPoint()
+        self._drag_button = event.button()
+        self._moved = False
+        m = self._mapper()
+        self._box_from = m.to_plane(event.position()) if m is not None and not left else None
 
     def mouseMoveEvent(self, event):        # noqa: N802
         m = self._mapper()
         if self._drag_from is not None and m is not None:
-            self._moved = self._moved or (event.position().toPoint()
-                                          - self._press_at).manhattanLength() > BOX_START_PX
+            if not self._moved:
+                if (event.position().toPoint() - self._press_at).manhattanLength() <= DRAG_START_PX:
+                    return                      # 누르다 흔들린 것 — 맵이 밀리지 않게
+                self._moved = True
+                self._set_hover(None)
+                self.setCursor(Qt.CursorShape.ClosedHandCursor if self._box_from is None else Qt.CursorShape.CrossCursor)
             if self._box_from is not None:
-                if self._moved:
-                    self._set_hover(None)
-                    self.picked.emit(self._pick_to(m, event.position()), False)
-                    self.update()
+                self.picked.emit(self._pick_to(m, event.position()), False)
+                self.update()
                 return
             delta = event.position().toPoint() - self._drag_from
             self._pan = QPointF(self._pan.x() - delta.x() / m.scale,
@@ -788,15 +813,19 @@ class WaferMapView(QWidget):
             self._show_tip(hit)
 
     def mouseReleaseEvent(self, event):     # noqa: N802
-        if event.button() != Qt.MouseButton.LeftButton or self._drag_from is None:
+        if self._drag_from is None or event.button() != self._drag_button:
             return
         self._drag_from = None
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        if self._moved:
+            self.update()                       # 밀어 둔 그림 대신 제대로 그린다
         boxed = self._box_from is not None and self._moved
         self._box_from = None
         if boxed and self._picked:
             self.picked.emit(self.picked_points(), True)
             self.update()
-        elif boxed or (not self._moved and self.point_at(event.position()) is None):
+        elif boxed or (not self._moved and self._drag_button == Qt.MouseButton.LeftButton
+                       and self.point_at(event.position()) is None):
             self.clear_pick()               # 아무것도 안 든 네모 · 빈 곳 누름
 
     def resizeEvent(self, event):           # noqa: N802
@@ -809,6 +838,9 @@ class WaferMapView(QWidget):
         self.update()
 
     def mouseDoubleClickEvent(self, event):  # noqa: N802
+        if event.button() != Qt.MouseButton.LeftButton:
+            self.mousePressEvent(event)         # 네모를 잇따라 끄는 둘째 누름이다
+            return
         self._drag_from = self._box_from = None
         hit = self.point_at(event.position())
         if hit is not None:
