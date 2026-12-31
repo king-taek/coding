@@ -171,7 +171,6 @@ def test_defects_without_a_photo_are_counted_not_drawn(panel, styled_qapp, tmp_p
     pts = [_point(tmp_path, 0, 1000, 0), _point(tmp_path, 1, 2000, 0, photo=False),
            _point(tmp_path, 2, 3000, 0, file=False)]                      # 정보파일에만 있고 사진 파일이 없다
     p = panel(pts)
-    p.view.set_all_mode(False)
     _drag(p.view, (-5000, -5000), (9000, 5000), release=False)
     assert "고른 Defect 3개" in p.legend.text() and not p.strip.isVisible()      # 끄는 동안은 수만
     m = p.view._mapper()

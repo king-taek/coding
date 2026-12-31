@@ -511,7 +511,7 @@ def test_unmatched_original_quality_embeds_only_unmatched_full_res(
 
 
 def test_machine_label_rule():
-    """호기 라벨 규칙: 숫자/N호기 → AOI-N, 그 외 문자 포함 → AOI(원본)."""
+    """호기 라벨 규칙: 숫자/N호기 → AOI-N, AOI 번호가 든 이름은 그대로, 그 외 문자 포함 → AOI(원본)."""
     from aoi_verification.app.workers.exporter import _machine_label
     # 순수 숫자 / N호기 → AOI-N
     assert _machine_label("2") == "AOI-2"
@@ -522,7 +522,10 @@ def test_machine_label_rule():
     # 다른 문자 포함 → AOI(원본값)
     assert _machine_label("K-2") == "AOI(K-2)"
     assert _machine_label("K-6") == "AOI(K-6)"
-    assert _machine_label("AOI-3") == "AOI(AOI-3)"
+    # AOI 번호가 이미 들어 있으면 그대로 — 두 번 적지 않는다(현택님 2026-12-31 'AOI 를 한 번만')
+    assert _machine_label("AOI-3") == "AOI-3"
+    assert _machine_label("4F-AOI-03") == "4F-AOI-03"
+    assert _machine_label("AOI") == "AOI(AOI)"
     # 빈 입력 → ""
     assert _machine_label("") == ""
     assert _machine_label("   ") == ""

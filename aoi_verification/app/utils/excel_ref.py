@@ -149,7 +149,7 @@ def parse_coord_lines(lines) -> Optional[dict]:
 def machine_input(label: str) -> str:
     """엑셀 머리의 호기 라벨 → 설정 화면 호기 입력값(``AOI-17`` → ``17``, ``AOI(K-2)`` → ``K-2``).
 
-    exporter 의 ``_machine_label`` 의 거꾸로다.  그대로 입력란에 넣으면 저장 때 ``AOI(AOI-17)`` 이 된다."""
+    exporter 의 ``_machine_label`` 의 거꾸로다.  입력란에는 짧은 번호로 넣는다(예전 엑셀의 ``AOI(AOI-17)`` 도 ``AOI-17`` 로 풀린다)."""
     s = (label or "").strip()
     if (m := re.fullmatch(r"AOI-(\d+)", s)):
         return m.group(1)

@@ -284,11 +284,15 @@ def test_scan_only_lot_lists_its_slots(tmp_path):
     assert kind == "lot" and sorted(slots) == ["W01", "W02"]
 
 
-def test_scan_without_list_file_is_not_a_map_folder(tmp_path):
+def test_scan_without_list_file_or_records_is_not_a_map_folder(tmp_path):
+    """목록도 기록도 없는 Scan 뿐이면 그릴 것이 없다.  기록(Surface.flt)이 있으면 맵을 연다(현택님 2026-12-31)."""
     pytest.importorskip("PyQt6.QtWidgets")
     from aoi_verification.app.ui.widgets import wafer_map_dialog as wmd
     f = _wafer(tmp_path, flt=[(950, 2000)])
     (f / si.SCAN_LIST_NAME).unlink()
+    assert wmd.classify_folder(f) == ("slot", {})
+    for name in ("Surface.flt", "ColorImageGrabingInfo.ini"):
+        (f / name).unlink(missing_ok=True)
     assert wmd.classify_folder(f) == ("empty", {})
 
 

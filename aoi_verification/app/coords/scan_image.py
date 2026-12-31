@@ -262,6 +262,39 @@ def _index_cached(folder: str, list_mtime: int, dir_mtime: int):
         (p, c, wh) for (p, c), wh in zip(found, sizes) if wh is not None))
 
 
+def covered_many(folder, xys) -> list:
+    """좌표마다 그 자리를 담은 Scan 이 폴더에 있나 — ``True`` · ``False`` · ``None``(못 가림).  Defect Map 의 '흑백 사진만'.
+
+    Scan 을 하나씩 열지 않는다(수천 장이면 NAS 에서 분 단위) — 레시피마다 **한 장의 크기**를 그 레시피 Scan 모두의
+    크기로 본다(같은 카메라 · 같은 레시피라는 가정, 어긋난 실물은 아직 없음).  점을 눌러 여는 것은 여전히
+    :func:`find_scan_near` 가 실제 크기로 정한다.  목록 파일은 없는데 Scan 사진은 있으면 못 가린다."""
+    import numpy as np
+    folder, xys = Path(folder), list(xys)
+    key = _tiles_key(folder)
+    with _tiles_lock:
+        _status, tiles = _tiles_cached(*key)
+    if not tiles:
+        has = any(is_scan_name(n) for n in _real_names(str(folder), key[2]))
+        return [None if has else False] * len(xys)
+    known = np.array([xy is not None for xy in xys])
+    at = np.array([xy or (0.0, 0.0) for xy in xys], float).reshape(-1, 2)
+    hit, sure = np.zeros(len(xys), bool), True
+    for n, (rows, centers) in tiles.items():
+        px = pixel_size.scan_pixel_size_xy_recipe(folder, n)
+        wh = next(filter(None, (_image_size_cached(r[0]) for r in rows[:NEAREST_SCANS])), None)
+        if px is None or wh is None:
+            sure = False
+            continue
+        half = np.array([wh[0] * px[0], wh[1] * px[1]]) / 2
+        order = np.argsort(centers[:, 0])
+        cs = centers[order]
+        lo = np.searchsorted(cs[:, 0], at[:, 0] - half[0], "left")
+        hi = np.searchsorted(cs[:, 0], at[:, 0] + half[0], "right")
+        for i in np.flatnonzero(~hit & known):
+            hit[i] = bool((np.abs(cs[lo[i]:hi[i], 1] - at[i, 1]) <= half[1]).any())
+    return [True if h else False if sure and k else None for h, k in zip(hit.tolist(), known.tolist())]
+
+
 def _image_size(path: str) -> Optional[tuple[int, int]]:
     """JPEG 머리만 읽어 (W, H).  전체 디코드하지 않는다."""
     from PIL import Image

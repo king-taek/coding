@@ -1,4 +1,5 @@
-"""Wafer map 범례 'Grab defect / All defect' — Color 사진이 없는 Defect 도 위치만으로 점을 찍는다 (사용자 요청 2026-12-13).
+"""Defect Map 의 사진 종류 칩 — Color 사진이 없는 Defect 도 위치만으로 점을 찍는다 (사용자 요청 2026-12-13,
+칩은 'Grab / All' 에서 '컬러 사진 · 흑백 사진만 · 사진 없음' 으로 — 현택님 고르심 2026-12-31 'C안').
 
 멀티레시피에서 레시피 1 은 Color 사진이 나오고 레시피 2 는 max fault exceeded 로 Color 사진이 없거나 Surface.flt 만 남는 경우.
 지키는 계약:
@@ -6,8 +7,8 @@
 - 폴더 맵(``whole_folder``)은 Color 사진 폴더에서도 Surface.flt 에만 있는 Defect 를 점으로 올린다
   (예전엔 Scan 사진 폴더만 올렸다).
 - 그 점은 ``MapPoint.has_photo`` 가 거짓이고, 정보파일 Defect 는 참이다.
-- 범례 칩: Surface.flt 에만 있는 점이 있을 때만 보인다(Conder · KLA 는 그대로).
-  Grab = 사진 있는 Defect 만(파랑), All = 전부(한 색).  처음엔 All.
+- 칩: 컬러 사진이 없는 점이 있을 때만, 있는 종류만 보인다(Conder · KLA 는 그대로).  처음엔 전부,
+  누르면 그 종류만, 다시 누르면 전부.
 - 사진 목록만 주는 경로(끌어놓기 · 결과 화면)는 바뀌지 않는다.
 """
 from __future__ import annotations
@@ -80,42 +81,49 @@ def _panel(qapp, pts):
     return panel
 
 
-def test_legend_chips_switch_between_grab_and_all(qapp):
+def test_chips_pick_one_kind_and_release(qapp):
     panel = _panel(qapp, [("a.jpeg", True), ("Surface.flt#2", False), ("Surface.flt#3", False)])
+    color, gray, none = (panel.shot_chips[k] for k in ("color", "gray", "none"))
     assert panel._chips.isVisibleTo(panel)
     panel.set_chrome_visible(False)                                            # 맵 전체화면 — 칩도 감춘다
     assert not panel._chips.isVisibleTo(panel)
     panel.set_chrome_visible(True)
     assert panel._chips.isVisibleTo(panel)
-    assert panel.chip_all.isChecked() and not panel.chip_grab.isChecked()      # 처음엔 All
-    assert panel.chip_grab.text() == "Grab Defect 1개" and panel.chip_all.text() == "All Defect 3개"
-    assert len(panel.view.data().points) == 3 and panel.view._all_mode
-    panel.chip_grab.click()
-    assert len(panel.view.data().points) == 1 and not panel.view._all_mode
-    assert panel.chip_grab.isChecked() and not panel.chip_all.isChecked()
-    panel.chip_all.click()
-    assert len(panel.view.data().points) == 3 and panel.view._all_mode
+    assert (color.text(), none.text()) == ("컬러 사진  1", "사진 없음  2") and gray.isHidden()     # 없는 종류는 안 나온다
+    assert not color.isChecked() and not none.isChecked()                      # 처음엔 전부
+    assert len(panel.view.data().points) == 3 and panel.view._shots
+    none.click()
+    assert len(panel.view.data().points) == 2 and none.isChecked() and panel.count.text() == "Defect 2개"
+    assert panel.copy_btn.isVisibleTo(panel)
+    color.click()
+    assert len(panel.view.data().points) == 1 and not none.isChecked() and not panel.copy_btn.isVisibleTo(panel)
+    color.click()                                                              # 다시 누르면 전부
+    assert len(panel.view.data().points) == 3 and not color.isChecked()
     panel.deleteLater()
 
 
-def test_no_chips_without_flt_only_points(qapp):
+def test_no_chips_when_every_defect_has_a_photo(qapp):
     """Conder · KLA · 결과 화면 — 사진 없는 점이 없으면 칩도 없고 점 색도 예전 그대로다."""
     panel = _panel(qapp, [("a.jpeg", True), ("b.jpeg", True)])
-    assert not panel._chips.isVisibleTo(panel)
-    assert not panel.view._all_mode and len(panel.view.data().points) == 2
+    assert not panel._chips.isVisibleTo(panel) and not panel.minis.isVisibleTo(panel)
+    assert not panel.view._shots and len(panel.view.data().points) == 2
     panel.deleteLater()
 
 
-def test_grab_choice_survives_redraw(qapp):
-    """기능 UI 검토 C5 — 슬롯 · 폴더를 바꿔 다시 그려도 고른 Grab / All 이 이어진다(처음만 All)."""
+def test_choice_survives_redraw(qapp):
+    """기능 UI 검토 C5 — 슬롯 · 폴더를 바꿔 다시 그려도 고른 종류가 이어지고, 그 종류가 없으면 전부로 풀린다."""
     pts = [("a.jpeg", True), ("Surface.flt#2", False), ("Surface.flt#3", False)]
     panel = _panel(qapp, pts)
-    panel.chip_grab.click()
     frame = panel._full.frame
-    mp = tuple(wm.MapPoint(Path(n), float(i * 1000), 0.0, None, None, None, has_photo=hp)
-               for i, (n, hp) in enumerate(pts))
-    panel.show_map("t2", wm.MapData(frame=frame, points=mp, unplaced=()))
-    assert panel.chip_grab.isChecked() and len(panel.view.data().points) == 1
+    panel.shot_chips["color"].click()
+
+    def again(keep):
+        panel.show_map("t2", wm.MapData(frame=frame, unplaced=(), points=tuple(
+            wm.MapPoint(Path(n), float(i * 1000), 0.0, None, None, None, has_photo=hp) for i, (n, hp) in enumerate(keep))))
+    again(pts)
+    assert panel.shot_chips["color"].isChecked() and len(panel.view.data().points) == 1
+    again(pts[1:])
+    assert not panel.shot_chips["color"].isChecked() and len(panel.view.data().points) == 2
     panel.deleteLater()
 
 
