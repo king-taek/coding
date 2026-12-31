@@ -12,8 +12,6 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PyQt6.QtCore import QUrl
-from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QMessageBox
 
 from .. import i18n
@@ -21,6 +19,7 @@ from ..models.slot import ImageItem, Slot
 from ..workers import wafer_gaps as wg
 from . import deferred
 from .detached import BgCall, start_detached
+from .saved_file import open_path
 from .widgets import sheet_host as sheets
 from .widgets.gap_bar import gap_words
 
@@ -237,7 +236,7 @@ class GapFlow:
         self._show_gaps()
 
     def _on_gap_open(self, folder) -> None:
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        open_path(folder)
 
     def _on_gap_restart(self) -> None:
         """[처음부터 다시 읽기] — 정하신 것이 지워지므로 한 번 묻는다.  검증으로 고른 사진은 기록해 두어 다시 쓸 수 있다."""

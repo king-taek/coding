@@ -336,8 +336,7 @@ def test_reread_result_opens_again_later(styled_qapp, win, tmp_path):
     spin(styled_qapp, lambda: win._stack.currentWidget() is win._result_page and win._keep_call is None)
     want = win._result_page._result.matches
     assert "비교 못 함" not in win._finished_text(roots)
-    win._reset_for_new_session()
-    win._show_page(win._setup_page)
+    win._new_session()
     win._reopen_finished(roots)
     spin(styled_qapp, lambda: win._reopen_call is None)
     assert win.said == [] and win._result_page._result.matches == want
