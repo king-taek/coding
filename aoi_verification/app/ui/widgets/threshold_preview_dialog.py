@@ -56,7 +56,7 @@ from PyQt6.QtCore import (QBuffer, QCoreApplication, QEvent, QIODevice, QLocale,
                           QThread, QTimer, QUrl, pyqtProperty, pyqtSignal)
 from PyQt6.QtGui import (QColor, QDesktopServices, QDoubleValidator, QFont, QFontMetrics, QImage, QPainter, QPainterPath,
                          QPen, QPixmap, QPolygonF)
-from PyQt6.QtWidgets import (QAbstractButton, QAbstractSlider, QButtonGroup, QDialog, QFrame, QHBoxLayout,
+from PyQt6.QtWidgets import (QAbstractButton, QAbstractSlider, QBoxLayout, QButtonGroup, QDialog, QFrame, QHBoxLayout,
                              QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from ... import i18n
@@ -2092,7 +2092,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         sm = QVBoxLayout(self.summary)
         sm.setContentsMargins(0, 0, 0, 0)
         sm.setSpacing(8)
-        srow = QHBoxLayout()
+        srow = QHBoxLayout()                         # 왼쪽 숫자들
         srow.setSpacing(20)
 
         def stat(caption: str, tone: str = "none"):
@@ -2129,6 +2129,10 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self.miss_box.setVisible(False)
         self.ov_box.setVisible(False)
         srow.addStretch(1)
+        self._sum_nums, srow = srow, QHBoxLayout()   # 오른쪽 단추들 — 한 줄에 다 못 들어가면 아랫줄로(:meth:`_fit_summary`)
+        srow.setSpacing(20)
+        srow.addStretch(1)
+        self._sum_acts = srow
         self.pick_open_btn = NeonButton(_KO.OVERKILL_PICK_OPEN, role="primary")   # 자동 추천 모드에서만
         self.pick_open_btn.clicked.connect(self.open_pick_dialog)
         self.pick_open_btn.setVisible(self._mode == "auto")
@@ -2158,7 +2162,11 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         self.reset_btn.setToolTip(_KO.THRESH_PREVIEW_RESET_TIP)
         self.reset_btn.clicked.connect(self.reset)
         srow.addWidget(self.reset_btn)
-        sm.addLayout(srow)
+        self._sum_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._sum_row.setSpacing(20)
+        self._sum_row.addLayout(self._sum_nums, 1)
+        self._sum_row.addLayout(self._sum_acts)
+        sm.addLayout(self._sum_row)
         self.ratio = _RatioBar(self.summary)
         sm.addWidget(self.ratio)
         main.addWidget(self.summary)
@@ -3522,7 +3530,27 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
                 self.all_zone_label.setText(_KO.OVERKILL_STAT_ALL_ZONES.format(
                     p=len(self._picked), g=self._overkill_gone(self._ov), n=len(self._overkill)))
         self.all_zone_label.setVisible(auto and bool(self._picked or self._overkill))
+        self._fit_summary()
         return drop
+
+    def _fit_summary(self) -> None:
+        """요약 줄 — 숫자와 단추가 한 줄에 다 안 들어가는 창에서만 단추를 아랫줄로 내린다.
+
+        그대로 두면 이 줄이 화면 최소 폭을 키워 [HTML로 저장] 까지 창 밖으로 나갔다(1280 창, 2026-12-31).
+        자동 추천에서는 [적용 · n개 바뀜] · [취소] 가 나올 자리까지 미리 센다 — 사진을 고르는 순간 줄이 바뀌지 않게."""
+        need = self._sum_nums.sizeHint().width() + 20 + self._sum_acts.sizeHint().width()
+        if self._mode == "auto" and self.cancel_btn.isHidden():
+            fm = self.apply_btn.fontMetrics()
+            need += (fm.horizontalAdvance(_KO.OVERKILL_APPLY_FMT.format(n=99)) - fm.horizontalAdvance(_KO.OVERKILL_APPLY)
+                     + 20 + self.cancel_btn.sizeHint().width())
+        two = need > self._main_width()
+        self._sum_row.setDirection(QBoxLayout.Direction.TopToBottom if two else QBoxLayout.Direction.LeftToRight)
+        self._sum_row.setSpacing(8 if two else 20)
+
+    def _main_width(self) -> int:
+        """오른쪽 본문이 창 안에서 쓸 수 있는 폭 — 바깥 스크롤 영역이 있으면 그 폭으로 센다."""
+        area = self._outer_scroll()
+        return (steady_width(area) if area is not None else self.width()) - SIDE_W - 24
 
     def _items(self) -> list:
         """지금 탭의 ``[(Defect, 빠진 이유 | None)]`` — 칩을 골랐으면 그 폴더 것만(숫자 · 계산은 전체 기준 그대로)."""
@@ -4978,6 +5006,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
 
     def resizeEvent(self, e):       # noqa: N802
         super().resizeEvent(e)
+        self._fit_summary()
         # 띠를 펼치는 중의 폭 변화는 띠가 만든 것이다 — 여기서 사진 칸을 다시 깔면 띠가 새것으로 바뀌어 툭 선다.
         anim = getattr(self._band, "_motionHeightAnim", None)
         if self._opening or (anim is not None and anim.state() == anim.State.Running):
