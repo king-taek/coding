@@ -73,7 +73,7 @@ _TOAST_MS = 1800
 _LIST_THUMB_PX = 56     # 좌측 ‘실패 목록’ 항목 썸네일 한 변(px).
 _REF_PX = 320           # 좌측 기준 사진 기본 크기 — 후보를 3열로 놓으려고 줄였다(W51).
 _CAND_PX = 165          # 우측 후보 타일 기본 크기(3열 기준)
-_LIST_PANEL_W = 268     # 좌측 실패 목록 폭 — ``34155087EWC0(#20)`` 이 세로 스크롤 막대 옆에 한 줄로 들어간다
+_LIST_PANEL_W = 236     # 좌측 실패 목록 폭
 _CAND_COLS = 3          # 후보 목표 열 수(폭이 모자라면 줄어든다)
 _NAME_KEEP = 6          # 후보·목록 이름은 앞 6자만 보인다(전체는 툴팁)
 _CAND_CAP_PX = 28       # 캡션 한 줄
@@ -732,9 +732,8 @@ class UnmatchedReviewDialog(QDialog):
           호버해 툴팁을 봐야 했다.  파일명은 앞 6자만 보이고(전체
           이름은 툴팁이 계속 보여 준다) 슬롯은 전체를 적는다."""
         entry = self._unmatched[idx]
-        name = self._title_of(entry.slot)
-        if " / " in name:                       # 장비마다 번호가 다르면 길다 — 번호만 다음 줄로
-            name = name.replace("(#", "\n(#", 1)
+        # 번호는 다음 줄로 — 한 줄이면 가로 스크롤이 생기고, 목록을 넓히면 1264px 창에서 후보가 3열에서 2열이 된다.
+        name = self._title_of(entry.slot).replace("(#", "\n(#", 1)
         return f"{_short_name(Path(entry.path).name)}\n{name}"
 
     def _populate_list(self) -> None:
