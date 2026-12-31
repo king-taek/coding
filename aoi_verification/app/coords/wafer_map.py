@@ -96,9 +96,11 @@ class MapPoint:
     # die 안쪽 좌표(µm) — 장비·Conder scan 이 쓰는 표기.  절대좌표 점은 None.
     die_x: Optional[float] = None
     die_y: Optional[float] = None
-    # Color 사진(정보파일 Defect)이 있나 — ``False`` = Surface.flt 에만 있는 Defect(위치만 있다).  맵 범례
-    # 'Grab defect / All defect' 가 가른다.  키 이름(:data:`FLT_KEY_PREFIX`)으로 정한다.
+    # Color 사진(정보파일 Defect)이 있나 — ``False`` = Surface.flt 에만 있는 Defect(위치만 있다).
+    # 키 이름(:data:`FLT_KEY_PREFIX`)으로 정한다.
     has_photo: bool = True
+    # 레시피 · Zone · 사진 종류(:class:`map_facets.Facet`) — 폴더 맵에서만 붙는다.
+    facet: Optional[tuple] = None
 
 
 @dataclass(frozen=True)
@@ -131,6 +133,8 @@ class MapData:
     map_mismatch_points: int = 0
     # 정보파일 없이 정한 col / row 의 점 수(NUMBER_WARN_PITCH_UNCHECKED) — 노란 띠.
     pitch_unchecked_points: int = 0
+    # 장비가 저장 상한에서 멈춘 웨이퍼들의 상한 — 그 뒤 Defect 는 기록이 없다(노란 띠).
+    cut_caps: tuple = ()
 
 
 # ---------------------------------------------------------------------------
@@ -625,6 +629,7 @@ WARN_NUMBER_GUESS = "number_guess"      # col/row 를 장비 번호표 없이 �
 WARN_NOTCH_UP = "notch_up"              # 노치가 위(FNLOC=0)인 Conder 맵으로 칸을 정했다
 WARN_SHIFT_UNKNOWN = "shift_unknown"    # 시프트를 쓴 적 있는 Job 인데 Conder 맵으로 확인 못 함
 WARN_MAP_MISMATCH = "map_mismatch"      # Conder 맵으로 시프트를 못 정했고 0 으로도 사진이 안 맞음
+WARN_CUT = "cut"                        # 장비가 저장 상한에서 멈췄다 — 그 뒤 Defect 가 기록에 없다
 WARN_PITCH_UNCHECKED = "pitch_unchecked"  # 정보파일 없이 파일 pitch 로 col / row 를 정한 Defect 가 있다
 
 
@@ -648,6 +653,8 @@ def map_warnings(data: Optional[MapData]) -> list[tuple[str, int]]:
     if data is None:
         return []
     out: list[tuple[str, int]] = []
+    if data.cut_caps:
+        out.append((WARN_CUT, len(data.cut_caps)))
     fr = data.frame
     if fr is not None and fr.pitch_x and fr.pitch_y:
         off = sum(1 for p in data.points
@@ -693,7 +700,10 @@ def warning_reasons(data: Optional[MapData]) -> str:
     배너에만 있어 엑셀로 나간 맵은 칸이 틀렸을 수 있다는 사실이 빠졌다(좌표 전반 점검,
     2026-10-24)."""
     from .. import i18n
+    caps = sorted(set(data.cut_caps)) if data is not None else []
     fmt = {
+        WARN_CUT: lambda n: (i18n.KO.WAFER_MAP_WARN_CUT_FMT.format(cap=caps[0]) if n == 1 else
+                             i18n.KO.WAFER_MAP_WARN_CUT_LOT_FMT.format(n=n)),
         WARN_OFF_DIE: lambda n: i18n.KO.WAFER_MAP_WARN_OFF_DIE_FMT.format(n=n),
         WARN_MIXED_FRAMES: lambda n: i18n.KO.WAFER_MAP_WARN_MIXED_FRAMES,
         WARN_MIXED_KINDS: lambda n: i18n.KO.WAFER_MAP_WARN_MIXED_KINDS,

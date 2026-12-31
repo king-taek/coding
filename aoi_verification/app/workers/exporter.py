@@ -129,6 +129,7 @@ def _machine_label(raw: str) -> str:
     """호기 입력을 엑셀 헤더 라벨로 정규화.
 
     - 순수 숫자(``2``) 또는 ``N호기``(``2호기``, 공백 허용) → ``AOI-N``
+    - 이미 AOI 번호가 든 이름(``AOI-3`` · ``4F-AOI-03``) → 그대로(현택님 2026-12-31 'AOI 를 한 번만')
     - 그 외 문자가 포함되면(``K-2`` 등) → ``AOI(원본값)``
     - 빈 입력 → ``""``
     """
@@ -138,6 +139,8 @@ def _machine_label(raw: str) -> str:
     m = re.fullmatch(r"(\d+)(\s*호기)?", s)
     if m:
         return f"AOI-{m.group(1)}"
+    if re.search(r"AOI[-_ ]?\d", s, re.IGNORECASE):
+        return s
     return f"AOI({s})"
 
 

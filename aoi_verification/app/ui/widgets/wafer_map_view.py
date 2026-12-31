@@ -23,7 +23,7 @@
 **밖**에 따로 적는다(``wafer_map_dialog._MapPanel.count``).
 
 상호작용: 휠 = 커서 기준 확대, 드래그 = 네모로 Defect 고르기(확대한 뒤에는 이동 — 네모는 Shift),
-호버 = col/row·x/y 툴팁 + 썸네일, 점 더블클릭 = ``point_activated(Path)``(상세 정보).  빈 곳 더블클릭은 아무것도 하지 않는다
+호버 = 사진 썸네일 + col/row·x/y·레시피 · Zone 툴팁(흑백 Scan 만 있는 Defect 는 그 조각), 점 더블클릭 = ``point_activated(Path)``(상세 정보).  빈 곳 더블클릭은 아무것도 하지 않는다
 (사용자 결정 — 점을 빗맞히면 확대가 풀려 불편했다).
 고른 Defect 는 진하게, 나머지는 흐리게 그린다 — 사진은 시트가 맵 옆에 띄운다(:data:`WaferMapView.picked`,
 현택님 2026-12-31 'B안. 묶어서 사진 보기').  고르기는 보기일 뿐 판정·개수를 바꾸지 않는다.
@@ -33,17 +33,20 @@
 
 from __future__ import annotations
 
+import base64
+from html import escape
 from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtCore import (QLineF, QPoint, QPointF, QRectF, Qt, QVariantAnimation,
                           pyqtSignal)
 from PyQt6.QtGui import (QColor, QFontMetricsF, QImage, QPainter, QPainterPath,
-                         QPen)
+                         QPen, QPixmap, QPolygonF)
 from PyQt6.QtWidgets import QToolTip, QWidget
 
 from ... import i18n
-from ...coords.wafer_map import (MapData, MapPoint, cell_bounds, cell_of,
+from ...coords import map_facets as mf
+from ...coords.wafer_map import (FLT_KEY_PREFIX, MapData, MapPoint, cell_bounds, cell_of,
                                  defect_cells, die_grid_segments)
 from ...utils import image_io
 from .. import motion
@@ -95,7 +98,7 @@ def _colors(palette: Optional[dict] = None) -> dict[str, QColor]:
         "matched": QColor(c["pass"]),
         "unmatched": QColor(c["danger"]),
         "neutral": QColor(c["accent"]),
-        "all": QColor(c.get("mute", c["ink2"])).lighter(150),     # 'All defect' 보기 — 점 전부 한 색
+        "gray": QColor(c.get("mute", c["ink2"])).lighter(165),    # 흑백 Scan 만 있는 Defect
         "other": QColor(c.get("mute", c["ink2"])).lighter(150),   # 결과 단계의 '그 밖'(선별에서 뺀 사진 등)
         "text": QColor(c["ink"]),
     }
@@ -146,10 +149,11 @@ def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
               zoom: float = 1.0, pan: QPointF = QPointF(0, 0), rot: int = 0,
               fill_dies: bool = False, unmatched_first: bool = True,
               colors: Optional[dict] = None, dot_r: float = DOT_R, show_count: bool = False,
-              all_mode: bool = False, picked: Optional[frozenset] = None,
+              shots: bool = False, picked: Optional[frozenset] = None,
               hot: Optional[MapPoint] = None) -> Optional[_Mapper]:
     """``rect`` 안에 맵을 그린다.  ``data``/프레임이 없으면 바탕만.  매퍼를 돌려준다.
 
+    ``shots`` 면 점을 사진 종류로 가른다 — 파랑 컬러 · 회색 흑백만 · 빈 동그라미 없음(현택님 2026-12-31).
     ``picked`` = 네모로 고른 점의 경로들(화면 전용) — 그것만 진하게, 나머지는 흐리게.  ``hot`` 은 그중 가리킨 점."""
     col = colors or _colors()
     painter.fillRect(rect, col["bg"])
@@ -212,18 +216,31 @@ def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
     # 점 — 상태별로 묶어 한 번씩 그린다.  칸을 칠했으면 점은 생략한다(사용자 결정:
     # '결함 위치 대신 die 를 칠한다').
     if not cells:
-        painter.setPen(Qt.PenStyle.NoPen)
-        brush = {None: col["all" if all_mode else none_key], False: col["unmatched"], True: col["matched"]}
+        if shots:                       # 그리는 순서 = 겹치면 위에 남는 순서(사진 없는 것이 맨 위)
+            kind_of, brush = mf.shot_of, {mf.GRAY: col["gray"], mf.COLOR: col["neutral"],
+                                          mf.UNSURE: col["gray"], mf.NONE: col["unmatched"]}
+        else:
+            kind_of, brush = (lambda p: p.matched), {None: col[none_key], False: col["unmatched"], True: col["matched"]}
+        kinds: dict = {}
+        for p in data.points:
+            kinds.setdefault(kind_of(p), []).append(p)
+
+        def ink(kind, pale: bool) -> float:
+            """붓을 잡고, 빈 동그라미면 테두리가 점 크기를 넘지 않게 줄일 반지름을 낸다."""
+            c = _pale(brush[kind], col["wafer"]) if pale else brush[kind]
+            hollow = shots and kind in (mf.NONE, mf.UNSURE)
+            painter.setPen(QPen(c, 1.5) if hollow else QPen(Qt.PenStyle.NoPen))
+            painter.setBrush(col["wafer"] if hollow else c)
+            return 0.5 if hollow else 0.0
         for lit in (None,) if picked is None else (False, True):      # 고른 점이 흐린 점 위에
-            r_ = dot_r * _PICK_GROW if lit else dot_r
-            for want in (None, False, True):
-                painter.setBrush(_pale(brush[want], col["wafer"]) if lit is False else brush[want])
-                for p in data.points:
-                    if p.matched is want and (lit is None or (p.path in picked) is lit):
+            for kind in brush:
+                r_ = (dot_r * _PICK_GROW if lit else dot_r) - ink(kind, lit is False)
+                for p in kinds.get(kind, ()):
+                    if lit is None or (p.path in picked) is lit:
                         painter.drawEllipse(m.to_px(p.x, p.y), r_, r_)
         if picked is not None and hot is not None:
-            painter.setBrush(brush[hot.matched])
-            painter.drawEllipse(m.to_px(hot.x, hot.y), dot_r * _HOT_GROW, dot_r * _HOT_GROW)
+            r_ = dot_r * _HOT_GROW - ink(kind_of(hot), False)
+            painter.drawEllipse(m.to_px(hot.x, hot.y), r_, r_)
     painter.restore()
     if show_count:
         _paint_count(painter, rect, count_text(data), col)
@@ -303,6 +320,28 @@ def render_map_png(data: Optional[MapData], size: int) -> bytes:
     return bytes(buf.data())
 
 
+def render_mini(data: MapData, points, size: int, dpr: float, rot: int) -> QPixmap:
+    """작은 맵 — 원과 점만(고르는 단추의 그림).  점이 수만 개여도 빠르게 점 묶음으로 찍는다."""
+    pm = QPixmap(round(size * dpr), round(size * dpr))
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.GlobalColor.transparent)
+    col, rect = _colors(), QRectF(0, 0, size, size)
+    m = _Mapper(rect, data.frame.radius, rot=rot)
+    painter = QPainter(pm)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(QPen(col["outline"], 1))
+        painter.setBrush(col["wafer"])
+        painter.drawEllipse(rect.center(), size * 0.46, size * 0.46)
+        pen = QPen(col["neutral"], 2.4)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.drawPoints(QPolygonF([m.to_px(p.x, p.y) for p in points]))
+    finally:
+        painter.end()
+    return pm
+
+
 class WaferMapView(QWidget):
     """휠 확대 · 드래그 이동 · 호버 툴팁 · 클릭 신호를 가진 맵 위젯."""
 
@@ -310,6 +349,7 @@ class WaferMapView(QWidget):
     picked = pyqtSignal(object, bool)       # (고른 MapPoint 들, 손을 뗐나) — 풀리면 ((), True)
     hovered = pyqtSignal(object)            # MapPoint | None — 마우스가 올라간 점
     resized = pyqtSignal()
+    rotated = pyqtSignal()
     _tip_ready = pyqtSignal(object, object)  # (사진, 툴팁 썸네일 | None) — 일꾼 스레드 → 화면 스레드
 
     def __init__(self, parent=None) -> None:
@@ -320,7 +360,7 @@ class WaferMapView(QWidget):
         self._fill_dies = False
         self._unmatched_first = True
         self._dot_r = DOT_R
-        self._all_mode = False          # 'All defect' — 점 전부를 한 색으로
+        self._shots = False             # 점을 사진 종류로 가른다(컬러 · 흑백만 · 없음)
         self._pan = QPointF(0, 0)
         self._drag_from: Optional[QPoint] = None
         self._press_at = QPoint()                # 누른 자리 — 끌었는지 눌렀는지 가른다
@@ -363,18 +403,23 @@ class WaferMapView(QWidget):
         self._zoom_anim.valueChanged.connect(self._on_zoom_tick)
 
     # ------------------------------------------------------------------
-    def set_data(self, data: Optional[MapData]) -> None:
-        self._data = data
+    def set_data(self, data: Optional[MapData], *, keep_view: bool = False) -> None:
+        """``keep_view`` = 같은 맵에서 점만 거른 것 — 보던 확대 · 자리를 그대로 둔다."""
         self._end_rotate()
         self._unpick()
-        self.reset_view()
+        self._data = data
+        self._hover = None
+        if keep_view:
+            self.update()
+        else:
+            self.reset_view()
 
     def data(self) -> Optional[MapData]:
         return self._data
 
-    def set_all_mode(self, on: bool) -> None:
-        if on != self._all_mode:
-            self._all_mode = on
+    def set_shot_mode(self, on: bool) -> None:
+        if on != self._shots:
+            self._shots = on
             self.update()
 
     def reset_view(self) -> None:
@@ -450,6 +495,7 @@ class WaferMapView(QWidget):
             self._rot_deg = 90.0 * steps
             self._rot_t = 0.0
             self._rot_anim.start()
+        self.rotated.emit()
         self.update()
 
     def _on_rot_tick(self, v) -> None:
@@ -520,7 +566,7 @@ class WaferMapView(QWidget):
                           zoom=self._zoom, pan=self._pan, rot=self._rot,
                           fill_dies=self._fill_dies,
                           unmatched_first=self._unmatched_first,
-                          dot_r=self._dot_r, all_mode=self._all_mode,
+                          dot_r=self._dot_r, shots=self._shots,
                           picked=self._picked, hot=self._hover)
             if m is not None and self._hover is not None:
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -707,16 +753,21 @@ class WaferMapView(QWidget):
             QToolTip.showText(self._tip_pos, self._tip_html(p, self._tips[p.path]), self)
             return
         QToolTip.showText(self._tip_pos, self._tip_html(p, None), self)
+        if mf.shot_of(p) in (mf.NONE, mf.UNSURE):
+            return
         if self._tip_job is not None:
             self._tip_job.cancel()               # 지나친 점은 만들지 않는다(이미 도는 것은 끝난다)
         if self._tip_pool is None:
             self._tip_pool = thread_pool(1, "map-tip")
-        self._tip_job = self._tip_pool.submit(self._make_tip, p.path)
+        self._tip_job = self._tip_pool.submit(self._make_tip, p)
 
-    def _make_tip(self, path: Path) -> None:
-        """일꾼 스레드 — 같은 저화질 캐시(:func:`image_io.get_map_thumb_path`)를 만든다."""
+    def _make_tip(self, p: MapPoint) -> None:
+        """일꾼 스레드 — 같은 저화질 캐시(:func:`image_io.get_map_thumb_path`)를 만든다.  흑백 Scan 만 있는
+        Defect 는 그 조각의 JPEG 바이트다."""
+        path = p.path
         try:
-            thumb = image_io.get_map_thumb_path(path)
+            thumb = (mf.gray_thumb(path, _TOOLTIP_THUMB) if mf.shot_of(p) == mf.GRAY
+                     else image_io.get_map_thumb_path(path))
         except Exception:
             thumb = None
         try:
@@ -741,7 +792,8 @@ class WaferMapView(QWidget):
         return WaferMapView._tip_html(p, thumb)
 
     @staticmethod
-    def _tip_html(p: MapPoint, thumb: Optional[Path]) -> str:
+    def _tip_html(p: MapPoint, thumb) -> str:
+        """``thumb`` = 썸네일 파일 경로 · 흑백 조각의 JPEG 바이트 · 없음."""
         if p.col is not None and p.die_x is not None:
             pos = i18n.KO.WAFER_MAP_TIP_DIE_FMT.format(col=p.col, row=p.row,
                                                        x=p.die_x, y=p.die_y)
@@ -750,11 +802,22 @@ class WaferMapView(QWidget):
         else:
             pos = i18n.KO.WAFER_MAP_TIP_NO_DIE
         xy = i18n.KO.WAFER_MAP_TIP_XY_FMT.format(x=p.x, y=p.y)
-        img = ""
-        if thumb is not None:
-            try:
-                img = (f"<br><img src='{Path(thumb).as_uri()}' "
-                       f"width='{_TOOLTIP_THUMB}'>")
-            except Exception:
-                pass
-        return (f"<b>{p.path.name}</b><br>{pos}<br>{xy}{img}")
+        lines, f, shot = [f"<b>{pos}</b>"], p.facet, mf.shot_of(p)
+        if f is not None and f.recipe:
+            lines.append(escape(i18n.KO.WAFER_MAP_TIP_FACET_FMT.format(
+                recipe=f.recipe, zone=f.zone or i18n.KO.WAFER_MAP_ZONE_UNKNOWN)))
+        lines.append(f"<span style='color:{theme.MUTE}'>{xy}</span>")
+        if shot in (mf.COLOR, mf.GRAY) and not p.path.name.startswith(FLT_KEY_PREFIX):
+            lines.append(f"<span style='color:{theme.MUTE}'>{escape(p.path.name)}</span>")
+        pic = ""
+        try:
+            if isinstance(thumb, bytes):
+                pic = f"<img src='data:image/jpeg;base64,{base64.b64encode(thumb).decode()}' width='{_TOOLTIP_THUMB}'>"
+            elif thumb is not None:
+                pic = f"<img src='{Path(thumb).as_uri()}' width='{_TOOLTIP_THUMB}'>"
+        except Exception:
+            pass
+        if not pic and shot in (mf.NONE, mf.UNSURE):
+            pic = f"<span style='color:{theme.MUTE}'>{i18n.KO.WAFER_MAP_SHOTS[shot]}</span>"
+        cell = f"<td style='padding-right:8px' valign='middle'>{pic}</td>" if pic else ""
+        return f"<table><tr>{cell}<td valign='middle' style='white-space:nowrap'>{'<br>'.join(lines)}</td></tr></table>"

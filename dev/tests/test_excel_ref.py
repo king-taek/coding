@@ -191,8 +191,11 @@ def test_roundtrip_defect_extract_layouts(qapp, isolated_cache, tmp_path, layout
 
 def test_machine_input_inverts_exporter_label():
     from aoi_verification.app.workers.exporter import _machine_label
-    for raw in ("17", "K-2", "KLA"):
+    for raw in ("17", "K-2", "KLA", "4F-AOI-03"):
         assert excel_ref.machine_input(_machine_label(raw)) == raw
+    for raw in ("AOI-3", "AOI-03"):                       # 입력값은 짧아져도 다시 저장한 머리칸은 같다
+        assert _machine_label(excel_ref.machine_input(_machine_label(raw))) == raw
+    assert _machine_label(excel_ref.machine_input("AOI(AOI-17)")) == "AOI-17"      # 예전 엑셀을 다시 넣은 것
 
 
 def test_resolve_batch_mixes_excel_ref_and_live_folder(tmp_path):

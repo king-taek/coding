@@ -23,6 +23,11 @@
 점은 **먼저** 보이고, 썸네일 선로딩은 그 뒤 백그라운드에서 사진이 :data:`PREWARM_MAX` 장 이하일 때만 한다
 (그 이상이면 마우스를 올릴 때 만든다).
 
+폴더 맵은 점마다 레시피 · Zone · 사진 종류를 안다(:func:`folder_map` · :mod:`coords.map_facets`, 현택님 2026-12-31
+'C안. 작은 맵을 누르기'): 레시피나 Zone 이 둘 이상이면 원 왼쪽에 작은 맵(:class:`_MiniMaps`)이, 컬러 사진이 없는 Defect 가
+있으면 범례 자리에 사진 종류 칩이 나온다.  누르면 그것만 남고 다시 누르면 풀린다.  [사진 없음] 을 고르면 [번호 복사] 가 나온다.
+고르는 것은 보기일 뿐이다 — 경고 띠 · 좌표 계산은 늘 맵 전체로 한다.
+
 맵에서 네모를 끌면(확대한 뒤에는 Shift 를 누른 채) 그 안의 Defect 사진이 원 옆 빈 곳에 뜬다(:class:`_PhotoStrip`,
 현택님 2026-12-31 'B안. 묶어서 사진 보기').  맵 크기와 자리는 그대로다.  Esc 나 빈 곳을 누르면 풀린다.
 
@@ -53,25 +58,26 @@ from __future__ import annotations
 
 import logging
 import os
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import QObject, QRect, Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QImage, QKeySequence, QPixmap, QShortcut
+from PyQt6.QtCore import QObject, QPointF, QRect, QRectF, Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PyQt6.QtWidgets import (QComboBox, QDialog, QFrame, QApplication, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                              QSizePolicy, QVBoxLayout, QWidget)
 
 from ..folder_picker import SCAN_FOLDER, FolderPicker, start_for_scan_folder
 from ... import i18n
 from ...config import CONFIG
-from ...coords import resolve_batch
+from ...coords import map_facets as mf, resolve_batch
 from ...coords.wafer_map import (ALL_SLOTS_KEY, FLT_KEY_PREFIX, MapData, SOURCE_ASSUMED,
                                  build_map, is_high_risk, slot_maps, warning_reasons)
 from ...models.result import FinalResult
 from ...models.slot import _enum_slot_dirs, _list_images, _looks_like_lot, list_slot_dirs
 from ...utils import image_io
-from ..input_mode import QuietFocusButton
+from ..input_mode import QuietFocusButton, ring_visible
 from .. import motion, theme
 from ..drop_overlay import DropTarget
 from ..deferred import call_later
@@ -85,7 +91,7 @@ from .neon_button import NeonButton
 from .photo_tile import PhotoClicks, fit
 from .tool_open_save import EmptyOpen, bind_open_key, remember_folder
 from .no_wheel_slider import NoWheelSlider
-from .wafer_map_view import DOT_R, DOT_R_MAX, DOT_R_MIN, WaferMapView, _colors, count_text
+from .wafer_map_view import DOT_R, DOT_R_MAX, DOT_R_MIN, WaferMapView, _colors, count_text, render_mini
 from .window_controls import set_window_fullscreen
 from .check_box import CheckBox
 
@@ -151,7 +157,7 @@ class _MapBuild(QThread):
         self.signals.done.emit(t, left, right, extra)
         if extra is _BUILD_FAILED:
             return
-        paths = [p.path for p in left.points]
+        paths = [p.path for p in left.points if p.has_photo]
         if right is not None:
             paths += [p.path for p in right.points]
         if len(paths) > PREWARM_MAX:
@@ -165,6 +171,10 @@ class _MapBuild(QThread):
                 pass
 
 
+MINI_PX = 112          # 작은 맵 한 변(빈 곳이 좁으면 MINI_MIN_PX 까지 줄어든다)
+MINI_MIN_PX = 48
+MINI_GAP = 6
+MINI_EDGE = 12
 PICK_PX = 132          # 고른 Defect 사진 한 변
 PICK_GAP = 4
 PICK_PAGE = 60         # 한 번에 만드는 사진 수 — 서버에서 읽으므로 나머지는 [더 보기]
@@ -176,6 +186,7 @@ class _PickTile(PhotoClicks, QFrame):
     """고른 Defect 사진 한 칸 — 왼쪽 아래 (col, row), 가리키면 테두리."""
 
     entered = pyqtSignal(object)            # MapPoint
+    opened = pyqtSignal(object)             # Path — 흑백 Scan 조각을 두 번 눌렀다(점을 두 번 누른 것과 같다)
 
     def __init__(self, point, parent=None) -> None:
         super().__init__(parent)
@@ -213,6 +224,16 @@ class _PickTile(PhotoClicks, QFrame):
     def photo_path(self):
         return self.point.path
 
+    def on_view(self) -> None:
+        if mf.shot_of(self.point) == mf.GRAY:
+            self.opened.emit(self.point.path)       # 크게 볼 컬러 사진이 없다 — 그 Defect 가 든 Scan 을 연다
+        else:
+            super().on_view()
+
+    def _on_context_menu(self, pos) -> None:
+        if mf.shot_of(self.point) != mf.GRAY:
+            super()._on_context_menu(pos)
+
     def enterEvent(self, event):            # noqa: N802
         self.entered.emit(self.point)
         super().enterEvent(event)
@@ -238,6 +259,7 @@ class _PhotoStrip(QScrollArea):
         self._names: dict = {}              # 폴더 → 파일 이름들(이 맵 동안)
         self._cols = 2
         self.top = _PICK_TOP
+        self.keep_right = False
         self._pool = None
         self.setObjectName("mapPick")
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -274,7 +296,7 @@ class _PhotoStrip(QScrollArea):
         """고른 점들 — 사진이 없는 것은 칸을 만들지 않고 수만 센다."""
         self.clear()
         self.verticalScrollBar().setValue(0)
-        have = [p for p in points if p.has_photo]
+        have = [p for p in points if _has_picture(p)]
         self._missing = len(points) - len(have)
         self.counted.emit(self._missing)
         if have:
@@ -299,7 +321,7 @@ class _PhotoStrip(QScrollArea):
                     names = self._names[folder] = {n.lower() for n in os.listdir(folder)}
                 except OSError:
                     _LOG.warning("Defect Map 사진 폴더를 읽지 못함: %s", folder)
-            have = pts if names is None else [p for p in pts if p.path.name.lower() in names]
+            have = pts if names is None else [p for p in pts if p.path.name.lower() in names or mf.shot_of(p) == mf.GRAY]
             try:
                 self._found.emit(gen, have, len(pts) - len(have))
             except RuntimeError:            # 창이 먼저 닫혔다
@@ -328,17 +350,22 @@ class _PhotoStrip(QScrollArea):
         for p in self._points[at:at + n]:
             t = _PickTile(p, self._host)
             t.entered.connect(self._on_entered)
+            t.opened.connect(self._view.point_activated)
             t.show()
             self._tiles[p.path] = t
-            self._pool.submit(self._load, self._gen, p.path)
+            self._pool.submit(self._load, self._gen, p)
         self._lay()
 
-    def _load(self, gen: int, path: Path) -> None:
-        """일꾼 — 툴팁과 같은 저화질 캐시(:func:`image_io.get_map_thumb_path`)."""
+    def _load(self, gen: int, p) -> None:
+        """일꾼 — 툴팁과 같은 저화질 캐시(:func:`image_io.get_map_thumb_path`), 흑백 Scan 만 있으면 그 조각."""
         if gen != self._gen:
             return
+        path = p.path
         try:
-            img = QImage(str(image_io.get_map_thumb_path(path)))
+            if mf.shot_of(p) == mf.GRAY:
+                img = QImage.fromData(mf.gray_thumb(path, PICK_PX) or b"")
+            else:
+                img = QImage(str(image_io.get_map_thumb_path(path)))
         except Exception:                   # noqa: BLE001 — 못 읽은 사진은 빈 칸으로 남는다
             _LOG.debug("Defect Map 사진 읽기 실패: %s", path, exc_info=True)
             return
@@ -389,6 +416,8 @@ class _PhotoStrip(QScrollArea):
         right = QRect(v.width() - w - PICK_GAP, self.top, w, h)
         other = QRect(PICK_GAP, self.top, w, h)
         hidden = [sum(r.contains(q.toPoint()) for q in spots) for r in (right, other)]
+        if self.keep_right:                 # 왼쪽엔 작은 맵이 서 있다
+            hidden[1] = hidden[0] + 1
         self.setGeometry(right if hidden[0] <= hidden[1] else other)
         self.show()
         self.raise_()
@@ -429,6 +458,204 @@ class _PhotoStrip(QScrollArea):
     mouseReleaseEvent = mouseDoubleClickEvent = mouseMoveEvent = mousePressEvent
 
 
+class _MiniMap(QuietFocusButton):
+    """작은 맵 하나 — 누르면 그 레시피(· Zone)만 크게 보인다."""
+
+    told = pyqtSignal(str, str)             # 레시피, Zone
+
+    def __init__(self, recipe: str, zone: str, label: str, points: list, parent=None) -> None:
+        super().__init__(parent)
+        self.recipe, self.zone, self.label, self.points = recipe, zone, label, points
+        self.pic = QPixmap()
+        self.setCheckable(True)
+        self.setAutoDefault(False)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clicked.connect(self._tell)
+        self.setAccessibleName(f"{label} {len(points)}")
+        self.setToolTip(label)
+
+    def _tell(self) -> None:
+        self.told.emit(self.recipe, self.zone)
+
+    def fit(self, w: int, px: int) -> None:
+        self.setFixedSize(w, px + self.fontMetrics().height() + 14)
+
+    def paintEvent(self, _event) -> None:   # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        focus = self.hasFocus() and ring_visible()
+        p.setPen(QPen(QColor(theme.TOKENS["focus"] if focus else theme.ACCENT), 2) if focus or self.isChecked()
+                 else QPen(Qt.PenStyle.NoPen))
+        p.setBrush(QColor(theme.ELEV) if self.isChecked() else QColor(theme._mix(theme.PANEL, theme.INK, 0.11))
+                   if self.underMouse() else QBrush(Qt.BrushStyle.NoBrush))
+        p.drawRoundedRect(box, 8, 8)
+        side = self.pic.deviceIndependentSize().width()
+        p.drawPixmap(QPointF((self.width() - side) / 2, 5), self.pic)
+        fm, n = self.fontMetrics(), f" {len(self.points):,}"
+        name = fm.elidedText(self.label, Qt.TextElideMode.ElideMiddle, self.width() - 10 - fm.horizontalAdvance(n))
+        x = (self.width() - fm.horizontalAdvance(name + n)) / 2
+        y = self.height() - 6 - fm.descent()
+        p.setPen(QColor(theme.INK))
+        p.drawText(QPointF(x, y), name)
+        p.setPen(QColor(theme.MUTE))
+        p.drawText(QPointF(x + fm.horizontalAdvance(name), y), n)
+        p.end()
+
+
+class _MiniMaps(QScrollArea):
+    """원 왼쪽 빈 곳의 작은 맵들 — 전체 · 레시피마다 하나, 고른 레시피 옆에 그 Zone 들(현택님 2026-12-31 'C안').
+
+    맵 위에 떠 있어 맵의 크기 · 자리는 건드리지 않는다.  빈 곳이 좁으면 작은 맵이 줄어든다."""
+
+    chosen = pyqtSignal(str, str)           # 레시피, Zone("" = 전체)
+
+    def __init__(self, view: WaferMapView) -> None:
+        super().__init__(view)
+        self._view = view
+        self._data: Optional[MapData] = None
+        self._tree: list = []               # [(레시피, 수, [(Zone, 수), …]), …]
+        self._recipe = self._zone = ""
+        self._columns: list = []            # 지금 만든 단추 줄들
+        self.setObjectName("miniMaps")
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setStyleSheet("QScrollArea#miniMaps, QScrollArea#miniMaps > QWidget > QWidget"
+                           f"{{background: {theme.PANEL}; border: none;}}")
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self._host = QWidget()
+        self._zones_box = QFrame(self._host)
+        self._zones_box.setStyleSheet(f"QFrame{{background: {theme.TOKENS['seg_fill']}; border-radius: 10px;}}"
+                                      "QLabel{background: transparent;}")
+        self._zones_head = QLabel("", self._zones_box)
+        self._zones_head.setProperty("role", "colHead")
+        self._zones_head.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setWidget(self._host)
+        view.resized.connect(self._lay)
+        view.rotated.connect(self._lay)
+        self.hide()
+
+    # ------------------------------------------------------------------
+    def has_choice(self) -> bool:
+        return bool(self._tree)
+
+    def set_map(self, data: Optional[MapData]) -> list:
+        """맵이 바뀌었다 — 고를 것이 있으면(레시피나 Zone 이 둘 이상) 그 나무를, 없으면 빈 목록을 낸다."""
+        tree = [] if data is None or data.frame is None else [
+            (r, n, [(z or i18n.KO.WAFER_MAP_ZONE_UNKNOWN, k) for z, k in zones])
+            for r, n, zones in mf.recipe_tree(data.points)]
+        self._tree = tree if len(tree) > 1 or any(len(z) > 1 for _r, _n, z in tree) else []
+        self._data = data
+        self._clear()
+        return self._tree
+
+    def known(self, recipe: str, zone: str) -> tuple[str, str]:
+        """그 이름이 이 맵에 있으면 그대로, 없으면 전체."""
+        zones = {r: {z for z, _n in zs} for r, _n, zs in self._tree}
+        if recipe not in zones:
+            return "", ""
+        return recipe, zone if zone in zones[recipe] else ""
+
+    def show_choice(self, recipe: str, zone: str) -> None:
+        if not self._tree:
+            return
+        # 레시피가 하나뿐이면 고를 것은 Zone 뿐이다 — 그 Zone 들을 처음부터 편다.
+        opened = recipe or (self._tree[0][0] if len(self._tree) == 1 else "")
+        if not self._columns or opened != self._opened:
+            self._fill(opened)
+        self._recipe, self._zone = recipe, zone
+        for b in self._buttons():
+            b.setChecked((b.recipe, b.zone) == (recipe, zone))
+        self._lay()
+
+    def _buttons(self):
+        return [b for col in self._columns for b in col]
+
+    def _clear(self) -> None:
+        for b in self._buttons():
+            b.hide()
+            b.deleteLater()
+        self._columns, self._opened = [], ""
+
+    def _fill(self, opened: str) -> None:
+        self._clear()
+        self._opened = opened
+        pts = self._data.points
+        first = [("", "", i18n.KO.WAFER_MAP_ALL_RECIPES, list(pts))]
+        if len(self._tree) > 1:
+            first += [(r, "", r, [p for p in pts if p.facet and p.facet.recipe == r]) for r, _n, _z in self._tree]
+        zones = next((z for r, _n, z in self._tree if r == opened), [])
+        second = [(opened, z, z, [p for p in pts if p.facet and p.facet.recipe == opened
+                                  and (p.facet.zone or i18n.KO.WAFER_MAP_ZONE_UNKNOWN) == z]) for z, _n in zones]
+        for items, host in ((first, self._host), (second if len(second) > 1 else [], self._zones_box)):
+            col = []
+            for r, z, label, points in items:
+                b = _MiniMap(r, z, label, points, host)
+                b.told.connect(self._on_click)
+                b.show()
+                col.append(b)
+            self._columns.append(col)
+
+    def _on_click(self, recipe: str, zone: str) -> None:
+        """누른 것만 — 이미 고른 Zone 을 다시 누르면 그 레시피로, 레시피를 다시 누르면 전체로."""
+        if (recipe, zone) != (self._recipe, self._zone):
+            self.chosen.emit(recipe, zone)
+        elif zone and len(self._tree) > 1:
+            self.chosen.emit(recipe, "")
+        else:
+            self.chosen.emit("", "")
+
+    def _lay(self) -> None:
+        """원 옆 빈 폭과 맵 높이에 맞는 크기로 줄을 세운다."""
+        if not self._columns or self._data is None or self._data.frame is None:
+            return
+        v = self._view
+        free = int(v.width() / 2 - min(v.width(), v.height()) * 0.46) - 2 * MINI_EDGE
+        # 크기는 줄이 가장 긴 레시피에 맞춘다 — 레시피를 누를 때마다 작은 맵 크기가 바뀌지 않게.
+        most = max((len(z) for _r, _n, z in self._tree if len(z) > 1), default=0)
+        head = self._zones_head.sizeHint().height() + 8 if most else 0
+        rows = max(len(self._columns[0]), most)
+        text = self.fontMetrics().height() + 14 + MINI_GAP
+        tall = v.height() - 2 * MINI_EDGE
+        w = max(MINI_MIN_PX + 20, min(MINI_PX + 20, (free - MINI_GAP - 8) // 2))      # 이름이 잘리지 않게 폭은 빈 곳만 본다
+        px = max(MINI_MIN_PX, min(w - 20, (tall - head - 8) // rows - text))
+        dpr, rot = self.devicePixelRatioF(), v.rotation()
+        x = 0
+        bottoms = []
+        for i, col in enumerate(self._columns):
+            y = 0 if i == 0 else head
+            for b in col:
+                b.fit(w, px)
+                key = (px, dpr, rot)
+                if getattr(b, "_key", None) != key:
+                    b._key, b.pic = key, render_mini(self._data, b.points, px, dpr, rot)
+                    b.update()
+                b.move(0 if i == 0 else 4, y)
+                y += b.height() + MINI_GAP
+            if col:
+                x += w + (MINI_GAP if i == 0 else 8)
+                bottoms.append(y - MINI_GAP + (4 if i else 0))
+        self._zones_box.setVisible(bool(self._columns[1]))
+        if self._columns[1]:
+            self._zones_head.setText(self._zones_head.fontMetrics().elidedText(
+                i18n.KO.WAFER_MAP_ZONES_OF_FMT.format(recipe=self._opened), Qt.TextElideMode.ElideMiddle, w))
+            self._zones_head.setGeometry(4, 4, w, head - 4)
+            self._zones_box.setGeometry(w + MINI_GAP, 0, w + 8, bottoms[-1])
+        self._host.resize(x, max(bottoms))
+        over = max(bottoms) > tall
+        self.setGeometry(MINI_EDGE, MINI_EDGE, x + (self.verticalScrollBar().sizeHint().width() + 2 if over else 0),
+                         min(max(bottoms), tall))
+
+    def wheelEvent(self, event):            # noqa: N802
+        super().wheelEvent(event)
+        event.accept()                      # 끝까지 굴려도 맵이 커지지 않게
+
+    def mousePressEvent(self, event):       # noqa: N802
+        event.accept()                      # 단추 사이를 누른 것이 맵의 네모 · 풀기로 가지 않게
+
+    mouseReleaseEvent = mouseDoubleClickEvent = mouseMoveEvent = mousePressEvent
+
+
 class _MapPanel(QWidget):
     """제목 + 맵 + 범례/카운트 한 벌."""
 
@@ -444,6 +671,8 @@ class _MapPanel(QWidget):
         self.view.setSizePolicy(QSizePolicy.Policy.Expanding,
                                 QSizePolicy.Policy.Expanding)
         lay.addWidget(self.view, stretch=1)
+        self.minis = _MiniMaps(self.view)
+        self.minis.chosen.connect(self._on_mini)
         self.strip = _PhotoStrip(self.view)
         self.view.picked.connect(self._on_picked)
         self.strip.counted.connect(self._show_picked)
@@ -453,32 +682,41 @@ class _MapPanel(QWidget):
         # 숫자가 박힌다(사용자 결정).  엑셀 그림만 그림 안에 찍는다(render_map_image).
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
-        # 'Grab defect / All defect' 칩 — Surface.flt 에만 있는 Defect 가 맵에 있을 때만 보인다.
-        self._full: Optional[MapData] = None
-        self._mode = "all"                  # Grab / All 고름 — 다시 그려도 이어 간다(C5)
+        # 사진 종류 칩 — 컬러 사진이 없는 Defect 가 맵에 있을 때만, 있는 종류만 보인다(현택님 2026-12-31 'C안').
+        self._full: Optional[MapData] = None      # 거르기 전 맵 — 고를 것(칩 · 작은 맵)이 있을 때만
+        self._mixed = False                       # 컬러 사진이 없는 Defect 가 있다 — 점을 종류로 가른다
+        self._shot = ""                           # 고른 사진 종류("" = 전부) — 다시 그려도 이어 간다(C5)
+        self._recipe = self._zone = ""            # 고른 레시피 · Zone("" = 전체)
         self._chrome = True              # 전체화면에서 범례줄을 감췄나(감추면 칩도 숨는다)
         self._chips = QWidget(self)
         chips = QHBoxLayout(self._chips)
         chips.setContentsMargins(0, 0, 0, 0)
         chips.setSpacing(6)
-        self.chip_grab = self._make_chip("grab")
-        self.chip_all = self._make_chip("all")
-        chips.addWidget(self.chip_grab)
-        chips.addWidget(self.chip_all)
+        self.shot_chips = {shot: self._make_chip(shot) for shot in mf.SHOTS}
+        for b in self.shot_chips.values():
+            chips.addWidget(b)
         self._chips.hide()
         row.addWidget(self._chips)
+        self._row = row
         self.legend = QLabel("", self)
         self.legend.setWordWrap(True)
         self.legend.setTextFormat(Qt.TextFormat.RichText)      # 색 점(●)이 없는 줄도 사이 띄움이 글자로 새지 않게
         row.addWidget(self.legend, stretch=1)
+        self.copy_btn = NeonButton(i18n.KO.WAFER_MAP_COPY_NUMBERS, role="ghost", parent=self)
+        self.copy_btn.setProperty("grade", "row")
+        self.copy_btn.setAutoDefault(False)
+        self.copy_btn.clicked.connect(self._copy_numbers)
+        self.copy_btn.hide()
+        row.addWidget(self.copy_btn)
         self.count = QLabel("", self)
         self.count.setAlignment(Qt.AlignmentFlag.AlignRight
                                 | Qt.AlignmentFlag.AlignBottom)
         row.addWidget(self.count)
         lay.addLayout(row)
 
-    def _make_chip(self, mode: str) -> QPushButton:
+    def _make_chip(self, shot: str) -> QPushButton:
         b = QuietFocusButton(self)
+        b.setIcon(_dot_icon(shot))
         b.setCheckable(True)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
         b.setAutoDefault(False)
@@ -488,7 +726,7 @@ class _MapPanel(QWidget):
             f"QPushButton:hover{{background:{theme.TOKENS['ghost_fill_h']};}}"
             f"QPushButton:checked{{color:{theme.TOKENS['selected_ink']};background:{theme.TOKENS['selected_fill']};}}"
             f"QPushButton:focus{{border:2px solid {theme.TOKENS['focus']};padding:4px 11px;}}")
-        b.clicked.connect(lambda _=False, m=mode: self._set_mode(m))
+        b.clicked.connect(lambda _=False, s=shot: self.choose(shot="" if self._shot == s else s))
         return b
 
     def set_chrome_visible(self, visible: bool) -> None:
@@ -497,47 +735,86 @@ class _MapPanel(QWidget):
         self.legend.setVisible(visible)
         self.count.setVisible(visible)
         self._chrome = visible
-        self._chips.setVisible(visible and self._full is not None)
+        self._chips.setVisible(visible and self._mixed)
+        self.minis.setVisible(visible and self.minis.has_choice())
+        self.copy_btn.setVisible(visible and self._full is not None and self._shot in (mf.NONE, mf.UNSURE))
         self.strip.top = _PICK_TOP if visible else _PICK_TOP_FULL
         self.strip.place()
 
     def show_map(self, title: str, data: Optional[MapData]) -> None:
         self.title.setText(title)
         self.strip.forget()
-        # 사진 없이 위치만 있는 Defect(Surface.flt)가 있을 때만 Grab / All 로 가른다 — 없으면 예전 그대로.
-        extra = data is not None and any(not p.has_photo for p in data.points)
-        self._full = data if extra else None
-        self._chips.setVisible(extra and self._chrome)
-        if extra:
-            # 처음엔 전부 — 그 뒤엔 사람이 고른 쪽을 슬롯 · 폴더를 바꿔도 이어 간다(기능 UI 검토 C5)
-            self._set_mode(self._mode)
-        else:
-            self.view.set_all_mode(False)
+        # 컬러 사진이 없는 Defect 가 있거나 레시피 · Zone 이 둘 이상일 때만 고를 것이 나온다 — 없으면 예전 그대로.
+        self._mixed = data is not None and any(mf.shot_of(p) != mf.COLOR for p in data.points)
+        tree = self.minis.set_map(data)
+        self._full = data if self._mixed or tree else None
+        self._chips.setVisible(self._mixed and self._chrome)
+        self.minis.setVisible(bool(tree) and self._chrome)
+        self.view.set_shot_mode(self._mixed)
+        # 칩이 있는 줄은 높이를 [번호 복사] 에 맞춰 둔다 — 단추가 나올 때 줄이 커져 맵이 줄지 않게.
+        self._chips.setMinimumHeight(self.copy_btn.sizeHint().height())
+        self._row.setAlignment(self.count, Qt.AlignmentFlag.AlignVCenter if self._mixed else Qt.AlignmentFlag(0))
+        if self._full is None:
+            self._shot = self._recipe = self._zone = ""
+        self._choose(keep_view=False)
+        if self._full is None:
             self.view.set_data(data)
             self._shown = (data, False)
             self.legend.setText(self.legend_text(data))
             self.count.setText(count_text(data) if data is not None else "")
+            self.copy_btn.hide()
 
-    def _set_mode(self, mode: str) -> None:
-        """'grab' = 사진(정보파일) 있는 Defect 만 · 'all' = Surface.flt Defect 전부(한 색)."""
+    def _on_mini(self, recipe: str, zone: str) -> None:
+        self.choose(recipe=recipe, zone=zone)
+
+    def choose(self, *, recipe: Optional[str] = None, zone: str = "", shot: Optional[str] = None) -> None:
+        """작은 맵(레시피 · Zone)이나 사진 종류를 골랐다 — 준 것만 바꾼다."""
+        if recipe is not None:
+            self._recipe, self._zone = recipe, zone
+        if shot is not None:
+            self._shot = shot
+        motion.swap_over(self, self._choose)
+
+    def _choose(self, keep_view: bool = True) -> None:
+        """고른 레시피 · Zone · 사진 종류로 점을 거른다.  폴더를 바꿔 그 이름이나 종류가 없어졌으면 푼다."""
         full = self._full
         if full is None:
             return
-        self._mode = mode
-        n_all = len(full.points)
-        grab = replace(full, points=tuple(p for p in full.points if p.has_photo))
-        self.chip_grab.setText(i18n.KO.WAFER_MAP_CHIP_FMT.format(
-            label=i18n.KO.WAFER_MAP_LEGEND_GRAB, n=len(grab.points)))
-        self.chip_all.setText(i18n.KO.WAFER_MAP_CHIP_FMT.format(
-            label=i18n.KO.WAFER_MAP_LEGEND_ALL, n=n_all))
-        self.chip_grab.setChecked(mode == "grab")
-        self.chip_all.setChecked(mode == "all")
-        shown = grab if mode == "grab" else full
-        self.view.set_all_mode(mode == "all")
-        self.view.set_data(shown)
-        self._shown = (shown, True)
-        self.legend.setText(self.legend_text(shown, chips=True))
+        self._recipe, self._zone = self.minis.known(self._recipe, self._zone)
+        here = [p for p in full.points if self._recipe in ("", p.facet and p.facet.recipe)
+                and (not self._zone or (p.facet.zone or i18n.KO.WAFER_MAP_ZONE_UNKNOWN) == self._zone)]
+        counts = Counter(map(mf.shot_of, here))
+        if not counts[self._shot] or not self._mixed:
+            self._shot = ""
+        for shot, b in self.shot_chips.items():
+            b.setText(i18n.KO.WAFER_MAP_CHIP_FMT.format(label=i18n.KO.WAFER_MAP_SHOTS[shot], n=counts[shot]))
+            b.setChecked(shot == self._shot)
+            b.setVisible(counts[shot] > 0)
+        points = tuple(p for p in here if self._shot in ("", mf.shot_of(p)))
+        whole = not (self._recipe or self._zone or self._shot)
+        shown = full if whole else replace(full, points=points, unplaced=())
+        self.minis.show_choice(self._recipe, self._zone)
+        self.view.set_data(shown, keep_view=keep_view)
+        self._shown = (shown, self._mixed)
+        self.legend.setText(self.legend_text(shown, chips=self._mixed))
         self.count.setText(count_text(shown))
+        self._copy_reset()
+        self.copy_btn.setVisible(self._chrome and self._shot in (mf.NONE, mf.UNSURE))
+
+    def _copy_numbers(self) -> None:
+        """보이는 Defect 의 번호를 클립보드로 — 엑셀에 그대로 붙는다(장비에서 그 자리를 찾을 때)."""
+        def num(v) -> str:
+            return "" if v is None else f"{v:.0f}"
+        points = self._shown[0].points
+        rows = [i18n.KO.WAFER_MAP_COPY_HEAD] + [
+            (p.path.parent.name, p.facet.recipe if p.facet else "", p.facet.zone if p.facet else "",
+             num(p.col), num(p.row), num(p.die_x), num(p.die_y)) for p in points]
+        QApplication.clipboard().setText("\n".join("\t".join(r) for r in rows))
+        self.copy_btn.setText(i18n.KO.WAFER_MAP_COPIED_FMT.format(n=len(points)))
+        call_later(self, 1600, self._copy_reset)
+
+    def _copy_reset(self) -> None:
+        self.copy_btn.setText(i18n.KO.WAFER_MAP_COPY_NUMBERS)
 
     def _on_picked(self, points: tuple, final: bool) -> None:
         """네모로 골랐다(끄는 동안은 ``final`` 거짓 — 수만 따라간다).  빈 ``points`` 로 끝나면 풀린 것이다."""
@@ -546,7 +823,7 @@ class _MapPanel(QWidget):
             self.strip.show_points(points)
         else:
             self.strip.clear()
-            self._show_picked(sum(not p.has_photo for p in points))
+            self._show_picked(sum(not _has_picture(p) for p in points))
 
     def _show_picked(self, no_photo: int) -> None:
         """범례 줄에 '고른 Defect n개 · 사진 없음 m개' — 줄이 늘어 맵이 줄지 않게, 넘치면 뒤쪽 말부터 뺀다."""
@@ -565,7 +842,7 @@ class _MapPanel(QWidget):
 
     @staticmethod
     def legend_text(data: Optional[MapData], chips: bool = False) -> str:
-        """``chips`` = Grab / All 칩이 따로 있다 — 점 종류·개수 칩은 거기 있으니 빼고 경고 문구만 남긴다."""
+        """``chips`` = 사진 종류 칩이 따로 있다 — 점 종류·개수 칩은 거기 있으니 빼고 경고 문구만 남긴다."""
         counts, notes = _MapPanel._legend_parts(data, chips)
         return _SEP.join(counts + notes)
 
@@ -603,6 +880,28 @@ class _MapPanel(QWidget):
 _SEP = " &nbsp;·&nbsp; "
 
 
+def _has_picture(p) -> bool:
+    """옆에 띄울 사진이 있는 점인가 — 컬러 사진이거나 흑백 Scan 조각."""
+    return mf.shot_of(p) in (mf.COLOR, mf.GRAY)
+
+
+def _dot_icon(shot: str) -> QIcon:
+    """칩 앞의 점 — 맵의 점과 같은 색 · 모양."""
+    pm = QPixmap(28, 28)
+    pm.setDevicePixelRatio(2)
+    pm.fill(Qt.GlobalColor.transparent)
+    col = _colors()
+    c = col[{mf.COLOR: "neutral", mf.NONE: "unmatched"}.get(shot, "gray")]
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    hollow = shot in (mf.NONE, mf.UNSURE)
+    p.setPen(QPen(c, 2) if hollow else QPen(Qt.PenStyle.NoPen))
+    p.setBrush(col["wafer"] if hollow else c)
+    p.drawEllipse(QPointF(7, 7), 4.5 if hollow else 5.5, 4.5 if hollow else 5.5)
+    p.end()
+    return QIcon(pm)
+
+
 def _chip(color: str, label: str, n: int) -> str:
     return (f"<span style='color:{color}'>●</span> {label} "
             f"{i18n.KO.WAFER_MAP_COUNT_FMT.format(n=n)}")
@@ -617,11 +916,12 @@ def _flt_key(folder: Path, index: int) -> Path:
     return folder / FLT_KEY_FMT.format(n=index + 1)
 
 
-def _expand(paths: list[Path], whole_folder: bool = False):
+def _expand(paths: list[Path], whole_folder: bool = False, folders=()):
     """``(점 키들, {Surface.flt 키: (폴더, 절대 XY)}, {점 키: (그 Defect 가 든 Scan, 고를 Defect)})``.
 
     ``whole_folder`` 면 Scan 이 든 폴더의 Defect 전부(:func:`scan_image.folder_spots`)를 마저 넣는다 — Scan 만 든
     폴더의 맵이 저장된 Scan 밖 Defect 를 빠뜨리지 않게.  그런 Defect 는 열 Scan 이 없다.
+    ``folders`` = 사진 없이 기록만 있을 수 있는 폴더들.
     폴더에 Defect 가 있으면 Scan 마다 열지 않는다 — 열 Scan 은 :func:`find_owner` 가 점을 누를 때 찾는다."""
     from ...coords import ini_text, scan_image
     keys: list[Path] = []
@@ -632,7 +932,7 @@ def _expand(paths: list[Path], whole_folder: bool = False):
     if whole_folder:
         # 폴더의 Defect 는 Surface.flt · 정보파일에서 한 번에 읽는다(파일 몇 개).  Scan 사진마다 열어 Defect 를 찾지 않는다 —
         # NAS 에서 3,680장에 98초 걸렸다(사용자 실측 2026-12-13).  어느 Scan 에 든 점인지는 더블클릭할 때 찾는다(:func:`find_owner`).
-        for folder in dict.fromkeys(p.parent for p in paths):
+        for folder in dict.fromkeys([*(p.parent for p in paths), *folders]):
             try:
                 for _ in range(2):              # 못 읽었으면 한 번 더 — '못 읽었다' 를 '비었다' 로 보지 않게
                     before = ini_text.read_failures()
@@ -713,7 +1013,7 @@ def expand_scans(paths: list[Path]) -> list[Path]:
     return _expand(paths)[0]
 
 
-def map_coords(paths: list[Path], progress=None, *, whole_folder: bool = False) -> tuple[dict, dict]:
+def map_coords(paths: list[Path], progress=None, *, whole_folder: bool = False, folders=()) -> tuple[dict, dict]:
     """사진들 → ``({점 키: DefectCoord | None}, {점 키: (Scan 사진, 고를 Defect)})`` — 맵 만들기의 한 입구.
 
     Scan 사진은 :func:`expand_scans` 로 펼친다.  Color 사진 키는 ``resolve_batch``(프레임 통일 포함) 그대로이고,
@@ -721,11 +1021,42 @@ def map_coords(paths: list[Path], progress=None, *, whole_folder: bool = False) 
     두 번째 값은 점을 눌렀을 때 Color 사진 파일이 없으면 열 Scan 이다.  ``whole_folder`` = 폴더 맵(:func:`_expand`).
     디스크를 읽으므로 워커에서 부른다."""
     from ...coords import camtek_ini
-    keys, flt, owner = _expand(list(paths), whole_folder)
+    keys, flt, owner = _expand(list(paths), whole_folder, folders)
     coords = resolve_batch([k for k in keys if k not in flt], progress)
     for key, (folder, xy) in flt.items():
         coords[key] = camtek_ini.coord_at(folder, *xy)
     return {k: coords.get(k) for k in keys}, owner
+
+
+def folder_map(folders: list[Path], report) -> tuple[MapData, dict]:
+    """웨이퍼 폴더들 → ``(맵, 점 키 → 열 Scan)`` — 사진 목록 · 좌표 · 레시피 / Zone / 사진 종류 · 저장 상한까지.
+
+    사진이 한 장도 없어도 Defect 기록(Surface.flt · 정보파일)이 있으면 그 자리로 그린다(현택님 2026-12-31).
+    디스크를 읽으므로 워커에서 부른다."""
+    from ...coords import surface_flt
+    from ...threshold.preview import wafer_cap
+    photos = [p for f in folders for p in _map_photos(f)]
+    report(i18n.KO.WAFER_MAP_LOADING_COORDS)
+    coords, owner = map_coords(photos, _coord_progress(report), whole_folder=True, folders=folders)
+    data = build_map(coords)
+    try:
+        found = mf.facets([p.path for p in data.points], set(photos))
+    except Exception:           # noqa: BLE001 — 고르기만 없어진다.  맵은 그대로 보인다
+        _LOG.exception("레시피 · Zone 을 읽지 못함")
+        return data, owner
+    caps = []
+    for f in folders:
+        cap = wafer_cap(f)
+        if cap and len(surface_flt.load_folder(f)) >= cap:
+            caps.append(cap)
+    points = tuple(replace(p, facet=found[p.path], has_photo=found[p.path].shot == mf.COLOR) for p in data.points)
+    return replace(data, points=points, cut_caps=tuple(caps)), owner
+
+
+def _has_records(folder: Path) -> bool:
+    """사진이 없어도 맵을 그릴 Defect 기록이 있나 — 폴더 훑기의 마지막 확인이라 파일 이름만 본다."""
+    from ...coords import camtek_ini, surface_flt
+    return surface_flt.has_flt(folder) or camtek_ini._find_ini(folder) is not None
 
 
 def _scan_only(folder: Path) -> list[Path]:
@@ -765,12 +1096,14 @@ def moved_points(before: dict, data: MapData, tol_um: float = 1.0) -> int:
 def classify_folder(folder: Path) -> tuple[str, dict[str, Path]]:
     """``("slot", {})`` — 사진이 바로 든 폴더, ``("lot", {슬롯명: 경로})`` — 슬롯
     폴더들이 든 폴더, ``("empty", {})`` — 둘 다 아님.  Color 사진 없이 Scan 사진만 든 폴더도 사진이 든 폴더다
-    (:func:`_map_photos`).  폴더를 읽는다 — 워커에서 부른다."""
+    (:func:`_map_photos`).  사진이 없고 Defect 기록만 있어도 웨이퍼 폴더다(:func:`_has_records`).  폴더를 읽는다 — 워커에서 부른다."""
     # 사진이 바로 들어 있어도 슬롯다운 하위 폴더가 둘 이상이면 LOT 이다 — KLA LOT 폴더 바로 안의
     # 안내 사진(REPORT.JPG) 때문에 폴더 전체를 슬롯 1개로 보던 것(2026-11-02 매칭 쪽 수정)을 여기도 맞춘다.
     if _map_photos(folder) and not _looks_like_lot(_enum_slot_dirs(folder)):
         return "slot", {}
-    slots = {n: d for n, d in list_slot_dirs(folder).items() if _map_photos(d)}
+    if _has_records(folder):
+        return "slot", {}
+    slots = {n: d for n, d in list_slot_dirs(folder).items() if _map_photos(d) or _has_records(d)}
     return ("lot", slots) if slots else ("empty", {})
 
 
@@ -1268,11 +1601,10 @@ class WaferMapDialog(DropTarget, QDialog):
             kind, slots = classify_folder(folder)
             if kind == "empty":
                 return MapData(None, (), ()), None, (kind, slots, {})
-            paths = (_map_photos(folder) if kind == "slot"
-                     else [p for n in sorted(slots) for p in _map_photos(slots[n])])
-            report(i18n.KO.WAFER_MAP_LOADING_COORDS)
-            coords, owner = map_coords(paths, _coord_progress(report), whole_folder=True)
-            return build_map(coords), None, (kind, slots, owner)
+            data, owner = folder_map([folder] if kind == "slot" else [slots[n] for n in sorted(slots)], report)
+            if not data.points and not data.unplaced:
+                kind = "empty"                      # 기록 파일이 비어 있다 — 그릴 것이 없다
+            return data, None, (kind, slots, owner)
 
         def done(data, _right, extra):
             kind, slots, owner = extra or ("empty", {}, {})
@@ -1397,10 +1729,8 @@ class WaferMapDialog(DropTarget, QDialog):
 
         def job(report):
             report(i18n.KO.WAFER_MAP_LOADING_SCAN)
-            paths = [p for n in names for p in _map_photos(slots[n])]
-            report(i18n.KO.WAFER_MAP_LOADING_COORDS)
-            coords, owner = map_coords(paths, _coord_progress(report), whole_folder=True)
-            return build_map(coords), None, owner
+            data, owner = folder_map([slots[n] for n in names], report)
+            return data, None, owner
 
         def done(data, _right, owner):
             self._scan_owner = owner or {}
