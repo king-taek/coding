@@ -21,6 +21,7 @@ import html
 import logging
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import replace
 from datetime import datetime
@@ -68,6 +69,7 @@ SCAN_WAIT_MS = 150          # 고른 Defect 에 이만큼 머물면 Scan 을 찾
 PAGE_TILES = 60
 TILE_PX = 118
 TILE_GAP = 2
+HEAD_ZONES = 3              # 사진 묶음 제목 옆에 적는 Zone 수 — 많은 순서로, 나머지는 '+N'
 SIDE_W = 260
 DETAIL_W = 300
 DETAIL_PIC = 136
@@ -1159,10 +1161,10 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
             return
         shown = self._passed[:self._shown]
         self._tile_order = []
-        self._grp_total: dict = {}
+        self._grp_zones: dict = {}            # 묶음 → Zone 별 수 — 지금 남은 목록에서만 센다(합이 곧 묶음 수)
         if self._sort is None:
             for it in self._passed:
-                self._grp_total[it.first_name] = self._grp_total.get(it.first_name, 0) + 1
+                self._grp_zones.setdefault(it.first_name, Counter())[it.zone] += 1
         self._grp_name = None                 # 마지막으로 그린 묶음 · 줄 — [더 보기] 가 그 뒤에 이어 붙인다
         self._grp_row = None
         self._grp_index = 0
@@ -1187,12 +1189,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
             if gname != self._grp_name:
                 self._grp_name, self._grp_row = gname, None
                 if gname:
-                    head = QLabel(f'{html.escape(gname)}<span style="font-family: {theme.MONO_HTML}; font-weight: 400;'
-                                  f' color: {theme.MUTE};">  {self._grp_total.get(gname, 0):,}</span>', self.grid_host)
-                    head.setProperty("role", "ovGroupName")
-                    head.setTextFormat(Qt.TextFormat.RichText)
-                    head.setContentsMargins(0, 0 if self._grp_index == 0 else 18, 0, 6)
-                    self.grid.addWidget(head)
+                    self.grid.addWidget(self._group_head(gname))
                     self._grp_index += 1
             if self._grp_row is None or len(self._tile_rows[-1]) >= cols:
                 row = QWidget(self.grid_host)
@@ -1223,6 +1220,34 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
             self._tiles[k] = tile
             self._tile_rows[-1].append(k)
             self._tile_order.append(k)
+
+    def _group_head(self, name: str) -> QWidget:
+        """사진 묶음 제목 — Bin 이름 · 수, 그 옆에 그 사진들이 온 Zone 과 수(누르면 그 Zone 만, 현택님이 고르신 안 2026-12-31)."""
+        zones = self._grp_zones.get(name, Counter())
+        head = QWidget(self.grid_host)
+        lay = _FlowLayout(head)
+        lay.setContentsMargins(0, 0 if self._grp_index == 0 else 14, 0, 3)
+        title = QLabel(f'{html.escape(name)}<span style="font-family: {theme.MONO_HTML}; font-weight: 400;'
+                       f' color: {theme.MUTE};">  {sum(zones.values()):,}</span>', head)
+        title.setProperty("role", "ovGroupName")
+        title.setTextFormat(Qt.TextFormat.RichText)
+        title.setContentsMargins(0, 0, 8, 0)
+        title.setFixedHeight(24)              # 옆 버튼과 같은 높이 — 글이 한 줄에 맞는다
+        lay.addWidget(title)
+        for zone, n in zones.most_common(HEAD_ZONES):
+            b = _nf(NeonButton(f"{zone}  {n:,}", role="ghost", parent=head))
+            b.setProperty("grade", "soft")
+            b.setFixedHeight(24)
+            b.setCheckable(True)
+            b.setChecked(zone in self._sel["zone"])
+            b.clicked.connect(lambda _c=False, z=zone: self.only_zone(z))
+            lay.addWidget(b)
+        if len(zones) > HEAD_ZONES:
+            more = QLabel(f"+{len(zones) - HEAD_ZONES}", head)
+            more.setProperty("role", "mutedCaption")
+            more.setFixedHeight(24)
+            lay.addWidget(more)
+        return head
 
     def _add_tail(self) -> None:
         """격자 끝 — 남은 게 있으면 [더 보기] 와 늘어나는 빈칸.  :meth:`more` 가 떼고 다시 붙인다."""
@@ -1539,6 +1564,12 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
             self._sel["wafer"] = {n for n in self._sel["wafer"] if getattr(self.wafer_of(n), "lot", None) == v}
         self._shown = PAGE_TILES
         self._render()
+
+    def only_zone(self, zone: str) -> None:
+        """묶음 제목의 Zone — 왼쪽 Zone 칸과 같은 거르기로 그 Zone 만 남긴다.  이미 그 Zone 뿐이면 푼다."""
+        if self._sel["zone"] != {zone}:
+            self._sel["zone"].clear()
+        self.toggle("zone", zone)
 
     def set_flag(self, key: str, value) -> None:
         if getattr(self._flags, key) == value:

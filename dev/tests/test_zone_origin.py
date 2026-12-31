@@ -1041,3 +1041,94 @@ def test_table_and_side_show_the_same_digits():
     from aoi_verification.app.ui.widgets.zone_origin_dialog import TABLE_COLS
     assert {k: d for k, _n, d in TABLE_COLS if d is not None} == dict.fromkeys(
         ("area", "width", "length", "contrast", "height"), 2)
+
+
+# ---------------------------------------------------------------- 묶음 제목이 Zone 을 말한다(현택님 2026-12-31 — A안)
+def _heads(d) -> dict:
+    """사진 묶음 제목 ``{Bin 이름: (수, [(Zone 버튼 글, 눌림)], 나머지 글)}`` — 화면에 있는 차례로."""
+    import re
+    from PyQt6.QtWidgets import QLabel, QPushButton
+    out = {}
+    for i in range(d.grid.count()):
+        w = d.grid.itemAt(i).widget()
+        name = next((q for q in (w.findChildren(QLabel) if w is not None else ()) if q.property("role") == "ovGroupName"), None)
+        if name is None:
+            continue
+        title, n = re.sub(r"<[^>]+>", "", name.text()).rsplit(None, 1)
+        rest = [q.text() for q in w.findChildren(QLabel) if q is not name]
+        out[title] = (int(n.replace(",", "")), [(b.text(), b.isChecked()) for b in w.findChildren(QPushButton)], rest)
+    return out
+
+
+def _zone_btn(d, title: str, zone: str):
+    from PyQt6.QtWidgets import QLabel, QPushButton
+    for i in range(d.grid.count()):
+        w = d.grid.itemAt(i).widget()
+        if w is not None and any(title in q.text() for q in w.findChildren(QLabel)):
+            return next(b for b in w.findChildren(QPushButton) if b.text().startswith(zone))
+    raise AssertionError(title)
+
+
+def _press(btn) -> None:
+    """누른 버튼은 화면을 다시 그리며 지워진다 — 실제로 눌러 그 길을 태운다."""
+    from PyQt6.QtWidgets import QApplication
+    btn.click()
+    QApplication.processEvents()
+
+
+def test_group_title_says_which_zones_and_press_keeps_only_that_zone(dlg):
+    """받은 GX57527979 — '29 · B R Surface Dark' 106개는 amk_mask_6_170 74 · Scan Area 32 에서 왔다."""
+    dlg._shown = 351
+    dlg._render()
+    heads = _heads(dlg)
+    assert heads["29 · B R Surface Dark"] == (106, [("amk_mask_6_170  74", False), ("Scan Area  32", False)], [])
+    assert heads["54 · B R Surface Bright"] == (234, [("amk_mask_6_170  234", False)], [])
+    _press(_zone_btn(dlg, "Surface Dark", "Scan Area"))
+    assert dlg._sel["zone"] == {"Scan Area"} and len(dlg._passed) == 32       # 왼쪽 Zone 칸과 같은 거르기
+    assert _heads(dlg) == {"29 · B R Surface Dark": (32, [("Scan Area  32", True)], [])}
+    _press(_zone_btn(dlg, "Surface Dark", "Scan Area"))                        # 그 Zone 뿐일 때 다시 누르면 푼다
+    assert not dlg._sel["zone"] and len(dlg._passed) == 351
+
+
+def test_group_title_press_drops_the_other_picked_zones(dlg):
+    """Zone 둘을 골라 둔 채 제목의 하나를 누르면 그 하나만 남는다 — 누른 것이 빠지면 반대로 된다."""
+    dlg.toggle("zone", "Scan Area")
+    dlg.toggle("zone", "amk_mask_6_170")
+    dlg._shown = 351
+    dlg._render()
+    _press(_zone_btn(dlg, "Surface Dark", "Scan Area"))
+    assert dlg._sel["zone"] == {"Scan Area"}
+
+
+def test_group_title_counts_follow_what_is_left_and_leave_with_sort(dlg):
+    """제목의 수는 지금 남은 Defect 에서만 센다(묶음 수 = Zone 수의 합).  정렬로 묶음이 없어지면 이 줄도 없다."""
+    dlg._shown = 351
+    dlg.toggle("recipe", "BS_1")
+    for total, zones, rest in _heads(dlg).values():
+        assert total == sum(int(t.rsplit(None, 1)[1]) for t, _on in zones) and not rest
+    assert sum(t for t, _z, _r in _heads(dlg).values()) == len(dlg._passed) == 4
+    dlg.set_sort("area")
+    assert _heads(dlg) == {}
+
+
+def test_group_title_shows_three_zones_and_wraps_without_widening(styled_qapp, tmp_path):
+    """많은 순서로 셋까지, 나머지는 '+2'.  좁은 창에서는 다음 줄로 넘기고 가로로 밀지 않는다."""
+    from aoi_verification.app.ui.widgets.zone_origin_dialog import ZoneOriginDialog
+    counts = {"amk_mask_6_170_dense_line": 1, "Scan Area": 5, "RDL_mask_dense_12_left_side": 4, "edge_ring_outer_zone": 3, "z5": 2}
+    items = tuple(_item(index=i, zone=z) for i, z in enumerate(z for z, n in counts.items() for _ in range(n)))
+    d = ZoneOriginDialog()
+    d.resize(980, 640)
+    d.set_wafers([tmp_path], {tmp_path: [B.WaferItems(folder=tmp_path, items=items)]})
+    d.show()
+    for _ in range(4):
+        styled_qapp.processEvents()
+    try:
+        assert _heads(d)["29 · Dark"] == (15, [("Scan Area  5", False), ("RDL_mask_dense_12_left_side  4", False),
+                                              ("edge_ring_outer_zone  3", False)], ["+2"])
+        head = d.grid.itemAt(0).widget()
+        assert head.height() >= head.heightForWidth(head.width()) > 40          # 두 줄로 넘어갔고 그만큼 자리를 잡았다
+        assert d.grid_host.width() <= d.grid_scroll.viewport().width()
+        assert _zone_btn(d, "Dark", "Scan Area").height() == 24
+    finally:
+        d.close()
+        d.deleteLater()
