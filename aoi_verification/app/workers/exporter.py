@@ -1053,7 +1053,11 @@ class ExcelExporter(QThread):
                 self._write_info_cell(ws, info_col, row, u.path,
                                       unmatched_note=not self._extract,
                                       note=(i18n.KO.NOTE_ONLY_VAL if on_val
-                                            else i18n.KO.NOTE_UNMATCHED))
+                                            else i18n.KO.NOTE_UNMATCHED),
+                                      head=(() if self._extract else
+                                            (self._miss_word(u),
+                                             i18n.KO.EXCEL_INFO_OF_VAL if on_val
+                                             else i18n.KO.EXCEL_INFO_OF_REF)))
                 # 미매칭·추출 행의 Scan 은 **그 사진의 것**만, 그 장비의 Scan 열에 둔다
                 # (열이 없는 쪽 — KLA 등 — 은 건너뛴다).  짝 사진 칸은 비워 둔다.
                 side = "val" if on_val else "ref"
@@ -1281,9 +1285,18 @@ class ExcelExporter(QThread):
                   time.perf_counter() - t_sheet, placed, t_info, t_img)
         self._prog_done = base + placed
 
+    @staticmethod
+    def _miss_word(u: MissEntry) -> str:
+        """짝 없는 줄의 정보 칸 맨 위 낱말 — 고르는 곳은 여기 하나다."""
+        return i18n.KO.EXCEL_NO_MATCH
+
     def _write_info_cell(self, ws, col: str, row: int, path, *,
-                         unmatched_note: bool, note: str = "") -> None:
+                         unmatched_note: bool, note: str = "",
+                         head: tuple = ()) -> None:
         """미매칭 행의 정보 칸 — 파일명 + 계측·좌표 줄을 **보이는 글자**로.
+
+        ``head`` = (낱말, 누구의 사진인가) 두 줄을 파일명 위에 적는다.  이 칸은 **상대 장비의 열**이라
+        파일명부터 적으면 그 장비가 잡은 것으로 읽혔다.  메모는 인쇄 · PDF 에 안 나온다.
 
         Defect 추출의 D열(정보)과 Recipe 나란히 배치의 정보 열도 같은 모양이다
         (사용자 결정: '마치 미매칭 사진 정보 출력하듯이')."""
@@ -1306,12 +1319,14 @@ class ExcelExporter(QThread):
         #   ★ 색은 **검정**이다(사용자 결정) — 시안은 회색(#808080)이었지만
         #   인쇄물에서 8pt 회색은 실제로 읽기 어려웠다.  크기로 등급을
         #   낮추되 명도는 본문 그대로 둔다.
-        if blocks:
+        if blocks or head:
             from openpyxl.cell.rich_text import CellRichText, TextBlock
             from openpyxl.cell.text import InlineFont
             name_inline = InlineFont(sz=8, color="FF000000")
+            top = ([TextBlock(InlineFont(sz=11, b=True, color="FF000000"), head[0]),
+                    TextBlock(name_inline, f"\n{head[1]}\n")] if head else [])
             cell_val.value = CellRichText(
-                TextBlock(name_inline, name), *blocks,
+                *top, TextBlock(name_inline, name), *blocks,
             )
         else:
             cell_val.value = name

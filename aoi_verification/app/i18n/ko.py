@@ -1463,6 +1463,11 @@ EXTRACT_SLOT_NEED_FOLDER = "먼저 이 줄의 폴더를 선택하세요."
 CROSS_SWITCH = "교차검증 (양방향)"
 # 엑셀 — 검증에만 있는 사진 행의 메모.  기준 쪽은 NOTE_UNMATCHED.
 NOTE_ONLY_VAL = "매치 없음 (검증에만 있음)"
+# 엑셀 — 짝 없는 줄의 정보 칸 맨 위 두 줄(2026-12-31).  둘째 줄은 아래 이름 · 좌표가 어느 쪽 사진의 것인지다.
+# 이전 결과 엑셀 읽기(`utils/excel_ref`)가 둘째 줄을 보고 그 아래부터 읽는다.
+EXCEL_NO_MATCH = "매치 없음"
+EXCEL_INFO_OF_REF = "기준 사진"
+EXCEL_INFO_OF_VAL = "검증 사진"
 EXTRACT_WAFER_MAP_SWITCH = "Wafer Map 시트 넣기"
 BTN_EXTRACT_START = "추출 시작"
 # 선별 화면을 추출에 쓸 때 바꿔 끼우는 문구(`SelectPage.set_extract_mode`) — 키는 매칭

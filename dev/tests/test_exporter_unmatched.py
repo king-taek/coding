@@ -77,9 +77,10 @@ def test_export_writes_matches_and_unmatched(qapp, isolated_cache, tmp_path):
     #   ★ 색은 **검정**이다 — 시안은 회색(#808080)이었지만 8pt 회색이 인쇄물에서
     #   실제로 읽히지 않아 사용자가 되돌렸다.  등급은 크기로만 낮춘다.
     assert isinstance(d4, CellRichText)
-    assert "000000" in str(d4[0].font.color.rgb).upper(), (
+    fname = next(b for b in d4 if b.text == "b_ref.jpeg")     # 맨 위 두 줄은 '매치 없음' · '기준 사진'
+    assert "000000" in str(fname.font.color.rgb).upper(), (
         "파일명이 검정이 아니다 — 8pt 회색은 인쇄물에서 읽기 어려웠다(사용자 결정)")
-    assert float(d4[0].font.sz) == 8.0, "파일명이 8pt 가 아니다"
+    assert float(fname.font.sz) == 8.0, "파일명이 8pt 가 아니다"
     # 구분을 넘겨받은 쪽 — 미매칭 행은 A~D 가 통째로 물든다.
     for col in ("A", "B", "C", "D"):
         assert str(ws[f"{col}4"].fill.fgColor.rgb).upper() == "FFFDF1EA", (
