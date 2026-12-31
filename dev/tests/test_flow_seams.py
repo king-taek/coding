@@ -208,3 +208,22 @@ def test_saved_warning_that_is_gone_needs_saving_again(styled_qapp, win, tmp_pat
     r._result.pool_unknown.clear()
     r.return_from_review(r._target_path)
     assert r.has_unsaved_result() and r._resave
+
+
+def test_reopening_reads_the_dropped_wafers_number_in_the_worker(styled_qapp, win, tmp_path, roots, monkeypatch):   # noqa: F811
+    """뺀 웨이퍼의 슬롯 번호를 결과를 그리는 화면 스레드가 읽었다 — 100 ms 서버에서 3장에 1.2초(따로 검토 2026-12-31)."""
+    import threading
+    from aoi_verification.app.models import lot_info
+    short_lot(tmp_path)
+    for d in (tmp_path / "ref/W2", tmp_path / "val/W2"):
+        (d / "WaferInfo.ini").write_text("[AutoCycleInfo]\nActiveSlot=3\n", encoding="utf-8")
+    page, bar = go(styled_qapp, win, tmp_path)
+    bar.btn_drop.click()
+    finish(styled_qapp, win, page)
+    on_screen, real = [], lot_info.read_ini_text
+    monkeypatch.setattr(lot_info, "read_ini_text", lambda p: (
+        on_screen.append(p) if threading.current_thread() is threading.main_thread() else None, real(p))[1])
+    win._shown_nos = {}                                            # 앱을 껐다 켠 것과 같게
+    reopen(styled_qapp, win, roots)
+    assert win._result_page._result.title("W2") == "W2(#3)"
+    assert not on_screen

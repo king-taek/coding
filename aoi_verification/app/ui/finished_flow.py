@@ -218,6 +218,7 @@ class FinishedFlow:
         from ..utils import cache, image_io
         cache.reset_mtime_cache()
         coords.clear_caches()
+        self._shown_nos = {}
         image_io.clear_tile_cache()
         self._stop_lazy_thumb_pools()
         types, keys = _types(), _keys()
@@ -234,7 +235,10 @@ class FinishedFlow:
             # 결과 화면이 바로 쓰는 슬롯 번호를 여기서 읽어 둔다(화면 스레드가 서버를 읽지 않게).  파일은 그대로인데
             # 번호가 다르면 그 사이 서버가 끊긴 것이다 — 번호 빠진 엑셀을 만들지 않게 열지 않는다.
             for leg, was in zip(state["legs"], state["slot_numbers"]):
-                now = slot_numbers_of(leg["state"]["_scan"], leg["state"]["_kla_folders"])
+                sr, kla = leg["state"]["_scan"], leg["state"]["_kla_folders"]
+                now = slot_numbers_of(sr, kla)
+                gone = {n: s for n, (s, _only) in getattr(sr, "dropped", {}).items() if s is not None}
+                slot_numbers_of(SimpleNamespace(slots=gone), kla)       # 뺀 웨이퍼도 결과 줄에 번호를 적는다
                 if any(now.get(slot) != no for slot, no in was.items()):
                     coords.clear_caches()
                     return session_mod.FinishedError("unreachable", leg["input"].ref_root)
