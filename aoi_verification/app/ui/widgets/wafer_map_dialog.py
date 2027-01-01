@@ -24,7 +24,7 @@
 (그 이상이면 마우스를 올릴 때 만든다).
 
 폴더 맵은 점마다 레시피 · Zone · 사진 종류를 안다(:func:`folder_map` · :mod:`coords.map_facets`, 현택님 2026-12-31
-'C안. 작은 맵을 누르기'): 레시피나 Zone 이 둘 이상이면 원 왼쪽에 작은 맵(:class:`_MiniMaps`)이, 컬러 사진이 없는 Defect 가
+'C안. 작은 맵을 누르기'): 레시피가 둘 이상이거나 Zone 을 알면 원 왼쪽에 작은 맵(:class:`_MiniMaps`)이, 컬러 사진이 없는 Defect 가
 있으면 범례 자리에 사진 종류 칩이 나온다.  누르면 그것만 남고 다시 누르면 풀린다.  [사진 없음] 을 고르면 [번호 복사] 가 나온다.
 고르는 것은 보기일 뿐이다 — 경고 띠 · 좌표 계산은 늘 맵 전체로 한다.
 
@@ -173,7 +173,8 @@ class _MapBuild(QThread):
                 pass
 
 
-MINI_PX = 112          # 작은 맵 한 변(빈 곳이 좁으면 MINI_MIN_PX 까지 줄어든다)
+MINI_PX = 72           # 작은 맵 한 변(빈 곳이 좁으면 MINI_MIN_PX 까지 줄어든다)
+MINI_W = 120           # 작은 맵 칸 폭 — 원보다 넓게 두어 이름이 잘리지 않게
 MINI_MIN_PX = 48
 MINI_GAP = 6
 MINI_EDGE = 12
@@ -548,11 +549,11 @@ class _MiniMaps(QScrollArea):
         return bool(self._tree)
 
     def set_map(self, data: Optional[MapData]) -> list:
-        """맵이 바뀌었다 — 고를 것이 있으면(레시피나 Zone 이 둘 이상) 그 나무를, 없으면 빈 목록을 낸다."""
+        """맵이 바뀌었다 — 고를 것이 있으면(레시피가 둘 이상이거나 Zone 을 알면) 그 나무를, 없으면 빈 목록을 낸다."""
         tree = [] if data is None or data.frame is None else [
             (r, n, [(z or i18n.KO.WAFER_MAP_ZONE_UNKNOWN, k) for z, k in zones])
             for r, n, zones in mf.recipe_tree(data.points)]
-        self._tree = tree if len(tree) > 1 or any(len(z) > 1 for _r, _n, z in tree) else []
+        self._tree = tree if len(tree) > 1 or any(z for _r, _n, z in tree) else []
         self._data = data
         self._clear()
         if self._tree:
@@ -567,7 +568,9 @@ class _MiniMaps(QScrollArea):
         zones = {r: {z for z, _n in zs} for r, _n, zs in self._tree}
         if recipe not in zones:
             return "", ""
-        return recipe, zone if zone in zones[recipe] else ""
+        if zone in zones[recipe]:
+            return recipe, zone
+        return (recipe, "") if len(zones) > 1 else ("", "")      # 레시피가 하나면 레시피만 고르는 칸이 없다
 
     def show_choice(self, recipe: str, zone: str) -> None:
         if not self._tree:
@@ -600,7 +603,7 @@ class _MiniMaps(QScrollArea):
         zones = next((z for r, _n, z in self._tree if r == opened), [])
         second = [(opened, z, z, self._xy[(recipe == opened) & (zone == ("" if z == i18n.KO.WAFER_MAP_ZONE_UNKNOWN else z))])
                   for z, _n in zones]
-        for items, host in ((first, self._host), (second if len(second) > 1 else [], self._zones_box)):
+        for items, host in ((first, self._host), (second, self._zones_box)):
             col = []
             for r, z, label, xy in items:
                 b = _MiniMap(r, z, label, xy, host)
@@ -625,13 +628,13 @@ class _MiniMaps(QScrollArea):
         v = self._view
         free = int(v.width() / 2 - min(v.width(), v.height()) * 0.46) - 2 * MINI_EDGE
         # 크기는 줄이 가장 긴 레시피에 맞춘다 — 레시피를 누를 때마다 작은 맵 크기가 바뀌지 않게.
-        most = max((len(z) for _r, _n, z in self._tree if len(z) > 1), default=0)
+        most = max((len(z) for _r, _n, z in self._tree), default=0)
         head = self._zones_head.sizeHint().height() + 8 if most else 0
         rows = max(len(self._columns[0]), most)
         text = self.fontMetrics().height() + 14 + MINI_GAP
         tall = v.height() - 2 * MINI_EDGE
-        w = max(MINI_MIN_PX + 20, min(MINI_PX + 20, (free - MINI_GAP - 8) // 2))      # 이름이 잘리지 않게 폭은 빈 곳만 본다
-        px = max(MINI_MIN_PX, min(w - 20, (tall - head - 8) // rows - text))
+        w = max(MINI_MIN_PX + 20, min(MINI_W, (free - MINI_GAP - 8) // 2))             # 이름이 잘리지 않게 폭은 빈 곳만 본다
+        px = max(MINI_MIN_PX, min(MINI_PX, w - 20, (tall - head - 8) // rows - text))
         dpr, rot = self.devicePixelRatioF(), v.rotation()
         x = 0
         bottoms = []
@@ -758,7 +761,7 @@ class _MapPanel(QWidget):
     def show_map(self, title: str, data: Optional[MapData]) -> None:
         self.title.setText(title)
         self.strip.forget()
-        # 컬러 사진이 없는 Defect 가 있거나 레시피 · Zone 이 둘 이상일 때만 고를 것이 나온다 — 없으면 예전 그대로.
+        # 컬러 사진이 없는 Defect 가 있거나, 레시피가 둘 이상이거나 Zone 을 알 때만 고를 것이 나온다 — 없으면 예전 그대로.
         self._mixed = data is not None and any(mf.shot_of(p) != mf.COLOR for p in data.points)
         tree = self.minis.set_map(data)
         self._full = data if self._mixed or tree else None

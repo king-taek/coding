@@ -274,7 +274,7 @@ def test_stop_button_is_panel_grade_32(qapp):
 
 
 def test_wafer_map_sits_beside_the_step_list_inside_the_panel(qapp):
-    """맵은 패널 안 왼쪽, 오른쪽 열(스텝·수치)은 맵과 나란히 — 패널 폭은 그대로 424."""
+    """맵은 패널 안 가운데, 오른쪽 열(스텝·수치)은 맵과 나란히."""
     host, ov = _overlay(qapp)
     try:
         ov.show_overlay("작업", step=(2, 3), steps=("a", "b", "c"))
@@ -282,15 +282,61 @@ def test_wafer_map_sits_beside_the_step_list_inside_the_panel(qapp):
         for _ in range(4):
             qapp.processEvents()
         assert ov._panel.width() == ov.PANEL_W
-        wm = ov._wafer.geometry()
-        steps = ov._steps.geometry()
-        nums = ov._bar_host.geometry()
+        def in_panel(w):                      # 스텝 · 수치는 오른쪽 열 안에 있어 패널 좌표로 잰다
+            return w.rect().translated(w.mapTo(ov._panel, w.rect().topLeft()))
+
+        wm, steps, nums = map(in_panel, (ov._wafer, ov._steps, ov._bar_host))
         assert wm.width() == wm.height() == ov._wafer.SIZE
         assert wm.left() >= ov.PANEL_BORDER_PX + 24
         assert steps.left() >= wm.right() + ov.BODY_GAP_PX, "스텝이 맵과 겹친다"
         assert nums.left() == steps.left(), "수치 묶음이 스텝과 다른 열에 있다"
         assert nums.bottom() <= wm.bottom() + 1, "수치가 맵보다 아래로 내려갔다"
         assert wm.bottom() < ov._panel.height() - ov.PANEL_BORDER_PX
+    finally:
+        host.deleteLater()
+
+
+@pytest.mark.parametrize("steps", [None, ("a", "b", "c")])
+def test_wafer_map_sits_in_the_middle_of_the_screen(styled_qapp, steps):
+    """현택님 2027-01-01 'B안 옆에 숫자' — 웨이퍼 · 제목은 화면 좌우 가운데, [중지] 는 오른쪽 위."""
+    host, ov = _overlay(styled_qapp, 1400, 900)
+    try:
+        ov.show_overlay("좌표를 읽는 중", cancelable=True, step=(2, 3) if steps else None, steps=steps)
+        ov.set_progress(3, 10, "좌표를 읽는 중")
+        for _ in range(4):
+            styled_qapp.processEvents()
+
+        def cx(w):
+            return w.mapTo(ov, w.rect().topLeft()).x() + w.width() / 2
+
+        assert abs(cx(ov._wafer) - ov.width() / 2) <= 1, cx(ov._wafer)
+        assert abs(cx(ov._label) - ov.width() / 2) <= 1, cx(ov._label)
+        assert ov._bar_host.mapTo(ov, ov._bar_host.rect().topLeft()).x() > cx(ov._wafer) + ov._wafer.SIZE / 2
+        assert cx(ov._cancel_btn) > cx(ov._wafer) + ov._wafer.SIZE / 2
+    finally:
+        host.deleteLater()
+
+
+def test_narrow_parent_cuts_nothing_and_widening_centres_again(styled_qapp):
+    """창이 좁으면 왼쪽 빈 칸이 먼저 줄어든다 — 글 · 수치 · [중지] 는 패널 안에 남는다."""
+    host, ov = _overlay(styled_qapp, 500, 600)
+    try:
+        ov.show_overlay("좌표를 읽는 중 — 긴 제목은 줄을 바꿔 모두 보인다", cancelable=True,
+                        step=(2, 3), steps=("폴더 스캔", "좌표 읽기", "썸네일"))
+        ov.set_progress(298, 480)
+        for _ in range(4):
+            styled_qapp.processEvents()
+        box = ov._panel.rect()
+        for w in (ov._label, ov._wafer, ov._steps, ov._bar_host, ov._cancel_btn):
+            r = w.rect().translated(w.mapTo(ov._panel, w.rect().topLeft()))
+            assert box.contains(r), (type(w).__name__, r, box)
+        assert ov._bar_host.mapTo(ov._panel, ov._bar_host.rect().topLeft()).x() > ov._wafer.geometry().right()
+        host.resize(1400, 900)
+        for _ in range(4):
+            styled_qapp.processEvents()
+        assert ov._panel.width() == ov.PANEL_W
+        wx = ov._wafer.mapTo(ov, ov._wafer.rect().topLeft()).x() + ov._wafer.width() / 2
+        assert abs(wx - ov.width() / 2) <= 1
     finally:
         host.deleteLater()
 
