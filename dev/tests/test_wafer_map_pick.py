@@ -146,7 +146,19 @@ def test_drag_always_moves_and_right_drag_always_picks(panel, tmp_path, zoom):
     assert len(p.view.picked_points()) == 1 and p.view._pan == moved
     _drag(p.view, (20000, 0), (40000, 10000), Qt.MouseButton.LeftButton)   # 고른 채 옮겨도 풀리지 않는다
     assert p.view.has_pick() and p.view._pan != moved
-    assert p.view.cursor().shape() == Qt.CursorShape.OpenHandCursor
+    assert p.view.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+
+def test_cursor_stays_a_plain_arrow_while_resting_and_moving(panel, tmp_path):
+    """손바닥 모양을 쓰지 않는다(현택님 2027-01-02 '그냥 마우스 모양으로 … 이전처럼')."""
+    p = panel([_point(tmp_path, 0, 5000, 5000)])
+    v, at = p.view, p.view.rect().center()
+    assert v.cursor().shape() == Qt.CursorShape.ArrowCursor
+    QTest.mousePress(v, Qt.MouseButton.LeftButton, pos=at)
+    QTest.mouseMove(v, at + QPoint(40, 0))
+    assert v.cursor().shape() == Qt.CursorShape.ArrowCursor
+    QTest.mouseRelease(v, Qt.MouseButton.LeftButton, pos=at + QPoint(40, 0))
+    assert v.cursor().shape() == Qt.CursorShape.ArrowCursor
 
 
 def test_a_shaky_click_or_another_button_does_not_move_the_map(panel, tmp_path):

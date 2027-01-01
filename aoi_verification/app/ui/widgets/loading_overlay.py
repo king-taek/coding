@@ -2,16 +2,18 @@
 
 부모 위젯 위에 짙은 막을 치고 그 위에 내용을 바로 띄운다(박스 없음).  구성(위에서 아래로):
 
-    ┌────────────────────────────────────┐
-    │ 단계 02 / 03                [중지] │
-    │ 썸네일 생성 중                      │
-    │  ╭───────╮   ● 폴더 스캔            │ ← 여정 스텝(선택)
-    │  │ ▪▪▪▪▪ │   ● 썸네일               │
-    │  │▪▪▪▪▪▪▪│   ○ 매칭 준비            │
-    │  │ ▪▪▪▪▪ │   62%                    │ ← 큰 진행률
-    │  ╰───────╯   사진 298 / 480         │
-    │              남은 시간 약 1분 20초  │
-    └────────────────────────────────────┘
+    ┌──────────────────────────────────────────────┐
+    │ 단계 02 / 03                          [중지] │
+    │               썸네일 생성 중                 │
+    │              ╭───────╮   ● 폴더 스캔         │ ← 여정 스텝(선택)
+    │              │ ▪▪▪▪▪ │   ● 썸네일            │
+    │   (빈 칸)    │▪▪▪▪▪▪▪│   ○ 매칭 준비         │
+    │              │ ▪▪▪▪▪ │   62%                 │ ← 큰 진행률
+    │              ╰───────╯   사진 298 / 480      │
+    │                          남은 시간 약 1분    │
+    └──────────────────────────────────────────────┘
+
+빈 칸과 오른쪽 열은 폭이 같아 웨이퍼가 화면 한가운데 온다(현택님 2027-01-01).
 
 웨이퍼 맵(`_WaferMap`): 13×13 다이 격자를 웨이퍼 윤곽으로 자른 것이다.
 - 결정형: 채움은 **중앙 다이에서 바깥으로** 퍼진다(반지름 → 각도 순).  켜진 다이만
@@ -532,11 +534,13 @@ class LoadingOverlay(QWidget):
     RISE_IN_MS = motion.DUR_LOADING              # 500
     FADE_IN_MS = int(RISE_IN_MS * 0.6)           # 300
     FADE_OUT_MS = motion.LOADING_FADE_OUT_MS     # 140 — 실제는 max(110, dur(140)) = 112ms
-    PANEL_W = 424                          # 메시지 길이로 패널 폭이 뛰지 않게 고정
+    SIDE_W = 168                           # 웨이퍼 오른쪽 열(스텝·수치) 폭 — 왼쪽은 같은 폭의 빈 칸
     # 패널 테두리 두께 — QSS 의 `QWidget[role="loadingPanel"] { border: 1px … }` 와
     # **같은 값이어야 한다.**  바깥 레이아웃 여백이 이 값이라 본문이 테두리를 덮지 않는다.
     PANEL_BORDER_PX = 1
     BODY_GAP_PX = 20                       # 웨이퍼 맵 ↔ 오른쪽 열 간격
+    # 메시지 길이로 패널 폭이 뛰지 않게 고정 — 웨이퍼가 한가운데 오게 좌우가 같다.
+    PANEL_W = 2 * (PANEL_BORDER_PX + 24 + SIDE_W + BODY_GAP_PX) + _WaferMap.SIZE
     STOP_BTN_H = 32                        # [중지] — 패널 안 보조 조작 높이(조립부 주석)
     # 결정형 바의 부드러운 채움 지속시간 **이자** '촘촘한 갱신' 판정 기준.
     # 두 값을 따로 두면 어긋난다 — 하나로 묶어 둔다(set_progress 주석 참조).
@@ -600,15 +604,16 @@ class LoadingOverlay(QWidget):
         self._title_xfade_at = 0.0
         self._label.setProperty("role", "loadingTitle")
         self._label.setWordWrap(True)
+        self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         # ★ 폭을 못 박는다 — 안 그러면 긴 메시지가 패널을 옆으로 늘린다.
         #   `_place_panel` 이 `max(PANEL_W, hint.width())` 로 폭을 정하므로, 자식이
         #   무한정 넓어지면 패널이 따라 넓어진다.  실제 호출부가 있다:
         #   `main_window._start_openvino_install` 은 pip 출력 80자를 그대로 실어
-        #   보내는데, 이 표제는 20px 이라 한 줄만으로도 424 를 훌쩍 넘긴다.
-        #   (= PANEL_W 424 − 안쪽 좌우 여백 24×2)
+        #   보내는데, 이 표제는 20px 이라 한 줄만으로도 패널 폭을 넘길 수 있다.
+        #   (= PANEL_W − 안쪽 좌우 여백 24×2.  창이 좁으면 `_place_panel` 이 줄인다.)
         #   ★ 테두리 여백(좌우 `PANEL_BORDER_PX`)도 빼야 패널 폭이 PANEL_W 에 딱
         #     맞는다 — 안 빼면 패널이 그만큼 넓어진다(실측 424 → 426).
-        self._label.setFixedWidth(self.PANEL_W - 48 - 2 * self.PANEL_BORDER_PX)
+        self._fit_title(self.PANEL_W)
         self._steps = _JourneySteps(self._content)
         self._steps.hide()
         # 큰 진행률 · 남은 시간 ------------------------------------------
@@ -657,15 +662,25 @@ class LoadingOverlay(QWidget):
         head.addWidget(self._retry_btn)
         head.addWidget(self._cancel_btn)
         inner.addLayout(head)
-        inner.addWidget(self._label)
+        inner.addWidget(self._label, 0, Qt.AlignmentFlag.AlignHCenter)
 
-        # 본문: 왼쪽 웨이퍼 맵 · 오른쪽 열(위 = 여정 스텝, 아래 = 큰 퍼센트 / 수치 /
-        # 남은 시간).  오른쪽 열은 맵 높이에 맞춰 위아래로 벌어진다(space-between).
+        # 본문: 빈 칸 · 웨이퍼 맵 · 오른쪽 열(위 = 여정 스텝, 아래 = 큰 퍼센트 / 수치 /
+        # 남은 시간).  양옆이 같은 폭이라 맵이 화면 한가운데 온다(현택님 2027-01-01).
+        # 오른쪽 열은 맵 높이에 맞춰 위아래로 벌어진다(space-between).
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(self.BODY_GAP_PX)
+        left, side = QWidget(self._panel), QWidget(self._panel)
+        for w in (left, side):
+            w.setProperty("role", "loadingBarHost")
+            # 글 길이와 상관없이 좌우를 같게 — sizeHint 를 보지 않고 남는 폭을 반씩 갖는다.
+            w.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        # 창이 좁으면 빈 칸부터 줄어든다 — 이 폭까지는 패널 424 안에 들어간다.
+        side.setMinimumWidth(self.SIDE_W - self.BODY_GAP_PX)
+        side.setFixedHeight(_WaferMap.SIZE)
+        body.addWidget(left, 1)
         body.addWidget(self._wafer, 0, Qt.AlignmentFlag.AlignTop)
-        right = QVBoxLayout()
+        right = QVBoxLayout(side)
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(0)
         right.addWidget(self._steps)
@@ -690,7 +705,7 @@ class LoadingOverlay(QWidget):
         #   패널 크기를 흔들지 않고 살짝 밀려 들어오게 한다.
         self._bar_lay = _bar_lay
         right.addWidget(self._bar_host)
-        body.addLayout(right, 1)
+        body.addWidget(side, 1, Qt.AlignmentFlag.AlignTop)
         inner.addLayout(body)
         v.addLayout(inner)
 
@@ -1567,6 +1582,9 @@ class LoadingOverlay(QWidget):
         self.setGeometry(0, 0, p.width(), p.height())
         self._place_panel()
 
+    def _fit_title(self, panel_w: int) -> None:
+        self._label.setFixedWidth(max(1, panel_w - 48 - 2 * self.PANEL_BORDER_PX))
+
     def _place_panel(self) -> None:
         """패널을 화면 중앙에 두고, 위치 진행도만큼 아래에서 끌어올린다.
 
@@ -1577,6 +1595,7 @@ class LoadingOverlay(QWidget):
             return
         hint = self._panel.sizeHint()
         pw = min(max(self.PANEL_W, hint.width()), max(1, w - 48))
+        self._fit_title(pw)
         # ★ 줄바꿈 라벨은 폭이 정해져야 높이가 나온다 — sizeHint 는 한 줄 기준이라
         #   두 줄 표제에서 하단이 잘렸다.  확정 폭으로 다시 잰 높이와 큰 쪽을 쓴다.
         lay = self._panel.layout()

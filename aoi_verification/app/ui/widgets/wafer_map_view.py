@@ -408,7 +408,7 @@ class WaferMapView(QWidget):
         self._tip_ready.connect(self._on_tip_ready)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)      # 고른 뒤 Esc 를 이 화면이 받게
-        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)      # 오른쪽 끌기 = 네모
         self.setMinimumSize(240, 240)
         # P6A — 노치를 바꾸면 옛 그림이 실제 각도만큼 돈 뒤 새 그림으로 바뀐다.
@@ -786,7 +786,7 @@ class WaferMapView(QWidget):
                     return                      # 누르다 흔들린 것 — 맵이 밀리지 않게
                 self._moved = True
                 self._set_hover(None)
-                self.setCursor(Qt.CursorShape.ClosedHandCursor if self._box_from is None else Qt.CursorShape.CrossCursor)
+                self.setCursor(Qt.CursorShape.ArrowCursor if self._box_from is None else Qt.CursorShape.CrossCursor)
             if self._box_from is not None:
                 self.picked.emit(self._pick_to(m, event.position()), False)
                 self.update()
@@ -817,7 +817,7 @@ class WaferMapView(QWidget):
         if self._drag_from is None or event.button() != self._drag_button:
             return
         self._drag_from = None
-        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
         if self._moved:
             self.update()                       # 밀어 둔 그림 대신 제대로 그린다
         boxed = self._box_from is not None and self._moved

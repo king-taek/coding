@@ -5,7 +5,7 @@
 - 레시피 · Zone 은 Surface.flt 레코드의 값이고, 이름은 그 폴더 파일에서 읽는다(실물 TB500 x20 / x5).
 - 사진이 한 장도 없어도 Defect 기록이 있으면 맵이 열린다.
 - 컬러 사진이 없는 Defect 는 '흑백 사진만' 과 '사진 없음' 을 가른다.  못 가리면 '사진 모름' — '없음' 이라고 하지 않는다.
-- 작은 맵은 고를 것이 둘 이상일 때만 나오고, 맵의 크기 · 자리를 건드리지 않는다.  누르면 그것만, 다시 누르면 풀린다.
+- 작은 맵은 레시피가 둘 이상이거나 Zone 을 알 때 나오고(Zone 1개여도 Zone 칸을 낸다), 맵의 크기 · 자리를 건드리지 않는다.  누르면 그것만, 다시 누르면 풀린다.
 - 장비가 저장 상한에서 멈춘 웨이퍼는 노란 띠로 알린다.
 """
 from __future__ import annotations
@@ -184,6 +184,19 @@ def test_small_maps_pick_recipe_then_zone_and_release(panel, styled_qapp):
     assert panel.view.data() is data and not panel.minis._columns[1]
 
 
+def test_small_maps_are_72_with_room_for_the_name(panel, styled_qapp):
+    """현택님 2027-01-01 '2안 72' — 원 72, 칸 폭 120(이름이 잘리지 않게).  창이 커도 더 키우지 않는다."""
+    for size in ((1292, 680), (1900, 1000)):
+        panel.resize(*size)
+        panel.show_map("맵", _map(X5))
+        _press(panel, 0, 1)
+        styled_qapp.processEvents()
+        tiles = [b for col in panel.minis._columns for b in col]
+        assert tiles and {b.width() for b in tiles} == {120}
+        assert {round(b.pic.deviceIndependentSize().width()) for b in tiles} == {72}
+        _press(panel, 0, 1)
+
+
 def test_view_stays_where_it_was_when_only_the_points_change(panel):
     panel.show_map("맵", _map(X5))
     panel.view._zoom = 3.0
@@ -193,12 +206,45 @@ def test_view_stays_where_it_was_when_only_the_points_change(panel):
     assert panel.view.zoom() == 1.0 and panel.count.text() == "Defect 25개"
 
 
-def test_only_one_recipe_opens_its_zones_and_one_zone_shows_nothing(panel):
+def test_one_zone_is_shown_too(panel):
+    """Zone 이 1개뿐이어도 Zone 칸을 낸다(현택님 2027-01-02 '1개의 zone에서만 잡힌건 … 나오도록 해줘')."""
     data = _map(OLD)
     panel.show_map("맵", data)
     assert [[b.label for b in c] for c in panel.minis._columns] == [["전체"], ["OP", "Scan Area"]]
-    one = [p for p in data.points if p.facet.zone == "OP"]
-    panel.show_map("맵", wm.MapData(frame=data.frame, points=tuple(one), unplaced=()))
+    one = tuple(p for p in data.points if p.facet.zone == "OP")                 # 레시피 하나 · Zone 하나
+    panel.show_map("맵", wm.MapData(frame=data.frame, points=one, unplaced=()))
+    assert [[b.label for b in c] for c in panel.minis._columns] == [["전체"], ["OP"]]
+    assert panel.minis.isVisibleTo(panel) and panel.minis._zones_box.isVisibleTo(panel)
+
+
+def test_picked_recipe_with_one_zone_shows_that_zone(panel):
+    data = _map(X5)
+    one = tuple(p for p in data.points if p.facet.recipe == "x20" or p.facet.zone == "space")   # x5 는 Zone 하나
+    panel.show_map("맵", wm.MapData(frame=data.frame, points=one, unplaced=()))
+    _press(panel, 0, 2)
+    assert [(b.label, b.n) for b in panel.minis._columns[1]] == [("space", 12)]
+    assert panel.minis._zones_box.isVisibleTo(panel) and panel.count.text() == "Defect 12개"
+
+
+def test_picked_zone_missing_on_the_next_map_releases_to_all(panel):
+    """레시피가 하나면 레시피만 고른 상태는 없다 — 고른 Zone 이 다음 맵에 없으면 전체로 푼다(따로 검토 2027-01-01)."""
+    from dataclasses import replace
+    data = _map(OLD)
+    panel.show_map("맵", data)
+    _press(panel, 1, 1)                                                          # Scan Area
+    op = tuple(p for p in data.points if p.facet.zone == "OP")
+    points = op + (replace(op[0], facet=None),)                                   # 레시피를 모르는 Defect 하나
+    panel.show_map("맵", wm.MapData(frame=data.frame, points=points, unplaced=()))
+    assert panel.count.text() == f"Defect {len(points)}개"
+    assert [b.label for c in panel.minis._columns for b in c if b.isChecked()] == ["전체"]
+
+
+def test_zone_nobody_knows_is_not_shown(panel):
+    """Zone 을 하나도 모르면 'Zone 모름' 칸만 따로 내지 않는다 — 레시피 하나면 고를 것이 없다."""
+    from dataclasses import replace
+    data = _map(OLD)
+    unknown = tuple(replace(p, facet=p.facet._replace(zone="", zone_no=0)) for p in data.points)
+    panel.show_map("맵", wm.MapData(frame=data.frame, points=unknown, unplaced=()))
     assert not panel.minis.has_choice() and not panel.minis.isVisibleTo(panel)
 
 
