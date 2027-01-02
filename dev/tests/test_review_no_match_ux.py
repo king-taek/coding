@@ -106,11 +106,11 @@ def test_done_button_is_plain_and_counts_are_chips(styled_qapp, tmp_path):
     ms = _ms(tmp_path)
     page = _page(ms)
     assert page.btn_done.text() == i18n.KO.BTN_FINISH_REVIEW == "검토 완료"
-    assert page._chips["kept"].text() == i18n.KO.TALLY_KEPT_FMT.format(n=3)
+    assert page._chips["ok"].text() == i18n.KO.TALLY_OK_FMT.format(n=3)
     assert page._chips["none"].isHidden()
     page._on_toggle(ms[0])
     assert page.btn_done.text() == "검토 완료"
-    assert page._chips["kept"].text() == i18n.KO.TALLY_KEPT_FMT.format(n=2)
+    assert page._chips["ok"].text() == i18n.KO.TALLY_OK_FMT.format(n=2)
     assert page._chips["none"].text() == i18n.KO.TALLY_NO_MATCH_FMT.format(n=1)
     assert not page._chips["none"].isHidden()
     page.deleteLater()
@@ -139,21 +139,40 @@ def test_similar_slot_names_stay_distinguishable(styled_qapp, tmp_path):
     t0 = _row(page, ms[0])._slot_label.text()
     t1 = _row(page, ms[1])._slot_label.text()
     assert t0 != t1
-    assert t0 == "W7548304\nXYG4" and t1 == "W7548306\nXYG4"
+    assert t0 == "W7548304XYG4" and t1 == "W7548306XYG4"            # 한 줄로 전부(현택님 2027-01-02)
     assert _row(page, ms[0])._slot_label.toolTip() == "W7548304XYG4"
     page.deleteLater()
 
 
-def test_kept_chip_shows_only_when_it_differs_from_matched(styled_qapp, tmp_path):
-    """'유지' 와 '매치' 가 같은 수면 한 번만 적는다 — 허용 초과가 있어 갈릴 때만 '유지' 가 나온다."""
-    ms = _ms(tmp_path)
-    page = _page(ms)
-    assert page._chips["ok"].isVisibleTo(page) and not page._chips["kept"].isVisibleTo(page)
-    page._on_toggle(ms[0])                                            # 둘 다 2 — 여전히 같다
-    assert not page._chips["kept"].isVisibleTo(page)
+def test_chips_count_like_the_result_screen(styled_qapp, tmp_path):
+    """결과 화면과 같은 말과 수(현택님 2027-01-02) — 허용 초과도 매치, 후보가 없던 사진도 매치 없음.
+
+    검토는 매치 3, 바로 다음 결과는 매치 4 로 나왔다."""
+    ms = _ms(tmp_path, 4)
+    ms[3].score = -1.5                                                # 허용 초과 1장
+    page = _page(ms, coord_failed_count=5, cannot_count=2)
+    ok, none, cannot = (page._chips[k] for k in ("ok", "none", "cannot"))
+    assert set(page._chips) == {"ok", "none", "cannot"}, "'유지' · '후보 없음' 칩은 없앴다"
+    assert "매치 4" in ok.text() and "(허용 초과 1)" in ok.text()
+    assert none.text() == "매치 없음 5" and cannot.text() == "비교 못 함 2"
+    assert ok.jumpable and not none.jumpable, "갈 줄이 있는 칩만 눌린다"
+    page._on_toggle(ms[0])
+    assert "매치 3" in ok.text() and none.text() == "매치 없음 6" and none.jumpable
+    none.clicked.emit()
+    assert page._current_row is _row(page, ms[0])
+    page._on_toggle(ms[3])
+    assert ok.text() == "매치 2" and not ok.jumpable
     page.deleteLater()
-    over = _ms(tmp_path)
-    over[2].score = -1.5                                              # 허용 초과 1장 → 유지 3 · 매치 2
-    page = _page(over)
-    assert page._chips["kept"].isVisibleTo(page) and "3" in page._chips["kept"].text()
-    page.deleteLater()
+
+
+def test_no_pair_counts_follow_the_result_rules():
+    """줄이 없는 사진 수 — 나중에 짝이 생긴 사진은 빼고, 견줄 수 없던 것은 따로(``_build_final_result`` 와 같게)."""
+    from types import SimpleNamespace
+    from aoi_verification.app.ui.main_window import MainWindow
+    photos = {n: Path(f"/r/{n}.jpg") for n in "abcd"}
+    skipped = {"S1": [ImageItem("S1", p, "ref") for p in photos.values()]}
+    paired = [MatchResult("S1", photos["a"], Path("/v/1.jpg"), 0.9)]
+    ctx = SimpleNamespace(cannot={("S1", photos["b"]): "no_coord"})
+    got = MainWindow._no_pair_counts(skipped, paired, ctx)
+    assert got == {"coord_failed_count": 2, "cannot_count": 1}
+    assert MainWindow._no_pair_counts(skipped, [], None) == {"coord_failed_count": 4, "cannot_count": 0}

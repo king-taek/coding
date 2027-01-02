@@ -1181,7 +1181,27 @@ class _ToastTick(QWidget):
             p.drawLine(b, b + (c - b) * ((drawn - l1) / l2))
 
 
-def flash_text(label, text: str, *, hold_ms: int, on_gone=None) -> None:
+def _tick_room(label, on: bool) -> None:
+    """체크 자리를 글자 앞에 비워 두거나(``on``) 도로 없앤다."""
+    if on == getattr(label, "_motionToastRoom", False):
+        return
+    label._motionToastRoom = on
+    m = label.contentsMargins()
+    label.setContentsMargins(m.left() + (_ToastTick.W + 2) * (1 if on else -1), m.top(),
+                             m.right(), m.bottom())
+
+
+def clear_text(label) -> None:
+    """:func:`flash_text` 로 띄운 알림을 바로 지운다 — 다른 사진을 열면 앞 사진의 알림은 남지 않게."""
+    label._motionToastGen = getattr(label, "_motionToastGen", 0) + 1     # 사라지던 중이면 그 마무리를 막는다
+    label.clear()
+    for name, off in (("_motionToastTimer", "stop"), ("_motionToastTick", "hide")):
+        part = getattr(label, name, None)
+        if part is not None:
+            getattr(part, off)()
+
+
+def flash_text(label, text: str, *, hold_ms: int, on_gone=None, check: bool = True) -> None:
     """자리 예약 라벨에 짧은 알림을 띄웠다가 지운다 — '복사됨'·'확정됨' 토스트.
 
     아래에서 살짝 떠오르며 나타나고 왼쪽에 체크가 그어진 뒤(17안), ``hold_ms`` 뒤
@@ -1193,20 +1213,21 @@ def flash_text(label, text: str, *, hold_ms: int, on_gone=None) -> None:
       두 번째 알림이 0.3초만 보였다).  재시작 한 번이면 늘 마지막 알림 기준이다.
     ★ 사라지는 도중 새 알림이 오면 옛 페이드의 지우기가 새 글자를 지우면 안 된다 —
       세대 번호로 막는다.
-    ``on_gone`` 은 글자를 비운 뒤 부른다(알림만의 줄을 접을 때)."""
+    ``on_gone`` 은 글자를 비운 뒤 부른다(알림만의 줄을 접을 때).
+    ``check`` 가 거짓이면 체크를 그리지 않는다 — 실패 알림에 성공 표시가 붙지 않게."""
     label._motionToastOnGone = on_gone
     gen = getattr(label, "_motionToastGen", 0) + 1
     label._motionToastGen = gen
     label.setText(text)
-    if enabled():
-        tick = getattr(label, "_motionToastTick", None)
+    tick = getattr(label, "_motionToastTick", None)
+    if not check:
+        _tick_room(label, False)
+        if tick is not None:
+            tick.hide()
+    elif enabled():
         if tick is None:
-            tick = _ToastTick(label)
-            label._motionToastTick = tick
-            # 체크 자리를 글자 앞에 비워 둔다.
-            m = label.contentsMargins()
-            label.setContentsMargins(m.left() + _ToastTick.W + 2, m.top(),
-                                     m.right(), m.bottom())
+            tick = label._motionToastTick = _ToastTick(label)
+        _tick_room(label, True)
         tick.play()
     _run_offset_fade(label, offset_from=(0, TOAST_RISE_PX), offset_to=(0, 0),
                      opacity_from=0.0, opacity_to=1.0, duration=DUR_TOAST_IN,

@@ -93,7 +93,7 @@ from .neon_button import NeonButton
 from .photo_tile import PhotoClicks, fit
 from .tool_open_save import EmptyOpen, bind_open_key, remember_folder
 from .no_wheel_slider import NoWheelSlider
-from .wafer_map_view import DOT_R, DOT_R_MAX, DOT_R_MIN, WaferMapView, _colors, count_text, render_mini
+from .wafer_map_view import DOT_R, DOT_R_MAX, DOT_R_MIN, WaferMapView, _colors, count_text, dot_style, render_mini
 from .window_controls import set_window_fullscreen
 from .check_box import CheckBox
 
@@ -471,8 +471,9 @@ class _MiniMap(QuietFocusButton):
 
     told = pyqtSignal(str, str)             # 레시피, Zone
 
-    def __init__(self, recipe: str, zone: str, label: str, xy, parent=None) -> None:
+    def __init__(self, recipe: str, zone: str, label: str, xy, colors, parent=None) -> None:
         super().__init__(parent)
+        self.colors = colors                # 점마다의 색 이름
         self.recipe, self.zone, self.label = recipe, zone, label
         self.xy, self.n = xy, len(xy)       # 평면 좌표 숫자판
         self.pic = QPixmap()
@@ -560,6 +561,9 @@ class _MiniMaps(QScrollArea):
             import numpy as np
             pts = data.points
             self._xy = np.array([(p.x, p.y) for p in pts], float)
+            # 큰 맵과 같은 색으로(현택님 2027-01-02).
+            kind_of, brush = dot_style(_colors(), any(mf.shot_of(p) != mf.COLOR for p in pts), data.judged)
+            self._color = np.array([brush[kind_of(p)].name() for p in pts])
             self._of = [np.array([getattr(p.facet, k) if p.facet else "" for p in pts], object) for k in ("recipe", "zone")]
         return self._tree
 
@@ -597,16 +601,16 @@ class _MiniMaps(QScrollArea):
         self._clear()
         self._opened = opened
         recipe, zone = self._of
-        first = [("", "", i18n.KO.WAFER_MAP_ALL_RECIPES, self._xy)]
+        first = [("", "", i18n.KO.WAFER_MAP_ALL_RECIPES, slice(None))]
         if len(self._tree) > 1:
-            first += [(r, "", r, self._xy[recipe == r]) for r, _n, _z in self._tree]
+            first += [(r, "", r, recipe == r) for r, _n, _z in self._tree]
         zones = next((z for r, _n, z in self._tree if r == opened), [])
-        second = [(opened, z, z, self._xy[(recipe == opened) & (zone == ("" if z == i18n.KO.WAFER_MAP_ZONE_UNKNOWN else z))])
+        second = [(opened, z, z, (recipe == opened) & (zone == ("" if z == i18n.KO.WAFER_MAP_ZONE_UNKNOWN else z)))
                   for z, _n in zones]
         for items, host in ((first, self._host), (second, self._zones_box)):
             col = []
-            for r, z, label, xy in items:
-                b = _MiniMap(r, z, label, xy, host)
+            for r, z, label, mine in items:
+                b = _MiniMap(r, z, label, self._xy[mine], self._color[mine], host)
                 b.told.connect(self._on_click)
                 b.show()
                 col.append(b)
@@ -644,7 +648,7 @@ class _MiniMaps(QScrollArea):
                 b.fit(w, px)
                 key = (px, dpr, rot)
                 if getattr(b, "_key", None) != key:
-                    b._key, b.pic = key, render_mini(self._data.frame.radius, b.xy, px, dpr, rot)
+                    b._key, b.pic = key, render_mini(self._data.frame.radius, b.xy, b.colors, px, dpr, rot)
                     b.update()
                 b.move(0 if i == 0 else 4, y)
                 y += b.height() + MINI_GAP
@@ -1227,6 +1231,9 @@ class WaferMapDialog(DropTarget, QDialog):
             for name in sorted(self._result.slot_images):
                 self.slot_combo.addItem(self._result.title(name), name)
             self.slot_combo.setMinimumWidth(220)
+            # 머리줄 버튼과 같은 높이 — 공통 입력칸 높이(52px)를 이 칸만 푼다.
+            self.slot_combo.setStyleSheet("QComboBox{min-height:0; padding-top:0; padding-bottom:0;}")
+            self.slot_combo.setFixedHeight(theme.PROFILE.control_h)
             self.slot_combo.currentIndexChanged.connect(self._on_slot_changed)
             top.addWidget(self.slot_combo)
         else:

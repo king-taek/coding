@@ -180,15 +180,15 @@ def test_04_tally_chip_opens_sideways(styled_qapp, motion_on):
     page.show()
     _spin(styled_qapp, 30)
     try:
-        page._set_chips([("ok", "{n}", 4, "#000000", True), ("over", "{n}", 0, "#000000", False)])
+        page._set_chips([("ok", "4", "#000000", True, ""), ("none", "0", "#000000", False, "")])
         _spin(styled_qapp, motion.DUR_TILE_IN + 150)
-        chip = page._chips["over"]
+        chip = page._chips["none"]
         assert chip.isHidden()
-        page._set_chips([("ok", "{n}", 4, "#000000", True), ("over", "{n}", 2, "#000000", True)])
+        page._set_chips([("ok", "4", "#000000", True, ""), ("none", "2", "#000000", True, "")])
         assert not chip.isHidden() and chip.width() == 0
         _spin(styled_qapp, motion.DUR_TILE_IN + 150)
         assert chip.width() > 0
-        page._set_chips([("ok", "{n}", 4, "#000000", True), ("over", "{n}", 0, "#000000", False)])
+        page._set_chips([("ok", "4", "#000000", True, ""), ("none", "0", "#000000", False, "")])
         _spin(styled_qapp, motion.DUR_FADE_OUT + 150)
         assert chip.isHidden()
     finally:

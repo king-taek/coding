@@ -1271,6 +1271,10 @@ QComboBox {
     padding-right: 40px;
     combobox-popup: 0;
 }
+/* 후보 패널 '슬롯 고르기' — 좁은 패널에서 웨이퍼 이름이 다 보이게 화살표 몫을 한 번만 비운다. */
+QComboBox[role="slotJump"] {
+    padding-right: 0px;
+}
 QComboBox::drop-down {
     subcontrol-origin: padding;
     subcontrol-position: center right;
@@ -2023,6 +2027,12 @@ QLabel[role="tmCap"] {
     font-weight: 600;
     font-size: $font_caption_sz;
     padding: 3px 6px;
+}
+/* 기준 사진의 ☆ — 공통 버튼의 min-height · 안쪽 여백이 24×24 동그라미를 늘리지 않게 */
+QPushButton[role="tmStar"] {
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
 }
 QLabel[role="tmBasket"] {
     color: $ink;

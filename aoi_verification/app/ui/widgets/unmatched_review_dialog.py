@@ -73,6 +73,7 @@ _TOAST_MS = 1800
 _LIST_THUMB_PX = 56     # 좌측 ‘실패 목록’ 항목 썸네일 한 변(px).
 _REF_PX = 320           # 좌측 기준 사진 기본 크기 — 후보를 3열로 놓으려고 줄였다(W51).
 _CAND_PX = 165          # 우측 후보 타일 기본 크기(3열 기준)
+_CAND_MAX_PX = 400      # 창을 키울 때 후보의 상한 — 중간 이미지(800px)를 흐리게 늘리지 않는다
 _LIST_PANEL_W = 236     # 좌측 실패 목록 폭
 _CAND_COLS = 3          # 후보 목표 열 수(폭이 모자라면 줄어든다)
 _NAME_KEEP = 6          # 후보·목록 이름은 앞 6자만 보인다(전체는 툴팁)
@@ -637,6 +638,7 @@ class UnmatchedReviewDialog(QDialog):
         self._cand_title = cand_title
         # '검증 장비 후보' 옆 '크게 보기' — 선택 후보(없으면 1순위)부터 좌우 비교.
         self.btn_zoom_cand = NeonButton(i18n.KO.BTN_VIEW_LARGER, role="ghost")
+        self.btn_zoom_cand.setProperty("grade", "soft")       # 아래 [유사도 순] 과 같은 높이
         self.btn_zoom_cand.clicked.connect(self._open_compare_selected)
         cand_head.addWidget(self.btn_zoom_cand)
         cand_head.addStretch(1)
@@ -664,6 +666,7 @@ class UnmatchedReviewDialog(QDialog):
         self._grid = QGridLayout(self._host)
         self._grid.setContentsMargins(4, 4, 4, 4)
         self._grid.setSpacing(10)
+        self._grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
         self._scroll.setWidget(self._host)
         rl.addWidget(self._scroll, stretch=1)
         body.addWidget(right, stretch=1)
@@ -751,7 +754,11 @@ class UnmatchedReviewDialog(QDialog):
             it = QListWidgetItem(self._list_label(idx))
             # 파일명 텍스트 대신 작은 썸네일로 표시 — 파일명은 툴팁으로.
             path = Path(self._unmatched[idx].path)
-            it.setIcon(QIcon(image_io.load_thumb_qpixmap(path, _LIST_THUMB_PX)))
+            thumb = image_io.load_thumb_qpixmap(path, _LIST_THUMB_PX)
+            icon = QIcon()
+            for mode in (QIcon.Mode.Normal, QIcon.Mode.Selected):   # 골라도 사진 색은 그대로
+                icon.addPixmap(thumb, mode)
+            it.setIcon(icon)
             it.setToolTip(str(path))
             self.fail_list.addItem(it)
             self._row_to_idx[row] = idx
@@ -1137,8 +1144,27 @@ class UnmatchedReviewDialog(QDialog):
         # 수백 장까지 사진을 읽느라 보이는 9장이 맨 나중에 떴다(325장: 3.3초 → 0.4초).
         QApplication.sendEvent(self._scroll, QEvent(QEvent.Type.LayoutRequest))
 
+    def _fit_photos(self) -> None:
+        """창 크기에 맞춰 기준 사진과 후보 사진을 함께 키운다(기본 크기보다 작아지지는 않는다)."""
+        # 사진 밖의 폭: 창 여백 32 · 목록 · 칸 사이 32 · 기준 칸 여백 40 · 후보 칸(여백 24+8 · 타일 간격 20 ·
+        # 타일 테두리 16×3 · 스크롤 막대 8).
+        free = self.width() - (32 + _LIST_PANEL_W + 32 + 40 + 24 + 8 + 20 + 16 * _CAND_COLS + 8)
+        ratio = _REF_PX / _CAND_PX
+        ref = int(free / (_CAND_COLS + ratio) * ratio)
+        ref = max(_REF_PX, min(ref, _SIZE_MAX_PX, self.height() - 220))    # 220 = 머리·제목·파일명·여백
+        self._cand_px = max(_CAND_PX, min((free - ref) // _CAND_COLS, _CAND_MAX_PX))
+        if ref == self._ref_px:
+            return
+        self._ref_px = ref
+        self.ref_img.setFixedSize(ref, ref)
+        self._left_panel.setFixedWidth(ref + 40)
+        if self._ref_source is not None:
+            self.ref_img.setPixmap(fit(self._ref_source, ref, ref, self.devicePixelRatioF()))
+
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
+        self._fit_photos()
+        self.layout().activate()          # 후보 칸 폭이 정해진 뒤에 열을 센다
         self._relayout_candidates()
 
     def showEvent(self, event):  # noqa: N802

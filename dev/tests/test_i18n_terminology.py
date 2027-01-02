@@ -40,9 +40,10 @@ def test_no_match_has_exactly_one_screen_word() -> None:
 
 
 def test_review_chips_do_not_share_a_word() -> None:
-    """같은 줄의 두 칩 — 손으로 되돌린 것과 자동이 못 찾은 것이 같은 말이면 수를 읽을 수 없다."""
-    a, b = (fmt.format(n="").strip() for fmt in (i18n.KO.TALLY_NO_MATCH_FMT, i18n.KO.TALLY_COORD_FAILED_FMT))
-    assert a == "매치 없음" and b == "후보 없음"
+    """검토 칩은 결과 화면의 숫자 타일과 같은 말을 쓴다(현택님 2027-01-02)."""
+    a, b = (fmt.format(n="").strip() for fmt in (i18n.KO.TALLY_NO_MATCH_FMT, i18n.KO.TALLY_CANNOT_FMT))
+    assert a == i18n.KO.STAT_NO_MATCH == "매치 없음" and b == i18n.KO.STAT_CANNOT == "비교 못 함"
+    assert i18n.KO.TALLY_OK_FMT.format(n="").strip() == i18n.KO.STAT_MATCHED
     assert all(f"{w} — " in i18n.KO.TALLY_TOOLTIP for w in (a, b)), "칩의 말과 도움말의 말이 다르다"
 
 
@@ -51,7 +52,7 @@ def test_over_tolerance_has_one_word() -> None:
     offenders = [k for k, v in _screen_strings().items() if "허용범위" in v]
     assert offenders == [], f"'허용범위 초과' 가 남아 있다: {offenders}"
     assert "허용 초과" in i18n.KO.SCORE_DIST_OVER_FMT
-    assert i18n.KO.CHIP_OVER == i18n.KO.TALLY_OVER_FMT.format(n="").strip() == "허용 초과"
+    assert i18n.KO.CHIP_OVER == i18n.KO.TALLY_OVER_FMT.format(n="").strip("() ") == "허용 초과"
 
 
 def test_one_action_has_one_button_name() -> None:

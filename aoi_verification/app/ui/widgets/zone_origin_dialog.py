@@ -569,6 +569,7 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         dl.setContentsMargins(12, 12, 12, 12)
         dl.setSpacing(10)
         pics = QHBoxLayout()
+        pics.setContentsMargins(0, 0, 0, 0)          # 아래 글과 왼쪽 끝을 맞춘다
         pics.setSpacing(6)
         self.color_pic, self.scan_pic = _Pic(det, path_of=self._current_photo), _Pic(det)
         self.color_pic.clicked.connect(self.enlarge_open)
@@ -906,14 +907,14 @@ class ZoneOriginDialog(FolderDropTarget, QDialog):
         for panel in (self._side, self.detail):
             panel.setVisible(bool(self._roots))
         wafers = [self._data[d] for d in self._wafer_folders() if d in self._data]   # 겹친 폴더는 한 번만
-        n = sum(1 for w in wafers for it in w.items if not it.good)
-        self.loaded_label.setText(_KO.ZO_LOADED_FMT.format(f=len(self._roots), w=len(wafers), n=f"{n:,}"))
+        self.loaded_label.setText(_KO.ZO_LOADED_FMT.format(f=len(self._roots), w=len(wafers)))
         self.loaded_label.setVisible(bool(self._roots))
         self.excel_btn.setEnabled(bool(self._roots))
         total = sum(1 for it in self.items() if not it.good or self._flags.good)
         self.big_count.setText(
             f'<span style="font-family: {theme.MONO_HTML}; font-size: 20px; font-weight: 700; color: {theme.INK};">'
             f'{len(self._passed):,}</span><span style="color: {theme.MUTE};">  / {total:,}</span>' if self._roots else "")
+        self.big_count.setVisible(len(self._passed) != total)     # 고르기 전에는 가운데 'n개' 와 같은 수라 숨긴다
 
     def _render_alert(self) -> None:
         lines = []

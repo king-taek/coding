@@ -52,6 +52,16 @@ from ..widgets import sheet_host as sheets
 
 
 # ---------------------------------------------------------------------------
+class _SlotCombo(QComboBox):
+    """닫힌 칸은 슬롯 이름만(장수는 바로 아래 제목에 있다) — 펼친 목록에는 장수까지."""
+
+    NAME_ROLE = Qt.ItemDataRole.UserRole + 1
+
+    def initStyleOption(self, option) -> None:          # noqa: N802
+        super().initStyleOption(option)
+        option.currentText = self.currentData(self.NAME_ROLE) or option.currentText
+
+
 @dataclass(frozen=True)
 class Moved:
     """여러 장을 한 번에 옮긴 것 — Z 한 번에 모두 있던 자리로 돌아간다(현택님 2026-12-31)."""
@@ -628,7 +638,7 @@ class SelectPage(ProgressRowMixin, QWidget):
         self._img_scroll.setWidgetResizable(False)
         self._img_scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._img_scroll.setWidget(self.center_img)
-        self.center_img.fit_until_moved(self._img_scroll, self.size_slider)
+        self.center_img.fill_until_moved(self._img_scroll, self.size_slider)
         # 색은 QSS 가 준다 — 인스턴스 스타일시트로 굽지 않는다.
         self._img_scroll.setProperty("role", "imageViewport")
         self._img_scroll.setMinimumHeight(300)
@@ -721,7 +731,8 @@ class SelectPage(ProgressRowMixin, QWidget):
         row.setSpacing(4)
         label = QLabel(i18n.KO.SLOT_JUMP_LABEL, host)
         label.setProperty("role", "muted")
-        self.slot_jump = QComboBox(host)
+        self.slot_jump = _SlotCombo(host)
+        self.slot_jump.setProperty("role", "slotJump")
         self.slot_jump.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.slot_jump.setMinimumContentsLength(8)
@@ -755,9 +766,10 @@ class SelectPage(ProgressRowMixin, QWidget):
         self.slot_jump.blockSignals(True)
         self.slot_jump.clear()
         for slot in sorted(remaining):
-            text = i18n.KO.SLOT_JUMP_ITEM_FMT.format(
-                slot=wafer_title(slot, self._slot_numbers.get(slot)), n=remaining[slot])
+            name = wafer_title(slot, self._slot_numbers.get(slot))
+            text = i18n.KO.SLOT_JUMP_ITEM_FMT.format(slot=name, n=remaining[slot])
             self.slot_jump.addItem(text, slot)
+            self.slot_jump.setItemData(self.slot_jump.count() - 1, name, _SlotCombo.NAME_ROLE)
         # 펼친 목록은 패널보다 넓어도 된다 — 슬롯 이름이 잘리지 않게.
         fm = self.slot_jump.fontMetrics()
         widest = max(fm.horizontalAdvance(self.slot_jump.itemText(i))

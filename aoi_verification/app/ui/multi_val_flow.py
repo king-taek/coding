@@ -226,9 +226,9 @@ class MultiValFlow:
 
     # -- 합친 검토 ------------------------------------------------------
     def _multi_review_inputs(self):
-        """(태그 붙은 매치, lanes, 표시할 '매치 없음' 키, 실패 수 합)."""
+        """(태그 붙은 매치, lanes, 표시할 '매치 없음' 키, 짝 없는 사진 수(장비 합))."""
         matches, lanes, marked = [], [], set()
-        failed = 0
+        counts = {"coord_failed_count": 0, "cannot_count": 0}
         for k, leg in enumerate(self._legs):
             st = leg["state"] or {}
             lc = st.get("_leg_ctx")
@@ -251,9 +251,10 @@ class MultiValFlow:
                 "match_coords": getattr(lc.ctx, "match_coords", {}) if lc else {},
                 "missing": missing,
             })
-            if lc is not None:
-                failed += lc.ctx.coord_failed_count
-        return matches, lanes, marked, failed
+            for name, n in self._no_pair_counts(st.get("_skipped_a") or {}, base,
+                                                lc.ctx if lc else None).items():
+                counts[name] += n
+        return matches, lanes, marked, counts
 
     def _multi_number_risk(self) -> tuple:
         """장비 구간마다 센 번호 경고 슬롯을 합친다 — 합친 검토 화면의 큰 경고용."""
@@ -290,7 +291,7 @@ class MultiValFlow:
         """구간 전부의 1차 매칭 → 검토 화면 한 번(기준 사진 1장 + 장비별 줄)."""
         self._save_leg()
         self._load_leg(0)
-        matches, lanes, marked, failed = self._multi_review_inputs()
+        matches, lanes, marked, counts = self._multi_review_inputs()
         ctx = next((leg["state"]["_leg_ctx"].ctx for leg in self._legs
                     if leg["state"] and leg["state"].get("_leg_ctx")), None)
         if ctx is None:
@@ -300,7 +301,7 @@ class MultiValFlow:
             matches, score_cache=ctx.score_cache, val_pool=None,
             review_scores=ctx.review_scores, candidates_by_ref=None,
             coord_mode=ctx.coord_mode, tolerance=ctx.tolerance,
-            coord_failed_count=failed, unmatched_keys=marked, lanes=lanes,
+            **counts, unmatched_keys=marked, lanes=lanes,
             number_risk=self._multi_number_risk(),
             coord_classical_refs=self._multi_coord_classical_refs(),
             slot_numbers=self._multi_slot_numbers())
@@ -411,7 +412,7 @@ class MultiValFlow:
             review_scores=ctx.review_scores,
             candidates_by_ref=lc.candidates_by_ref if lc else None,
             coord_mode=ctx.coord_mode, tolerance=ctx.tolerance,
-            coord_failed_count=ctx.coord_failed_count,
+            **self._no_pair_counts(self._skipped_b, base, ctx),
             unmatched_keys=self._b_unmatched_keys,
             number_risk=getattr(ctx, "number_risk", ()),
             coord_classical_refs=getattr(ctx, "coord_classical_refs", ()),

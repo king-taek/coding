@@ -68,6 +68,7 @@ def test_taskbar_blinks_when_matching_ends(styled_qapp, monkeypatch, stage, acti
     win._cross_stage = stage
     win._input = win._scan = object()
     win._matches_b = []
+    win._skipped_a = {}
     win._multi = lambda: False
     win._merge_matches = lambda: []
     win._slot_numbers = lambda: {}

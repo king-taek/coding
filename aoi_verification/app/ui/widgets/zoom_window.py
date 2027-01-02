@@ -16,7 +16,7 @@ from PyQt6.QtCore import (QObject, QPoint, QRect, QRectF, QThread, Qt, QTimer,
 from PyQt6.QtGui import (QColor, QImage, QPainter, QPen, QPixmap, QShortcut,
                          QKeySequence)
 from PyQt6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout,
-                              QHBoxLayout, QLabel, QScrollArea,
+                              QHBoxLayout, QLabel, QScrollArea, QSizePolicy,
                               QVBoxLayout, QWidget)
 
 from ... import i18n
@@ -44,6 +44,33 @@ SOURCE_CANDIDATES = "candidate" # 후보 (Left)
 
 
 # ---------------------------------------------------------------------------
+class _WindowCenteredLabel(QLabel):
+    """버튼과 한 줄에 있어도 글이 **창** 가운데에 오는 안내 글 — 왼쪽 버튼 폭만큼 오른쪽을 비운다(자리가 있을 때만)."""
+
+    def __init__(self, text: str, parent=None) -> None:
+        super().__init__(text, parent)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def _center(self) -> None:
+        if self.parentWidget() is None:
+            return
+        left, right = self.x(), self.parentWidget().width() - self.x() - self.width()
+        room = self.width() - self.fontMetrics().horizontalAdvance(self.text()) - 4
+        self.setContentsMargins(0, 0, max(0, min(left - right, room)), 0)
+
+    def setText(self, text: str) -> None:       # noqa: N802
+        super().setText(text)
+        self._center()
+
+    def resizeEvent(self, event):               # noqa: N802
+        super().resizeEvent(event)
+        self._center()
+
+    def moveEvent(self, event):                 # noqa: N802
+        super().moveEvent(event)
+        self._center()
+
+
 class _MidTile(PhotoClicks, QFrame):
     """800px 중간 이미지 + 파일명 + 선택 상태.
 
@@ -244,7 +271,7 @@ class FullscreenViewer(QDialog):
 
         # 조작 힌트 — 좌우 비교 뷰어에는 있는 안내가 단일 뷰어에만 없었다.  휠 확대가
         # 되는 줄 모르면 '크게 보기' 의 절반만 쓰게 된다.
-        self._hint = QLabel(i18n.KO.VIEWER_HINT, self)
+        self._hint = _WindowCenteredLabel(i18n.KO.VIEWER_HINT, self)
         self._hint.setProperty("role", "viewerHint")
         self._hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
 

@@ -70,19 +70,19 @@ _INNER_BAR = "border-radius: 6px; margin: 4px 12px 0 12px;"
 NOTICE_MS = 5000
 TOAST_MS = 3500
 TILE_W = 260                       # 사진 칸 폭 기본값 — 아래 줄 오른쪽 막대로 바꾼다
-TILE_MIN, TILE_MAX = 160, 420
-BIG_PX = 420                       # 칸 최대 폭.  큰 사진을 줄여 읽는 긴 변(칸 폭이 바뀌어도 같은 그림을 다시 쓴다)
+TILE_MIN, TILE_MAX = 160, 640      # 640 = 컬러 Defect 사진의 원래 폭 — 더 키우면 흐려진다
+BIG_PX = 640                       # 칸 최대 폭.  큰 사진을 줄여 읽는 긴 변(칸 폭이 바뀌어도 같은 그림을 다시 쓴다)
 SMALL_PX = 52
 MORE_STEP = 24                     # [+N] 을 누를 때마다 더 펴는 작은 후보 수
 FILM_PX = 72
 FILM_MAX = 3000                    # 아래 줄에 올리는 결함 수(웨이퍼를 이어 붙인 전체) — 넘으면 알린다(← → 는 전부 옮긴다)
-FILM_DIV = 22                      # 웨이퍼가 바뀌는 칸 앞의 띠(웨이퍼 이름) 폭
+FILM_DIV = 34                      # 웨이퍼가 바뀌는 칸 앞의 띠(웨이퍼 이름) 폭
 GRID_GAP = 10
 SIDE_W = 212                       # 왼쪽 Step 목록 폭
 THUMB_JOBS = 3                     # 사진 일꾼 수 — 한 장씩 차례로 읽던 것을 나눠 읽는다
 FILM_JOBS = 2                      # 아래 줄 일꾼 수 — 칸 사진과 따로 돌아 Defect 를 넘겨도 멈추지 않는다
 FILM_CHUNK = 6                     # 아래 줄 일꾼 하나가 한 번에 맡는 장수(작게 — 옆으로 넘기면 새로 보이는 것부터)
-IMAGE_CACHE = 300                  # 줄여 읽은 그림 기억 개수(오래 안 본 것부터 버린다)
+IMAGE_CACHE = 200                  # 줄여 읽은 그림 기억 개수(오래 안 본 것부터 버린다)
 _STAR_ON = "#F2C14E"               # 담은 별 — 사진(어두운 바탕) 위라 테마와 무관하게 같은 노랑
 
 _WARN_TEXT = {TM.W_AMBIGUOUS: _KO.TM_WARN_AMBIGUOUS, TM.W_NO_OFFSET: _KO.TM_WARN_NO_OFFSET,
@@ -190,7 +190,7 @@ class _ThumbJob(QThread):
                 rd = QImageReader(path)
                 rd.setAutoTransform(True)
                 sz = rd.size()
-                if sz.isValid():
+                if sz.isValid() and max(sz.width(), sz.height()) > px:    # 원본보다 크게 풀어 읽지 않는다
                     rd.setScaledSize(sz.scaled(px, px, Qt.AspectRatioMode.KeepAspectRatio))
                 img = rd.read()
             except Exception:
@@ -458,20 +458,19 @@ class _Tile(QFrame):
         line2 = dlg.tile_status(res, cand, state)
         if notes:
             line2 = (_KO.TM_WARN_MARK + " " + line2).strip()
+        self._caption(res.name, line2)
         if res.is_target:
-            self._caption(f"{res.name} · {line2}" if line2 else res.name, "")
             self.star = _Star(self.big)
             self.star.setCheckable(True)
             self.star.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             self.star.setCursor(Qt.CursorShape.PointingHandCursor)
             self.star.setToolTip(_KO.TM_TAKE_TIP)
+            self.star.setProperty("role", "tmStar")
             self.star.setFixedSize(24, 24)
             self.star.move(w - 30, 6)
             self.star.setEnabled(cand is not None)
             self.star.clicked.connect(dlg.toggle_take)
             self.sync_star()
-        else:
-            self._caption(res.name, line2)
         if len(res.candidates) > 1 and not res.is_target:
             grid = QGridLayout()
             grid.setContentsMargins(0, 0, 0, 0)
@@ -507,7 +506,7 @@ class _Tile(QFrame):
             self.big._hug(self.big.pixmap())
 
     def _caption(self, top: str, bottom: str) -> None:
-        cap = QLabel(f"{top}\n{bottom}" if bottom else top, self.big)
+        cap = QLabel(f"{top}\n{bottom or ' '}", self.big)      # 늘 두 줄 — 칸마다 띠 높이가 같게
         cap.setObjectName("tmCap")
         cap.setProperty("role", "tmCap")
         cap.setWordWrap(True)
@@ -657,8 +656,12 @@ class _FilmDelegate(QStyledItemDelegate):
             painter.translate(div.left() + 5, div.bottom())
             painter.rotate(-90)
             txt = QRectF(0, 0, div.height(), div.width() - 5)
-            name = QFontMetrics(f).elidedText(self._dlg.plain_name(w) if w else "", Qt.TextElideMode.ElideLeft,
-                                              int(txt.width()))
+            fm = QFontMetrics(f)
+            name = self._dlg.plain_name(w) if w else ""
+            lines = [name]
+            if fm.horizontalAdvance(name) > int(txt.width()) and len(name) > 4:   # 길면 끝 4글자를 둘째 줄로
+                lines = [name[:-4], name[-4:]]
+            name = "\n".join(fm.elidedText(x, Qt.TextElideMode.ElideLeft, int(txt.width())) for x in lines)
             painter.drawText(txt, Qt.AlignmentFlag.AlignCenter, name)
             painter.restore()
             r = r.adjusted(FILM_DIV, 0, 0, 0)
@@ -854,13 +857,14 @@ class TimeMachineDialog(DropTarget, QDialog):
         self.toast = QLabel("", head)                # 정보 알림 — 잠깐 떴다 사라진다(자리를 밀지 않는다)
         self.toast.setProperty("role", "muted")
         hl.addWidget(self.toast)
+        self.basket_label = QLabel("", head)         # 크기 막대 왼쪽 — 담아도 막대 · 단추가 밀리지 않는다
+        self.basket_label.setProperty("role", "tmBasket")
+        hl.addWidget(self.basket_label)
         hl.addSpacing(12)                            # 잠깐 뜨는 알림 글이 크기 막대에 붙지 않게
         self.size_row = SizeRow(TILE_MIN, TILE_MAX, TILE_W, label=_KO.TM_SIZE_LABEL, slider_w=110, parent=head)
         self.size_row.valueChanged.connect(self._on_size)
         hl.addWidget(self.size_row)
-        self.basket_label = QLabel("", head)
-        self.basket_label.setProperty("role", "tmBasket")
-        hl.addWidget(self.basket_label)
+        hl.addSpacing(6)
         self.saved_line = SavedLine(head)
         hl.addWidget(self.saved_line)
         self.excel_btn = _nf(NeonButton(_KO.TM_BTN_EXCEL, role="primary"))

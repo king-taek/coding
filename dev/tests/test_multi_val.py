@@ -170,11 +170,11 @@ def test_combined_review_inputs_tag_each_lane(tmp_path, styled_qapp):
     win._matches_a.append(_m("S1", "/r/a.jpg", "/v5/1.jpg"))
     win._skipped_a["S1"].append(ImageItem("S1", Path("/r/b.jpg"), "ref"))
     win._multi_after_match()
-    matches, lanes, marked, failed = win._multi_review_inputs()
+    matches, lanes, marked, counts = win._multi_review_inputs()
     assert [(m.val_path.parent.name, m.equip) for m in matches] == [("v4", 0), ("v5", 1)]
     assert [ln["label"] for ln in lanes] == ["AOI-4", "AOI-5"]
     assert Path("/r/b.jpg") in lanes[1]["missing"]
-    assert failed == 2                       # 장비마다 1 씩
+    assert counts == {"coord_failed_count": 1, "cannot_count": 0}     # 결과 화면의 '매치 없음' 과 같은 수(두 장비 합)
 
 
 def test_combined_review_done_splits_back_into_each_leg(tmp_path, styled_qapp):
@@ -505,7 +505,8 @@ def test_many_slot_numbers_wrap_instead_of_losing_their_end(styled_qapp):
     styled_qapp.processEvents()
     label = row._slot_label
     lines = label.text().split("\n")
-    assert " ".join(lines[2:]) == "(#6 / 3 / 12 / 25 / 14 / 9)"
+    assert lines[0].startswith("W75483-04XYG4") and len(lines) > 1
+    assert " ".join(lines)[len("W75483-04XYG4"):].strip() == "(#6 / 3 / 12 / 25 / 14 / 9)"
     assert max(label.fontMetrics().horizontalAdvance(s) for s in lines) <= label.width()
     row.close()
     row.deleteLater()

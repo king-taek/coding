@@ -121,17 +121,16 @@ def _row(slot: str):
     return mrp._MatchRow(m, runners_up=[], thumb_px=118)
 
 
-def test_long_slot_name_is_shown_in_two_lines_with_a_full_tooltip(qapp):
-    """96px 열에서 웨이퍼 ID 가 **잘리던** 것을 막는다.
+def test_long_slot_name_is_shown_in_one_line_with_a_full_tooltip(qapp):
+    """이름 열에서 웨이퍼 ID 가 **잘리던** 것을 막는다.
 
     ★ 가운데 생략은 앞뒤가 같은 두 웨이퍼를 똑같이 보이게 했다(W7548304XYG4 /
-      W7548306XYG4) — V26 에서 전체를 두 줄(앞 8자 / 나머지)로 바꿨다.
+      W7548306XYG4) — 줄이지 않고, 열 폭을 이름에 맞춰 한 줄로 보인다(현택님 2027-01-02).
     """
     slot = "W7548304XYG4"
     row = _row(slot)
     try:
-        assert row._slot_label.text() == "W7548304\nXYG4"
-        assert row._slot_label.text().replace("\n", "") == slot
+        assert row._slot_label.text() == slot
         # 전체 이름은 툴팁으로도 읽을 수 있다.
         assert row._slot_label.toolTip() == slot
     finally:

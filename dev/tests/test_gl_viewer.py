@@ -1093,11 +1093,32 @@ def test_toast_line_opens_with_its_text_and_shows_the_check(styled_qapp, monkeyp
     seen, real = [], motion.reveal
     monkeypatch.setattr(motion, "reveal",
                         lambda w, on, **kw: (seen.append((on, d.toast.text())), real(w, on, **kw)))
-    d._toast("저장하지 못했습니다", error=True)
-    assert seen == [(True, "저장하지 못했습니다")]
+    d._toast("저장했습니다")
+    assert seen == [(True, "저장했습니다")]
     _sleep(700)
     tick = d.toast._motionToastTick
     assert d.toast.height() > 0 and tick.height() >= d.toast.height()
+    d.close()
+
+
+def test_failure_toast_has_no_check_and_next_photo_clears_it(styled_qapp, monkeypatch, tmp_path):
+    """'못 찾았습니다' 앞에 ✓ 가 붙었고, 앞 사진의 알림이 다음 사진에도 남았다(현택님 2027-01-02)."""
+    from aoi_verification.app.ui import motion
+    monkeypatch.setattr(motion, "enabled", lambda: True)
+    d = _make(styled_qapp)
+    d._toast("저장했습니다")
+    left = d.toast.contentsMargins().left()
+    d._toast("저장하지 못했습니다", error=True)
+    assert d.toast._motionToastTick.isHidden(), "실패 알림에 성공 표시가 남았다"
+    assert d.toast.property("role") == "warn" and d.toast.contentsMargins().left() < left
+    d._toast("저장했습니다")
+    assert not d.toast._motionToastTick.isHidden() and d.toast.property("role") == "muted"
+    assert d.toast.contentsMargins().left() == left
+    d._toast("저장하지 못했습니다", error=True)
+    monkeypatch.setattr(motion, "enabled", lambda: False)
+    d.open_path(tmp_path / "next.png")
+    assert d.toast.text() == "" and not d.toast_line.isVisible(), "앞 사진의 알림이 남았다"
+    _sleep(50)
     d.close()
 
 
