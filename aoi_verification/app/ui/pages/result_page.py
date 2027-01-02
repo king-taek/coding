@@ -445,7 +445,7 @@ class ResultPage(QWidget):
         if self._result is None:
             return
         from ..widgets.unmatched_review_dialog import UnmatchedReviewDialog
-        if not self._result.unmatched_refs:
+        if not (self._result.unmatched_refs if only is None else only):
             UnmatchedReviewDialog.show_empty_message(self)
             return
         if self._val_pool is None:

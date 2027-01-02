@@ -346,6 +346,20 @@ def test_dialog_takes_precomputed_auto_result(styled_qapp):
     assert dlg.dirs == ("down", "right") and "9" in dlg.status.text()
 
 
+def test_dialog_status_sits_on_its_own_line(styled_qapp):
+    """버튼 줄에 끼우면 좁아져 3줄로 꺾였다 — 버튼 위 한 줄(현택님 2027-01-02)."""
+    pytest.importorskip("PyQt6.QtWidgets")
+    from aoi_verification.app.ui.widgets.notch_dialog import NotchDialog
+    from aoi_verification.app.workers.notch_auto import AutoNotch
+    dlg = NotchDialog("A", "B", "down", "down", auto_args=([], "/r", "/v", 200.0),
+                      auto_result=AutoNotch(None, 2, 1, 50))
+    dlg.show()
+    styled_qapp.processEvents()
+    assert dlg.status.geometry().bottom() < dlg.ok_btn.geometry().top()
+    assert dlg.status.height() < dlg.status.fontMetrics().height() * 2, "한 줄이어야 한다"
+    dlg.close()
+
+
 @pytest.mark.parametrize("found,expect_dialog", [("down", False), ("right", True)])
 def test_main_window_runs_notch_auto_before_matching(styled_qapp, monkeypatch, tmp_path,
                                                      found, expect_dialog):

@@ -346,6 +346,7 @@ def test_matcher_pairs_read_exactly_as_before(styled_qapp):
 
 def test_unreadable_candidate_can_still_be_confirmed(styled_qapp, monkeypatch):
     """사진을 못 읽어 유사도가 없는 후보를 눈으로 보고 확정하면 앱이 꺼졌다(float(object))."""
+    from PyQt6 import sip
     from aoi_verification.app.similarity import pipeline
 
     def boom(*_a, **_k):
@@ -362,7 +363,8 @@ def test_unreadable_candidate_can_still_be_confirmed(styled_qapp, monkeypatch):
         assert page._rows[0]._metric_label.text() == KO.SCORE_FAILED
         page.deleteLater()
     finally:
-        dlg.deleteLater()
+        if not sip.isdeleted(dlg):          # 다 확정하면 창이 스스로 닫힌다
+            dlg.deleteLater()
 
 
 # ---------------------------------------------------------------------------

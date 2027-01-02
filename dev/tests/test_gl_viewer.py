@@ -1042,6 +1042,84 @@ def test_scan_missing_shows_reason_and_toast(styled_qapp):
 
 
 
+def test_move_tool_keeps_the_arrow_cursor(styled_qapp):
+    """손바닥 대신 늘 화살표(Defect Map 과 같게) — 이동 도구 · 끌어 옮기는 중 · Space 모두."""
+    from PyQt6.QtCore import Qt
+    d = _make(styled_qapp)
+    c = d.canvas
+    arrow = Qt.CursorShape.ArrowCursor
+    assert c.tool == "move" and c.cursor().shape() == arrow
+    c._drag = {"mode": "pan"}
+    c._update_cursor()
+    assert c.cursor().shape() == arrow
+    c._drag = None
+    c.set_tool("rect")
+    assert c.cursor().shape() == Qt.CursorShape.CrossCursor
+    d.close()
+
+
+def test_toast_is_its_own_line_above_the_photo(styled_qapp, monkeypatch):
+    """머리줄 안에 두면 1280 창에서 4줄이 돼 넘쳤다 — 사진 바로 위 한 줄, 글이 지워지면 줄도 접는다."""
+    from PyQt6.QtCore import QPoint
+    from aoi_verification.app.ui import motion
+    monkeypatch.setattr(motion, "enabled", lambda: False)
+    d = _make(styled_qapp)
+    d.saved_line.show_saved("/tmp/x.png")
+    assert not d.toast.isVisible()
+    d._toast("Scan 사진을 못 찾았습니다 — 이 사진의 Defect 좌표를 못 읽음 · 컬러 사진 밝기로 분석", error=True)
+    _pump()
+    y = lambda w: w.mapTo(d, QPoint(0, 0)).y()
+    head = d.open_btn.parentWidget()
+    assert d.toast.isVisible() and y(head) + head.height() <= y(d.toast) < y(d.canvas)
+    assert d.toast.height() < d.toast.fontMetrics().height() * 2, "한 줄이어야 한다"
+    motion._toast_out(d.toast)                  # 머무는 시간이 끝남
+    _pump()
+    assert not d.toast.text() and not d.toast.isVisible()
+    d.close()
+
+
+def _sleep(ms):
+    from PyQt6.QtCore import QEventLoop, QTimer
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+
+
+def test_toast_line_opens_with_its_text_and_shows_the_check(styled_qapp, monkeypatch):
+    """빈 라벨로 높이를 재면 줄이 툭 튀고, 높이 0 일 때 정한 ✓ 체크는 안 보였다."""
+    from aoi_verification.app.ui import motion
+    monkeypatch.setattr(motion, "enabled", lambda: True)
+    d = _make(styled_qapp)
+    seen, real = [], motion.reveal
+    monkeypatch.setattr(motion, "reveal",
+                        lambda w, on, **kw: (seen.append((on, d.toast.text())), real(w, on, **kw)))
+    d._toast("저장하지 못했습니다", error=True)
+    assert seen == [(True, "저장하지 못했습니다")]
+    _sleep(700)
+    tick = d.toast._motionToastTick
+    assert d.toast.height() > 0 and tick.height() >= d.toast.height()
+    d.close()
+
+
+def test_toast_line_stays_while_the_photo_is_being_dragged(styled_qapp, monkeypatch):
+    """끄는 중에 줄이 접히면 사진이 올라가 ROI 가 튀었다 — 놓은 뒤에 접는다."""
+    from aoi_verification.app.ui import motion
+    monkeypatch.setattr(motion, "enabled", lambda: False)
+    d = _make(styled_qapp)
+    d._toast("x")
+    _sleep(100)
+    height, top = d.toast_line.height(), d.canvas.y()
+    d.canvas._drag = {"mode": "moveshape"}
+    motion._toast_out(d.toast)
+    _sleep(400)
+    assert d.toast_line.isVisible()
+    assert (d.toast_line.height(), d.canvas.y()) == (height, top), "글을 비워도 줄 높이는 그대로"
+    d.canvas._drag = None
+    _sleep(400)
+    assert not d.toast_line.isVisible()
+    d.close()
+
+
 def test_long_notes_do_not_widen_the_viewer(styled_qapp):
     """긴 안내(상태줄 note · 머리줄 toast)가 한 줄로 서서 화면 최소 폭을 1332px 까지 키웠다 —
     1100px 창에서 가로 스크롤이 생겼다(실측 2026-11-24).  줄을 바꿔 최소 폭을 지킨다."""

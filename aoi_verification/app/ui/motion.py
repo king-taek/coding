@@ -1144,7 +1144,8 @@ class _ToastTick(QWidget):
         self._anim.valueChanged.connect(self._tick)
 
     def play(self) -> None:
-        self.setGeometry(0, 0, self.W, self.parentWidget().height())
+        # 라벨이 아직 안 펼쳐진 때(높이 0) 불려도 보이게 길게 둔다 — 넘치는 곳은 부모가 잘라 준다.
+        self.setGeometry(0, 0, self.W, 1000)
         self.show()
         self._anim.stop()
         self._anim.setDuration(DUR_TICK_DRAW)
@@ -1168,7 +1169,7 @@ class _ToastTick(QWidget):
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         p.setPen(pen)
-        cy = self.height() / 2.0
+        cy = self.parentWidget().height() / 2.0
         a, b, c = QPointF(3, cy), QPointF(7, cy + 4), QPointF(15, cy - 5)
         l1 = math.dist((a.x(), a.y()), (b.x(), b.y()))
         l2 = math.dist((b.x(), b.y()), (c.x(), c.y()))
@@ -1180,7 +1181,7 @@ class _ToastTick(QWidget):
             p.drawLine(b, b + (c - b) * ((drawn - l1) / l2))
 
 
-def flash_text(label, text: str, *, hold_ms: int) -> None:
+def flash_text(label, text: str, *, hold_ms: int, on_gone=None) -> None:
     """자리 예약 라벨에 짧은 알림을 띄웠다가 지운다 — '복사됨'·'확정됨' 토스트.
 
     아래에서 살짝 떠오르며 나타나고 왼쪽에 체크가 그어진 뒤(17안), ``hold_ms`` 뒤
@@ -1191,7 +1192,9 @@ def flash_text(label, text: str, *, hold_ms: int) -> None:
       연속 복사 때 **앞 호출의 지우기가 뒤 알림을 일찍 지운다**(1.5초 간격 두 번 →
       두 번째 알림이 0.3초만 보였다).  재시작 한 번이면 늘 마지막 알림 기준이다.
     ★ 사라지는 도중 새 알림이 오면 옛 페이드의 지우기가 새 글자를 지우면 안 된다 —
-      세대 번호로 막는다."""
+      세대 번호로 막는다.
+    ``on_gone`` 은 글자를 비운 뒤 부른다(알림만의 줄을 접을 때)."""
+    label._motionToastOnGone = on_gone
     gen = getattr(label, "_motionToastGen", 0) + 1
     label._motionToastGen = gen
     label.setText(text)
@@ -1227,6 +1230,8 @@ def _toast_out(label) -> None:
             tick = getattr(label, "_motionToastTick", None)
             if tick is not None:
                 tick.hide()
+            if label._motionToastOnGone is not None:
+                label._motionToastOnGone()
 
     _run_offset_fade(label, offset_from=(0, 0), offset_to=(0, -TOAST_LEAVE_PX),
                      opacity_from=1.0, opacity_to=0.0, duration=DUR_TOAST_OUT,
