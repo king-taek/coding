@@ -531,7 +531,7 @@ def test_head_has_size_row_small_star_and_no_offset_on_photo(styled_qapp, tmp_pa
         assert _wait(styled_qapp, lambda: _ready(dlg) and dlg._result is not None)
         assert dlg.size_row.parent().property("role") == "ovHeader"
         assert not hasattr(dlg, "pos_label")
-        assert _star(dlg).width() == 24
+        assert _star(dlg).width() == _star(dlg).height() == 24          # 동그라미
         res = dataclasses.replace(dlg._result.steps[1], offset=(87.0, -91.0), offset_applied=True)
         cand, state = pick_of(res, None, dlg.tol())
         assert "87" not in dlg.tile_status(res, cand, state)
@@ -953,8 +953,10 @@ def test_more_button_reaches_every_candidate(styled_qapp, tmp_path):
     from aoi_verification.app.ui.widgets.time_machine_dialog import _Pic, _Tile
     dlg = _open(styled_qapp, _many_lot(tmp_path))
     try:
+        dlg.size_row.slider.setValue(420)                   # 작은 후보가 두 줄을 넘고도 [+N] 이 남는 칸 폭
         dlg.resize(1300, 420)                               # 세로 스크롤이 생기게
         styled_qapp.processEvents()
+        assert _wait(styled_qapp, lambda: dlg.cards_scroll.widget().findChildren(_Tile)[0].width() == 424)
 
         def tile():
             return [t for t in dlg.cards_scroll.widget().findChildren(_Tile) if not t.res.is_target][0]

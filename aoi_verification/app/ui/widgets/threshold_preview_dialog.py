@@ -1619,15 +1619,13 @@ def paint_ratio(p: QPainter, x: float, y: float, w: float, h: float, drop: int, 
 
 
 class _RatioBar(QWidget):
-    """요약 줄 아래 가로 비율 막대 하나(빠짐 : 남음)."""
+    """요약 줄 아래 가로 비율 막대 하나(빠짐 : 남음) — 색 뜻은 위 숫자 앞의 :class:`_Key` 가 알린다."""
 
     BAR_H = 12
-    MAX_W = 640
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(40)         # 막대 + 아래 범례 한 줄(36 이면 받침이 잘렸다)
-        self.setMaximumWidth(self.MAX_W)
+        self.setFixedHeight(self.BAR_H + 8)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.drop, self.total = 0, 0
 
@@ -1638,28 +1636,20 @@ class _RatioBar(QWidget):
     def paintEvent(self, _e):       # noqa: N802
         p = QPainter(self)
         paint_ratio(p, 0, 4, self.width(), self.BAR_H, self.drop, self.total)
-        f = QFont(self.font())
-        f.setPixelSize(12)
-        p.setFont(f)
-        fm = p.fontMetrics()
-        kept = max(0, self.total - self.drop)
-        rest = QColor(theme.INK2)
-        rest.setAlpha(120)
-        y = 4 + self.BAR_H + 8
-        x = 0.0
+        p.end()
 
-        def item(col, text: str) -> None:
-            nonlocal x
-            p.fillRect(QRectF(x, y + 2, 10, 10), col)
-            p.setPen(QColor(theme.INK2))
-            p.drawText(int(x + 16), int(y + 12), text)
-            x += 16 + fm.horizontalAdvance(text) + 22
 
-        if self.drop > 0:
-            item(QColor(theme.DANGER), _KO.OVERKILL_RATIO_DROP_FMT.format(n=self.drop))
-            item(rest, _KO.OVERKILL_RATIO_KEEP_FMT.format(n=kept))
-        else:
-            item(rest, _KO.OVERKILL_RATIO_NONE_FMT.format(n=kept))
+class _Key(QWidget):
+    """숫자 앞의 작은 색 네모 — 비율 막대의 그 몫과 같은 색."""
+
+    def __init__(self, drop: bool, parent=None) -> None:
+        super().__init__(parent)
+        self.drop = int(drop)
+        self.setFixedSize(10, 10)
+
+    def paintEvent(self, _e):       # noqa: N802
+        p = QPainter(self)
+        paint_ratio(p, 0, 0, 10, 10, self.drop, 1)
         p.end()
 
 
@@ -2115,7 +2105,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         srow = QHBoxLayout()                         # 왼쪽 숫자들
         srow.setSpacing(20)
 
-        def stat(caption: str, tone: str = "none"):
+        def stat(caption: str, tone: str = "none", drop_key: "bool | None" = None):
             box = QWidget(self.summary)
             bl = QHBoxLayout(box)
             bl.setContentsMargins(0, 0, 0, 0)
@@ -2125,17 +2115,19 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
             val = QLabel("", box)
             val.setProperty("role", "sumNum")
             val.setProperty("tone", tone)
+            if drop_key is not None:
+                bl.addWidget(_Key(drop_key, box))
             bl.addWidget(cap)
             bl.addWidget(val)
             srow.addWidget(box)
             return box, val
 
-        _b, self.drop_value = stat(_KO.OVERKILL_STAT_DROP)
+        _b, self.drop_value = stat(_KO.OVERKILL_STAT_DROP, drop_key=True)
         self.drop_value.setText("0")
         self.new_box, self.new_value = stat(_KO.THRESH_PREVIEW_APPEARED)
         self.new_value.setText("0")
         self.new_box.setVisible(False)
-        _b, self.keep_label = stat(_KO.OVERKILL_STAT_KEPT)
+        _b, self.keep_label = stat(_KO.OVERKILL_STAT_KEPT, drop_key=False)
         _b, self.all_label = stat(_KO.OVERKILL_STAT_ALL)
         self.pick_box, self.pick_label = stat(_KO.OVERKILL_STAT_PICKED, "pick")   # 꼭 잡기 k
         self.miss_box, self.miss_label = stat(_KO.OVERKILL_STAT_MISSED, "over")   # 하나라도 빠지면 빨간 '놓침 m'
@@ -2154,10 +2146,12 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         srow.addStretch(1)
         self._sum_acts = srow
         self.pick_open_btn = NeonButton(_KO.OVERKILL_PICK_OPEN, role="primary")   # 자동 추천 모드에서만
+        self.pick_open_btn.setProperty("grade", "panel")                         # 이 줄 단추는 모두 32px
         self.pick_open_btn.clicked.connect(self.open_pick_dialog)
         self.pick_open_btn.setVisible(self._mode == "auto")
         srow.addWidget(self.pick_open_btn)
         self.apply_btn = NeonButton(_KO.OVERKILL_APPLY, role="primary")           # 고르는 중인 것을 반영 — 바뀐 게 있을 때만 켠다
+        self.apply_btn.setProperty("grade", "panel")
         self.apply_btn.clicked.connect(self.apply_pending)
         self.apply_btn.setVisible(self._mode == "auto")
         self.apply_btn.setEnabled(False)
@@ -2170,6 +2164,7 @@ class ThresholdPreviewDialog(FolderDropTarget, QDialog):
         # 리뷰 결과 불러오기 — 버튼 하나(현택님 2026-12-14).  직접 조정에서 누르면 자동 추천으로 넘어가서 연다.
         #   켜짐 = 사람이 바꾼 분류가 있을 때, 없으면 꺼진 채 '리뷰 결과 없음'.
         self.load_btn = NeonButton(_KO.OVERKILL_CLASSIFY_NONE_BTN, role="ghost")
+        self.load_btn.setProperty("grade", "panel")
         self.load_btn.clicked.connect(self.open_classify_dialog)
         self.load_btn.setEnabled(False)
         srow.addWidget(self.load_btn)

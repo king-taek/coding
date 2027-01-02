@@ -7,7 +7,7 @@ from __future__ import annotations
 from os.path import commonprefix
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QLabel, QLineEdit
+from PyQt6.QtWidgets import QLabel, QLineEdit, QWidget
 
 from .. import motion
 
@@ -27,6 +27,7 @@ class FolderEdit(QLineEdit):
         self._note.setProperty("role", "muted")
         self._note.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._note.hide()
+        self._trail = None      # 칸 안 오른쪽 끝의 단추(추가 줄의 ✕)
         self.textEdited.connect(self._on_edited)
         self.textChanged.connect(self._on_changed)
         self.editingFinished.connect(self._on_finished)
@@ -45,12 +46,23 @@ class FolderEdit(QLineEdit):
         if before is not None:
             motion.crossfade_over(self, before)
 
+    def set_trailing(self, button: QWidget) -> None:
+        """단추를 칸 안 오른쪽 끝에 둔다 — 줄마다 칸 밖에 열을 만들지 않게."""
+        self._trail = button
+        button.setParent(self)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._place_note()
+
     def _place_note(self) -> None:
         w = self._note.sizeHint().width()
-        on = bool(self._note.text()) and self.width() - w - 3 * self._EDGE >= self._PATH_MIN
+        t = self._trail.width() if self._trail is not None else 0
+        on = bool(self._note.text()) and self.width() - w - t - 3 * self._EDGE >= self._PATH_MIN
         self._note.setVisible(on)
-        self.setTextMargins(0, 0, w + self._EDGE if on else 0, 0)     # 긴 경로가 그 밑으로 들어가지 않게
-        self._note.setGeometry(self.width() - self._EDGE - w, 0, w, self.height())
+        # 긴 경로가 그 밑으로 들어가지 않게
+        self.setTextMargins(0, 0, (w + self._EDGE if on else 0) + t, 0)
+        self._note.setGeometry(self.width() - (t or self._EDGE) - w, 0, w, self.height())
+        if t:
+            self._trail.setGeometry(self.width() - t - 2, 2, t, self.height() - 4)
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)

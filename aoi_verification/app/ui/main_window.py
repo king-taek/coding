@@ -2733,7 +2733,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
             candidates_by_ref=candidates_by_ref,
             coord_mode=ctx.coord_mode,
             tolerance=ctx.tolerance,
-            coord_failed_count=ctx.coord_failed_count,
+            **self._no_pair_counts(self._skipped_b if reverse else self._skipped_a, merged, ctx),
             number_risk=getattr(ctx, "number_risk", ()),
             coord_classical_refs=getattr(ctx, "coord_classical_refs", ()),
             match_coords=getattr(ctx, "match_coords", {}),
@@ -2854,7 +2854,7 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
             candidates_by_ref=candidates_by_ref,
             coord_mode=ctx.coord_mode,
             tolerance=ctx.tolerance,
-            coord_failed_count=ctx.coord_failed_count,
+            **self._no_pair_counts(self._skipped_b if reverse else self._skipped_a, base, ctx),
             unmatched_keys=marked,
             number_risk=getattr(ctx, "number_risk", ()),
             coord_classical_refs=getattr(ctx, "coord_classical_refs", ()),
@@ -3487,6 +3487,17 @@ class MainWindow(FinishedFlow, MultiValFlow, RereadFlow, GapFlow, QMainWindow):
                     slot=slot, side="ref", path=it.path, note=i18n.KO.NOTE_UNMATCHED,
                 ))
         return out
+
+    @staticmethod
+    def _no_pair_counts(skipped, matches, ctx) -> dict:
+        """검토 화면에 넘길 '매치 없음 · 비교 못 함' 수 — 줄이 없는 사진을 결과 화면(`_build_final_result`)과
+        같은 법으로 센다: 나중에 짝이 생긴 사진은 빼고, 견줄 수 없던 것은 따로."""
+        paired = {Path(m.ref_path) for m in matches}
+        lost = {(slot, Path(it.path)) for slot, items in skipped.items() for it in items
+                if Path(it.path) not in paired}
+        why = getattr(ctx, "cannot", None) or {}
+        n = sum(bool(why.get(key)) for key in lost)
+        return {"coord_failed_count": len(lost) - n, "cannot_count": n}
 
     def _drop_match_state(self) -> None:
         """매칭 쪽 상태를 버린다 — 새 세션 · 선별로 돌아가기가 같이 쓴다(한쪽만 빠뜨리지 않게).

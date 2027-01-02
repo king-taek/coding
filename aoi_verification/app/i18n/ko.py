@@ -637,21 +637,16 @@ BTN_FINISH_REVIEW = "검토 완료"
 BTN_FINISH_REVIEW_CROSS_A = "1차 검토 완료 → 2차로"
 RUNNERUP_TOOLTIP = "클릭하면 이 사진으로 매치를 교체합니다."
 # A2 밀집 리스트 — 상단 집계 바 / 판정 칩 / 컴팩트 토글 (#A2)
-TALLY_KEPT_FMT = "유지 {n}"
 TALLY_OK_FMT = "매치 {n}"
-TALLY_OVER_FMT = "허용 초과 {n}"
+TALLY_OVER_FMT = "(허용 초과 {n})"
 TALLY_NO_MATCH_FMT = "매치 없음 {n}"
-# 자동이 짝을 하나도 못 찾은 기준 사진 — 목록에 줄이 없다.  정하신 낱말은 '매치 없음' 이지만 바로 옆 칩(손으로
-# 되돌린 것)과 같은 말이 되므로 까닭으로 부른다(흠 6, 2026-12-31).
-TALLY_COORD_FAILED_FMT = "후보 없음 {n}"
-# 네 낱말이 서로 어떻게 다른지 화면에서 설명한다 (U-13) — 이름만 봐서는
-# '매치 없음' 과 '매치 실패' 가 같은 말로 읽힌다.
+TALLY_CANNOT_FMT = "비교 못 함 {n}"
+# 낱말과 수는 결과 화면과 같다(현택님 2027-01-02) — 허용 초과는 매치에 들고, 후보가 없던 것은 매치 없음에 든다.
 TALLY_JUMP_TIP = "누르면 이 종류의 다음 줄로 갑니다"
 TALLY_TOOLTIP = (
-    "매치 — 허용 오차 안\n"
-    "허용 초과 — 짝은 찾았지만 허용 오차를 넘음\n"
-    "매치 없음 — 검토에서 직접 되돌림\n"
-    "후보 없음 — 허용 오차의 3배 안에 후보가 없음"
+    "매치 — 짝을 찾은 기준 사진 (허용 초과는 그중 허용 오차를 넘은 것)\n"
+    "매치 없음 — 허용 오차의 3배 안에 후보가 없거나 검토에서 직접 되돌림\n"
+    "비교 못 함 — 상대 쪽을 못 읽어 견줄 수 없음"
 )
 CHIP_OVER = "허용 초과"
 CHIP_NO_MATCH = "매치 없음"
@@ -1209,9 +1204,6 @@ THRESH_PREVIEW_BUTTON = "Overkill 튜닝"
 THRESH_PREVIEW_TITLE = "Overkill 튜닝"
 SCAN_FOLDER_PICK_TITLE = "Scanresult 웨이퍼 폴더 또는 LOT 폴더 선택"   # Overkill · Zone 폴더 창 제목(S18)
 OVERKILL_ADD_FOLDER = "폴더 선택"
-OVERKILL_RATIO_DROP_FMT = "새로 빠짐 {n:,}"           # 비율 막대 범례 — 빨강
-OVERKILL_RATIO_KEEP_FMT = "남음 {n:,}"                # 비율 막대 범례 — 회색
-OVERKILL_RATIO_NONE_FMT = "빠지는 Defect 없음 · 남음 {n:,}"
 OVERKILL_ADD_FOLDER_TIP = "웨이퍼 폴더 또는 LOT 폴더"
 OVERKILL_MODE_MANUAL = "직접 조정"
 OVERKILL_MODE_AUTO = "자동 추천"
@@ -1949,7 +1941,7 @@ ZO_COL_LENGTH = "Length µm"
 ZO_COL_CONTRAST = "Contrast"
 ZO_COL_HEIGHT = "Height µm"
 ZO_COL_PHOTO = "사진"
-ZO_LOADED_FMT = "불러온 폴더 {f} · 웨이퍼 {w}장 · Defect {n}개"
+ZO_LOADED_FMT = "불러온 폴더 {f} · 웨이퍼 {w}장"
 ZO_SHOWN_FMT = "{shown}개 표시"
 ZO_NOTICE_REMOVED = "{name} 뺌"
 ZO_FACET_CAP = "잘림"

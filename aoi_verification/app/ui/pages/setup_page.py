@@ -387,7 +387,7 @@ class SetupPage(QWidget):
         #   에 캡션/값 2단으로 두면 실높이가 ~90px 로 26px 제목의 3배가 돼, 첫 줄의
         #   시각 중심이 배지 쪽으로 쏠리고 폴드 위 공간(장비 카드)을 먹는다.
         #   패딩을 줄이고 캡션과 값을 **한 줄**로 눕힌다.
-        card.body().setContentsMargins(14, 8, 14, 8)
+        card.body().setContentsMargins(0, 8, 14, 8)      # 왼쪽 0 = 위의 줄 이름표와 같은 선
         cap = QLabel(i18n.KO.MODE_BADGE_CAPTION, card)
         cap.setProperty("role", "badgeCaption")
         # 이름(한국어, 본문 서체) + 수치(모노) — 한 라벨에 모노를 걸면 한글 글리프가
@@ -442,6 +442,7 @@ class SetupPage(QWidget):
         self._mode_badge_value.setText(value)
         for label in (badge, self._mode_badge_value):     # 좁아도 '허용 오차' 가 잘리지 않게
             label.ensurePolished()
+            label.setMinimumWidth(0)      # sizeHint 는 옛 최소 폭 아래로 안 줄어든다
             label.setMinimumWidth(label.sizeHint().width())
         # 구형은 예외 경로 — 배지가 색으로도 말하게 한다(모르고 켜둔 채 실행 방지).
         card = getattr(self, "_mode_badge_card", None)
@@ -556,8 +557,9 @@ class SetupPage(QWidget):
         slot_btn = self._row_button(i18n.KO.EXTRACT_SLOT_BTN_ALL)
         self._fix_slot_width(slot_btn)
         remove = self._row_remove_button(i18n.KO.EXTRACT_LOT_REMOVE)
-        for w in (label, self._path_with_machine(edit, machine_edit), browse, slot_btn, remove):
+        for w in (label, self._path_with_machine(edit, machine_edit), browse, slot_btn):
             self._add_to_row(row, w)
+        edit.set_trailing(remove)
         rec = {"host": host, "body": body, "edit": edit, "machine": machine_edit,
                "slot_btn": slot_btn, "sel": None, "total": 0, "label": label,
                "tab": (edit, machine_edit, browse, slot_btn, remove)}
@@ -601,7 +603,7 @@ class SetupPage(QWidget):
     # 추가 줄 — LOT 줄과 검증 장비 줄이 같은 모양 · 같은 움직임을 쓴다
     # ------------------------------------------------------------------
     _MACHINE_W = 120         # '호기' 칸 폭
-    _ROW_REMOVE_W = 44       # ✕ 열 폭
+    _ROW_REMOVE_W = 44       # 폴더 칸 안 ✕ 폭
 
     @staticmethod
     def _numbered(base: str, n: int) -> str:
@@ -790,9 +792,10 @@ class SetupPage(QWidget):
         machine_edit.setText(machine)
         browse = self._row_button(i18n.KO.BTN_BROWSE, field=True)
         remove = self._row_remove_button(i18n.KO.MULTI_VAL_REMOVE)
-        # 라벨 · 경로+호기 · 폴더 선택 · ✕
-        for w in (label, self._path_with_machine(edit, machine_edit), browse, remove):
+        # 라벨 · 경로(안 끝에 ✕)+호기 · 폴더 선택 — 첫 줄과 같은 열이라 오른쪽 끝이 맞는다
+        for w in (label, self._path_with_machine(edit, machine_edit), browse):
             self._add_to_row(row, w)
+        edit.set_trailing(remove)
         rec = {"host": host, "body": body, "edit": edit, "machine": machine_edit,
                "label": label, "tab": (edit, machine_edit, browse, remove)}
         self._val_rows.append(rec)
@@ -1571,7 +1574,8 @@ class SetupPage(QWidget):
         self.legacy_group = OptionGroup(
             [(EngineMode.BASIC, i18n.KO.ENGINE_MODE_BASIC),
              (EngineMode.EFFICIENCY, i18n.KO.ENGINE_MODE_EFFICIENCY)],
-            current=_legacy_sub,
+            current=_legacy_sub, role="segment",      # 다른 선택 버튼과 같은 모양
+            min_tile_w=self._SEGMENT_MIN_W, fixed_cols=2,
             # 부수효과 없음 → 방향키 즉시 커밋 허용.
             activate_on_arrow=True, parent=engine_card,
         )
@@ -1583,7 +1587,7 @@ class SetupPage(QWidget):
         legacy_lay = QVBoxLayout(self._legacy_panel)
         legacy_lay.setContentsMargins(0, 0, 0, 0)
         legacy_lay.setSpacing(engine_card.body().spacing())
-        legacy_lay.addWidget(self.legacy_group)
+        legacy_lay.addWidget(self.legacy_group, 0, Qt.AlignmentFlag.AlignLeft)
 
         # 임계치 슬라이더 (구형 모드 전용 파라미터)
         self._threshold_row = QWidget(engine_card)
@@ -2270,11 +2274,6 @@ class SetupPage(QWidget):
         grid.addWidget(browse, 0, 2)
         if extra is not None:                # 추출 모드의 첫 LOT [슬롯 선택]
             grid.addWidget(extra, 0, 3)
-        gap = QWidget(card)                  # 추가 줄의 ✕ 열만큼 비워 칸을 맞춘다
-        gap.setProperty("role", "rowHost")
-        gap.setFixedWidth(self._ROW_REMOVE_W)
-        grid.addWidget(gap, 0, 4)
-
         # 이유를 말하는 인라인 오류 줄.
         # ★ show/hide 하면 카드 높이가 30px, 옆 카드 정렬이 23px 흔들린다(실측 지적) —
         #   **자리를 예약**하고 문자열만 비운다(항상 표시, 높이 고정).
@@ -2328,6 +2327,16 @@ class SetupPage(QWidget):
         return "" if has_any_image(Path(text.strip())) else "nophoto"
 
     @staticmethod
+    def _extract_look(text: str):
+        """추출의 LOT 줄 하나 → `FolderLook`(웨이퍼 폴더 수만 더한다).  확인 워커에서만 부른다."""
+        from ...models.slot import FolderLook, look_for_match
+        state = SetupPage._dir_input_state(text)
+        if state:
+            return FolderLook(state)
+        look = look_for_match(Path(text.strip()))
+        return FolderLook("", n=0 if look.state else look.n)    # 웨이퍼 폴더도 받는다
+
+    @staticmethod
     def _match_look(text: str):
         """매칭의 폴더 칸 하나 → `FolderLook`(LOT 폴더인지까지).  확인 워커에서만 부른다."""
         from ...models.slot import FolderLook, look_for_match
@@ -2341,7 +2350,8 @@ class SetupPage(QWidget):
         text = text.strip()
         if self._looks.get(text) != got:
             self._looks[text] = got
-            self._probed.pop(text, None)          # 상태는 같고 폴더 수만 바뀌어도 다시 그린다
+            if not self._extract_mode:            # 추출의 LOT 판정은 글자만 온다 — 지우면 '확인 중' 이 된다
+                self._probed.pop(text, None)      # 상태는 같고 폴더 수만 바뀌어도 다시 그린다
             self._row_probed.pop(text, None)
         return got.state
 
@@ -2391,7 +2401,7 @@ class SetupPage(QWidget):
         bad = state in _BAD_STATES
         new = "invalid" if bad else ""
         err = edit.property("_errLabel")
-        look = None if self._extract_mode else self._looks.get(edit.text().strip())
+        look = self._looks.get(edit.text().strip())
         edit.set_note(i18n.KO.SETUP_WAFER_COUNT_FMT.format(n=look.n)
                       if look is not None and not look.state and look.n and not bad else "")
         changed = ((edit.property("state") or "") != new
@@ -2435,7 +2445,8 @@ class SetupPage(QWidget):
 
         [검증 시작] 은 막지 않는다 — 일부러 다른 공정을 견주실 수도 있다."""
         ref = self._looks.get(self.ref_path_edit.text().strip())
-        if edit is self.ref_path_edit or look is None or ref is None or look.state or ref.state:
+        if (self._extract_mode or edit is self.ref_path_edit or look is None or ref is None
+                or look.state or ref.state):
             return "", False
         from ...models.folder_pair import look_at_pair
         pair = look_at_pair(ref, look)
@@ -2602,7 +2613,7 @@ class SetupPage(QWidget):
         """줄마다 까닭을 말한다 — 빨간 줄이 하나라도 있으면 True(매칭은 그동안 시작을 끈다).
 
         부를 때마다 다시 확인한다(그 사이 폴더를 만들었을 수 있다) — 확인 중인 경로는 건너뛴다."""
-        look = self._dir_input_state if self._extract_mode else self._match_look
+        look = self._extract_look if self._extract_mode else self._match_look
         any_bad = False
         for edit in self._row_edits():
             text = edit.text().strip()

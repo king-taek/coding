@@ -65,6 +65,8 @@ _NOTCH_FRAC = 0.03     # 노치 표시 반지름 = 지름의 3% (실물 1 mm 는
 LIVE_PICK = 5000       # 점이 이보다 많으면 끄는 동안 맵을 다시 그리지 않는다(이동은 그려 둔 그림을 민다)
 DRAG_START_PX = 4      # 이만큼 끌어야 이동 · 네모로 본다(그 아래는 누른 것)
 _DIM = 0.22            # 고르는 동안 고르지 않은 점 · 칸의 진하기
+_JUDGED_GROW = 1.7     # 결과 맵의 매치 · 매치 없음 점 — 크게(현택님 2027-01-02)
+_OTHER_SHRINK = 0.65   # 결과 맵의 '그 밖' 점 — 작게(색도 옅다)
 _PICK_GROW = 1.3       # 고른 점 · 가리킨 점의 크기(점 반지름의 배)
 _HOT_GROW = 1.7
 _COUNT_MIN_PX = 8      # 결함 수 글자 크기(px) 범위 — 맵 크기에 비례
@@ -101,9 +103,20 @@ def _colors(palette: Optional[dict] = None) -> dict[str, QColor]:
         "unmatched": QColor(c["danger"]),
         "neutral": QColor(c["accent"]),
         "gray": QColor(c.get("mute", c["ink2"])).lighter(165),    # 흑백 Scan 만 있는 Defect
-        "other": QColor(c.get("mute", c["ink2"])).lighter(150),   # 결과 단계의 '그 밖'(선별에서 뺀 사진 등)
+        "other": QColor(c.get("mute", c["ink2"])).lighter(180),   # 결과 단계의 '그 밖'(선별에서 뺀 사진 등)
         "text": QColor(c["ink"]),
     }
+
+
+def dot_style(col: dict, shots: bool, judged: bool):
+    """점을 가르는 법과 색 — ``(점 → 종류, {종류: 색})``.  큰 맵과 작은 맵이 같이 쓴다.
+    사전 순서 = 그리는 순서(뒤가 위에 남는다)."""
+    if shots:                       # 사진 없는 것이 맨 위
+        return mf.shot_of, {mf.GRAY: col["gray"], mf.COLOR: col["neutral"],
+                            mf.UNSURE: col["gray"], mf.NONE: col["unmatched"]}
+    # 매칭 결과가 있는 맵에서 상태 없는 점은 '그 밖' — 셋업 단계의 파란 Defect 색과 가른다.
+    return (lambda p: p.matched), {None: col["other" if judged else "neutral"],
+                                   True: col["matched"], False: col["unmatched"]}
 
 
 def _pale(color: QColor, ground: QColor) -> QColor:
@@ -182,8 +195,7 @@ def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
     # 결함이 든 die 칸 칠하기(화면 토글).  격자·윤곽보다 **먼저** 칠해 선이 면 위에
     # 남는다.  pitch 를 모르면 cells 가 비고, 그때는 점 그리기로 돌아간다.
     painter.setClipPath(wafer, Qt.ClipOperation.IntersectClip)
-    # 매칭 결과가 있는 맵에서 상태 없는 점은 '그 밖' — 셋업 단계의 파란 Defect 색과 가른다.
-    none_key = "other" if data.judged else "neutral"
+    none_key = "other" if data.judged else "neutral"      # 칸 색 — 점 색(:func:`dot_style`)과 같다
     cells = defect_cells(data, unmatched_first) if fill_dies else {}
     if cells:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
@@ -218,11 +230,8 @@ def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
     # 점 — 상태별로 묶어 한 번씩 그린다.  칸을 칠했으면 점은 생략한다(사용자 결정:
     # '결함 위치 대신 die 를 칠한다').
     if not cells:
-        if shots:                       # 그리는 순서 = 겹치면 위에 남는 순서(사진 없는 것이 맨 위)
-            kind_of, brush = mf.shot_of, {mf.GRAY: col["gray"], mf.COLOR: col["neutral"],
-                                          mf.UNSURE: col["gray"], mf.NONE: col["unmatched"]}
-        else:
-            kind_of, brush = (lambda p: p.matched), {None: col[none_key], False: col["unmatched"], True: col["matched"]}
+        kind_of, brush = dot_style(col, shots, data.judged)
+        judged = data.judged and not shots
         kinds: dict = {}
         for p in data.points:
             kinds.setdefault(kind_of(p), []).append(p)
@@ -237,6 +246,12 @@ def paint_map(painter: QPainter, rect: QRectF, data: Optional[MapData], *,
                     painter.drawPixmap(QPointF(q.x() - half, q.y() - half), ring)
                 return
             painter.setPen(Qt.PenStyle.NoPen)       # 원 테두리를 그린 펜이 남아 있다
+            if judged:      # 매치 · 매치 없음은 크게, 바탕색 띠를 둘러 겹쳐도 하나씩 보이게
+                if kind is None:
+                    r_ *= _OTHER_SHRINK
+                else:
+                    r_ *= _JUDGED_GROW
+                    painter.setPen(QPen(col["wafer"], 1))
             painter.setBrush(c)
             for p in points:
                 painter.drawEllipse(m.to_px(p.x, p.y), r_, r_)
@@ -341,10 +356,12 @@ def _ring(r: float, edge: QColor, ground: QColor, dpr: float) -> QPixmap:
     return pm
 
 
-def render_mini(radius: float, xy, size: int, dpr: float, rot: int) -> QPixmap:
-    """작은 맵 — 원과 점만(고르는 단추의 그림).  ``xy`` = 평면 좌표 숫자판(N×2).
+def render_mini(radius: float, xy, colors, size: int, dpr: float, rot: int) -> QPixmap:
+    """작은 맵 — 원과 점만(고르는 단추의 그림).  ``xy`` = 평면 좌표 숫자판(N×2), ``colors`` = 점마다의
+    색 이름(:func:`dot_style`).
 
-    점이 수만 개여도 같은 자리(반 픽셀)에 겹친 것은 한 번만 찍는다."""
+    점이 수만 개여도 색마다 한 번에 찍고, 같은 자리(반 픽셀)에 겹친 것은 한 번만 찍는다.
+    수가 적은 색을 나중에 찍는다 — 가려지지 않게."""
     import numpy as np
     pm = QPixmap(round(size * dpr), round(size * dpr))
     pm.setDevicePixelRatio(dpr)
@@ -353,17 +370,19 @@ def render_mini(radius: float, xy, size: int, dpr: float, rot: int) -> QPixmap:
     m = _Mapper(rect, radius, rot=rot)
     o, ex, ey = m.to_px(0.0, 0.0), m.to_px(1.0, 0.0), m.to_px(0.0, 1.0)      # 회전 · 크기는 _Mapper 하나가 정한다
     px = (np.array([o.x(), o.y()]) + xy @ np.array([[ex.x() - o.x(), ex.y() - o.y()], [ey.x() - o.x(), ey.y() - o.y()]]))
-    spots = np.unique(np.round(px * 2), axis=0) / 2
+    names, counts = np.unique(colors.astype(str), return_counts=True)
     painter = QPainter(pm)
     try:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(QPen(col["outline"], 1))
         painter.setBrush(col["wafer"])
         painter.drawEllipse(rect.center(), size * 0.46, size * 0.46)
-        pen = QPen(col["neutral"], 2.4)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        painter.drawPoints(QPolygonF([QPointF(x, y) for x, y in spots.tolist()]))
+        for name in names[np.argsort(-counts, kind="stable")]:
+            spots = np.unique(np.round(px[colors == name] * 2), axis=0) / 2
+            pen = QPen(QColor(str(name)), 2.4)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.drawPoints(QPolygonF([QPointF(x, y) for x, y in spots.tolist()]))
     finally:
         painter.end()
     return pm

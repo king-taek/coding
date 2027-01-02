@@ -58,10 +58,10 @@ _SIZE_MAX_PX = 360
 _MAX_RUNNERS = 50
 # 기준→검증 화살표 열 폭.  **행과 헤더가 공유**하는 상수다(둘이 다르면 헤더가 밀린다).
 _ARROW_W = 24
-# 슬롯 이름 열 폭.  화살표와 같은 이유로 상수다 — 행(`slot_host`)·예약폭 계산·헤더
-# 세 곳이 **같은 값**을 봐야 한다.  예전엔 96 이 세 군데에 따로 적혀 있었다.
+# 슬롯 이름 열 폭의 하한·상한 — 실제 폭은 가장 긴 `이름(#N)` 이 한 줄에 들어가게 잰다(`_name_col_w`).
+# 행(`slot_host`)·예약폭 계산·헤더 세 곳이 **같은 값**을 본다.
 _SLOT_W = 96
-_SLOT_HEAD_CHARS = 8      # 슬롯 이름 윗줄 글자 수(나머지는 아랫줄)
+_SLOT_W_MAX = 260         # 이보다 긴 이름만 줄을 바꾼다(줄여 적지 않는다)
 # ✕/↩ 토글 열 폭.  헤더·행·예약폭 계산 세 곳이 공유한다.
 # ★ 예전엔 `PROFILE.toggle_w`(스위치 트랙 크기 토큰)를 빌려 썼는데, 이 열은 스위치가
 #   아니라 컴팩트 버튼이라 이름과 쓰임이 어긋났다 — 토큰을 스위치에 맞게 고치면 이
@@ -108,6 +108,18 @@ def _toggle_col_w() -> int:
 # 헤더(보더 없음)보다 내용이 이만큼 오른쪽으로 밀린다 — 실측 1.0px 어긋남의 정체다.
 # 헤더 좌측 마진에 더해 상쇄한다.  style.qss 의 `QFrame[role="row"]` 보더와 같은 값이다.
 _ROW_BORDER_W = 1
+# 좁은 창에서 줄의 실제 최소 폭이 셈(`_reserved_fixed_px`)보다 넓은 만큼 — 실측 17px.  안 빼면 [매치 없음] 이 잘린다.
+_ROW_SLACK = 18
+
+
+def _name_col_w(names) -> int:
+    """``이름(#N)`` 들이 한 줄에 들어가는 이름 열 폭 — 라벨과 같은 서체(role="slotHead")로 잰다."""
+    probe = QLabel()
+    probe.setProperty("role", "slotHead")
+    probe.ensurePolished()
+    fm = probe.fontMetrics()
+    widest = max((fm.horizontalAdvance(t) for t in names), default=0)
+    return min(_SLOT_W_MAX, max(_SLOT_W, widest + 6))
 
 
 def _open_fullscreen(path: Path, parent=None) -> None:
@@ -276,11 +288,13 @@ class _MatchRow(QFrame):
                  show_ref: bool = True,
                  no_coord: bool = False,
                  similar=frozenset(),
-                 slot_no: str | None = None) -> None:
+                 slot_no: str | None = None,
+                 name_w: int | None = None) -> None:
         super().__init__(parent)
         self._refit_queued = False
         self.match = match
         self._slot_no = slot_no
+        self._name_w = name_w or _name_col_w([wafer_title(match.slot, slot_no)])
         # 세션의 주 방식이 아닌 고전 채점으로 점수를 낸 기준 사진 — 좌표 세션이면 좌표가 없어
         # 유사도로 찾았고(점수는 거리가 아니라 유사도), 고효율 세션이면 임베딩 없이 기본 방식으로
         # 채점했다(융합 점수와 척도가 다르다, A1).  표식 글자만 세션에 따라 다르다.
@@ -323,7 +337,7 @@ class _MatchRow(QFrame):
         top.setSpacing(12)
 
         # slot 라벨 + 그 아래 ‘크게 보기’ 버튼 (행당 1개, 좌우 비교 뷰어를 연다, #2).
-        slot_host = QWidget(self)
+        slot_host = self._slot_host = QWidget(self)
         slot_lay = QVBoxLayout(slot_host)
         slot_lay.setContentsMargins(0, 0, 0, 0)
         slot_lay.setSpacing(4)
@@ -331,10 +345,8 @@ class _MatchRow(QFrame):
         self._slot_label = QLabel(match.slot, slot_host)
         # 슬롯 라벨은 행 ID(보조) — 최중량은 결정값(점수)이 전담(C4 위계).
         self._slot_label.setProperty("role", "slotHead")
-        # ★ 좁은 열(96px)이라 웨이퍼 ID 는 대부분 넘친다.  평범한 QLabel 은 말줄임 없이
-        #   **그냥 잘라** 버려서 어느 슬롯인지 알 수 없었다(툴팁도 없었다).
-        #   그래서 전체를 두 줄(앞 8자 / 나머지)로 보인다 — 실제 ID 는 앞이 공통이라
-        #   (W75483·04XYG4 / W75483·03XYC2) 한 줄로 줄이면 서로 다른 웨이퍼가 같아 보인다.
+        # ★ 열 폭을 이름에 맞춰 `이름(#N)` 을 한 줄로 보인다(현택님 2027-01-02).  가운데 생략은 하지
+        #   않는다 — 앞뒤가 같은 두 웨이퍼(W7548304XYG4 / W7548306XYG4)가 같아 보인다.
         self._slot_label.setWordWrap(False)       # 공백 없는 ID 는 줄바꿈이 안 듣고
         self._slot_label.setToolTip(wafer_title(match.slot, slot_no))   # 최소 폭만 부풀린다(가로 넘침).
         self._elide_slot()
@@ -359,14 +371,14 @@ class _MatchRow(QFrame):
         #   무게는 role="rowAction"(액션 등급이 아닌 중간 등급)으로 눌러 둔다.
         self.btn_view = NeonButton(i18n.KO.BTN_VIEW_LARGER, role="rowAction")
         self.btn_view.setMinimumHeight(36)   # ≥편안한 터치 타깃(C19)
-        # 96px 슬롯 컬럼을 가로로 꽉 채워 클릭 면적을 키운다(컬럼 밖으로 나가지 않으므로
+        # 슬롯 컬럼을 가로로 꽉 채워 클릭 면적을 키운다(컬럼 밖으로 나가지 않으므로
         # 가로 스크롤 위험 없음).
         self.btn_view.setSizePolicy(QSizePolicy.Policy.Expanding,
                                     QSizePolicy.Policy.Fixed)
         self.btn_view.clicked.connect(lambda: self._open_compare(0))
         slot_lay.addWidget(self.btn_view)
         slot_lay.addStretch(1)             # 같은 베이스라인(점수는 우측 VCenter)으로.
-        slot_host.setFixedWidth(_SLOT_W)
+        slot_host.setFixedWidth(self._name_w)
         top.addWidget(slot_host)
 
         # ref 이미지 — 우클릭 ‘크게보기’ 는 단일 확대 대신 좌우 비교로 (#5).
@@ -574,28 +586,30 @@ class _MatchRow(QFrame):
         return max(0, int(fit))
 
     def _elide_slot(self) -> None:
-        """슬롯 이름 전체를 두 줄로(앞 8자 / 나머지).  전체 이름은 툴팁이 갖는다.
-
-        가운데를 줄이면 앞뒤가 같은 두 슬롯(W7548304XYG4 / W7548306XYG4)이 똑같이
-        보였다.  둘째 줄이 열 폭을 넘을 때만 그 줄을 가운데 생략한다.
-        ``resizeEvent`` 에서도 다시 부른다.
-        """
-        name = self.match.slot
-        head, tail = name[:_SLOT_HEAD_CHARS], name[_SLOT_HEAD_CHARS:]
-        avail = max(40, (self._slot_label.width() or _SLOT_W) - 4)
-        fm = QFontMetrics(self._slot_label.font())
-        if tail:
-            tail = fm.elidedText(tail, Qt.TextElideMode.ElideMiddle, avail)
-        lines = [head, tail] if tail else [head]
-        if self._slot_no and str(self._slot_no).strip():      # 이름 아래 한 줄 — `이름(#N)` 을 세 줄로 푼 모양
-            lines.append("")
-            # 장비마다 번호가 달라 열 폭을 넘으면 줄을 바꾼다 — 그냥 두면 끝이 잘려 12 가 1 로 읽힌다.
-            for word in i18n.KO.WAFER_SLOT_NO_FMT.format(no=str(self._slot_no).strip()).split(" "):
-                longer = f"{lines[-1]} {word}".strip()
-                if fm.horizontalAdvance(longer) <= avail:
-                    lines[-1] = longer
-                else:
-                    lines.append(word)
+        """``이름(#N)`` 을 한 줄로.  열 폭을 넘는 것만 줄을 바꾼다(줄여 적지 않는다)."""
+        self._slot_label.ensurePolished()
+        fm = self._slot_label.fontMetrics()
+        avail = self._name_w - 4
+        words = [("", self.match.slot)]
+        no = str(self._slot_no).strip() if self._slot_no is not None else ""
+        if no:
+            parts = i18n.KO.WAFER_SLOT_NO_FMT.format(no=no).split(" ")
+            words += [("", parts[0])] + [(" ", w) for w in parts[1:]]
+        lines = [""]
+        for sep, word in words:
+            longer = lines[-1] + (sep if lines[-1] else "") + word
+            if fm.horizontalAdvance(longer) <= avail:
+                lines[-1] = longer
+                continue
+            if lines[-1]:
+                lines.append("")
+            while len(word) > 1 and fm.horizontalAdvance(word) > avail:
+                cut = next((i for i in range(len(word) - 1, 1, -1)
+                            if fm.horizontalAdvance(word[:i]) <= avail), 1)
+                lines[-1] = word[:cut]
+                lines.append("")
+                word = word[cut:]
+            lines[-1] = word
         self._slot_label.setText("\n".join(lines))
 
     def _grid_cols(self) -> int:
@@ -675,20 +689,35 @@ class _MatchRow(QFrame):
             return float(self.match.score)
         return 0.0
 
+    def set_name_w(self, w: int) -> None:
+        """이름 열 폭 — 페이지가 창 폭에 맞춰 정한다(``MatchReviewPage._fit_name_w``)."""
+        if w != self._name_w:
+            self._name_w = w
+            self._slot_host.setFixedWidth(w)
+            self._elide_slot()
+
+    @staticmethod
+    def rest_px() -> int:
+        """이름 열과 두 메인 이미지를 뺀 고정 점유 폭."""
+        # 화살표 + metric(96) + 칩(chip_w) + 토글(_toggle_col_w())
+        # + 행 여백/스페이싱(96).  변형이 커져도 두 이미지가 클램프되어 안 넘침.
+        return _ARROW_W + 6 + 96 + theme.PROFILE.chip_w + _toggle_col_w() + 96
+
     def _reserved_fixed_px(self) -> int:
         """행에서 두 메인 이미지를 제외한 고정 점유 폭 (A2 우측 컬럼 포함).
 
         slot·화살표·metric·칩·컴팩트 토글·여백/스페이싱.  이 폭을 뺀 나머지를
         두 이미지가 나눠 가져야 가로로 넘치지 않는다 (800×600 창 기준 검증)."""
-        p = theme.PROFILE
-        # slot_host + 화살표 + metric(96) + 칩(chip_w) + 토글(_toggle_col_w())
-        # + 행 여백/스페이싱(96).  변형이 커져도 두 이미지가 클램프되어 안 넘침.
-        return _SLOT_W + _ARROW_W + 6 + 96 + p.chip_w + _toggle_col_w() + 96
+        return self._name_w + self.rest_px()
 
     def _max_thumb(self) -> int:
         """현재 행 폭에서 가로 넘침 없이 허용되는 메인 이미지 한 변의 최대값."""
-        avail = self._row_width() - self._reserved_fixed_px()
-        return max(_SIZE_MIN_PX, avail // 2)
+        return self.room_for_thumb(self._row_width(), self._name_w)
+
+    @classmethod
+    def room_for_thumb(cls, row_w: int, name_w: int) -> int:
+        """폭 ``row_w`` 인 줄에서 메인 이미지 한 변의 최대값 — 머리글도 이 값으로 사진 위에 선다."""
+        return max(_SIZE_MIN_PX, (row_w - name_w - cls.rest_px() - _ROW_SLACK) // 2)
 
     def set_thumb_size(self, thumb_px: int) -> None:
         """슬라이더로 썸네일 크기 변경 (#2) — 타일을 재생성하지 않고 보유 픽스맵을
@@ -906,6 +935,7 @@ class _TallyChip(QLabel):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.jumpable = False
+        self.jump_state = ""            # 누르면 갈 줄의 상태
 
     def set_jumpable(self, on: bool) -> None:
         self.jumpable = bool(on)
@@ -952,6 +982,7 @@ class MatchReviewPage(QWidget):
         self._coord_mode: bool = False
         self._tolerance: float = _DFLT_TOL
         self._coord_failed_count: int = 0
+        self._cannot_count: int = 0
         # 키보드 탐색 — 현재 행 (↑↓ 로 이동, R 토글). 표시 전용 상태.
         self._current_row: "_MatchRow | None" = None
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -1056,6 +1087,13 @@ class MatchReviewPage(QWidget):
 
         outer.addStretch(1)
         root.addWidget(scroll, stretch=1)
+        scroll.verticalScrollBar().rangeChanged.connect(self._on_scroll_range)
+
+    def _on_scroll_range(self, _lo: int, hi: int) -> None:
+        """세로 스크롤 막대가 줄에서 가져가는 폭만큼 머리글 오른쪽도 비운다."""
+        bar = self._scroll.verticalScrollBar().sizeHint().width() if hi > 0 else 0
+        self._hdr_lay.setContentsMargins(10 + _ROW_BORDER_W, 5, 10 + _ROW_BORDER_W + bar, 5)
+        self._sync_header_widths()
 
     def _build_list_header(self) -> QWidget:
         """검토 리스트 컬럼 헤더 — 행의 **모든** 컬럼에 정렬해 표/시트로 읽히게.
@@ -1076,7 +1114,7 @@ class MatchReviewPage(QWidget):
         host.setProperty("role", "listHeader")
         # 행과 **같은** 좌우 마진·간격 — 다르면 한 칸씩 밀린다.
         # 좌측만 행의 보더 두께를 더한다(위 `_ROW_BORDER_W` 주석 참조).
-        lay = QHBoxLayout(host)
+        lay = self._hdr_lay = QHBoxLayout(host)
         lay.setContentsMargins(10 + _ROW_BORDER_W, 5, 10 + _ROW_BORDER_W, 5)
         lay.setSpacing(12)
 
@@ -1088,7 +1126,9 @@ class MatchReviewPage(QWidget):
             lb.setAlignment(align | Qt.AlignmentFlag.AlignVCenter)
             return lb
 
-        lay.addWidget(head(i18n.KO.COL_SLOT, width=_SLOT_W))
+        self._name_w = self._name_want = _SLOT_W
+        self._hdr_slot = head(i18n.KO.COL_SLOT, width=_SLOT_W)
+        lay.addWidget(self._hdr_slot)
         # 기준·검증은 사진 위 **가운데**, 후보는 후보 스트립 위 **좌측**.
         self._hdr_ref = head(i18n.KO.COL_REF, width=self._thumb_px,
                              align=Qt.AlignmentFlag.AlignHCenter)
@@ -1099,7 +1139,9 @@ class MatchReviewPage(QWidget):
         self._hdr_val = head(i18n.KO.COL_VAL, width=self._thumb_px,
                              align=Qt.AlignmentFlag.AlignHCenter)
         lay.addWidget(self._hdr_val)
-        lay.addWidget(head(i18n.KO.COL_CANDIDATES), 1)  # 후보 영역(가변)
+        cand = head(i18n.KO.COL_CANDIDATES)
+        cand.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)   # 좁으면 이 글이 양보한다
+        lay.addWidget(cand, 1)                          # 후보 영역(가변)
         rule = QFrame(host)
         rule.setProperty("role", "vrule")
         rule.setFixedWidth(1)
@@ -1123,7 +1165,8 @@ class MatchReviewPage(QWidget):
         """썸네일 크기가 바뀌면 헤더 컬럼 폭도 따라간다(정렬 유지)."""
         for lbl in (getattr(self, "_hdr_ref", None), getattr(self, "_hdr_val", None)):
             if lbl is not None:
-                lbl.setFixedWidth(self._thumb_px)
+                lbl.setFixedWidth(min(self._thumb_px, _MatchRow.room_for_thumb(
+                    self._scroll.viewport().width(), self._name_w)))      # 좁은 창에서 줄어든 사진과 같은 폭
 
     # ------------------------------------------------------------------
     # 교차검증 두 번째 방향(검증 → 기준) — 행의 왼쪽이 검증 사진, 오른쪽이 기준 사진.
@@ -1156,6 +1199,7 @@ class MatchReviewPage(QWidget):
                    coord_mode: bool = False,
                    tolerance: float = _DFLT_TOL,
                    coord_failed_count: int = 0,
+                   cannot_count: int = 0,
                    unmatched_keys: set | None = None,
                    lanes: list | None = None,
                    number_risk=(),
@@ -1174,7 +1218,8 @@ class MatchReviewPage(QWidget):
         직접 사용한다.  score_cache 가 비어있는 fast 모드에서도 후보가 보인다.
 
         ``coord_mode=True`` 면 score 를 µm 거리로 역산해 표시하고,
-        ``coord_failed_count`` 를 요약에 "매치 실패 N쌍" 으로 포함한다.
+        ``coord_failed_count``(짝을 못 찾은 기준 사진 — 목록에 줄이 없다)는 '매치 없음' 에 더하고,
+        ``cannot_count`` 는 '비교 못 함' 으로 따로 보인다 — 결과 화면과 같은 셈이다.
 
         ``match_coords`` 는 좌표 매칭이 비교한 좌표 사본이다 — 매치 없음 검토에서 확정한 짝의 점수가
         거리인지 유사도인지 가르는 데만 쓴다(:meth:`_as_shown`).
@@ -1197,6 +1242,11 @@ class MatchReviewPage(QWidget):
         # ★ 결과 화면에서 되돌아올 때(U-10) 사용자가 표시한 '매치 없음' 을 되살린다.
         #   무조건 비우면 돌아온 화면에 빨간 행이 하나도 없다 — 표시를 다시 해야 한다.
         self._slot_numbers = dict(slot_numbers or {})
+        # 장비마다 번호가 다른 긴 표기(`6 / 3 / …`)는 열을 넓히지 않고 줄을 바꾼다.
+        numbers = {k: v for k, v in self._slot_numbers.items() if "/" not in str(v)}
+        self._name_want = _name_col_w([wafer_title(m.slot, numbers.get(m.slot))
+                                       for m in self._matches])
+        self._fit_name_w()
         self._unmatched_keys.clear()
         if unmatched_keys:
             valid = {m.key for m in self._matches}
@@ -1209,6 +1259,7 @@ class MatchReviewPage(QWidget):
             hdr.setText(i18n.KO.COL_DISTANCE if self._coord_mode
                         else i18n.KO.COL_SIMILARITY)
         self._coord_failed_count = int(coord_failed_count)
+        self._cannot_count = int(cannot_count)
         risk_text = _number_risk.banner_text(number_risk) if self._coord_mode else ""
         self.risk_banner.setText(risk_text)
         motion.reveal(self.risk_banner, bool(risk_text))    # 툭 나타나 목록을 밀지 않게 높이로 펼친다
@@ -1432,9 +1483,20 @@ class MatchReviewPage(QWidget):
         self.size_value.setText(f"{value} px")
         self._resize_timer.start(150)
 
+    def _fit_name_w(self) -> None:
+        """이름이 한 줄에 들어가는 폭.  창이 좁아 [매치 없음] 버튼이 밀려날 때만 그만큼 줄인다(이름은 줄을 바꾼다)."""
+        w = self._name_want
+        if self.isVisible():            # 아직 안 뜬 화면의 폭은 진짜가 아니다 — 뜨면 resizeEvent 가 다시 잰다
+            room = self._scroll.width() - self._scroll.verticalScrollBar().sizeHint().width()
+            w = max(_SLOT_W, min(w, room - _MatchRow.rest_px() - 2 * _SIZE_MIN_PX - _ROW_SLACK))
+        self._name_w = w
+        self._hdr_slot.setFixedWidth(w)
+
     def _apply_thumb_size(self) -> None:
-        """슬라이더 변경 적용 (#2) — 행 상태를 보존한 채 썸네일 크기만 갱신."""
+        """슬라이더 · 창 폭 변경 적용 (#2) — 행 상태를 보존한 채 이름 열과 썸네일 크기만 갱신."""
+        self._fit_name_w()
         for row in self._rows:
+            row.set_name_w(self._name_w)
             row.set_thumb_size(self._thumb_px)
         self._sync_header_widths()      # 헤더가 따라가지 않으면 정렬이 깨진다
 
@@ -1553,7 +1615,8 @@ class MatchReviewPage(QWidget):
                         lane_label=self._lane_label(match.equip),
                         show_ref=show_ref,
                         no_coord=self._is_no_coord(match),
-                        slot_no=self._slot_numbers.get(match.slot))
+                        slot_no=self._slot_numbers.get(match.slot),
+                        name_w=self._name_w)
         row.setProperty("_laneFollower", not show_ref)
         # ★ 결과 화면에서 되돌아오면 표시 집합(`_unmatched_keys`)만 되살아나고 행은 새로
         #   만들어진다 — 여기서 그리지 않으면 위 숫자는 '매치 없음 n' 인데 줄은 평범하게
@@ -1687,6 +1750,7 @@ class MatchReviewPage(QWidget):
                 show_ref=not (old_row.property("_laneFollower") or False),
                 no_coord=self._is_no_coord(new_match),
                 slot_no=self._slot_numbers.get(new_match.slot),
+                name_w=self._name_w,
             )
             new_row.setProperty("_laneFollower", old_row.property("_laneFollower"))
             new_row.toggle_requested.connect(self._on_toggle)
@@ -1772,37 +1836,34 @@ class MatchReviewPage(QWidget):
         self._update_summary()
 
     def _update_summary(self) -> None:
-        """상단 통계 칩 갱신 — 일치는 항상, 유지는 일치와 다를 때만, 예외(초과/매치 없음/실패)는
-        0 이 아닐 때만 노출해 시선을 예외로 모은다."""
+        """상단 통계 칩 갱신 — 매치는 항상, 예외(매치 없음/비교 못 함)는 0 이 아닐 때만 노출해
+        시선을 예외로 모은다."""
         ok, over, none = tally(self._matches, self._unmatched_keys,
                                self._coord_mode)
-        kept = len(self._matches) - len(self._unmatched_keys)
+        matched = ok + over                                  # 결과 화면과 같게 — 허용 초과도 매치
+        missed = none + self._coord_failed_count             # 짝을 못 찾은 것 + 검토에서 되돌린 것
+        text = i18n.KO.TALLY_OK_FMT.format(n=matched)
+        if over:
+            text += (f' <span style="color: {theme.DANGER};">'
+                     f'{i18n.KO.TALLY_OVER_FMT.format(n=over)}</span>')
         self._set_chips([
-            ("kept", i18n.KO.TALLY_KEPT_FMT, kept, theme.INK, kept != ok),   # 매치와 같으면 같은 숫자 두 번
-            ("ok", i18n.KO.TALLY_OK_FMT, ok, theme.PASS, True),
-            ("over", i18n.KO.TALLY_OVER_FMT, over, theme.DANGER, over > 0),
-            ("none", i18n.KO.TALLY_NO_MATCH_FMT, none, theme.INK2, none > 0),
-            ("fail", i18n.KO.TALLY_COORD_FAILED_FMT,
-             self._coord_failed_count, theme.MUTE,
-             self._coord_failed_count > 0),
+            ("ok", text, theme.PASS, True, "over" if over else ""),
+            ("none", i18n.KO.TALLY_NO_MATCH_FMT.format(n=missed), theme.INK2, missed > 0,
+             "unmatched" if none else ""),
+            ("cannot", i18n.KO.TALLY_CANNOT_FMT.format(n=self._cannot_count), theme.MUTE,
+             self._cannot_count > 0, ""),
         ])
         self._pulse_changed_tally(
-            [("kept", kept), ("ok", ok), ("over", over), ("none", none),
-             ("fail", self._coord_failed_count)])
-
-    # 누르면 그 줄로 가는 칩 → 그 줄의 상태(``_MatchRow.state``).  유지 · 일치는 대부분이라 뺐다.
-    _CHIP_JUMP_STATE = {"over": "over", "none": "unmatched"}
+            [("ok", (matched, over)), ("none", missed), ("cannot", self._cannot_count)])
 
     def _set_chips(self, specs) -> None:
-        """통계 칩.  0 인 예외 칩은 숨긴다.  허용 초과 · 매치 없음 칩은 누르면 그 줄로 간다(F15)."""
-        for key, fmt, n, color, shown in specs:
+        """통계 칩.  0 인 예외 칩은 숨긴다.  갈 줄(``jump`` = ``_MatchRow.state``)이 있는 칩은 누르면
+        그 줄로 간다(F15)."""
+        for key, text, color, shown, jump in specs:
             chip = self._chips.get(key)
             if chip is None:
                 chip = self._chips[key] = _TallyChip(self._chip_host)
-                if key in self._CHIP_JUMP_STATE:
-                    chip.set_jumpable(True)
-                    chip.clicked.connect(
-                        lambda k=key: self.jump_to_state(self._CHIP_JUMP_STATE[k]))
+                chip.clicked.connect(lambda c=chip: self.jump_to_state(c.jump_state))
                 chip.setObjectName("tallyChip_" + key)
                 c = QColor(color)
                 chip.setStyleSheet(
@@ -1810,11 +1871,12 @@ class MatchReviewPage(QWidget):
                     f" background: rgba({c.red()},{c.green()},{c.blue()},36);"
                     " border-radius: 11px; padding: 3px 12px;"
                     " font-weight: 600; }")
-                chip.setToolTip(i18n.KO.TALLY_TOOLTIP
-                                + ("\n\n" + i18n.KO.TALLY_JUMP_TIP
-                                   if key in self._CHIP_JUMP_STATE else ""))
                 self._chip_lay.addWidget(chip)
-            chip.setText(fmt.format(n=n))
+            chip.jump_state = jump
+            chip.set_jumpable(bool(jump))
+            chip.setToolTip(i18n.KO.TALLY_TOOLTIP
+                            + ("\n\n" + i18n.KO.TALLY_JUMP_TIP if jump else ""))
+            chip.setText(text)
             # 0 ↔ n 에서 칩이 생기고 사라질 때 옆 칩이 툭 밀리지 않게 폭으로 연다.
             motion.reveal(chip, shown, horizontal=True, in_ms=motion.DUR_TILE_IN,
                           out_ms=motion.DUR_FADE_OUT, delay_ms=0)
@@ -1840,8 +1902,8 @@ class MatchReviewPage(QWidget):
     def _pulse_changed_tally(self, counts) -> None:
         """P14B — 바뀐 칩 뒤에만 연한 강조색이 한 번 지나간다.  숫자는 즉시 바뀐다(보간 없음).
 
-        칩 = 유지·일치는 늘, 나머지는 0 이 아닐 때.  처음 그릴 때와 같은 값이면 아무것도 안 한다."""
-        segs = [(k, n) for k, n in counts if k in ("kept", "ok") or n > 0]
+        칩 = 매치는 늘, 나머지는 0 이 아닐 때.  처음 그릴 때와 같은 값이면 아무것도 안 한다."""
+        segs = [(k, n) for k, n in counts if k == "ok" or n]
         old = getattr(self, "_tally_segs", None)
         self._tally_segs = segs
         host = self._chip_host

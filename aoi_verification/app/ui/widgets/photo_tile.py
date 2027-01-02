@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import weakref
 from collections import deque
@@ -260,8 +261,12 @@ def wait_for(labels, timeout: float) -> None:
         t.receive(kind, _keep(t.path, kind, f.result()))
 
 
+#: KLA 사진 이름(``{WaferID}_2_0_23_2.jpg``) — 한 웨이퍼 안에서 앞은 다 같아 뒤가 보여야 한다.
+_KLA_NAME = re.compile(r"[^_]+(?:_-?\d+){4}\.\w+")
+
+
 class NameLabel(QLabel):
-    """이름 한 줄 — 넘치면 가운데를 줄인다.  글꼴이 입혀진 뒤와 폭이 바뀔 때마다 다시 잰다."""
+    """이름 한 줄 — 넘치면 가운데를 줄인다(KLA 이름은 앞을 줄인다).  글꼴이 입혀진 뒤와 폭이 바뀔 때마다 다시 잰다."""
 
     def __init__(self, text: str, width: int, parent=None, *, role: str) -> None:
         super().__init__(parent)
@@ -279,7 +284,8 @@ class NameLabel(QLabel):
     def _elide(self) -> None:
         self.ensurePolished()           # 앱 글꼴이 입혀지기 전에 재면 실제보다 좁게 재서 양끝이 잘린다
         self.setText(QFontMetrics(self.font()).elidedText(
-            self._full, Qt.TextElideMode.ElideMiddle, self._width))
+            self._full, Qt.TextElideMode.ElideLeft if _KLA_NAME.fullmatch(self._full)
+            else Qt.TextElideMode.ElideMiddle, self._width))
 
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)

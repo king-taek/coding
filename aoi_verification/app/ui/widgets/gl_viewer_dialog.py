@@ -687,6 +687,8 @@ class GlViewerDialog(DropTarget, QDialog):
             fn = lambda: loader.ViewLoad(loader.load_raw(path, **raw), source_path=str(path))  # noqa: E731
         else:
             fn = lambda: loader.load_for_view(path)  # noqa: E731
+        motion.clear_text(self.toast)               # 앞 사진의 알림은 남기지 않는다
+        self._hide_toast_line()
         self._gen += 1
         w = BgCall(fn, gen=self._gen)
         w.done.connect(self._on_loaded)
@@ -1134,7 +1136,9 @@ class GlViewerDialog(DropTarget, QDialog):
     def _toast(self, text: str, *, error: bool = False) -> None:
         # 라벨이 타이머를 하나만 쓴다 — 새 알림이 오면 다시 시작해 앞 예약이 뒤 오류를 지우지 않는다.
         self.toast.setMinimumHeight(0)
-        motion.flash_text(self.toast, text, hold_ms=6000 if error else 4000, on_gone=self._hide_toast_line)
+        self._set_role(self.toast, "warn" if error else "muted")
+        motion.flash_text(self.toast, text, hold_ms=6000 if error else 4000, on_gone=self._hide_toast_line,
+                          check=not error)
         motion.reveal(self.toast_line, True)        # 글을 넣은 뒤에 — 빈 라벨로 재면 줄이 툭 튄다
 
     def _hide_toast_line(self) -> None:
