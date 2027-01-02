@@ -829,7 +829,6 @@ class UnmatchedReviewDialog(QDialog):
         self._sync_list_selection()
         cur = self._current()
         if cur is None:
-            self._show_done()
             return
 
         # ★ 진행 글 · 이전/다음은 **목록의 행** 기준이다.  내부 번호(`_idx`)는 확정해
@@ -843,9 +842,7 @@ class UnmatchedReviewDialog(QDialog):
             )
         )
         self.btn_prev.setEnabled(k > 1)
-        # '완료' 화면이 끈 [다음 ▶] 을 다시 켠다 — 목록에서 다른 사진을 눌러 돌아와도
-        # 죽어 있었다.
-        self.btn_skip.setEnabled(True)
+        self.btn_skip.setEnabled(k < len(rows))
         # 교차검증의 검증 쪽 미매칭은 왼쪽이 검증 사진, 후보가 기준 사진이다.
         on_val = cur.side == "val"
         self._ref_title.setText(i18n.KO.PANEL_MATCH_REF_REVERSE if on_val
@@ -1431,13 +1428,15 @@ class UnmatchedReviewDialog(QDialog):
         self._last_cand_key = None
         # 확정된 항목은 목록에서 사라진다(재생성) → 다음 미해결 항목으로 이동.
         self._populate_list()
+        if not self._entry_rows():
+            self.accept()             # 다 확정하면 닫는다 — 확정 수는 결과 화면이 알린다.
+            return
         self._idx = self._next_idx_after(prev_row)
         self._render_current()
 
     def _next_idx_after(self, prev_row: int) -> int:
         """``_populate_list`` 재생성 후, ``prev_row`` 위치(또는 그 다음/이전)에
-        남아 있는 첫 유효 항목의 ``self._unmatched`` 인덱스.  남은 게 없으면
-        ``len(self._unmatched)`` 을 돌려준다(→ 완료 화면)."""
+        남아 있는 첫 유효 항목의 ``self._unmatched`` 인덱스(부르기 전에 남은 것이 있다)."""
         count = self.fail_list.count()
         for row in range(prev_row, count):
             idx = self._row_to_idx.get(row)
@@ -1513,16 +1512,16 @@ class UnmatchedReviewDialog(QDialog):
         """목록의 다음 행 사진으로 (확정하지 않음 — 보류 선택은 유지).
 
         ★ 내부 번호를 +1 하지 않는다 — 확정해 목록에서 빠진 사진으로 들어가 버렸다.
-        마지막 행 다음은 완료 화면이다."""
+        마지막 행에서는 그대로다."""
         rows = self._entry_rows()
         row = self._idx_to_row.get(self._idx)
         later = [r for r in rows if row is None or r > row]
-        self._idx = (self._row_to_idx[later[0]] if later
-                     else len(self._unmatched))
-        self._render_current()
+        if later:
+            self._idx = self._row_to_idx[later[0]]
+            self._render_current()
 
     def _go_prev(self) -> None:
-        """목록의 앞 행 사진으로.  완료 화면에서는 마지막 행으로 돌아간다."""
+        """목록의 앞 행 사진으로."""
         rows = self._entry_rows()
         if not rows:
             return
@@ -1532,22 +1531,6 @@ class UnmatchedReviewDialog(QDialog):
             return
         self._idx = self._row_to_idx[earlier[-1]]
         self._render_current()
-
-    # ------------------------------------------------------------------
-    def _show_done(self) -> None:
-        self._clear_grid()
-        # ★ 지운 타일을 들고 있으면 창 크기를 바꿀 때 `_relayout_candidates` 가 지워진
-        #   위젯을 만져 죽는다 — 목록도 함께 비운다.  키도 비워 다음 렌더가 새로 만든다.
-        self._cand_tiles = []
-        self._last_cand_key = None
-        self.progress_label.setText(
-            i18n.KO.UNMATCHED_REVIEW_DONE_FMT.format(n=len(self.new_matches))
-        )
-        self.ref_filename.setText("")
-        self.ref_img.clear()
-        self.candidates_summary.setText("")
-        self.btn_prev.setEnabled(bool(self._entry_rows()))
-        self.btn_skip.setEnabled(False)
 
     # ------------------------------------------------------------------
     @staticmethod

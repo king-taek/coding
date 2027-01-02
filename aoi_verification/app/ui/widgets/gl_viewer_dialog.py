@@ -256,6 +256,7 @@ class GlViewerDialog(DropTarget, QDialog):
         _head.setFixedHeight(56)
         _head.setLayout(self._build_head())
         root.addWidget(_head)
+        root.addWidget(self._build_toast_line())
         body = QHBoxLayout()
         body.setSpacing(0)
         body.addWidget(self._build_left(), 1)
@@ -268,6 +269,20 @@ class GlViewerDialog(DropTarget, QDialog):
         self._empty_open = EmptyOpen(self, _KO.GL_OPEN, self._on_pick, _KO.EMPTY_DROP_HINT,
                                      preview="gl")
         self._sync_empty_state()
+
+    def _build_toast_line(self) -> QWidget:
+        """사진 바로 위 알림 한 줄 — 머리줄 안에서는 1280 폭에서 4줄이 돼 넘쳤다(현택님 2027-01-02)."""
+        self.toast_line = QWidget(self)
+        lay = QHBoxLayout(self.toast_line)
+        lay.setContentsMargins(16, 4, 16, 4)
+        self.toast = QLabel("", self.toast_line)
+        self.toast.setProperty("role", "muted")
+        # ★ 긴 안내가 줄바꿈 없이 서면 그 폭이 창 최소 폭이 돼 1100px 창에 가로 스크롤이 생겼다
+        #   (최소 1332px, 실측 2026-11-24).
+        self.toast.setWordWrap(True)
+        lay.addWidget(self.toast)
+        self.toast_line.hide()
+        return self.toast_line
 
     def _build_head(self) -> QHBoxLayout:
         """머리줄 — 위 왼쪽 회색 [사진 선택] · 오른쪽 위 파랑 [그림으로 저장] [엑셀로 저장](현택님 2026-11-24)."""
@@ -290,18 +305,11 @@ class GlViewerDialog(DropTarget, QDialog):
         self.png_btn.setMenu(menu)
         self.compare_btn = NeonButton(_KO.GL_COMPARE, role="textAction")
         self.compare_btn.clicked.connect(self._on_compare)
-        self.toast = QLabel("", self)
-        self.toast.setProperty("role", "muted")
         for b in (self.open_btn, self.compare_btn, self.png_btn, self.xlsx_btn):
             b.setProperty("grade", "panel")             # 머리줄 버튼은 모두 32 px
         bar.addWidget(self.open_btn)
         bar.addWidget(self.file_label)
         bar.addStretch(1)
-        # ★ 긴 안내가 한 줄로 서면 그 폭이 창 최소 폭이 돼 1100px 창에 가로 스크롤이 생겼다
-        #   (최소 1332px, 실측 2026-11-24) — 줄을 바꿔 남는 폭 안에 담는다.
-        self.toast.setWordWrap(True)
-        self.toast.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        bar.addWidget(self.toast, 1)
         bar.addWidget(self.compare_btn)
         self.saved_line = SavedLine(self)
         bar.addWidget(self.saved_line)
@@ -1125,7 +1133,18 @@ class GlViewerDialog(DropTarget, QDialog):
 
     def _toast(self, text: str, *, error: bool = False) -> None:
         # 라벨이 타이머를 하나만 쓴다 — 새 알림이 오면 다시 시작해 앞 예약이 뒤 오류를 지우지 않는다.
-        motion.flash_text(self.toast, text, hold_ms=6000 if error else 4000)
+        self.toast.setMinimumHeight(0)
+        motion.flash_text(self.toast, text, hold_ms=6000 if error else 4000, on_gone=self._hide_toast_line)
+        motion.reveal(self.toast_line, True)        # 글을 넣은 뒤에 — 빈 라벨로 재면 줄이 툭 튄다
+
+    def _hide_toast_line(self) -> None:
+        # 끄는 중에 접으면 사진이 올라가 ROI 가 튄다 — 놓은 뒤에 접는다.
+        if self.canvas.dragging() or self.canvas_b.dragging():
+            self.toast.setMinimumHeight(self.toast.height())    # 글은 이미 비었다 — 높이는 붙든다
+            call_later(self, 300, self._hide_toast_line)
+        elif not self.toast.text():                 # 그새 새 알림이 왔으면 그대로 둔다
+            self.toast.setMinimumHeight(0)
+            motion.reveal(self.toast_line, False)
 
     # ------------------------------------------------------------------
     # 저장

@@ -65,10 +65,12 @@ class NotchDialog(QDialog):
         # 검증 방향 추천은 **그때의 기준 방향**으로 돌려 본 값이다 — 기준을 바꾸면 화면의
         # 근거 글이 맞지 않으니 다시 맞춰 보라고 알린다(B7).  검증 값은 건드리지 않는다.
         self.ref_group.selection_changed.connect(self._on_ref_changed)
-        # [자동 감지]·결과 글은 왼쪽, [취소][확인] 은 오른쪽 아래(현택님 2026-11-24, P4 A안).
+        # 결과 글은 버튼 위 한 줄 — 버튼 사이에 끼우면 3줄로 꺾였다(현택님 2027-01-02).  빈 때도 자리를 둔다.
+        self.status.setMinimumHeight(self.status.fontMetrics().height())
+        root.addWidget(self.status)
+        # [자동 감지]는 왼쪽, [취소][확인] 은 오른쪽 아래(현택님 2026-11-24, P4 A안).
         bar = popup_layout.dialog_row(QHBoxLayout(), left=[self.auto_btn],
                                       cancels=[self.cancel_btn], primaries=[self.ok_btn])
-        bar.insertWidget(1, self.status, 1)
         root.addLayout(bar)
         self.setMinimumWidth(460)
         self._wait_timer = QTimer(self)

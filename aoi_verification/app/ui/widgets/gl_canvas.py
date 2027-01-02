@@ -438,13 +438,14 @@ class GlCanvas(QWidget):
             self._update_cursor()
             self.update()
 
+    def dragging(self) -> bool:
+        return self._drag is not None
+
     def _update_cursor(self) -> None:
-        if self._drag and self._drag.get("mode") == "pan":
-            self.setCursor(Qt.CursorShape.ClosedHandCursor)
-        elif self.tool == TOOL_MOVE or self._space:
-            self.setCursor(Qt.CursorShape.OpenHandCursor)
-        else:
-            self.setCursor(Qt.CursorShape.CrossCursor)
+        # 옮기는 동안은 손바닥이 아니라 늘 화살표(Defect Map 과 같게, 현택님 2027-01-02).
+        panning = (self._drag or {}).get("mode") == "pan"
+        self.setCursor(Qt.CursorShape.ArrowCursor if panning or self.tool == TOOL_MOVE or self._space
+                       else Qt.CursorShape.CrossCursor)
 
     def _select(self, rid: Optional[int]) -> None:
         if self.rois.selected != rid:

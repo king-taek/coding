@@ -84,32 +84,33 @@ def test_next_and_prev_skip_confirmed_photo(qapp):
         _done(dlg)
 
 
-def test_next_comes_back_after_done_screen(qapp):
+def test_next_is_off_on_the_last_row(qapp):
     dlg = _dialog(2)
     try:
         dlg._render_current()
+        assert dlg.btn_skip.isEnabled()
         dlg._skip()
-        dlg._skip()                         # 끝을 넘으면 완료 화면
-        assert dlg._current() is None
-        assert not dlg.btn_skip.isEnabled()
-        assert dlg.btn_prev.isEnabled()
-        assert dlg._cand_tiles == [] and dlg._last_cand_key is None
-        dlg._go_prev()                      # 완료 → 마지막 행
-        assert dlg._idx == 1
-        assert dlg.btn_skip.isEnabled(), "완료 뒤 돌아오면 [다음 ▶] 이 다시 켜져야 한다"
+        assert dlg._idx == 1 and not dlg.btn_skip.isEnabled()
+        dlg._skip()                         # 끝에서는 그대로 — '완료' 화면으로 넘어가지 않는다
+        assert dlg._idx == 1 and dlg.ref_filename.text() == "r1.png"
+        dlg._go_prev()
+        assert dlg.btn_skip.isEnabled()
     finally:
         _done(dlg)
 
 
-def test_done_screen_survives_resize(qapp):
-    """완료 화면에서 창 크기를 바꿔도 지운 타일을 만지지 않는다."""
-    dlg = _dialog(1)
+def test_dialog_closes_when_everything_is_confirmed(qapp):
+    dlg = _dialog(2)
     try:
-        dlg.show()
-        qapp.processEvents()
-        dlg._skip()
-        dlg.resize(900, 700)
-        qapp.processEvents()
+        closed = []
+        dlg.finished.connect(closed.append)
+        dlg._pending = {0: ImageItem(slot="S1", path=Path("/tmp/v0.png"), side="val")}
+        dlg._on_confirm()
+        assert not closed, "남은 사진이 있으면 열어 둔다"
+        dlg._pending = {1: ImageItem(slot="S1", path=Path("/tmp/v1.png"), side="val")}
+        dlg._on_confirm()
+        assert closed == [ur.UnmatchedReviewDialog.DialogCode.Accepted]
+        assert len(dlg.new_matches) == 2
     finally:
         _done(dlg)
 
@@ -159,3 +160,22 @@ def test_same_candidate_on_another_photo_moves(qapp, monkeypatch):
         assert toasts == [i18n.KO.UNMATCHED_PICK_MOVED]
     finally:
         _done(dlg)
+
+
+def test_empty_selection_says_so_instead_of_an_empty_dialog(qapp, monkeypatch):
+    """[눈으로 비교] 를 다 확정한 뒤 다시 누르면 '0장' 빈 창이 떴다."""
+    from types import SimpleNamespace
+    from aoi_verification.app.ui.pages import result_page as rp
+    said, opened = [], []
+    monkeypatch.setattr(ur.UnmatchedReviewDialog, "show_empty_message",
+                        staticmethod(lambda parent: said.append(parent)))
+    monkeypatch.setattr(rp.sheets, "run", lambda *a, **k: opened.append(a))
+    page = rp.ResultPage()
+    try:
+        page._result = SimpleNamespace(unmatched_refs=[object()], matches=[], title=str)
+        page._val_pool = {}
+        page._review_unmatched_photos([])
+        assert said == [page] and not opened
+    finally:
+        page._result = None
+        page.deleteLater()
